@@ -22,10 +22,28 @@ The [Bot Metrics](https://github.com/ngoclinh93qt/orca-bot-metrics) plugin draws
 - `factory/CHANGELOG.md` and `factory/changelog/`: why each rule exists, with the run or report that led to it.
 - `bots/<name>/SOUL.md`: who each bot is and how it works (Monica navigator, Dinesh builder, Gilfoyle reviewer and security, Big Head QA, Laurie shipper, Richard architect, Erlich and Gavin design, Jared liaison).
 
-## Use it
+## Set it up
 
-1. Copy `factory/` into your repo and set `factory/config.sh` (`FACTORY_REPO`, `FACTORY_OWNER`, `FACTORY_MAIN_CHECKOUT`).
-2. `factory/bin/setup-github.sh` creates the labels.
-3. Create the bots in Orca with the souls in `bots/`, then `factory/bin/setup-bots.sh` creates the scheduler automation.
+```sh
+cp -R orca-bot-factory/factory /path/to/your-repo/factory   # then edit factory/config.sh
+gh auth refresh -s project && factory/bin/setup-github.sh   # labels, board, digest issue
+# create the nine bots in Orca and copy their souls from bots/
+factory/bin/setup-bots.sh                                   # one scheduler, every 5 minutes
+```
 
-Needs macOS (`lockf`), `gh`, `jq` and the Orca CLI.
+Needs macOS, Orca with Claude Code (Codex optional), `gh`, `jq` and a script that builds and tests
+your project. **The step-by-step guide, including what to adapt from Puff to your project, is in
+[docs/INSTALL.md](docs/INSTALL.md).**
+
+## Companion: Bot Metrics
+
+A bot team spends a lot of tokens. **[Bot Metrics](https://github.com/ngoclinh93qt/orca-bot-metrics)**
+is the Orca plugin made alongside this factory. It shows what each bot and station costs, where those
+tokens go, a live canvas of the pipeline, and a ranked list of what to change. The factory's run log
+feeds it, so it needs no setup.
+
+```sh
+orca plugin install ngoclinh93qt/orca-bot-metrics      # then again with --approve <fingerprint>
+```
+
+<a href="https://github.com/ngoclinh93qt/orca-bot-metrics"><img src="docs/images/bot-metrics.jpg" alt="Bot Metrics" width="100%"></a>

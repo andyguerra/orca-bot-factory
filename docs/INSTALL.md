@@ -1,0 +1,179 @@
+# Set up Orca Bot Factory
+
+This guide puts the bot team to work on your own GitHub repository. It takes about an hour, most of
+it spent adapting the playbook to your project.
+
+The factory is a working example, not a framework: it was built to ship Puff, a macOS desktop
+companion. The scripts are general. The playbook, role notes and a few scripts name Puff's own tools,
+and step 6 lists what to change.
+
+## What you need
+
+- **macOS.** The scripts use `lockf`, and QA records the app on screen.
+- **[Orca](https://orca.dev)** with **Claude Code** signed in. **Codex** is optional: QA, Medic and the
+  reviewer's fallback use it first, then fall back to Claude.
+- **A GitHub repository you own**, and the GitHub CLI signed in: `gh auth login`.
+- **`jq`, `git` and `python3`**: `brew install jq gh`. Add `ffmpeg` if QA should attach video.
+- **A check script** that builds and tests your project (step 6). The factory uses it instead of CI.
+
+The `orca` command ships inside the app. If it is not on your `PATH`, use
+`/Applications/Orca.app/Contents/Resources/bin/orca`.
+
+## 1. Copy the factory into your repository
+
+```sh
+git clone https://github.com/ngoclinh93qt/orca-bot-factory ~/orca-bot-factory
+cd /path/to/your-repo
+cp -R ~/orca-bot-factory/factory ./factory
+```
+
+## 2. Point it at your repository
+
+Edit `factory/config.sh`:
+
+| Setting | What to put |
+|---|---|
+| `FACTORY_REPO` | `owner/repo` on GitHub |
+| `FACTORY_OWNER` | your GitHub user or organisation (it owns the Project board) |
+| `FACTORY_BASE` | the branch PRs merge into, usually `main` |
+| `FACTORY_MAIN_CHECKOUT` | the absolute path of this checkout |
+| `FACTORY_PROJECT_TITLE` | the name of the GitHub Project board to create |
+| `FACTORY_APP` | the app QA records (an app name, or `pid:N`) |
+| `FACTORY_MAX_ROUNDS` | how many times a PR may be sent back before it needs you (default 2) |
+| `FACTORY_LIAISON_ISSUE` | the issue Jared uses to talk with a marketing team; ignore it if you have none |
+
+The schedule runs in the `Asia/Ho_Chi_Minh` time zone. To change it, set `TZ_` near the top of
+`factory/bin/setup-bots.sh`.
+
+## 3. Set up GitHub
+
+```sh
+gh auth refresh -s project          # the board needs the project scope
+factory/bin/setup-github.sh
+```
+
+This creates the labels (`factory:ready`, `factory:review`, `size:S`, `risk:*`…), a GitHub Project
+with a **Stage** field, and a pinned digest issue. It writes the IDs to `factory/project.env`. It is
+safe to run again.
+
+## 4. Create the bots
+
+The team is nine Orca bots. Bots live in `~/.orca/bots/<name>` and serve every project on the machine,
+so you create them once.
+
+| Bot | Role | Folder in this repo |
+|---|---|---|
+| Monica | Navigator: talks with you, shapes issues | `bots/monicai` |
+| Richard | Architect | `bots/richard` |
+| Gavin | Design lead | `bots/gavin` |
+| Erlich | Designer | `bots/erlich` |
+| Dinesh | Builder | `bots/dinesh` |
+| Gilfoyle | Reviewer and weekly security | `bots/gilfoyle` |
+| Big Head | QA | `bots/big-head` |
+| Laurie | Shipper, medic, pipeline improver | `bots/laurie` |
+| Jared | Dev ↔ marketing liaison | `bots/jared` |
+
+1. Create each bot in Orca with exactly that name. You can ask any Orca bot to "create a bot named
+   Dinesh for building code"; it shows a card, and the bot exists once you press **Create bot**.
+2. `orca bot list` shows where each one lives. Copy its soul over the one Orca wrote, and add its
+   avatar if you like:
+
+   ```sh
+   cp ~/orca-bot-factory/bots/dinesh/SOUL.md ~/.orca/bots/dinesh/SOUL.md
+   ```
+
+   The bot names and Monica's folder (`monicai`) must match what `orca bot list` shows. Other
+   factory scripts and the station table refer to bots by name.
+
+## 5. Choose the models
+
+Every scheduled job is one row of `factory/stations.tsv`: which bot runs it, on which schedule, with
+which models, and which script decides whether there is work at all. The `chain` column lists models
+in order of preference: `fable:claude-fable-5-2,codex:gpt-6.2-astra,opus:opus` means Fable, then GPT
+through Codex when Fable is out of limit, then Opus. **Without Codex, remove the `codex:` entries.**
+A chain may be a single model.
+
+## 6. Adapt it to your project
+
+These parts are written for Puff. Change them to fit your repo:
+
+- **`tools/dev/verify.sh`**: `factory/bin/gate.sh` runs this script on every PR, instead of CI. Create
+  it in your repo so that it builds, tests and exits non-zero on failure.
+- **`factory/bin/run-app.sh`**: starts the app for QA. **`factory/bin/release.sh`**: builds and installs
+  a release. Point both at your app, or remove the `release` row from `stations.tsv`.
+- **`factory/PLAYBOOK.md`** and **`factory/roles/`**: the process and each role's project notes.
+  Replace Puff's specifics (the `GOALS.md` path, the architecture list, design-system links) with
+  yours.
+- **Files the playbook expects in your repo:** an `AGENTS.md` at the root (bots read it first), an
+  issue template at `.github/ISSUE_TEMPLATE/factory.md`, and your product goals in
+  `docs/product/GOALS.md`.
+
+Then check the scripts:
+
+```sh
+for t in factory/tests/*-test.sh; do bash "$t" || echo "FAILED: $t"; done
+```
+
+Commit `factory/` and the files above to your default branch. Station runs work in fresh worktrees
+of that branch.
+
+## 7. Start the schedule
+
+```sh
+factory/bin/setup-bots.sh
+orca automations list                # shows "<repo> · Nhịp"
+```
+
+This creates one automation, **Nhịp**, on Laurie, running every 5 minutes. Each tick, its precheck
+(`factory/bin/tick.sh`) looks at the rows of `stations.tsv` whose time has come. For each station it
+runs the station's own work check, and starts a run on the first model in the chain that still has
+limit. When there is no work, no model runs, so an idle factory costs nothing. Run the script again
+after you edit `stations.tsv`.
+
+## 8. Give it work
+
+Talk to **Monica** in Orca about what you want. She asks what it is for, splits it into small issues,
+labels them, and routes UI work through design and bigger changes through architecture. From
+`factory:ready` on, the pipeline runs by itself:
+
+```
+idea → [design] → [arch] → ready → building → review → qa → approved → merged
+```
+
+You only step in when an issue or PR gets `factory:needs-human`. Every evening the digest issue sums up
+the day.
+
+## 9. Watch it and see what it costs
+
+Install **[Bot Metrics](https://github.com/ngoclinh93qt/orca-bot-metrics)**, the companion Orca
+plugin:
+
+```sh
+orca plugin install ngoclinh93qt/orca-bot-metrics      # then again with --approve <fingerprint>
+orca plugin open ngoclinh93qt.bot-metrics --panel bot-metrics
+```
+
+Its **Canvas** follows every issue and PR through the stages above, live, from the factory's run log.
+**Optimize** ranks what to change to spend fewer tokens, and **Did it work?** checks each change you
+make.
+
+## Day to day
+
+| To… | Do |
+|---|---|
+| Pause everything | `touch "$(git rev-parse --git-common-dir)/factory/nhip/paused"`, or turn Nhịp off in Orca |
+| Resume | remove that `paused` file |
+| See what ran | `$(git rev-parse --git-common-dir)/factory/runs.jsonl`, or Bot Metrics |
+| See script errors | `$(git rev-parse --git-common-dir)/factory/logs/errors.log` |
+| Send feedback to the improver | label an issue `factory:feedback`, or tell Monica |
+| Lend QA the real mouse for one run | label the PR `qa:mouse-ok` |
+
+## When something is off
+
+- **Nothing runs:** check that Nhịp is on (`orca automations list`) and that the `paused` file is
+  gone, then read `factory/nhip/error.log` in the git common dir.
+- **A label command fails with a Projects (classic) error:** use `factory/bin/label.sh`, not
+  `gh pr edit`.
+- **The disk fills up:** each run deletes its worktree when it finishes, and old `bot-*` worktrees are
+  swept after `FACTORY_WT_MAX_AGE_HOURS`. Shared build folders are capped by `FACTORY_TARGET_MAX_GB`.
+- **A model is out of limit:** the chain in `stations.tsv` moves to the next model on its own.
