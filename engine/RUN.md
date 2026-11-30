@@ -1,0 +1,12 @@
+# A bot's scheduled run (this project)
+
+The project's automation says only where the project is and which station to run, and points to this file. Everything specific to the project lives in the repo, not in the bot or the automation.
+
+1. One command gives you the workspace and everything to read (the run's prompt already contains it; it prints this file too, so there is no need to read `RUN.md` separately): `cd "$(<repo>/factory/bin/bot-workspace.sh <station> [<lease>])" && factory/bin/brief.sh <station>`. It creates a clean worktree from `origin/<base branch>` for this run (all work happens there) and prints `factory/config.sh`, the role notes, the station's sections of `factory/PLAYBOOK.md`, and `AGENTS.md` when the station touches code. When the prompt has a line `Lease: <key>:<number>` (a run dispatched by Nhịp), pass `<key>:<number>` unchanged as `<lease>`.
+2. **Save tokens:** on every tool call the model re-reads everything already printed, so do not `cat` the whole `PLAYBOOK.md`, do not re-read `RUN.md`, do not list old chats (`orca bot chats`) or read files this job does not need. Batch checks into one call and trim long output with `head`/`tail`/`grep`. The first thing after step 1 is the station's take-work command; with no work go straight to step 4 and read nothing more.
+3. Follow the station's process for **one** piece of work. When the prompt says "Task for this run", do only that.
+4. No work, or the work is already taken by another bot: do step 5, then end with `NO_REPLY`.
+5. Clean up before stopping (also on `NO_REPLY` or a failed run): commit and push everything worth keeping, then `cd ~ && <repo>/factory/bin/bot-cleanup.sh <this run's worktree>`. The script deletes only a clean, pushed worktree. With a `<lease>`, finish with `<repo>/factory/bin/lease.sh done <lease>` so the next tick can dispatch this station again.
+6. Finish: a 3-line summary to the chat, in the owner's chat language (`FACTORY_CHAT_LANGUAGE` in `factory/config.sh`): what was done, the issue/PR link, what is still waiting. Everything written to the repo or GitHub (issues, PRs, commits, comments, reports, log notes, messages to other bots) is in English.
+
+To change a station's schedule, model or task: edit `factory/stations.tsv` and rerun `factory/bin/setup-bots.sh`. By default (`FACTORY_SCHEDULER=nhip`) there is one automation, "<project> · Nhịp"; it reads the table every 5 minutes and dispatches each station run (`factory/bin/tick.sh`).

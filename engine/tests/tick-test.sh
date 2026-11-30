@@ -3,6 +3,7 @@
 # No network, no real automations. Run when tick.sh, lease.sh or stations.tsv change: bash factory/tests/tick-test.sh
 set -uo pipefail
 src="$(cd "$(dirname "$0")/.." && pwd -P)"
+M="$(. "$src/config.sh"; echo "$FACTORY_MAIN_CHECKOUT")"; P="$(basename "$M")" # the project name tick.sh uses
 export T; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 git init -q "$T/repo" && cp -R "$src" "$T/repo/factory"
 bin="$T/repo/factory/bin"; N="$T/repo/.git/factory/nhip"; runs="$T/repo/.git/factory/runs.jsonl"
@@ -56,8 +57,8 @@ setslot qa "2026-11-30 09:45"
 tick "2026-11-30 10:03"; check "dispatch: tick still exits 1" 1 "$?"
 check "dispatches exactly 1 run" 1 "$(creates)"
 c="$(created 1)"; check "run uses codex" yes "$(has "$c" "--agent codex --model gpt-x --effort high")"
-check "one-off run for the right bot" yes "$(has "$c" "--bot Big Head --name app · QA · 30/11 10:00")"
-check "prompt has Lease <key>:<at>" yes "$(has "$c" "Station: qa. Follow /path/to/app/factory/RUN.md. Lease: qa:$(at "2026-11-30 10:03").")"
+check "one-off run for the right bot" yes "$(has "$c" "--bot Big Head --name $P · QA · 30/11 10:00")"
+check "prompt has Lease <key>:<at>" yes "$(has "$c" "Station: qa. Follow $M/factory/RUN.md. Lease: qa:$(at "2026-11-30 10:03").")"
 check "has --once --by" yes "$(has "$c" "--once --by")"
 check "lease records id and model" "auto-1 codex" "$(jq -r '.automation_id+" "+.model' "$N/qa.lease")"
 check "runs.jsonl dispatched" 1 "$(runs_n dispatched)"
@@ -167,7 +168,7 @@ reset; table "a|Dinesh|A|opus:opus|high|*/10 * * * *|10|pre-yes.sh|builder-opus|
 for k in a b c d; do setslot "$k" "2026-11-30 09:30"; done
 for t in 10:00 10:05; do echo 1 >"$T/slots"; tick "2026-11-30 $t"; done
 check "K8 two ticks: 2 runs" 2 "$(creates)"
-check "K8 tick 1 dispatches a" yes "$(has "$(created 1)" "--name app · A ·")"; check "K8 tick 2 dispatches b" yes "$(has "$(created 2)" "--name app · B ·")"
+check "K8 tick 1 dispatches a" yes "$(has "$(created 1)" "--name $P · A ·")"; check "K8 tick 2 dispatches b" yes "$(has "$(created 2)" "--name $P · B ·")"
 rm -f "$N/a.lease" # a done; a's 10:10 slot is due, but c and d have waited since 10:00
 for t in 10:10 10:15 10:20; do echo 1 >"$T/slots"; tick "2026-11-30 $t"; done
 check "K8 waiting stations before new ones: c, d, then a" "yes yes yes" "$(has "$(created 3)" "· C ·") $(has "$(created 4)" "· D ·") $(has "$(created 5)" "· A ·")"

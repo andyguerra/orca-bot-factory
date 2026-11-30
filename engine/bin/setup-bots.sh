@@ -7,7 +7,7 @@
 #                    clears leases, then recreates one automation per station (with model fallbacks through factory/bin/lane.sh).
 . "$(dirname "$0")/lib.sh"
 ORCA="${ORCA:-/Applications/Orca.app/Contents/Resources/bin/orca}"
-M="$FACTORY_MAIN_CHECKOUT"; B="$M/factory/bin"; TZ_="Asia/Ho_Chi_Minh"; P="$(basename "$M")"
+M="$FACTORY_MAIN_CHECKOUT"; B="$M/factory/bin"; TZ_="${FACTORY_TZ:-UTC}"; P="$(basename "$M")"
 MODE="${FACTORY_SCHEDULER:-nhip}"
 case "$MODE" in nhip | stations) ;; *) die "FACTORY_SCHEDULER must be nhip or stations" ;; esac
 existing="$("$ORCA" automations list --json 2>/dev/null || echo '{}')"

@@ -5,7 +5,7 @@
 # Exit 1: normal, Nhịp spends no model run. Exit 0: alarm (the Nhịp run reads nhip/error.log and tells the owner),
 # at most once an hour. The automation wraps it: `tick.sh; [ $? -eq 1 ] && exit 1; exit 0`, so a missing file or a
 # syntax error (any code other than 1) also becomes an alarm.
-#   tick.sh --seed   ghi .slot = slot gần nhất cho trạm chưa có .slot (setup-bots.sh gọi khi chuyển sang Nhịp,
+#   tick.sh --seed   writes .slot = the latest slot for each station that has none (setup-bots.sh calls it when switching to Nhịp,
 #                    so a job the old schedule just ran is not dispatched again).
 # State in $STATE/nhip/ (not committed): <key>.slot, <key>.lease, <key>.wait, last, begin, alarm-last,
 # error.log, paused. Tests: TICK_NOW=<epoch>, FACTORY_STATIONS=<table>, ORCA=<fake orca>, SLOT=<fake slot.sh>;
@@ -18,12 +18,12 @@ if [ -z "${TICK_LOCKED:-}" ]; then # one tick at a time; if another tick holds t
 	[ "$rc" -eq 75 ] && exit 1
 	exit "$rc"
 fi
-B="$FACTORY_DIR/bin"; M="$FACTORY_MAIN_CHECKOUT"; P="$(basename "$M")"; TZ_="Asia/Ho_Chi_Minh"
+B="$FACTORY_DIR/bin"; M="$FACTORY_MAIN_CHECKOUT"; P="$(basename "$M")"; TZ_="${FACTORY_TZ:-UTC}"
 ORCA="${ORCA:-/Applications/Orca.app/Contents/Resources/bin/orca}"
 SLOT="${SLOT:-$HOME/.orca/bin/slot.sh}"
 TABLE="${FACTORY_STATIONS:-$FACTORY_DIR/stations.tsv}"
 NOW="${TICK_NOW:-$(date +%s)}"
-BUDGET="${TICK_BUDGET:-90}" # giây; trạm chưa xét để tick sau (precheck của Nhịp có 120 giây)
+BUDGET="${TICK_BUDGET:-90}" # seconds; stations not reached wait for the next tick (the Nhịp precheck has 120 seconds)
 rm -f "$N/.alarm"
 
 err() { echo "$(date -u +%FT%TZ) $*" >>"$N/error.log"; }
@@ -36,7 +36,7 @@ verdict() { [ -f "$N/.alarm" ] && exit 0; exit 1; }
 trap 'err "error $? at tick.sh:$LINENO: $BASH_COMMAND"; alarm "tick.sh failed midway"; verdict' ERR
 put() { printf '%s\n' "$2" >"$1.tmp.$$" && mv "$1.tmp.$$" "$1"; } # file content, written as tmp+mv
 
-slots() { # prints "key<TAB>slot": epoch of the latest cron time ≤ NOW (Asia/Ho_Chi_Minh time, searching back 8 days)
+slots() { # prints "key<TAB>slot": epoch of the latest cron time ≤ NOW (in FACTORY_TZ, searching back 8 days)
 	python3 -I - "$NOW" "$TZ_" "$TABLE" <<'PY'
 import sys, datetime, zoneinfo
 now, tz = int(sys.argv[1]), zoneinfo.ZoneInfo(sys.argv[2])
@@ -65,7 +65,14 @@ PY
 }
 row() { awk -F'\t' -v k="$1" '$1==k' "$TABLE"; }
 slot_of() { awk -F'\t' -v k="$1" '$1==k{print $2}' <<<"$SLOTS"; }
-ttl_of() { case "$1" in builder-*) echo 240 ;; reviewer | qa) echo 120 ;; *) echo 60 ;; esac; } # section → minutes
+ttl_of() { # section → lease minutes: the first matching "<glob>=<minutes>" of FACTORY_LEASE_TTL (config.sh), else 60
+	local p
+	for p in ${FACTORY_LEASE_TTL:-}; do
+		# shellcheck disable=SC2254
+		case "$1" in ${p%%=*}) echo "${p#*=}"; return ;; esac
+	done
+	echo 60
+}
 
 SLOTS="$(slots)"
 if [ "${1:-}" = --seed ]; then

@@ -4,7 +4,7 @@
 
 A bot team that builds a real product on its own: a pipeline of [Orca](https://orca.dev) bots that picks up GitHub issues, builds them, reviews, tests, and ships, with the owner only deciding design and architecture.
 
-It runs a small macOS desktop-companion app (Puff). It is published as a working example, not a framework: paths, labels and stations fit that project, so read it and adapt it.
+It runs a small macOS desktop-companion app (Puff). The dev line's playbook, stations and role notes come from that project, so read them and adapt them.
 
 ## Watch it run
 
@@ -14,26 +14,40 @@ The [Bot Metrics](https://github.com/ngoclinh93qt/orca-bot-metrics) plugin draws
 
 ## What is here
 
-- `factory/PLAYBOOK.md`: the process. Stages (`idea → design → arch → ready → building → review → qa → approved → merged`), one section per station.
-- `factory/RUN.md`: what a bot does in one scheduled run.
-- `factory/stations.tsv` + `factory/bin/tick.sh`: "Nhịp", one Orca automation every 5 minutes that dispatches each station from the table, with leases, model fallback when a model hits its limit, and no model tokens spent when there is no work.
-- `factory/bin/`: the bookkeeping scripts. Scripts keep the books (labels, verdicts, gate status, merge), agents do the thinking.
-- `factory/roles/`: short notes per role; `factory/tests/`: tests for the scripts (`bash factory/tests/<name>-test.sh`).
-- `factory/CHANGELOG.md` and `factory/changelog/`: why each rule exists, with the run or report that led to it.
-- `bots/<name>/SOUL.md`: who each bot is and how it works (Monica navigator, Dinesh builder, Gilfoyle reviewer and security, Big Head QA, Laurie shipper, Richard architect, Erlich and Gavin design, Jared liaison).
+The repo has an **engine** shared by every line of work, and **lines**, each a process for one kind of work.
+`install.sh` puts one engine and one line into your repository as `factory/`.
+
+- `engine/`: "Nhịp" (`bin/tick.sh`), one Orca automation every 5 minutes that dispatches each station from
+  `stations.tsv`, with leases, model fallback when a model hits its limit, and no model tokens spent when there
+  is no work. Also run worktrees and cleanup, the run log, stage labels, and `brief.sh`, which prints only what a
+  station needs to read. `engine/RUN.md` is what a bot does in one scheduled run.
+- `lines/dev/`: the software line. Stages `idea → design → arch → ready → building → review → qa → approved →
+  merged`, its `PLAYBOOK.md` (one section per station), `stations.tsv`, `config.sh`, role notes, and the
+  bookkeeping scripts (claim, gate, verdict, ship...). Scripts keep the books, agents do the thinking.
+  `CHANGELOG.md` and `changelog/` say why each rule exists. A marketing line is planned.
+- `bots/<name>/SOUL.md`: who each bot is (Monica navigator, Dinesh builder, Gilfoyle reviewer and security,
+  Big Head QA, Laurie shipper, Richard architect, Erlich and Gavin design, Jared liaison).
+- `skill/orca-bot-factory/`: a skill that lets your agent install, run and fix the factory, or start a new line.
+- `install.sh` and `test.sh`: install a line into a repo; run every test of every line.
 
 ## Set it up
 
 ```sh
-cp -R orca-bot-factory/factory /path/to/your-repo/factory   # then edit factory/config.sh
-gh auth refresh -s project && factory/bin/setup-github.sh   # labels, board, digest issue
+git clone https://github.com/ngoclinh93qt/orca-bot-factory ~/orca-bot-factory
+~/orca-bot-factory/install.sh --line dev /path/to/your-repo   # then edit factory/config.sh and stations.tsv
+cd /path/to/your-repo
+gh auth refresh -s project && factory/bin/setup-github.sh      # labels, board, digest issue
 # create the nine bots in Orca and copy their souls from bots/
-factory/bin/setup-bots.sh                                   # one scheduler, every 5 minutes
+factory/bin/setup-bots.sh                                      # one scheduler, every 5 minutes
 ```
+
+Run `install.sh` again to update: scripts and tests are replaced, your `config.sh`, playbook and stations are
+kept (`--force` replaces everything except `config.sh`).
 
 Needs macOS, Orca with Claude Code (Codex optional), `gh`, `jq` and a script that builds and tests
 your project. **The step-by-step guide, including what to adapt from Puff to your project, is in
-[docs/INSTALL.md](docs/INSTALL.md).**
+[docs/INSTALL.md](docs/INSTALL.md).** To let your agent do it, copy `skill/orca-bot-factory` into its skills
+folder (for Claude Code, `~/.claude/skills/`).
 
 ## Companion: Bot Metrics
 

@@ -5,7 +5,7 @@
 #                                 a safety net for runs that died midway or skipped step 5.
 # Only removes clean worktrees (no uncommitted changes) whose HEAD is already on a remote branch; never removes
 # the worktree of a run still going during a sweep. Worktrees that must stay (dirty or unpushed) still lose their build
-# folder `target/` (cargo can rebuild it, ~5G each) so the disk does not fill. Worktrees made by bot-workspace.sh have `target`
+# folder (FACTORY_SHARED_TARGET, default `target/`) so the disk does not fill. With FACTORY_SHARED_TARGET set, bot-workspace.sh makes it
 # as a symlink to the station's shared build folder: removing the worktree only drops the symlink; the shared build stays.
 . "$(dirname "$0")/lib.sh"
 main="${FACTORY_CLEANUP_MAIN:-$FACTORY_MAIN_CHECKOUT}"
@@ -22,7 +22,8 @@ clean_one() { # dir
 	local d="$1" why
 	why="$(keep_reason "$d")"
 	if [ -n "$why" ]; then
-		[ -d "$d/target" ] && rm -rf "$d/target" && echo "kept $d ($why), removed target/"
+		local t="${FACTORY_SHARED_TARGET:-target}"
+		[ -d "$d/$t" ] && rm -rf "${d:?}/$t" && echo "kept $d ($why), removed $t/"
 		return 0
 	fi
 	if git -C "$main" worktree remove --force "$d"; then echo "removed $d"

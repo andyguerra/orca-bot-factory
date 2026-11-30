@@ -19,17 +19,22 @@ and step 6 lists what to change.
 The `orca` command ships inside the app. If it is not on your `PATH`, use
 `/Applications/Orca.app/Contents/Resources/bin/orca`.
 
-## 1. Copy the factory into your repository
+## 1. Install the factory into your repository
 
 ```sh
 git clone https://github.com/ngoclinh93qt/orca-bot-factory ~/orca-bot-factory
+~/orca-bot-factory/install.sh --line dev /path/to/your-repo
 cd /path/to/your-repo
-cp -R ~/orca-bot-factory/factory ./factory
 ```
+
+This creates `factory/`: the engine and dev line scripts in `factory/bin`, their tests in `factory/tests`, and the
+line's playbook, stations, role notes and a new `config.sh`. To update later, run the same command: scripts and
+tests are replaced, your edited files are kept.
 
 ## 2. Point it at your repository
 
-Edit `factory/config.sh`:
+`install.sh` fills `FACTORY_REPO`, `FACTORY_OWNER`, `FACTORY_BASE` and `FACTORY_MAIN_CHECKOUT` from your
+repository. Check them, and edit the rest of `factory/config.sh`:
 
 | Setting | What to put |
 |---|---|
@@ -41,9 +46,10 @@ Edit `factory/config.sh`:
 | `FACTORY_APP` | the app QA records (an app name, or `pid:N`) |
 | `FACTORY_MAX_ROUNDS` | how many times a PR may be sent back before it needs you (default 2) |
 | `FACTORY_LIAISON_ISSUE` | the issue Jared uses to talk with a marketing team; ignore it if you have none |
-
-The schedule runs in the `Asia/Ho_Chi_Minh` time zone. To change it, set `TZ_` near the top of
-`factory/bin/setup-bots.sh`.
+| `FACTORY_TZ` | the time zone of the schedule in `stations.tsv` (default `UTC`) |
+| `FACTORY_CHAT_LANGUAGE` | the language of the bots' chat summaries; everything in the repo stays English |
+| `FACTORY_SHARED_TARGET` | a build folder every worktree shares (`target` for Rust); empty for none |
+| `FACTORY_LEASE_TTL` | minutes before a stuck station run is freed, per station glob |
 
 ## 3. Set up GitHub
 
@@ -111,7 +117,7 @@ These parts are written for Puff. Change them to fit your repo:
 Then check the scripts:
 
 ```sh
-for t in factory/tests/*-test.sh; do bash "$t" || echo "FAILED: $t"; done
+for t in factory/tests/*-test.sh; do bash "$t" >/dev/null || echo "FAILED: $t"; done
 ```
 
 Commit `factory/` and the files above to your default branch. Station runs work in fresh worktrees

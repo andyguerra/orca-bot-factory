@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Installs the factory engine and one line into a git repository, as <repo>/factory/.
+#   install.sh [--line <name>] [--force] <path to your repo>
+# Code (factory/bin, factory/tests, factory/RUN.md) is always replaced by this version.
+# The line's own files (config.sh, stations.tsv, PLAYBOOK.md, roles/, brief.tsv, RUN-line.md...) are copied only when
+# missing, so your edits survive an update; --force replaces them too, except config.sh, which is never overwritten.
+# A fresh config.sh gets FACTORY_REPO, FACTORY_OWNER, FACTORY_BASE and FACTORY_MAIN_CHECKOUT filled in from the repo.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd -P)"
+line=dev force=0 dest=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--line) line="${2:?--line needs a name}"; shift 2 ;;
+	--force) force=1; shift ;;
+	-h | --help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-*) echo "install.sh: unknown option $1" >&2; exit 2 ;;
+	*) dest="$1"; shift ;;
+	esac
+done
+[ -n "$dest" ] || { echo "usage: install.sh [--line <name>] [--force] <path to your repo>" >&2; exit 2; }
+src="$here/lines/$line"
+[ -d "$src" ] || { echo "install.sh: no line '$line' (have: $(ls "$here/lines" | tr '\n' ' '))" >&2; exit 2; }
+dest="$(cd "$dest" && pwd -P)"
+git -C "$dest" rev-parse --git-dir >/dev/null 2>&1 || { echo "install.sh: $dest is not a git repository" >&2; exit 2; }
+f="$dest/factory"
+mkdir -p "$f/bin" "$f/tests"
+
+# 1. Code: engine first, then the line (a line may replace an engine script on purpose).
+cp "$here"/engine/bin/*.sh "$f/bin/"
+[ ! -d "$src/bin" ] || cp "$src"/bin/*.sh "$f/bin/"
+chmod +x "$f"/bin/*.sh
+cp "$here/engine/RUN.md" "$f/RUN.md"
+cp "$here"/engine/tests/*.sh "$f/tests/" 2>/dev/null || true
+[ ! -d "$src/tests" ] || cp "$src"/tests/*.sh "$f/tests/"
+
+# 2. The line's own files.
+fresh_config=0
+for item in "$src"/*; do
+	name="$(basename "$item")"
+	case "$name" in bin | tests) continue ;; esac
+	if [ "$name" = config.sh ]; then
+		[ -e "$f/config.sh" ] || { cp "$item" "$f/config.sh"; fresh_config=1; }
+		continue
+	fi
+	if [ ! -e "$f/$name" ] || [ "$force" = 1 ]; then rm -rf "${f:?}/$name"; cp -R "$item" "$f/$name"; fi
+done
+
+# 3. A fresh config.sh points at this repo.
+if [ "$fresh_config" = 1 ]; then
+	url="$(git -C "$dest" remote get-url origin 2>/dev/null || true)"
+	slug="$(sed -E 's#^(git@github\.com:|https://github\.com/)##; s#\.git$##' <<<"$url")"
+	base="$(git -C "$dest" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)"
+	set_cfg() { # key value
+		python3 -I - "$f/config.sh" "$1" "$2" <<'PY'
+import re, sys
+p, k, v = sys.argv[1:]
+s = open(p, encoding="utf-8").read()
+s = re.sub(rf'^{k}="[^"]*"', f'{k}="{v}"', s, count=1, flags=re.M)
+open(p, "w", encoding="utf-8").write(s)
+PY
+	}
+	case "$slug" in */*) set_cfg FACTORY_REPO "$slug"; set_cfg FACTORY_OWNER "${slug%%/*}" ;; esac
+	[ -z "$base" ] || set_cfg FACTORY_BASE "$base"
+	set_cfg FACTORY_MAIN_CHECKOUT "$dest"
+fi
+
+rev="$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+printf 'engine %s\nline %s\n' "$rev" "$line" >"$f/.factory-version"
+
+echo "Installed the factory engine ($rev) and the '$line' line into $f"
+[ "$fresh_config" = 1 ] && echo "New factory/config.sh: check every value (FACTORY_REPO, FACTORY_TZ, FACTORY_CHAT_LANGUAGE...)."
+cat <<EOF
+Next:
+  1. Edit factory/config.sh and factory/stations.tsv (bots, models, schedule).
+  2. bash factory/tests/<name>-test.sh   # every test should print PASS
+  3. factory/bin/setup-github.sh         # labels (and, for the dev line, the board and digest issue)
+  4. Create the bots in Orca and copy their souls from bots/ (docs/INSTALL.md, step 4)
+  5. Commit factory/, then factory/bin/setup-bots.sh   # one Nhịp automation, every 5 minutes
+EOF
