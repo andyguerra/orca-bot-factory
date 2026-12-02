@@ -30,6 +30,7 @@ cp "$here"/engine/bin/*.sh "$f/bin/"
 [ ! -d "$src/bin" ] || cp "$src"/bin/*.sh "$f/bin/"
 chmod +x "$f"/bin/*.sh
 cp "$here/engine/RUN.md" "$f/RUN.md"
+mkdir -p "$f/spec" && cp "$here"/engine/spec/* "$f/spec/"
 cp "$here"/engine/tests/*.sh "$f/tests/" 2>/dev/null || true
 [ ! -d "$src/tests" ] || cp "$src"/tests/*.sh "$f/tests/"
 

@@ -169,7 +169,7 @@ make.
 |---|---|
 | Pause everything | `touch "$(git rev-parse --git-common-dir)/factory/nhip/paused"`, or turn Nhịp off in Orca |
 | Resume | remove that `paused` file |
-| See what ran | `$(git rev-parse --git-common-dir)/factory/runs.jsonl`, or Bot Metrics |
+| See what ran | `$(git rev-parse --git-common-dir)/factory/runs.jsonl` ([bot run log standard](../engine/spec/README.md)), or Bot Metrics |
 | See script errors | `$(git rev-parse --git-common-dir)/factory/logs/errors.log` |
 | Send feedback to the improver | label an issue `factory:feedback`, or tell Monica |
 | Lend QA the real mouse for one run | label the PR `qa:mouse-ok` |
