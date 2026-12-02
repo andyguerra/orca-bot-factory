@@ -61,3 +61,7 @@ orca plugin install ngoclinh93qt/orca-bot-metrics      # then again with --appro
 ```
 
 <a href="https://github.com/ngoclinh93qt/orca-bot-metrics"><img src="docs/images/bot-metrics.jpg" alt="Bot Metrics" width="100%"></a>
+
+## License
+
+MIT. See [LICENSE](LICENSE).
