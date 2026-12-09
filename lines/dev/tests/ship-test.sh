@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Tests ship.sh (and the SHA mark verdict.sh writes) with a fake gh: merges only the commit the deciding station approved,
+# Tests ship.sh with a fake gh: merges only the commit the deciding station approved,
 # the merge is pinned to the SHA that passed the gate; if HEAD changes midway, no merge.
-# Run when ship.sh or verdict.sh's verdict mark changes: bash factory/tests/ship-test.sh
+# Run when ship.sh changes: bash factory/tests/ship-test.sh (the mark `factory verdict` writes is tested in test_verdict.py)
 set -uo pipefail
 src="$(cd "$(dirname "$0")/.." && pwd -P)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
@@ -103,17 +103,5 @@ g checkout -q -b side main; echo s >"$tmp/repo/s.txt"; g add s.txt; g commit -qm
 g merge -q --no-ff -m "merge other branch" side; SD="$(g rev-parse HEAD)"
 reset "$SD"; comment "$(mark qa pass "$P")"
 check "(e) merging a branch that is not main: needs re-review" "PR=7 BLOCKED head not approved" "$(ship)"
-
-# verdict.sh → ship.sh: the mark verdict.sh writes can be read back.
-reset "$A" factory:qa; : >"$LABELS_FILE"; echo factory:qa >"$LABELS_FILE"
-out="$("$bin/verdict.sh" 7 qa pass 2>&1)"; check "K1 verdict.sh writes the verdict" 0 "$?"
-check "K1 mark opens the comment with sha=<HEAD>" "<!-- factory:qa:pass sha=$A -->" "$(jq -r .body "$COMMENTS_FILE" | head -n1)"
-echo factory:approved >"$LABELS_FILE"; : >"$LOG"
-check "K1 ship.sh accepts verdict.sh's mark: merge" "PR=7 MERGED" "$(ship)"
-
-reset "$A"; echo factory:qa >"$LABELS_FILE"
-out="$(GH_HEAD_FAIL=1 "$bin/verdict.sh" 7 qa pass 2>&1)"; check "K1 HEAD read fails: verdict.sh exits with an error" 1 "$?"
-check "...no comment written" 0 "$(wc -l <"$COMMENTS_FILE" | tr -d ' ')"
-check "...stage unchanged" 0 "$(grep -c 'labels\[\]=' "$LOG")"
 
 [ "$fails" -eq 0 ] && echo "PASS" || { echo "$fails failed"; exit 1; }

@@ -228,6 +228,14 @@ class FlagTest(GitHubCase):
 		self.assertEqual(1, len(self.gh.called("POST", "labels")))
 		self.assertEqual(1, len(self.gh.called("DELETE", "labels")))
 
+	def test_a_failed_label_read_is_refused_and_removes_nothing(self):
+		"""label_rm fails when the label read fails (the old mouse-test.sh check; set_flags is its replacement)"""
+		n = self.gh.add_pr(labels=["factory:qa", "qa:mouse-ok"])
+		self.gh.fail("GET", f"issues/{n}")
+		with self.assertRaises(Refused):
+			self.forge.set_flags(str(n), remove=["qa:mouse-ok"])
+		self.assertIn("qa:mouse-ok", self.gh.labels(n))
+
 	def test_the_second_taker_of_a_flag_gets_false(self):
 		"""take_flag: of two callers only the one whose DELETE succeeds gets True"""
 		n = self.gh.add_pr(labels=["factory:qa", "qa:mouse-ok"])

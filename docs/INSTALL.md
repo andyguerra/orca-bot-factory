@@ -117,7 +117,7 @@ A chain may be a single model.
 
 These parts are written for Puff. Change them to fit your repo:
 
-- **`tools/dev/verify.sh`**: `factory/bin/gate.sh` runs this script on every PR, instead of CI. Create
+- **`tools/dev/verify.sh`**: `factory/bin/factory gate` runs this script on every PR, instead of CI. Create
   it in your repo so that it builds, tests and exits non-zero on failure.
 - **`FACTORY_RUN_APP`** and **`FACTORY_RELEASE`** in `factory/config.sh`: the commands that start your app for QA
   and install a release. Leave `FACTORY_RELEASE` empty, or remove the `release` row from `stations.tsv`, if you do

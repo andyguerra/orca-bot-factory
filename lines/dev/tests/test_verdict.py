@@ -1,0 +1,345 @@
+"""verdict (a station's verdict on a PR: the comment with the approved SHA, the stage moves, the round limit, the Sonnet
+escalation, the mouse release) over the GitHub fake. Ported from the checks of the old ship-test.sh that read verdict.sh's
+mark back (K1) and from test_still_mine.py's stage guard (K3); the rest is new."""
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import io
+import unittest
+
+from factory import host
+from factory.config import Config
+from factory.errors import Die, Usage
+from factory.ports import verdicts_in
+from fakegithub import Rig
+from line import mouse, verdict
+
+
+def mark(station: str, result: str, sha: str = "a" * 40) -> str:
+	return f"<!-- factory:{station}:{result} sha={sha} -->\n### {station} · {result}\n\nreport"
+
+
+class VerdictCase(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		cls.rig = Rig()
+
+	@classmethod
+	def tearDownClass(cls):
+		cls.rig.close()
+
+	def setUp(self):
+		host.remove_tree(mouse.lock_dir(self.rig.ctx))
+		self.rig.reset()
+		self.gh = self.rig.gh
+		self.report = self.rig.repo.tmp / "report.md"
+		self.report.write_text("What I found.\n\n- one\n- two\n\n", encoding="utf-8", newline="\n")
+
+	def pr(self, *labels: str, body: str = "Closes #12", n: int = 7) -> str:
+		"""PR 7 for issue 12, at the given labels; returns its HEAD."""
+		self.gh.add_issue(number=12, labels=["factory:building", "builder:sonnet"])
+		self.gh.add_pr(number=n, labels=list(labels), body=body)
+		return self.gh.items[n]["head_sha"]
+
+	def give(self, station: str, result: str, report: bool = True, pr: str = "7"):
+		"""(exit code, stdout) of `factory verdict`; a Die is exit 1, its message in `self.why`."""
+		out = io.StringIO()
+		args = [pr, station, result] + ([str(self.report)] if report else [])
+		self.why = ""
+		try:
+			with contextlib.redirect_stdout(out):
+				rc = verdict.run(self.rig.ctx, self.rig.tracker, self.rig.forge, args)
+		except Die as e:
+			rc, self.why = 1, str(e)
+		return rc, out.getvalue()
+
+	def labels(self, n: int) -> str:
+		return ",".join(sorted(self.gh.labels(n)))
+
+	def results(self, result: str) -> list[dict]:
+		return [r for r in self.rig.runs() if r["result"] == result]
+
+	def earlier_changes(self, count: int) -> None:
+		for _ in range(count):
+			self.gh.add_comment(7, mark("review", "changes", self.gh.new_sha()))
+
+
+class StageGuardTest(VerdictCase):
+	"""A run that woke up after the other lane finished the PR must not change the stage."""
+
+	def setUp(self):
+		super().setUp()
+		self.pr("factory:qa", "builder:sonnet")
+		self.rc, _ = self.give("review", "pass")
+
+	def test_K3_verdict_refuses(self):
+		"""K3 verdict refuses"""
+		self.assertEqual(1, self.rc)
+
+	def test_K3_message(self):
+		"""K3 message"""
+		self.assertEqual("PR #7 is at 'qa', no longer review: another run already finished it. No verdict written; stopping this run.", self.why)
+
+	def test_K3_stale_log(self):
+		"""K3 stale log"""
+		(stale,) = self.results("stale")
+		self.assertEqual("PR is at 'qa', no longer review", stale["note"])
+		self.assertEqual(("review", "pr#7"), (stale["station"], stale["ref"]))
+
+	def test_nothing_is_written(self):
+		self.assertEqual([], self.gh.comments(7))
+		self.assertEqual("builder:sonnet,factory:qa", self.labels(7))
+		self.assertEqual("builder:sonnet,factory:building", self.labels(12))
+
+	def test_a_PR_with_no_stage_is_stale_too(self):
+		self.gh.items[7]["labels"] = []
+		self.assertEqual(1, self.give("qa", "pass")[0])
+		self.assertIn("is at 'no stage', no longer qa", self.why)
+
+	def test_every_checked_station_has_its_stage(self):
+		for station in ("review", "qa", "design"):
+			self.gh.items[7]["labels"] = ["factory:rework"]
+			self.assertEqual(1, self.give(station, "pass")[0], station)
+
+
+class MarkTest(VerdictCase):
+	"""The mark the Shipper reads back: the verdict, and the commit it approved."""
+
+	def setUp(self):
+		super().setUp()
+		self.head = self.pr("factory:qa", "builder:sonnet")
+
+	def test_K1_verdict_writes_the_verdict(self):
+		"""K1 verdict.sh writes the verdict"""
+		self.assertEqual(0, self.give("qa", "pass")[0])
+		self.assertEqual(1, len(self.gh.comments(7)))
+
+	def test_K1_mark_opens_the_comment_with_sha_HEAD(self):
+		"""K1 mark opens the comment with sha=<HEAD>"""
+		self.give("qa", "pass")
+		self.assertEqual(f"<!-- factory:qa:pass sha={self.head} -->", self.gh.comments(7)[0].splitlines()[0])
+
+	def test_K1_the_shipper_can_read_the_mark_back(self):
+		"""K1 ship.sh accepts verdict.sh's mark (the Python reader of the mark finds the verdict and its commit)"""
+		self.give("qa", "pass")
+		(got,) = verdicts_in(self.rig.forge.comments("7"))
+		self.assertEqual(("qa", "pass", self.head), (got.station, got.result, got.sha))
+
+	def test_K1_HEAD_read_fails_verdict_exits_with_an_error(self):
+		"""K1 HEAD read fails: verdict.sh exits with an error"""
+		self.gh.fail("GET", "pulls/7")
+		self.assertEqual(1, self.give("qa", "pass")[0])
+		self.assertIn("No verdict written", self.why)
+
+	def test_K1_HEAD_read_fails_no_comment_written(self):
+		"""...no comment written"""
+		self.gh.fail("GET", "pulls/7")
+		self.give("qa", "pass")
+		self.assertEqual([], self.gh.comments(7))
+
+	def test_K1_HEAD_read_fails_stage_unchanged(self):
+		"""...stage unchanged"""
+		self.gh.fail("GET", "pulls/7")
+		self.give("qa", "pass")
+		self.assertEqual("builder:sonnet,factory:qa", self.labels(7))
+		self.assertEqual([], self.gh.called("POST"))
+
+	def test_a_HEAD_that_is_not_a_full_sha_writes_nothing(self):
+		self.gh.items[7]["head_sha"] = "abc123"
+		self.assertEqual(1, self.give("qa", "pass")[0])
+		self.assertEqual("could not read the HEAD of PR #7 ('abc123'): no verdict written, run again later.", self.why)
+		self.assertEqual([], self.gh.comments(7))
+
+	def test_the_comment_is_mark_heading_then_the_report_without_its_trailing_newlines(self):
+		self.give("qa", "pass")
+		self.assertEqual(f"<!-- factory:qa:pass sha={self.head} -->\n### qa · pass\n\nWhat I found.\n\n- one\n- two", self.gh.comments(7)[0])
+
+	def test_no_report_file_says_so(self):
+		self.give("qa", "pass", report=False)
+		self.assertTrue(self.gh.comments(7)[0].endswith("### qa · pass\n\n(no report)"))
+
+	def test_a_report_file_that_is_missing_says_so_too(self):
+		self.report.unlink()
+		self.give("qa", "pass")
+		self.assertTrue(self.gh.comments(7)[0].endswith("\n\n(no report)"))
+
+	def test_a_verdict_that_does_not_exist_writes_nothing(self):
+		"""A fix: verdict.sh posted the comment first and checked the word after, leaving a mark nobody can read."""
+		self.assertEqual(1, self.give("qa", "approve")[0])
+		self.assertEqual("invalid verdict: approve", self.why)
+		self.assertEqual([], self.gh.comments(7))
+		self.assertEqual([], self.gh.called("POST"))
+
+	def test_a_station_that_cannot_be_a_mark_writes_nothing(self):
+		self.assertEqual(1, self.give("QA 2", "pass")[0])
+		self.assertEqual([], self.gh.comments(7))
+
+	def test_the_printed_line_and_the_run_log(self):
+		self.assertEqual((0, "PR=7 STATION=qa VERDICT=pass ROUNDS=0\n"), self.give("qa", "pass"))
+		(line,) = self.results("pass")
+		self.assertEqual(("qa", "pr#7", 0, "ship"), (line["station"], line["ref"], line["rounds"], line["place"]))
+
+
+class StageMovesTest(VerdictCase):
+	def moved(self, labels: tuple[str, ...], station: str, result: str, pr_stage: str, item_stage: str) -> None:
+		self.pr(*labels)
+		self.assertEqual(0, self.give(station, result)[0], self.why)
+		self.assertEqual((pr_stage, item_stage), tuple(next(x for x in self.gh.items[n]["labels"] if x.startswith("factory:")) for n in (7, 12)))
+
+	def test_a_review_pass_moves_the_PR_and_the_item_to_qa(self):
+		self.moved(("factory:review",), "review", "pass", "factory:qa", "factory:qa")
+
+	def test_a_QA_pass_approves_both(self):
+		self.moved(("factory:qa",), "qa", "pass", "factory:approved", "factory:approved")
+
+	def test_a_design_pass_approves_both(self):
+		self.moved(("factory:design",), "design", "pass", "factory:approved", "factory:approved")
+
+	def test_changes_send_the_PR_to_rework_and_the_item_back_to_building(self):
+		self.moved(("factory:review",), "review", "changes", "factory:rework", "factory:building")
+
+	def test_needs_human_stops_both(self):
+		self.moved(("factory:review",), "review", "needs-human", "factory:needs-human", "factory:needs-human")
+
+	def test_noship_stops_both_and_the_log_keeps_the_word(self):
+		self.moved(("factory:qa",), "qa", "noship", "factory:needs-human", "factory:needs-human")
+		(line,) = self.results("noship")
+		self.assertEqual("changes", line["outcome"])  # the run log's own table words it so (runlog.py), as before
+
+	def test_a_PR_without_an_item_moves_alone(self):
+		self.pr("factory:review", body="no closing line here")
+		self.assertEqual(0, self.give("review", "pass")[0])
+		self.assertEqual("builder:sonnet,factory:building", self.labels(12))
+		self.assertIn("factory:qa", self.gh.labels(7))
+
+	def test_the_item_is_found_by_the_mark_before_a_closes_line(self):
+		self.pr("factory:review", body="Closes #99\n\n<!-- factory:item=12 -->")
+		self.give("review", "pass")
+		self.assertIn("factory:qa", self.gh.labels(12))
+
+
+class RoundsTest(VerdictCase):
+	def test_the_first_send_back_is_round_1_and_Sonnet_fixes_it_itself(self):
+		self.pr("factory:review", "builder:sonnet")
+		self.assertEqual((0, "PR=7 STATION=review VERDICT=changes ROUNDS=1\n"), self.give("review", "changes"))
+		self.assertEqual("builder:sonnet,factory:rework", self.labels(7))
+		self.assertEqual([], self.results("escalated"))
+
+	def test_the_second_send_back_moves_Sonnets_work_to_Opus(self):
+		self.pr("factory:qa", "builder:sonnet")
+		self.earlier_changes(1)
+		self.assertEqual((0, "PR=7 STATION=qa VERDICT=changes ROUNDS=2\n"), self.give("qa", "changes"))
+		self.assertEqual("builder:opus,factory:rework,routed:escalated", self.labels(7))
+		self.assertEqual("builder:opus,factory:building,routed:escalated", self.labels(12))
+		self.assertEqual(["⬆️ Escalated from Builder Sonnet to Builder Opus: sent back by qa, round 2"], self.gh.comments(12))
+		self.assertEqual(["issue#12"], [r["ref"] for r in self.results("escalated")])
+
+	def test_Opus_work_is_sent_back_without_a_move(self):
+		self.pr("factory:qa", "builder:opus")
+		self.gh.items[12]["labels"] = ["factory:building", "builder:opus"]
+		self.earlier_changes(1)
+		self.give("qa", "changes")
+		self.assertEqual("builder:opus,factory:rework", self.labels(7))
+		self.assertEqual([], self.results("escalated"))
+
+	def test_an_escalation_that_fails_does_not_fail_the_verdict(self):
+		"""The item already says opus though the PR still says sonnet: escalate refuses, the verdict stands."""
+		self.pr("factory:qa", "builder:sonnet")
+		self.gh.items[12]["labels"] = ["factory:building", "builder:opus"]
+		self.earlier_changes(1)
+		self.assertEqual(0, self.give("qa", "changes")[0])
+		self.assertEqual("builder:sonnet,factory:rework", self.labels(7))
+
+	def test_past_the_round_limit_the_PR_is_stuck(self):
+		self.pr("factory:review", "builder:opus")
+		self.earlier_changes(2)
+		self.assertEqual((0, "PR=7 STATION=review VERDICT=stuck ROUNDS=3\n"), self.give("review", "changes"))
+		self.assertEqual("builder:opus,factory:needs-human", self.labels(7))
+		self.assertEqual("builder:sonnet,factory:needs-human", self.labels(12))
+		(line,) = self.results("stuck")
+		self.assertEqual(("needs-human", 3), (line["outcome"], line["rounds"]))
+
+	def test_the_limit_is_FACTORY_MAX_ROUNDS(self):
+		self.pr("factory:review", "builder:opus")
+		self.earlier_changes(2)
+		three = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_MAX_ROUNDS": "3"}, {}))
+		self.assertEqual(("changes", 3), verdict.verdict(three, self.rig.tracker, self.rig.forge, "7", "review", "changes"))
+
+	def test_a_pass_reports_the_rounds_so_far(self):
+		self.pr("factory:qa")
+		self.earlier_changes(2)
+		self.assertIn("VERDICT=pass ROUNDS=2", self.give("qa", "pass")[1])
+
+	def test_only_a_comment_that_opens_with_the_mark_is_a_round(self):
+		"""A fix: the script counted a mark anywhere in a comment, so a comment quoting one added a round."""
+		self.pr("factory:review", "builder:opus")
+		self.earlier_changes(1)
+		self.gh.add_comment(7, f"The Reviewer wrote <!-- factory:review:changes sha={'b' * 40} --> and I disagree.", author="acme")
+		self.assertIn("ROUNDS=2", self.give("review", "changes")[1])
+
+	def test_the_station_does_not_matter_for_the_count(self):
+		self.pr("factory:qa", "builder:opus")
+		self.gh.add_comment(7, mark("review", "changes"))
+		self.gh.add_comment(7, mark("qa", "changes"))
+		self.assertIn("ROUNDS=3", self.give("qa", "changes")[1])
+
+
+class NeedsMouseTest(VerdictCase):
+	def test_QA_marks_the_PR_as_waiting_for_the_mouse(self):
+		self.pr("factory:qa")
+		self.assertEqual(0, self.give("qa", "needs-mouse")[0])
+		self.assertEqual("factory:needs-human,qa:needs-mouse", self.labels(7))
+		self.assertEqual("builder:sonnet,factory:needs-human", self.labels(12))
+		(line,) = self.results("needs-mouse")
+		self.assertEqual("needs-human", line["outcome"])
+
+	def test_nobody_else_may_give_it(self):
+		self.pr("factory:review")
+		self.assertEqual(1, self.give("review", "needs-mouse")[0])
+		self.assertEqual("only QA may give needs-mouse", self.why)
+		self.assertEqual([], self.gh.comments(7))
+
+
+class MouseReleaseTest(VerdictCase):
+	def hold(self, n: int) -> None:
+		mouse.lock_dir(self.rig.ctx).mkdir()
+		(mouse.lock_dir(self.rig.ctx) / "owner").write_text(f"pr#{n} 2026-01-01T00:00:00Z\n", encoding="utf-8")
+
+	def held(self) -> bool:
+		return mouse.lock_dir(self.rig.ctx).is_dir()
+
+	def test_a_QA_verdict_releases_the_mouse_this_PR_holds(self):
+		self.pr("factory:qa")
+		self.hold(7)
+		self.give("qa", "pass")
+		self.assertFalse(self.held())
+		self.assertEqual(["pr#7"], [r["ref"] for r in self.results("released")])
+
+	def test_a_QA_verdict_leaves_the_mouse_another_PR_holds(self):
+		self.pr("factory:qa")
+		self.hold(8)
+		self.assertEqual(0, self.give("qa", "pass")[0])
+		self.assertTrue(self.held())
+
+	def test_a_Review_verdict_does_not_touch_the_mouse(self):
+		self.pr("factory:review")
+		self.hold(7)
+		self.give("review", "pass")
+		self.assertTrue(self.held())
+
+	def test_with_no_lock_there_is_nothing_to_release(self):
+		self.pr("factory:qa")
+		self.assertEqual(0, self.give("qa", "pass")[0])
+		self.assertEqual([], self.results("released"))
+
+
+class UsageTest(VerdictCase):
+	def test_a_wrong_command_line_is_a_usage_error(self):
+		for args in ([], ["7", "qa"], ["7", "qa", "pass", "r.md", "x"], ["7", "", "pass"]):
+			with self.assertRaises(Usage):
+				verdict.run(self.rig.ctx, self.rig.tracker, self.rig.forge, args)
+
+
+if __name__ == "__main__":
+	unittest.main()
