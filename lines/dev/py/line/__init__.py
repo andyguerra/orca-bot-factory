@@ -10,18 +10,26 @@ from factory.cli import FACTORY_DIR
 from factory.errors import Die
 from factory.ports import Refused, Unverified
 
-from . import claim, escalate, gate, has_work, mouse, next_pr, open_pr, still_mine, verdict
+from . import (claim, digest, escalate, gate, has_liaison, has_medic, has_qa_batch, has_work, liaison_feed, liaison_post, mouse,
+	next_pr, open_pr, ship, still_mine, verdict)
 
 USAGE = """dev line:
   claim <lane>                                      take work for builder lane opus|sonnet: prints MODE, ISSUE, PR and BRANCH lines
-  has-work <lane>                                   exit 0 when the lane has work to claim (the builder's precheck)
-  next-pr <stage> [S|M]                             print the oldest open PR at the stage (size S, or not S); exit 1 when none
-  still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale); 2 when unreadable
-  gate                                              scan for secrets, push, run tools/dev/verify.sh, write the factory/checks status
-  open-pr <item>                                    open the PR for this branch (the gate must be green on HEAD); prints PR=<id>
-  verdict <pr> <station> <verdict> [report.md]      a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse)
+  digest                                            post the daily digest on the digest thread and print it
   escalate <item> "<reason>" [pr]                   hand builder:sonnet's work to builder:opus
-  mouse claim|release|status [pr]                   the exclusive real mouse for QA"""
+  gate                                              scan for secrets, push, run tools/dev/verify.sh, write the factory/checks status
+  has-liaison                                       exit 0 when Jared has news (a merge, marketing feedback, a comment); 1 none; 2 unreadable
+  has-medic                                         exit 0 when the Medic has a blocked merge, a failed release or a Nhip error to look at
+  has-qa-batch                                      print the qa:batch queue and exit 0 when it is time for a QA batch run; else exit 1
+  has-work <lane>                                   exit 0 when the lane has work to claim (the builder's precheck)
+  liaison-feed                                      print Jared's data as JSON: merges since his last update, work in progress, feedback
+  liaison-post <file>                               post the file as Jared's update on the liaison thread, then move his time mark
+  mouse claim|release|status [pr]                   the exclusive real mouse for QA
+  next-pr <stage> [S|M]                             print the oldest open PR at the stage (size S, or not S); exit 1 when none
+  open-pr <item>                                    open the PR for this branch (the gate must be green on HEAD); prints PR=<id>
+  ship                                              merge the approved PRs whose HEAD passed review and QA and the gate; print PR=<id> lines
+  still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale); 2 when unreadable
+  verdict <pr> <station> <verdict> [report.md]      a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse)"""
 
 
 def _command(module):
@@ -35,6 +43,28 @@ def _command(module):
 	return command
 
 
-COMMANDS = {"claim": _command(claim), "escalate": _command(escalate), "gate": _command(gate), "has-work": _command(has_work),
-	"mouse": _command(mouse), "next-pr": _command(next_pr), "open-pr": _command(open_pr), "still-mine": _command(still_mine),
-	"verdict": _command(verdict)}
+def _local(module):
+	"""A command that reads only the factory's own state: `module.run(ctx, args)`, no tracker and no forge."""
+	def command(args: list[str]) -> int:
+		return module.run(context.load(FACTORY_DIR), args)
+	return command
+
+
+COMMANDS = {
+	"claim": _command(claim),
+	"digest": _command(digest),
+	"escalate": _command(escalate),
+	"gate": _command(gate),
+	"has-liaison": _command(has_liaison),
+	"has-medic": _local(has_medic),
+	"has-qa-batch": _command(has_qa_batch),
+	"has-work": _command(has_work),
+	"liaison-feed": _command(liaison_feed),
+	"liaison-post": _command(liaison_post),
+	"mouse": _command(mouse),
+	"next-pr": _command(next_pr),
+	"open-pr": _command(open_pr),
+	"ship": _command(ship),
+	"still-mine": _command(still_mine),
+	"verdict": _command(verdict),
+}

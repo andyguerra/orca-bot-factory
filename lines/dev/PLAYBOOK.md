@@ -2,7 +2,7 @@
 
 The product development pipeline for Puff (this repo). It covers **product development** only: idea → design → architecture → build → review → QA → ship. The factory does no marketing or competitor analysis; the Jared bot only carries information to and from the marketing team (see §Dev ↔ Marketing).
 
-Every bot reads the root `AGENTS.md` first, then its own SOUL.md (`~/.orca/bots/<name>`), then the Puff notes for its role in `factory/roles/<station>.md`, then its section here. State lives in **GitHub labels** (`factory:<stage>`); the GitHub Project board only mirrors the labels. **Scripts keep the books, agents do the thinking**: never edit labels by hand where a script exists. Add or remove a label on an issue or PR only through `factory/bin/label.sh <number> +label -label` (stage changes still go through `stage.sh`); do not use `gh pr edit`, which always fails on Projects classic.
+Every bot reads the root `AGENTS.md` first, then its own SOUL.md (`~/.orca/bots/<name>`), then the Puff notes for its role in `factory/roles/<station>.md`, then its section here. State lives in **GitHub labels** (`factory:<stage>`); the GitHub Project board only mirrors the labels. **Scripts keep the books, agents do the thinking**: never edit labels by hand where a script exists. Add or remove a label on an issue or PR only through `factory label <number> +label -label` (stage changes still go through `factory stage`); do not use `gh pr edit`, which always fails on Projects classic.
 
 `$STATE` below is `$(git rev-parse --git-common-dir)/factory` (shared by every worktree, never committed). Run log: `$STATE/runs.jsonl`, in the [bot run log standard](spec/README.md) (write it only through `factory/bin/factory log-run <station> <ref> <result> [rounds] [note]`, which adds the shared words).
 
@@ -10,7 +10,7 @@ Every bot reads the root `AGENTS.md` first, then its own SOUL.md (`~/.orca/bots/
 
 ## Language: English for the record, Vietnamese only in chat
 
-Owner decision, 2026-11-30. **Everything a bot writes into the repo or GitHub is in English:** issue and PR titles and bodies, commits, issue and PR comments, review and QA reports, `stage.sh` and `factory log-run` notes, changelog entries, new or edited docs in `docs/` and `factory/`, code comments, Orca Items, and messages between bots (`orca orchestration send`).
+Owner decision, 2026-11-30. **Everything a bot writes into the repo or GitHub is in English:** issue and PR titles and bodies, commits, issue and PR comments, review and QA reports, `factory stage` and `factory log-run` notes, changelog entries, new or edited docs in `docs/` and `factory/`, code comments, Orca Items, and messages between bots (`orca orchestration send`).
 
 **Vietnamese is only for chat with the owner:** answer the owner in the language they write in (Vietnamese or English); the closing summary of a run goes to that chat and is written in Vietnamese.
 
@@ -85,7 +85,7 @@ Monica **does not code**: no edits to code, config or docs, no workers that edit
    - When issues have an order: write one line `**Depends on: #N, #M (merge first).**` in the issue (older issues with `Phụ thuộc:` are still read). `factory claim` and `factory has-work` skip an issue while any `#N` on that line is still open (logging `skipped-deps` in `runs.jsonl`); when the state of a `#N` cannot be read the issue is skipped until the next run as well (logging `deps-error`), never treated as closed. Put only the dependency numbers on that line; do not mention other issue numbers there.
 3. Create the issue from `.github/ISSUE_TEMPLATE/factory.md` with `gh issue create -R acme/app --body-file …`, the labels above and **one** stage label: `factory:design` with needs:design, otherwise `factory:arch` with needs:arch, otherwise `factory:ready`.
 4. Write 1–3 **hidden scenarios** for QA in `$STATE/qa/holdout-<issue>.md`. Never put them in the issue.
-5. With `needs:design`: hand it to Gavin (`bot:Gavin`). The design team runs itself: Gavin writes the brief with concept images in the issue and hands Erlich the job of building 2–3 options in Claude Design (each with its key states); the two discuss, **Erlich decides** and writes "Decided" with the artifact link in the issue, and Gavin reports back to Monica. Monica only checks that the chosen option serves the issue's goal and criteria (if not, back to Gavin with the reason; no artifact link, back again), then `factory/bin/stage.sh issue <n> arch` (if needs:arch remains) or `ready`.
+5. With `needs:design`: hand it to Gavin (`bot:Gavin`). The design team runs itself: Gavin writes the brief with concept images in the issue and hands Erlich the job of building 2–3 options in Claude Design (each with its key states); the two discuss, **Erlich decides** and writes "Decided" with the artifact link in the issue, and Gavin reports back to Monica. Monica only checks that the chosen option serves the issue's goal and criteria (if not, back to Gavin with the reason; no artifact link, back again), then `factory stage issue <n> arch` (if needs:arch remains) or `ready`.
 6. With `needs:arch`: hand it to Richard (`bot:Richard`). Richard writes the architecture note and sends it to Gavin (`bot:Gavin`) himself for critique: pre-mortem, one-way doors, the way back, a simpler shape. Gavin returns required fixes and suggestions in one pass; Richard applies the required fixes and closes it himself: the final note goes into the issue (section "Approved architecture"), stage `ready`. When `factory limited codex` exits 0 (Codex is limited), Richard starts an Opus worker to critique per `factory/roles/critic.md` instead of Gavin. Only when the plan has a step that cannot be undone and no safe way back does Richard take it to the owner (batched).
 7. The owner postpones: label `factory:idea`, note the reason.
 8. When discussing, treat `factory:idea` issues labelled `from:marketing` (translated by Jared from marketing feedback) as one source of ideas, and decide them like any other idea.
@@ -118,10 +118,10 @@ Keeps the project on course. Monica only reads and reports; she changes nothing.
 5. Stay in scope and follow the four Karpathy principles: state your assumptions, and where the issue is ambiguous ask Monica instead of choosing silently; minimal code, no abstraction or configuration nobody asked for; surgical changes, every changed line traces to the issue, no drive-by refactors; turn the criteria into steps with a check. Follow AGENTS.md (architecture, docs, an ADR when needed). **Not every task gets a test.** Write tests only for the complex, error-prone parts: branching logic, calculations, state and protocol, stored data, `risk:*` work, or a bug that came back. Small fixes, UI tweaks, copy and config get none.
 6. With UI, run the app yourself and try the main flow (`factory/bin/run-app.sh builder-<issue>`); quit it after looking.
 7. Small commits, following the conventions. Write a summary for readers in `$STATE/summary-<issue>.md`: what changed, how to try it, risks. **A PR that changes `factory/`:** add exactly one file `factory/changelog/<YYYY-MM-DD>-<issue>.md` with one line `<date> · <source> (#<issue>) · why · what changed · how it is measured · result after 5 runs: none yet`; do not edit `factory/CHANGELOG.md` (that shared file caused conflicts between PRs and now only keeps old history).
-8. `factory/bin/factory gate`. On failure: fix, run again. **`builder:sonnet`** failing a second time: commit what is done, `factory/bin/factory escalate <issue> "gate failed twice: …"`, stop (Opus continues). **`builder:opus`** failing three times: `factory/bin/stage.sh issue <n> needs-human "gate failed 3 times: …"`, stop.
+8. `factory/bin/factory gate`. On failure: fix, run again. **`builder:sonnet`** failing a second time: commit what is done, `factory/bin/factory escalate <issue> "gate failed twice: …"`, stop (Opus continues). **`builder:opus`** failing three times: `factory stage issue <n> needs-human "gate failed 3 times: …"`, stop.
 8a. **Review your own diff before opening the PR** (26–30 Nov: 27 of 47 PRs were sent back by review, each costing one more build run and one more review run): read `git diff origin/main...HEAD` once the way the Reviewer will. Every acceptance criterion is met somewhere; no line is outside the issue's scope; the complex, error-prone parts have tests; no trial code, temporary logging or stray files remain. Fix what you find in this run.
 9. `factory/bin/factory open-pr <issue>`. Update the checkpoint (ready_for_review).
-10. Ambiguous spec, or an architecture change outside the plan: judge it yourself first against the acceptance criteria; if you can, do it and write "Decided" in the issue. If you cannot: `stage.sh issue <n> needs-human "<question>"` (Monica answers a spec question, Richard an architecture one, not the owner), stop.
+10. Ambiguous spec, or an architecture change outside the plan: judge it yourself first against the acceptance criteria; if you can, do it and write "Decided" in the issue. If you cannot: `factory stage issue <n> needs-human "<question>"` (Monica answers a spec question, Richard an architecture one, not the owner), stop.
 
 ## When real use is required (run the app, record, comment)
 
@@ -133,7 +133,7 @@ Real use costs time and resources, so first assess the PR and put it in one of t
 - a bug that only reproduces in the running app;
 - `risk:*` work with user-visible behaviour.
 
-**2. Batch queue (small work the user still sees):** small fixes, copy/colour/spacing tweaks, small `size:S` features. This run only reads the diff, checks the criteria, looks at the gate and concludes; label the PR `qa:batch` (`factory/bin/label.sh <pr> +qa:batch`). When the queue reaches `FACTORY_QA_BATCH_SIZE` PRs or the oldest has waited more than `FACTORY_QA_BATCH_MAX_DAYS` days (`config.sh`), QA uses them all for real in one run (the QA batch section).
+**2. Batch queue (small work the user still sees):** small fixes, copy/colour/spacing tweaks, small `size:S` features. This run only reads the diff, checks the criteria, looks at the gate and concludes; label the PR `qa:batch` (`factory label <pr> +qa:batch`). When the queue reaches `FACTORY_QA_BATCH_SIZE` PRs or the oldest has waited more than `FACTORY_QA_BATCH_MAX_DAYS` days (`config.sh`), QA uses them all for real in one run (the QA batch section).
 
 **3. Not needed (the user sees no difference):** refactors, config, docs, `factory/`. Read the diff and the gate only; no queue.
 
@@ -169,10 +169,10 @@ How to use it for real (QA and the Reviewer, each in its own run):
 4. A PR labelled `ui` that was used for real: send the screenshots to Gavin (`--type question`) to check against the chosen artboard in the issue's Claude Design artifact; when Gavin does not answer within the run, start an Opus worker to check instead. Put the conclusion in the report.
 5. Quit the app. Report in the template in `factory/roles/qa.md`. `factory/bin/factory verdict $n qa pass|changes|noship|needs-mouse <file>`. MINOR/POLISH defects: collect them in one `factory:polish` issue; they do not block.
 
-## QA batch · Big Head · `qa` (10:00, 15:00, 20:00, precheck `factory/bin/has-qa-batch.sh`)
+## QA batch · Big Head · `qa` (10:00, 15:00, 20:00, precheck `factory has-qa-batch`)
 
 One real-use run for all the small work in the `qa:batch` queue, on the latest `main` (these PRs are usually merged already).
-1. `factory/bin/has-qa-batch.sh` prints the PR list. Read each PR's issue and criteria.
+1. `factory has-qa-batch` prints the PR list. Read each PR's issue and criteria.
 2. Run `main` isolated once: `factory/bin/run-app.sh qa-batch-<YYYYMMDD>`. Use each change for real in turn like a user, then use them together for a while (small changes tend to collide).
 3. Record and capture with `evidence.sh <cmd> batch-<YYYYMMDD> qa …`, comment under every image or clip, and say which PR it belongs to.
 4. Open one issue "QA batch <date>" with the report in the `factory/roles/qa.md` template, one section per PR. BLOCKER/MAJOR defects: one issue each, `factory:ready`, `size:S`, linking the original PR. MINOR/POLISH: collect in the `factory:polish` issue.
@@ -180,16 +180,16 @@ One real-use run for all the small work in the `qa:batch` queue, on the latest `
 
 ## Shipper · Laurie · `shipper`
 
-When HEAD differs from the approved commit, `ship.sh` sends the PR back to `review`, with one exception: HEAD is the approved commit plus only clean merges of `main` (a two-parent merge commit whose second parent is on `origin/main` and whose tree equals the tree git produces by itself). The PR's own change is then unchanged, so the verdict stands and only the gate must be green on the new HEAD.
+When HEAD differs from the approved commit, `factory ship` sends the PR back to `review`, with one exception: HEAD is the approved commit plus only clean merges of `main` (a two-parent merge commit whose second parent is on `origin/main` and whose tree equals the tree git produces by itself). The PR's own change is then unchanged, so the verdict stands and only the gate must be green on the new HEAD.
 
-- At :25 and :55: `factory/bin/ship.sh` (merges only `factory:approved` PRs with a green `factory/checks` on the exact HEAD, where that HEAD equals the `sha=` in QA's last `pass` verdict, or review's when the PR is labelled `qa:skip`; a mismatch or a missing SHA sends the PR back to `review`. Setting `factory:approved` by hand cannot merge a HEAD without that verdict).
-- 21:00 every day: `factory/bin/digest.sh` (posts the digest to the digest issue).
+- At :25 and :55: `factory ship` (merges only `factory:approved` PRs with a green `factory/checks` on the exact HEAD, where that HEAD equals the `sha=` in QA's last `pass` verdict, or review's when the PR is labelled `qa:skip`; a mismatch or a missing SHA sends the PR back to `review`. Setting `factory:approved` by hand cannot merge a HEAD without that verdict).
+- 21:00 every day: `factory digest` (posts the digest to the digest issue).
 - Release (Laurie's own schedule, 21:30): `factory/bin/release.sh` builds from origin/main in staging, qualifies it with verify.sh, then replaces `/Applications/Puff.app`.
 - **Release criteria** (Puff is always at production quality; do not change the build channel of #60, do not publish on your own). The checklist K1–K6, the evidence and the steps back to the previous build are in `factory/roles/shipper.md` §Release criteria. Ship only concludes "ready to release"; releasing is the owner's decision.
 
-## Medic · Laurie · `medic` (GPT → Sonnet, hourly at :05, 8–23h, precheck `factory/bin/has-medic.sh`)
+## Medic · Laurie · `medic` (GPT → Sonnet, hourly at :05, 8–23h, precheck `factory has-medic`)
 
-A blocked merge (conflict), a failed release, a broken Nhịp (new lines in `$STATE/nhip/error.log`, or `lease-ttl`/`lease-unstarted` entries of `station=nhip` in `runs.jsonl`: a run forgot `factory lease done` or died midway). For Nhịp, also look at `$STATE/nhip/last` (the last finished tick) and the `<key>.lease` files. Stop the bleeding first: **merge** `origin/main` into the PR branch (`git merge`, not rebase) and rerun the gate. A clean merge (done by git, no hand edits): the PR **keeps its stage and its verdicts**, no new review or QA; `ship.sh` recognises a HEAD that is the approved commit plus clean merges of main and logs `carried`. Conflicts fixed by hand, a rebase, or extra commits: send the PR back to `review`. Or open a `factory:idea` issue describing the release failure. No large fixes. When done: `date -u +%Y-%m-%dT%H:%M:%SZ > $STATE/medic-last`.
+A blocked merge (conflict), a failed release, a broken Nhịp (new lines in `$STATE/nhip/error.log`, or `lease-ttl`/`lease-unstarted` entries of `station=nhip` in `runs.jsonl`: a run forgot `factory lease done` or died midway). For Nhịp, also look at `$STATE/nhip/last` (the last finished tick) and the `<key>.lease` files. Stop the bleeding first: **merge** `origin/main` into the PR branch (`git merge`, not rebase) and rerun the gate. A clean merge (done by git, no hand edits): the PR **keeps its stage and its verdicts**, no new review or QA; `factory ship` recognises a HEAD that is the approved commit plus clean merges of main and logs `carried`. Conflicts fixed by hand, a rebase, or extra commits: send the PR back to `review`. Or open a `factory:idea` issue describing the release failure. No large fixes. When done: `date -u +%Y-%m-%dT%H:%M:%SZ > $STATE/medic-last`.
 
 ## Security · Gilfoyle · `security` (Friday 18:00)
 
@@ -199,28 +199,28 @@ Read every change on origin/main since `$STATE/security-last-sha` (first time: 7
 
 Files growing too large, duplication, areas nobody touches, Core/Body boundary violations, old dependencies, canonical docs that drifted from the code. Each problem worth doing becomes a `factory:idea` issue, plus `needs:arch` when needed. Post a summary to the digest issue.
 
-## Improver · Laurie · `improver` (daily at 20:00 when `factory/bin/has-improve.sh` reports work, and Friday 17:00)
+## Improver · Laurie · `improver` (daily at 20:00 when `factory has-improve` reports work, and Friday 17:00)
 
 Every Improver proposal triggers a full round of build, review and QA (26–30 Nov: 18 of 47 PRs changed `factory/`), so the Improver collects a whole day's incidents into **one** run and proposes only changes the numbers show are worth making.
 
-1. Run `factory/bin/improver-mark.sh begin` (records when the run started). Read `$STATE/runs.jsonl`, issues and PRs labelled `factory:feedback`, the transcripts involved.
+1. Run `factory improver-mark begin` (records when the run started). Read `$STATE/runs.jsonl`, issues and PRs labelled `factory:feedback`, the transcripts involved.
 2. Find the root cause: an ambiguous spec, a wrong soul, a missing playbook rule, a script bug, an unsuitable model, missing context.
 3. Pick **one** change in `factory/` (playbook, config, script, template). Laurie does not make it herself: she opens a `factory:idea` + `from:improver` issue with the root cause, the proposed change, the hypothesis and how to measure it, and hands it to Monica (`bot:Monica`). Monica shapes it and moves it to `ready` without asking the owner, except for the list in step 4. Dinesh builds → Reviewer → QA (QA writes "not applicable" when only factory/ changed) → Shipper. Bot souls are not in the repo: a soul change is a proposal for the owner to approve.
 4. **The owner must be asked** (stage `needs-human`, no self-merge; Monica puts it in the Needs-you batch): removing or adding an approval gate, widening a bot's permissions, raising `FACTORY_MAX_ROUNDS` or WIP, turning off the secret scan, changing merge or release rules, adding a bot.
-5. Feedback handled: reply in a comment, remove the `factory:feedback` label. At the end of every run that passed the precheck (even with nothing to change) run `factory/bin/improver-mark.sh`: it writes `$STATE/improver-last` = when the run started.
+5. Feedback handled: reply in a comment, remove the `factory:feedback` label. At the end of every run that passed the precheck (even with nothing to change) run `factory improver-mark`: it writes `$STATE/improver-last` = when the run started.
 6. Watch the next 5 runs of the kind of work that was changed; if they are worse, revert the change.
 
-## Dev ↔ Marketing · Jared · `jared` (9:00 and 17:00 when `factory/bin/has-liaison.sh` reports news; weekly summary Monday 9:00)
+## Dev ↔ Marketing · Jared · `jared` (9:00 and 17:00 when `factory has-liaison` reports news; weekly summary Monday 9:00)
 
 Jared does no marketing. Jared only carries information between the product team and the marketing team, through the pinned **liaison issue** (`FACTORY_LIAISON_ISSUE` in `config.sh`).
 
 **Dev → Marketing**
-1. `factory/bin/liaison-feed.sh > $STATE/jared-feed.json`; read the shipped PRs, their issues and the QA reports.
+1. `factory liaison-feed > $STATE/jared-feed.json`; read the shipped PRs, their issues and the QA reports.
 2. Write the update in English (it is posted to a GitHub issue), for people who do not read code:
    - **New / Changed / Fixed**: for each item one line on the user benefit, one line on "how to see it" (open Puff, do what), the PR link. Quote QA's impression briefly when there is one.
    - **In progress (no date promised)**: the name of the work, never described as if it existed.
    - **Notes for communication**: limits, things not to say yet, things that only work on macOS…
-3. `factory/bin/liaison-post.sh <file>`.
+3. `factory liaison-post <file>`.
 
 **Marketing → Dev**
 1. Feedback arrives as issues labelled `from:marketing` (the "Marketing feedback" template) or as marketing's comments on the liaison issue.

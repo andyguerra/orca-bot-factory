@@ -55,12 +55,20 @@ class LineCommandsTest(unittest.TestCase):
 		self.assertEqual((1, "factory: no\n"), (rc, err))
 
 
+class EngineCommandsTest(unittest.TestCase):
+	def test_the_bookkeeping_commands_are_the_engines(self):
+		"""has-improve, improver-mark, label and stage do not depend on a line being installed"""
+		for name in ("has-improve", "improver-mark", "label", "stage"):
+			self.assertIn(name, cli.COMMANDS)
+
+
 class InstalledLineTest(unittest.TestCase):
 	def test_the_dev_line_commands_are_found(self):
 		line = cli._line()
 		if line is None:
 			self.skipTest("no line installed")
-		self.assertTrue({"claim", "has-work", "next-pr", "still-mine"} <= set(line.COMMANDS))
+		self.assertTrue({"claim", "digest", "has-liaison", "has-medic", "has-qa-batch", "has-work", "liaison-feed", "liaison-post",
+			"next-pr", "ship", "still-mine"} <= set(line.COMMANDS))
 		for name in line.COMMANDS:
 			self.assertIsNotNone(cli._find(name))
 		self.assertIsNone(cli._find("definitely-not-a-command"))

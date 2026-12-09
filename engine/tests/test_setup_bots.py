@@ -13,7 +13,7 @@ from fakes import FakeOrca
 
 TABLE = ("#key\tbot\tname\tchain\teffort\tcron\tgrace\tprecheck\tsection\ttask\n"
 	"qa\tBig Head\tQA\tcodex:gpt-x,opus:opus\thigh\t*/15 * * * *\t10\tfactory next-pr qa\tqa\t-\n"
-	"digest\tLaurie\tDigest\tsonnet:sonnet\tlow\t0 21 * * *\t720\t-\tshipper\tonly run digest.sh\n")
+	"digest\tLaurie\tDigest\tsonnet:sonnet\tlow\t0 21 * * *\t720\t-\tshipper\tonly run factory digest\n")
 
 
 class SetupCase(unittest.TestCase):
@@ -127,7 +127,7 @@ class StationsModeTest(SetupCase):
 			f"this station must read: {self.launcher} start qa", qa["prompt"])
 		(d_id, d), = self.orca.edited  # the Digest automation exists: updated in place
 		self.assertEqual(("d1", "", 720), (d_id, d["precheck"], d["grace"]))
-		self.assertIn("Task for this run: only run digest.sh.", d["prompt"])
+		self.assertIn("Task for this run: only run factory digest.", d["prompt"])
 		self.assertEqual(["removed acme-app · Nhịp", "removed pending run p1", "created acme-app · QA",
 			"created acme-app · QA (Opus fallback)", "updated acme-app · Digest"], self.said)
 

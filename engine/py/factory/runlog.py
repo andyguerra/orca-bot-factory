@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timezone
+from typing import Iterator
 
 from .context import Context
 
@@ -89,3 +90,18 @@ def append(ctx: Context, station: str, ref: str, result: str, rounds: str = "0",
 	with open(ctx.runs, "a", encoding="utf-8", newline="\n") as f:
 		f.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
 	return line
+
+
+def read(ctx: Context) -> Iterator[dict]:
+	"""The lines of runs.jsonl, oldest first. A missing file reads as empty, and a line that is not a JSON object is skipped."""
+	try:
+		text = ctx.runs.read_text(encoding="utf-8")
+	except FileNotFoundError:
+		return
+	for raw in text.splitlines():
+		try:
+			line = json.loads(raw)
+		except ValueError:
+			continue
+		if isinstance(line, dict):
+			yield line

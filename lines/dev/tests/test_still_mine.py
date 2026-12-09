@@ -4,11 +4,8 @@ from __future__ import annotations
 
 import contextlib
 import io
-import os
-import subprocess
 import unittest
 
-from factory import host
 from factory.errors import Die, Usage
 from fakegithub import Rig
 from line import still_mine
@@ -114,35 +111,6 @@ class StillMineTest(unittest.TestCase):
 		for args in ([], ["7", "review"], ["7", "review", "review", "x"]):
 			with self.assertRaises(Usage):
 				still_mine.run(self.rig.ctx, self.rig.tracker, self.rig.forge, args)
-
-
-class ItemOfPrTest(unittest.TestCase):
-	"""item_of_pr (lib-line.sh), which ship.sh uses until it is ported: the same rule as ports.item_in."""
-
-	@classmethod
-	def setUpClass(cls):
-		cls.rig = Rig()
-		cls.fake = cls.rig.repo.tmp / "fakebin"
-		cls.fake.mkdir()
-		(cls.fake / "gh").write_text('#!/usr/bin/env bash\nprintf \'%s\\n\' "$BODY"\n', encoding="utf-8", newline="\n")
-
-	@classmethod
-	def tearDownClass(cls):
-		cls.rig.close()
-
-	def item(self, body: str) -> str:
-		env = {**os.environ, "PATH": f"{self.fake}{os.pathsep}{os.environ['PATH']}", "BODY": body}
-		lib = (self.rig.repo.factory / "bin" / "lib.sh").as_posix()
-		r = subprocess.run([host.find_bash(), "-c", f'. "{lib}" && item_of_pr 7'], env=env, capture_output=True, text=True,
-			encoding="utf-8", errors="replace")
-		self.assertEqual(0, r.returncode, r.stderr)
-		return r.stdout
-
-	def test_the_mark_wins_then_the_first_closes_then_nothing(self):
-		self.assertEqual("12", self.item("Closes #7\n<!-- factory:item=12 -->"))
-		self.assertEqual("8", self.item("see\nfixes #8 and closes #9"))
-		self.assertEqual("10", self.item("RESOLVES #10"))
-		self.assertEqual("", self.item("mentions #12 only"))
 
 
 if __name__ == "__main__":

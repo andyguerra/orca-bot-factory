@@ -16,8 +16,6 @@ COMMON_DIR="$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-
 STATE_DIR="$COMMON_DIR/factory"
 mkdir -p "$STATE_DIR/logs"
 RUNS="$STATE_DIR/runs.jsonl"
-# The line's stages (config.sh sets FACTORY_STAGES); each is a factory:<stage> label.
-STAGES="${FACTORY_STAGES:-idea ready building review approved needs-human}"
 
 die() { echo "factory: $*" >&2; exit 1; }
 # Digest issue: the saved number (FACTORY_DIGEST_ISSUE in project.env) if that issue is still open, else the lowest open issue labeled
@@ -26,46 +24,6 @@ digest_issue() {
 	local n="${FACTORY_DIGEST_ISSUE:-}"
 	if [ -n "$n" ] && [ "$(gh api "repos/$FACTORY_REPO/issues/$n" --jq .state 2>/dev/null)" = open ]; then echo "$n"; return 0; fi
 	gh api "repos/$FACTORY_REPO/issues?state=open&labels=factory:digest&per_page=100" --jq '[.[]|select(.pull_request|not)|.number]|min // empty'
-}
-now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
-
-# Change the stage label: remove every other factory:<stage>, then add the new one.
-# Labels go through the REST API (issues and PRs share the endpoint). Not `gh pr edit`: gh 2.63 still reads
-# Projects (classic), which GitHub removed, so that command always fails.
-label_add() { # number label...
-	local num="$1" l args=(); shift
-	for l in "$@"; do args+=(-f "labels[]=$l"); done
-	gh api -X POST "repos/$FACTORY_REPO/issues/$num/labels" "${args[@]}" >/dev/null
-}
-label_rm() { # number label...  (missing labels are skipped; a read or delete error fails)
-	# Explicit `|| return`: when the function is called after `||` or inside `if`, set -e has no effect inside it.
-	local num="$1" l cur; shift
-	cur="$(gh api "repos/$FACTORY_REPO/issues/$num/labels" --jq '.[].name')" || return 1
-	for l in "$@"; do
-		grep -qxF "$l" <<<"$cur" || continue
-		gh api -X DELETE "repos/$FACTORY_REPO/issues/$num/labels/$(jq -rn --arg l "$l" '$l|@uri')" >/dev/null || return 1
-	done
-}
-set_stage() { # kind(issue|pr) number stage
-	local kind="$1" num="$2" stage="$3" rm=() s
-	for s in $STAGES; do [ "$s" = "$stage" ] || rm+=("factory:$s"); done
-	# Labels the line clears when a PR leaves needs-human (config.sh FACTORY_PR_CLEAR_OFF_NEEDS_HUMAN, space separated).
-	[ "$kind" = pr ] && [ "$stage" != needs-human ] && for s in ${FACTORY_PR_CLEAR_OFF_NEEDS_HUMAN:-}; do rm+=("$s"); done
-	label_add "$num" "factory:$stage"
-	label_rm "$num" "${rm[@]}"
-	[ "$kind" = issue ] && project_sync "$num" "$stage" || true
-}
-
-# Sync the GitHub Project Status column from labels (no GitHub Actions).
-project_sync() { # issue stage
-	[ -n "${FACTORY_PROJECT_ID:-}" ] || return 0
-	local opt_var item
-	opt_var="FACTORY_OPT_$(echo "$2" | tr 'a-z-' 'A-Z_')"
-	[ -n "${!opt_var:-}" ] || return 0
-	item="$(gh project item-add "$FACTORY_PROJECT_NUMBER" --owner "$FACTORY_OWNER" \
-		--url "https://github.com/$FACTORY_REPO/issues/$1" --format json --jq .id 2>/dev/null)" || return 0
-	gh project item-edit --id "$item" --project-id "$FACTORY_PROJECT_ID" \
-		--field-id "$FACTORY_STATUS_FIELD_ID" --single-select-option-id "${!opt_var}" >/dev/null 2>&1 || true
 }
 
 log_run() { # station ref result [rounds] [note]: one line of the bot run log standard (factory/spec/), written by

@@ -93,6 +93,16 @@ class RunLogTest(unittest.TestCase):
 			self.assertEqual(0, runlog.append(ctx, "review", "pr#1", "pass", "x")["rounds"])
 			self.assertEqual(0, runlog.append(ctx, "review", "pr#1", "pass", "")["rounds"])
 
+	def test_read_gives_the_lines_oldest_first_and_skips_what_is_not_one(self):
+		with TempRepo() as r:
+			ctx = r.ctx()
+			self.assertEqual([], list(runlog.read(ctx)))  # no file yet
+			runlog.append(ctx, "review", "pr#1", "pass")
+			with open(ctx.runs, "a", encoding="utf-8") as f:
+				f.write("half a li\n[1, 2]\n\n")
+			runlog.append(ctx, "qa", "pr#1", "pass")
+			self.assertEqual(["review", "qa"], [x["station"] for x in runlog.read(ctx)])
+
 	def test_shell_scripts_write_through_lib_sh(self):
 		"""Station scripts keep calling log_run from lib.sh; it hands the line to `factory log-run`."""
 		with TempRepo() as r:

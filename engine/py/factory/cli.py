@@ -13,7 +13,7 @@ import traceback
 import unittest
 from pathlib import Path
 
-from . import cleanup, context, host, lease, limits, runlog, setup_bots, tick, workspace
+from . import cleanup, context, has_improve, host, improver_mark, label, lease, limits, runlog, setup_bots, stage, tick, workspace
 from .config import Config
 from .errors import Die, Usage
 from .orca import Orca
@@ -23,11 +23,15 @@ FACTORY_DIR = Path(__file__).resolve().parent.parent.parent  # <repo>/factory: p
 USAGE = """usage: factory <command> [arguments]
   cleanup [<worktree>...]                           remove finished bot-* worktrees (none given: sweep the old ones)
   config-set <KEY> <value>                          set a value in factory/config.sh
+  has-improve                                       exit 0 when the Improver has feedback or an incident to look at (its precheck)
+  improver-mark [begin]                             begin: record the Improver run's start; without it: make that the mark has-improve reads
+  label [pr] <id> +label -label ...                 add and remove labels on an item (pr: on a change); stage changes go through stage
   lane <chain> <model> [precheck command...]        run the precheck when it is this model's turn along the chain (exit 1: not its turn)
   lease start|done <key>:<at>                       mark this run's lease started, or release it
   limited codex|fable                               exit 0 when that model is out of limit
   log-run <station> <ref> <result> [rounds] [note]   append one line to the run log
   setup-bots                                        create or update the Orca automation that runs the scheduler (FACTORY_SCHEDULER)
+  stage issue|pr <id> <stage> [reason]              move an item or a change to a stage; the reason is commented and logged
   start <station> [<key>:<at>]                      make this run's worktree; print WORKTREE=<path> and the brief
   test                                              run the factory's Python tests
   tick [--seed]                                     one scheduler tick: exit 1 normal, 0 alarm; --seed only records the current slots"""
@@ -161,6 +165,20 @@ def _cleanup(args: list[str]) -> int:
 	return cleanup.run(context.load(FACTORY_DIR), args)
 
 
+def _ported(module):
+	"""A command that talks to the tracker and the forge: `module.run(ctx, tracker, forge, args)`."""
+	def command(args: list[str]) -> int:
+		from . import trackers
+		ctx = context.load(FACTORY_DIR)
+		tracker, forge = trackers.load(ctx)
+		return module.run(ctx, tracker, forge, args)
+	return command
+
+
+def _improver_mark(args: list[str]) -> int:
+	return improver_mark.run(context.load(FACTORY_DIR), args)
+
+
 def _test(args: list[str]) -> int:
 	suite = unittest.defaultTestLoader.discover(str(FACTORY_DIR / "tests"), pattern=args[0] if args else "test_*.py",
 		top_level_dir=str(FACTORY_DIR / "tests"))
@@ -168,8 +186,9 @@ def _test(args: list[str]) -> int:
 	return 0 if result.wasSuccessful() and result.testsRun > 0 else 1
 
 
-COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "lane": _lane, "lease": _lease, "limited": _limited,
-	"log-run": _log_run, "setup-bots": _setup_bots, "start": _start, "test": _test, "tick": _tick}
+COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "has-improve": _ported(has_improve),
+	"improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
+	"log-run": _log_run, "setup-bots": _setup_bots, "stage": _ported(stage), "start": _start, "test": _test, "tick": _tick}
 
 
 def main(argv: list[str]) -> int:
