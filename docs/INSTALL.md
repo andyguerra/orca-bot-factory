@@ -43,7 +43,9 @@ repository. Check them, and edit the rest of `factory/config.sh`:
 | `FACTORY_BASE` | the branch PRs merge into, usually `main` |
 | `FACTORY_MAIN_CHECKOUT` | the absolute path of this checkout |
 | `FACTORY_PROJECT_TITLE` | the name of the GitHub Project board to create |
-| `FACTORY_APP` | the app QA records (an app name, or `pid:N`) |
+| `FACTORY_APP` | the app window QA records (an app name, or `pid:N`); empty for none |
+| `FACTORY_RUN_APP` | the command that starts your app for QA and review, run at the worktree's top folder with `FACTORY_QA_DIR` and `TMPDIR` set |
+| `FACTORY_RELEASE` | the command that builds and installs `origin/<base>` after `verify.sh` passes; empty for no releases |
 | `FACTORY_MAX_ROUNDS` | how many times a PR may be sent back before it needs you (default 2) |
 | `FACTORY_LIAISON_ISSUE` | the issue Jared uses to talk with a marketing team; ignore it if you have none |
 | `FACTORY_TZ` | the time zone of the schedule in `stations.tsv` (default `UTC`) |
@@ -105,8 +107,9 @@ These parts are written for Puff. Change them to fit your repo:
 
 - **`tools/dev/verify.sh`**: `factory/bin/gate.sh` runs this script on every PR, instead of CI. Create
   it in your repo so that it builds, tests and exits non-zero on failure.
-- **`factory/bin/run-app.sh`**: starts the app for QA. **`factory/bin/release.sh`**: builds and installs
-  a release. Point both at your app, or remove the `release` row from `stations.tsv`.
+- **`FACTORY_RUN_APP`** and **`FACTORY_RELEASE`** in `factory/config.sh`: the commands that start your app for QA
+  and install a release. Leave `FACTORY_RELEASE` empty, or remove the `release` row from `stations.tsv`, if you do
+  not install releases on the factory's machine.
 - **`factory/PLAYBOOK.md`** and **`factory/roles/`**: the process and each role's project notes.
   Replace Puff's specifics (the `GOALS.md` path, the architecture list, design-system links) with
   yours.

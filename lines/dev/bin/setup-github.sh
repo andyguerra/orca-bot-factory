@@ -52,7 +52,7 @@ fid="$(echo "$fields" | jq -r '.fields[]|select(.name=="Stage")|.id')"
 opt() { echo "$fields" | jq -r --arg n "$1" '.fields[]|select(.name=="Stage")|.options[]|select(.name==$n)|.id'; }
 FACTORY_DIGEST_ISSUE="$(digest_issue)"
 if [ -z "$FACTORY_DIGEST_ISSUE" ]; then
-	u="$(gh issue create -R "$FACTORY_REPO" --title "📋 Puff Product Factory digest" --label factory:digest \
+	u="$(gh issue create -R "$FACTORY_REPO" --title "📋 $FACTORY_PROJECT_TITLE digest" --label factory:digest \
 		--body "The Shipper posts the daily digest here every evening. Subscribe to this issue for GitHub mobile notifications.")"
 	FACTORY_DIGEST_ISSUE="${u##*/}"; gh issue pin "$FACTORY_DIGEST_ISSUE" -R "$FACTORY_REPO" >/dev/null || true
 fi

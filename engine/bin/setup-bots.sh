@@ -50,7 +50,7 @@ if [ "$MODE" = nhip ]; then
 	done < <(rows)
 	"$B/tick.sh" --seed # stations without a .slot get the latest slot: a job the old schedule just ran is not dispatched again
 	name="$P · Nhịp"; id="$(id_of "$name")"
-	prompt="Nhịp alarm run ($P). Read the last 20 lines of $STATE_DIR/nhip/error.log if it exists; if not, report \"the Nhịp precheck could not run\", with the output of \`git -C $M branch --show-current\` and the path to $B/tick.sh. Send the owner 3 lines in Vietnamese: what happened, since when, what to do. Change nothing."
+	prompt="Nhịp alarm run ($P). Read the last 20 lines of $STATE_DIR/nhip/error.log if it exists; if not, report \"the Nhịp precheck could not run\", with the output of \`git -C $M branch --show-current\` and the path to $B/tick.sh. Send the owner 3 lines in ${FACTORY_CHAT_LANGUAGE:-English}: what happened, since when, what to do. Change nothing."
 	pc=(--precheck "\"$B/tick.sh\"; [ \$? -eq 1 ] && exit 1; exit 0" --precheck-timeout 120 --missed-run-grace-minutes 10)
 	if [ -n "$id" ]; then
 		"$ORCA" automations edit "$id" --prompt "$prompt" --agent claude --model sonnet --effort low --trigger "*/5 * * * *" \
