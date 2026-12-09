@@ -1,0 +1,125 @@
+"""The station table (factory/stations.tsv), the cron slots it implies, and the prompt of a station's run.
+
+One row per station, ten TAB-separated columns (an empty cell is "-"):
+key, bot, name, chain, effort, cron, grace, precheck, section, task. The scheduler (tick.py) and setup-bots read it here.
+"""
+from __future__ import annotations
+
+import datetime
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import host
+
+LAUNCHER = "factory.cmd" if host.WINDOWS else "factory"  # what a run types: Codex on Windows runs PowerShell, which cannot run `factory`
+
+
+@dataclass(frozen=True)
+class Link:
+	"""One model of a station's fallback chain: `label:model`. The labels fable and codex are checked for limits."""
+	label: str
+	model: str
+
+
+@dataclass(frozen=True)
+class Station:
+	key: str
+	bot: str
+	name: str
+	chain: tuple[Link, ...]
+	effort: str
+	cron: str
+	grace: int  # minutes a missed slot may still be dispatched
+	precheck: tuple[str, ...]  # a script in factory/bin and its arguments; empty = always work
+	section: str
+	task: str  # "" = none
+
+
+def _dash(s: str) -> str:
+	return "" if s in ("", "-") else s
+
+
+def load(path: Path) -> list[Station]:
+	"""The table's stations in file order. A row that cannot be read raises ValueError naming the line."""
+	out = []
+	for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+		if not line.strip() or line.startswith("#"):
+			continue
+		f = line.split("\t")
+		if len(f) < 6:
+			raise ValueError(f"{path.name}:{n}: a station row needs at least 6 TAB-separated columns: {line!r}")
+		f += [""] * (10 - len(f))
+		chain = tuple(Link(*p.split(":", 1)) if ":" in p else Link(p, p) for p in f[3].split(",") if p)
+		if not chain:
+			raise ValueError(f"{path.name}:{n}: station {f[0]} has an empty model chain")
+		try:
+			grace = int(f[6])
+		except ValueError:
+			raise ValueError(f"{path.name}:{n}: station {f[0]} grace is not a number: {f[6]!r}") from None
+		out.append(Station(f[0], f[1], f[2], chain, f[4], f[5], grace, tuple(_dash(f[7]).split()), f[8], _dash(f[9])))
+	return out
+
+
+def _field(s: str, lo: int, hi: int) -> set[int]:
+	out = set()
+	for part in s.split(","):
+		rng, _, step = part.partition("/")
+		if rng == "*":
+			a, b = lo, hi
+		elif "-" in rng:
+			a, b = map(int, rng.split("-"))
+		else:
+			a = int(rng)
+			b = hi if step else a
+		out.update(range(a, b + 1, int(step or 1)))
+	return out
+
+
+def latest_slot(cron: str, now: int, tz: datetime.tzinfo) -> int | None:
+	"""Epoch of the latest cron time at or before `now` in `tz`, searching back 8 days; None when there is none."""
+	c = cron.split()
+	mi, hr, dom, mon, dow = _field(c[0], 0, 59), _field(c[1], 0, 23), _field(c[2], 1, 31), _field(c[3], 1, 12), _field(c[4], 0, 7)
+	if 7 in dow:
+		dow.add(0)
+	t = datetime.datetime.fromtimestamp(now - now % 60, tz)
+	for _ in range(8 * 1440):
+		if t.minute in mi and t.hour in hr and t.month in mon:
+			d, w = t.day in dom, t.isoweekday() % 7 in dow
+			if (d or w) if (c[2] != "*" and c[4] != "*") else (d and w):
+				return int(t.timestamp())
+		t -= datetime.timedelta(minutes=1)
+	return None
+
+
+def slots(table: list[Station], now: int, tz: datetime.tzinfo) -> list[tuple[Station, int]]:
+	"""Each station that has a slot in the last 8 days, in table order, with the epoch of its latest slot."""
+	out = []
+	for st in table:
+		s = latest_slot(st.cron, now, tz)
+		if s is not None:
+			out.append((st, s))
+	return out
+
+
+def native_main(raw: str) -> str:
+	"""FACTORY_MAIN_CHECKOUT as a native path with forward slashes, which every shell and Orca accept."""
+	m = host.native_path(raw)
+	return m.replace("\\", "/") if host.WINDOWS else m
+
+
+def project_name(main: str) -> str:
+	return main.rstrip("/").rsplit("/", 1)[-1]
+
+
+def run_prompt(project: str, main: str, repo: str, section: str, task: str = "", lease: str = "") -> str:
+	"""The prompt of one station run. `lease` ("<key>:<at>") is the run's own token: an old run's `factory lease done`
+	never touches a new run's lease. The opening command is in the prompt, so the run spends no model call just to
+	find RUN.md; it prints RUN.md and everything the station must read."""
+	p = f"Project: {project} ({main}, GitHub {repo}). Station: {section}. Follow {main}/factory/RUN.md."
+	if task:
+		p += f" Task for this run: {task}."
+	if lease:
+		p += f" Lease: {lease}."
+	start = f"{main}/factory/bin/{LAUNCHER} start {section}" + (f" {lease}" if lease else "")
+	return (f"{p} Start with this one command; its first line WORKTREE=<path> is this run's worktree, "
+		f"then it prints everything this station must read: {start}")

@@ -2,20 +2,27 @@
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 import traceback
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import context, lease, runlog
+from . import context, host, lease, limits, runlog, setup_bots, tick
+from .config import Config
+from .orca import Orca
 
 FACTORY_DIR = Path(__file__).resolve().parent.parent.parent  # <repo>/factory: py/factory/cli.py → py → factory
 
 USAGE = """usage: factory <command> [arguments]
   config-set <KEY> <value>                          set a value in factory/config.sh
+  lane <chain> <model> [precheck command...]        run the precheck when it is this model's turn along the chain (exit 1: not its turn)
   lease start|done <key>:<at>                       mark this run's lease started, or release it
+  limited codex|fable                               exit 0 when that model is out of limit
   log-run <station> <ref> <result> [rounds] [note]   append one line to the run log
+  setup-bots                                        create or update the Orca automation that runs the scheduler (FACTORY_SCHEDULER)
+  tick [--seed]                                     one scheduler tick: exit 1 normal, 0 alarm; --seed only records the current slots
   test                                              run the factory's Python tests"""
 
 
@@ -62,6 +69,58 @@ def _lease(args: list[str]) -> int:
 	return 0
 
 
+def _tick(args: list[str]) -> int:
+	"""One tick of the scheduler. The automation's precheck treats exit 1 as normal and any other code as an alarm, so a
+	failure that stops the tick before it has a state folder to log in also exits 0."""
+	if args not in ([], ["--seed"]):
+		raise Usage("tick [--seed]")
+	try:
+		ctx = context.load(FACTORY_DIR)
+		return tick.Tick(ctx, tick.real_deps(ctx)).run(seed=bool(args))
+	except Exception as e:
+		print(f"factory: tick failed: {type(e).__name__}: {e}", file=sys.stderr)
+		return 0
+
+
+def _probe_min() -> int:
+	return Config.load(FACTORY_DIR).int("FACTORY_CODEX_PROBE_MIN", 60)
+
+
+def _limited(args: list[str]) -> int:
+	"""Exit 0 when the model is out of limit, 1 when usable; the reason goes to stderr."""
+	if len(args) != 1 or args[0] not in limits.CHECKS:
+		raise Usage("limited codex|fable")
+	limited, why = limits.CHECKS[args[0]](_probe_min())
+	print(why, file=sys.stderr)
+	return 0 if limited else 1
+
+
+def _lane(args: list[str]) -> int:
+	"""A station's precheck on one model of a fallback chain. Exit 1: not this model's turn, 2: it is not in the chain,
+	else the exit code of the precheck command (a .sh script runs with Git's bash)."""
+	if len(args) < 2:
+		raise Usage("lane <chain> <model> [precheck command...]")
+	chain, mine, *cmd = args
+	probe = _probe_min()
+	rc = limits.lane_turn(chain, mine, lambda label: label in limits.CHECKS and limits.CHECKS[label](probe)[0])
+	if rc or not cmd:
+		return rc
+	if cmd[0].endswith(".sh"):
+		cmd = [host.find_bash(), *cmd]
+	return subprocess.run(cmd).returncode
+
+
+def _setup_bots(args: list[str]) -> int:
+	if args:
+		raise Usage("setup-bots")
+	ctx = context.load(FACTORY_DIR)
+	try:
+		setup_bots.run(ctx, Orca(), tick.Tick(ctx, tick.real_deps(ctx)).seed)
+	except (setup_bots.SetupError, tick.TickError) as e:
+		raise Die(str(e)) from e
+	return 0
+
+
 def _test(args: list[str]) -> int:
 	suite = unittest.defaultTestLoader.discover(str(FACTORY_DIR / "tests"), pattern=args[0] if args else "test_*.py",
 		top_level_dir=str(FACTORY_DIR / "tests"))
@@ -69,7 +128,8 @@ def _test(args: list[str]) -> int:
 	return 0 if result.wasSuccessful() and result.testsRun > 0 else 1
 
 
-COMMANDS = {"config-set": _config_set, "lease": _lease, "log-run": _log_run, "test": _test}
+COMMANDS = {"config-set": _config_set, "lane": _lane, "lease": _lease, "limited": _limited, "log-run": _log_run,
+	"setup-bots": _setup_bots, "test": _test, "tick": _tick}
 
 
 def main(argv: list[str]) -> int:
