@@ -1,4 +1,4 @@
-"""Model limits (what codex-limited.sh and fable-limited.sh decided) and `factory lane`: which model of a fallback chain has its turn."""
+"""Model limits (`factory limited`) and `factory lane`: which model of a fallback chain has its turn."""
 from __future__ import annotations
 
 import json

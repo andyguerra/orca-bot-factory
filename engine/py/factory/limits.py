@@ -1,7 +1,6 @@
 """Whether a model is out of limit, and which model of a fallback chain has its turn (what the scheduler and `factory lane` ask).
 
-codex_limited and fable_limited are the checks of the old codex-limited.sh and fable-limited.sh, moved as they were.
-Each returns (limited, why): why is the line the script printed to stderr.
+codex_limited and fable_limited each return (limited, why): why is the line `factory limited` prints to stderr.
 """
 from __future__ import annotations
 

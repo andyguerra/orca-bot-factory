@@ -36,7 +36,7 @@ Each item below was observed on this Windows 11 host with Orca, Git Bash 5.3, `g
 | No IANA time zone data | `tick.sh` `slots()` uses `zoneinfo` | `ZoneInfo('Asia/Ho_Chi_Minh')` raises `ZoneInfoNotFoundError`. Windows Python needs the `tzdata` package. |
 | No `lockf` | `tick.sh`, `claim.sh` | `lockf` is a BSD tool. Git Bash has neither `lockf` nor `flock`. |
 | BSD `date` flags | `date -r <epoch>` in `tick.sh` (4 places), `date -j` and `date -v` in tests | GNU `date -r` reads a file's time, so `date -r 0` fails. |
-| Symlinks off | `bot-workspace.sh` `ln -s` for the shared build folder | `core.symlinks=false`. Git Bash `ln -s` copies or fails without Developer Mode. |
+| Symlinks off | the run workspace script's `ln -s` for the shared build folder (now `factory start`, a junction on Windows) | `core.symlinks=false`. Git Bash `ln -s` copies or fails without Developer Mode. |
 | macOS paths and tools | `/Applications/Orca.app` (3 scripts), `/opt/homebrew/bin`, `lsof`, `osascript`, `ditto`, `open -a` | The Orca CLI is at `%LOCALAPPDATA%\Programs\orca\resources\bin\orca`. |
 | `ffmpeg -pattern_type glob` | `evidence.sh` | Windows builds of ffmpeg do not support glob input. The frames are already numbered `%05d.jpg`. |
 | Codex runs commands in PowerShell | Playbook commands such as `eval "$(factory/bin/claim.sh opus)"` | Claude Code on Windows uses Git Bash. Codex uses PowerShell, so a station on a `codex:` model cannot run bash syntax. Inferred from Codex's Windows behavior, not tested here. |
@@ -179,7 +179,7 @@ factory/
     cli.py                          one subcommand per current script: tick, lease, workspace, brief, claim, gate, verdict, ship ...
     platform.py                     lock, atomic write, junction or symlink, Orca CLI path, Python and bash discovery
     runlog.py                       bot run log v1, the run_words table
-    schedule.py                     cron slots, leases, model fallback (today's tick.sh, lease.sh, *-limited.sh)
+    schedule.py                     cron slots, leases, model fallback (today's tick.sh and *-limited.sh; the lease is `lease.py`)
     ports.py                        Item, Change, Stage, Tracker, Forge
     trackers/github.py, jira.py
     forges/github.py

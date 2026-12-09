@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import subprocess
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .config import Config
@@ -22,6 +23,14 @@ class Context:
 	@property
 	def logs(self) -> Path:
 		return self.state_dir / "logs"
+
+	def log_error(self, message: str) -> None:
+		"""Append a timestamped line to errors.log, where the Medic looks. Best effort: a full disk must not stop the run."""
+		try:
+			with open(self.logs / "errors.log", "a", encoding="utf-8", newline="\n") as f:
+				f.write(f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} {message}\n")
+		except OSError:
+			pass
 
 
 def load(factory_dir: Path) -> Context:

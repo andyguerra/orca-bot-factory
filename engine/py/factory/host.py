@@ -5,12 +5,18 @@ import contextlib
 import os
 import re
 import shutil
+import stat
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Iterator
 
 WINDOWS = os.name == "nt"
+
+
+class GitError(RuntimeError):
+	pass
 
 
 def native_path(p: str) -> str:
@@ -58,6 +64,15 @@ def run_bash(script: str | Path, *args: str, cwd: str | Path | None = None, time
 	"""Run one of the factory's shell scripts with the right bash, capturing its output as text."""
 	return subprocess.run([find_bash(), str(script), *args], cwd=cwd, capture_output=True, text=True,
 		encoding="utf-8", errors="replace", timeout=timeout)
+
+
+def git(repo: str | Path, *args: str, check: bool = False) -> subprocess.CompletedProcess:
+	"""Run `git -C <repo> <args>` and capture its output as text. A failure raises GitError, with git's own message, only
+	when `check` is set; otherwise the caller reads returncode."""
+	r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+	if check and r.returncode != 0:
+		raise GitError(f"git {args[0]} failed in {repo}: {(r.stderr or r.stdout).strip()}")
+	return r
 
 
 def write_atomic(path: Path, text: str) -> None:
@@ -120,3 +135,61 @@ def link_dir(target: Path, link: Path) -> None:
 		return
 	import _winapi
 	_winapi.CreateJunction(str(target), str(link))
+
+
+def is_link(path: str | Path) -> bool:
+	"""True for a symlink and, on Windows, for a junction (`os.path.islink` is False for a junction before Python 3.12)."""
+	try:
+		st = os.lstat(path)
+	except OSError:
+		return False
+	if stat.S_ISLNK(st.st_mode):
+		return True
+	return bool(WINDOWS and st.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+		and st.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT)
+
+
+def unlink_link(path: str | Path) -> None:
+	"""Remove the link itself, never what it points at. A directory link goes with rmdir on Windows, unlink elsewhere."""
+	try:
+		os.unlink(path)
+	except OSError:
+		os.rmdir(path)
+
+
+def drop_links(root: str | Path) -> list[str]:
+	"""Remove every link (symlink or junction) anywhere under `root`, without ever following one; returns their paths.
+	Run it before deleting a folder: a delete that follows a junction destroys the shared folder it points at, and one
+	that stops at it leaves the junction (and so the folder) behind. Git for Windows does the second."""
+	dropped, todo = [], [str(root)]
+	while todo:
+		here = todo.pop()
+		try:
+			entries = list(os.scandir(here))
+		except OSError:
+			continue
+		for e in entries:
+			if e.is_symlink() or (e.is_dir(follow_symlinks=False) and is_link(e.path)):
+				unlink_link(e.path)
+				dropped.append(e.path)
+			elif e.is_dir(follow_symlinks=False):
+				todo.append(e.path)
+	return dropped
+
+
+def remove_tree(path: str | Path) -> None:
+	"""Delete a file, a link or a folder with everything in it, read-only files too. A link goes alone: what it points at stays."""
+	if is_link(path):
+		unlink_link(path)
+	elif os.path.isdir(path):
+		drop_links(path)
+
+		def writable_then_retry(func, p, *_):
+			os.chmod(p, stat.S_IWRITE)
+			func(p)
+		if sys.version_info >= (3, 12):
+			shutil.rmtree(path, onexc=writable_then_retry)
+		else:
+			shutil.rmtree(path, onerror=writable_then_retry)
+	elif os.path.lexists(path):
+		os.unlink(path)

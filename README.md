@@ -19,8 +19,8 @@ The repo has an **engine** shared by every line of work, and **lines**, each a p
 
 - `engine/`: "Nhịp" (`factory tick`), one Orca automation every 5 minutes that dispatches each station from
   `stations.tsv`, with leases, model fallback when a model hits its limit, and no model tokens spent when there
-  is no work. Also run worktrees and cleanup, the run log, stage labels, and `brief.sh`, which prints only what a
-  station needs to read. `engine/RUN.md` is what a bot does in one scheduled run.
+  is no work. Also `factory start`, which makes a run's worktree and prints only what a station needs to read, the cleanup
+  of finished worktrees, the run log, and stage labels. `engine/RUN.md` is what a bot does in one scheduled run.
 - `lines/dev/`: the software line. Stages `idea → design → arch → ready → building → review → qa → approved →
   merged`, its `PLAYBOOK.md` (one section per station), `stations.tsv`, `config.sh`, role notes, and the
   bookkeeping scripts (claim, gate, verdict, ship...). Scripts keep the books, agents do the thinking.

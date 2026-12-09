@@ -1,6 +1,5 @@
 """The scheduler (Nhịp, #118): `factory tick` run in-process with a fake clock, a fake station table and a fake Orca, machine
-slot, prechecks and limit checks, in a temp repo that holds a copy of the installed factory/. No network, no real automations.
-Ported from tick-test.sh: each test names the old checks it covers. The lease.sh-only block of that file is in test_lease.py."""
+slot, prechecks and limit checks, in a temp repo that holds a copy of the installed factory/. No network, no real automations."""
 from __future__ import annotations
 
 import dataclasses
@@ -716,7 +715,7 @@ class WrapperTest(unittest.TestCase):
 
 	def test_real_launcher_through_the_shell(self):
 		"""wrapper: normal tick -> 1 (the installed launcher, a real tick with nothing due) | a failing tick -> 0 |
-		wrapper: tick.sh renamed -> 0 (the launcher is missing)"""
+		wrapper: launcher renamed -> 0 (the launcher is missing)"""
 		with TempRepo() as r:
 			table = r.tmp / "stations.tsv"
 			table.write_text(HEADER, encoding="utf-8")

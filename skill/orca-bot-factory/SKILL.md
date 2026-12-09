@@ -9,8 +9,9 @@ A factory has two parts, installed into a repository as `factory/`:
 
 - **The engine** (shared by every line): Nhịp, one Orca automation every 5 minutes that reads `factory/stations.tsv`
   and dispatches each station's run. It also handles leases (one run per station at a time), model fallback when a
-  model hits its limit, prechecks that spend no model tokens when there is no work, run worktrees and cleanup, the run
-  log, and `brief.sh`, which prints only what a station needs to read.
+  model hits its limit, prechecks that spend no model tokens when there is no work, the run log, and
+  `factory start`, which makes a run's worktree and prints only what a station needs to read (with `factory cleanup`
+  to remove it afterwards).
 - **A line**: the process for one kind of work. `dev` is issue → PR → review → QA → ship. A line is its
   `PLAYBOOK.md`, `stations.tsv`, `config.sh`, `roles/`, `brief.tsv`, `RUN-line.md` and its own scripts.
 

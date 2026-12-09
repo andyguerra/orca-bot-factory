@@ -6,32 +6,26 @@ import subprocess
 import sys
 import traceback
 import unittest
-from datetime import datetime, timezone
 from pathlib import Path
 
-from . import context, host, lease, limits, runlog, setup_bots, tick
+from . import cleanup, context, host, lease, limits, runlog, setup_bots, tick, workspace
 from .config import Config
+from .errors import Die, Usage
 from .orca import Orca
 
 FACTORY_DIR = Path(__file__).resolve().parent.parent.parent  # <repo>/factory: py/factory/cli.py → py → factory
 
 USAGE = """usage: factory <command> [arguments]
+  cleanup [<worktree>...]                           remove finished bot-* worktrees (none given: sweep the old ones)
   config-set <KEY> <value>                          set a value in factory/config.sh
   lane <chain> <model> [precheck command...]        run the precheck when it is this model's turn along the chain (exit 1: not its turn)
   lease start|done <key>:<at>                       mark this run's lease started, or release it
   limited codex|fable                               exit 0 when that model is out of limit
   log-run <station> <ref> <result> [rounds] [note]   append one line to the run log
   setup-bots                                        create or update the Orca automation that runs the scheduler (FACTORY_SCHEDULER)
-  tick [--seed]                                     one scheduler tick: exit 1 normal, 0 alarm; --seed only records the current slots
-  test                                              run the factory's Python tests"""
-
-
-class Usage(Exception):
-	pass
-
-
-class Die(Exception):
-	"""A refusal the caller should read, not a crash: printed as `factory: <message>`, exit 1, not logged."""
+  start <station> [<key>:<at>]                      make this run's worktree; print WORKTREE=<path> and the brief
+  test                                              run the factory's Python tests
+  tick [--seed]                                     one scheduler tick: exit 1 normal, 0 alarm; --seed only records the current slots"""
 
 
 def _log_run(args: list[str]) -> int:
@@ -121,6 +115,19 @@ def _setup_bots(args: list[str]) -> int:
 	return 0
 
 
+def _start(args: list[str]) -> int:
+	"""RUN.md step 1: the run's worktree and everything the station must read."""
+	if not 1 <= len(args) <= 2:
+		raise Usage("start <station> [<key>:<at>]")
+	workspace.start(context.load(FACTORY_DIR), args[0], args[1] if len(args) > 1 else None)
+	return 0
+
+
+def _cleanup(args: list[str]) -> int:
+	"""RUN.md step 5 (with the run's worktree) and the sweep `start` runs (with none)."""
+	return cleanup.run(context.load(FACTORY_DIR), args)
+
+
 def _test(args: list[str]) -> int:
 	suite = unittest.defaultTestLoader.discover(str(FACTORY_DIR / "tests"), pattern=args[0] if args else "test_*.py",
 		top_level_dir=str(FACTORY_DIR / "tests"))
@@ -128,8 +135,8 @@ def _test(args: list[str]) -> int:
 	return 0 if result.wasSuccessful() and result.testsRun > 0 else 1
 
 
-COMMANDS = {"config-set": _config_set, "lane": _lane, "lease": _lease, "limited": _limited, "log-run": _log_run,
-	"setup-bots": _setup_bots, "test": _test, "tick": _tick}
+COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "lane": _lane, "lease": _lease, "limited": _limited,
+	"log-run": _log_run, "setup-bots": _setup_bots, "start": _start, "test": _test, "tick": _tick}
 
 
 def main(argv: list[str]) -> int:
@@ -148,9 +155,7 @@ def main(argv: list[str]) -> int:
 		msg = f"factory: {argv[0]} failed: {type(e).__name__}: {e}"
 		print(msg, file=sys.stderr)
 		try:
-			log = context.load(FACTORY_DIR).logs / "errors.log"
-			with open(log, "a", encoding="utf-8") as f:
-				f.write(f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} {msg}\n{traceback.format_exc()}")
+			context.load(FACTORY_DIR).log_error(f"{msg}\n{traceback.format_exc().rstrip()}")
 		except Exception:
 			pass
 		return 1
