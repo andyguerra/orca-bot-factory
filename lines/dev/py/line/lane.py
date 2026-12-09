@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from typing import Iterable
 
 from factory.context import Context
 from factory.errors import Usage
@@ -31,3 +32,15 @@ def building(tracker: Tracker, lane: str) -> list[Item]:
 def ready(tracker: Tracker, lane: str) -> list[Item]:
 	"""The owner's issues ready for this lane, oldest first. A stranger's issue never reaches a builder."""
 	return tracker.query("ready", [f"builder:{lane}"], trusted_only=True)
+
+
+def lane_of(flags: Iterable[str]) -> str:
+	"""The builder lane a set of flags names (`builder:sonnet` -> sonnet); opus when none does."""
+	lanes = sorted(f.removeprefix("builder:") for f in flags if f.startswith("builder:"))
+	return lanes[0] if lanes else "opus"
+
+
+def size_of(flags: Iterable[str]) -> str | None:
+	"""The `size:S`-style flag in a set of flags, if any."""
+	sizes = sorted(f for f in flags if f.startswith("size:"))
+	return sizes[0] if sizes else None

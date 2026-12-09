@@ -9,7 +9,7 @@ from factory.ports import Change, Forge, Tracker
 
 def mouse_ready(c: Change) -> bool:
 	"""The owner lent QA the real mouse (`qa:mouse-ok`) and the PR is at `qa`, or in `needs-human` with the `qa:needs-mouse`
-	mark QA itself wrote after review passed. Anywhere else the label has no effect. (mouse.sh holds the same rule as MOUSE_READY.)"""
+	mark QA itself wrote after review passed. Anywhere else the label has no effect. `mouse claim` applies the same rule."""
 	return "qa:mouse-ok" in c.flags and ("qa" in c.stages or ("needs-human" in c.stages and "qa:needs-mouse" in c.flags))
 
 

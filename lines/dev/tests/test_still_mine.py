@@ -1,4 +1,4 @@
-"""still-mine (the Review and QA stations' stale-run guard) and verdict.sh's stage guard, over the GitHub fake.
+"""still-mine (the Review and QA stations' stale-run guard), over the GitHub fake.
 Ported from the old still-mine-test.sh; each test names its check."""
 from __future__ import annotations
 
@@ -116,55 +116,8 @@ class StillMineTest(unittest.TestCase):
 				still_mine.run(self.rig.ctx, self.rig.tracker, self.rig.forge, args)
 
 
-FAKE_GH = """#!/usr/bin/env bash
-# The one call verdict.sh's stage guard makes (pr_stages): the PR's stages, comma separated.
-case "$*" in
-*issues/7/labels*) grep '^factory:' "$LABELS" | sed 's/^factory://' | paste -sd, - ;;
-*) echo "fake gh: unknown '$*'" >&2; exit 1 ;;
-esac
-"""
-
-
-class VerdictGuardTest(unittest.TestCase):
-	"""verdict.sh is still a bash script; it refuses a verdict once the PR left the station's stage. One real run, three checks."""
-
-	@classmethod
-	def setUpClass(cls):
-		cls.rig = Rig()
-		verdict = cls.rig.repo.factory / "bin" / "verdict.sh"
-		if not verdict.is_file():
-			cls.rig.close()
-			raise unittest.SkipTest("verdict.sh is part of the line")
-		fake = cls.rig.repo.tmp / "fakebin"
-		fake.mkdir()
-		(fake / "gh").write_text(FAKE_GH, encoding="utf-8", newline="\n")
-		labels = cls.rig.repo.tmp / "labels"
-		labels.write_text("factory:qa\n", encoding="utf-8", newline="\n")
-		env = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "LABELS": labels.as_posix()}
-		cls.result = subprocess.run([host.find_bash(), verdict.as_posix(), "7", "review", "pass"], env=env, capture_output=True,
-			text=True, encoding="utf-8", errors="replace")
-
-	@classmethod
-	def tearDownClass(cls):
-		cls.rig.close()
-
-	def test_K3_verdict_refuses(self):
-		"""K3 verdict refuses"""
-		self.assertEqual(1, self.result.returncode, self.result.stderr)
-
-	def test_K3_message(self):
-		"""K3 message"""
-		self.assertIn("PR #7 is at 'qa', no longer review: another run already finished it. No verdict written; stopping this run.",
-			self.result.stderr)
-
-	def test_K3_stale_log(self):
-		"""K3 stale log"""
-		(stale,) = [x for x in self.rig.runs() if x["result"] == "stale"]
-		self.assertEqual("PR is at 'qa', no longer review", stale["note"])
-
-
 class ItemOfPrTest(unittest.TestCase):
-	"""item_of_pr (lib-line.sh), which verdict.sh and ship.sh use until they are ported: the same rule as ports.item_in."""
+	"""item_of_pr (lib-line.sh), which ship.sh uses until it is ported: the same rule as ports.item_in."""
 
 	@classmethod
 	def setUpClass(cls):

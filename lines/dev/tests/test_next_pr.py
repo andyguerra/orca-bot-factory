@@ -1,5 +1,5 @@
 """next-pr (the Reviewer's, QA's and the Shipper's picker) over the GitHub fake. The QA picker checks come from
-the old mouse-test.sh, which still tests mouse.sh."""
+the old mouse-test.sh; the mouse lock itself is tested in test_mouse.py."""
 from __future__ import annotations
 
 import contextlib
