@@ -5,9 +5,9 @@ The product development pipeline for Puff, running on this machine with the **Or
 - **The bot team:** 9 bots in `~/.orca/bots/` (Monica, Richard, Gavin, Erlich, Dinesh, Gilfoyle, Big Head, Laurie, Jared). A bot's SOUL.md describes only its role; the role table is in [PLAYBOOK.md](PLAYBOOK.md) §The bot team.
 - **Specific to Puff:** the process in [PLAYBOOK.md](PLAYBOOK.md), the configuration in [config.sh](config.sh), notes for each role in [roles/](roles/).
 - **What the owner does:** discusses ideas with Monica in Orca, sets direction and goals, and answers the rare batched question. The team closes design and architecture itself. Read the digest in the pinned issue. Feedback: the `factory:feedback` label, or tell Monica.
-- **Schedule:** one automation, "<project> · Nhịp" (`orca automations list`), dispatching the rows of [stations.tsv](stations.tsv). Recreate it with `factory/bin/setup-bots.sh`.
+- **Schedule:** one automation, "<project> · Nhịp" (`orca automations list`), dispatching the rows of [stations.tsv](stations.tsv). Recreate it with `factory/bin/factory setup-bots`.
 - **Board:** the GitHub Project "Puff · Product Factory", grouped by the **Stage** field.
 - **Gate:** `factory/bin/gate.sh` runs `tools/dev/verify.sh` on this machine and writes the commit status `factory/checks` (no GitHub Actions).
 - **Logs:** `$(git rev-parse --git-common-dir)/factory/runs.jsonl`, one line per step in the [bot run log standard](../../engine/spec/README.md) (what Bot Metrics reads); script errors in `logs/errors.log`.
 - **Language:** English for everything written to the repo or GitHub; Vietnamese only in chat with the owner (PLAYBOOK §Language).
-- **Setting up from scratch:** `gh auth refresh -s project` → `factory/bin/setup-github.sh` → `factory/bin/setup-bots.sh`.
+- **Setting up from scratch:** `gh auth refresh -s project` → `factory/bin/setup-github.sh` → `factory/bin/factory setup-bots`.

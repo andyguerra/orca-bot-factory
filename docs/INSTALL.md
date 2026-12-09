@@ -9,7 +9,7 @@ and step 6 lists what to change.
 
 ## What you need
 
-- **macOS.** The scripts use `lockf`, and QA records the app on screen.
+- **macOS or Windows.** QA records the app on screen, which the scripts do on macOS. See "Windows" below.
 - **[Orca](https://orca.dev)** with **Claude Code** signed in. **Codex** is optional: QA, Medic and the
   reviewer's fallback use it first, then fall back to Claude.
 - **A GitHub repository you own**, and the GitHub CLI signed in: `gh auth login`.
@@ -17,7 +17,18 @@ and step 6 lists what to change.
 - **A check script** that builds and tests your project (step 6). The factory uses it instead of CI.
 
 The `orca` command ships inside the app. If it is not on your `PATH`, use
-`/Applications/Orca.app/Contents/Resources/bin/orca`.
+`/Applications/Orca.app/Contents/Resources/bin/orca` on macOS or
+`%LOCALAPPDATA%\Programs\orca\resources\bin\orca.exe` on Windows.
+
+### Windows
+
+- **Git for Windows.** Its Git Bash runs the station scripts. Install it with the default options.
+- **Python 3.9 or newer** from python.org, so that `py -3` works. Then run `py -3 -m pip install tzdata`: Windows has no
+  time zone data, and the scheduler needs it to read the `cron` column in your `FACTORY_TZ`. If it is missing, the scheduler
+  alarms with this command in `nhip/error.log`.
+- **Run `factory.cmd` from cmd.exe or PowerShell**, in place of `factory/bin/factory` below, for example
+  `factory\bin\factory.cmd setup-bots`. In Git Bash, `factory/bin/factory` works as written.
+- Orca runs the scheduler's check in cmd.exe. `setup-bots` writes the line for it, so you do not.
 
 ## 1. Install the factory into your repository
 
@@ -120,6 +131,7 @@ These parts are written for Puff. Change them to fit your repo:
 Then check the scripts:
 
 ```sh
+factory/bin/factory test      # the engine's Python tests: the scheduler, the run log, leases
 for t in factory/tests/*-test.sh; do bash "$t" >/dev/null || echo "FAILED: $t"; done
 ```
 
@@ -129,12 +141,12 @@ of that branch.
 ## 7. Start the schedule
 
 ```sh
-factory/bin/setup-bots.sh
+factory/bin/factory setup-bots
 orca automations list                # shows "<repo> · Nhịp"
 ```
 
 This creates one automation, **Nhịp**, on Laurie, running every 5 minutes. Each tick, its precheck
-(`factory/bin/tick.sh`) looks at the rows of `stations.tsv` whose time has come. For each station it
+(`factory tick`) looks at the rows of `stations.tsv` whose time has come. For each station it
 runs the station's own work check, and starts a run on the first model in the chain that still has
 limit. When there is no work, no model runs, so an idle factory costs nothing. Run the script again
 after you edit `stations.tsv`.

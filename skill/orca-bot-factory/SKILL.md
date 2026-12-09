@@ -30,12 +30,12 @@ The `orca` command ships inside the app: `/Applications/Orca.app/Contents/Resour
    signed in. Remove the stations they do not want.
 5. Dev line only: the repo needs `tools/dev/verify.sh` (build and test, non-zero on failure; `gate.sh` runs it
    instead of CI), an `AGENTS.md` at the root, and `.github/ISSUE_TEMPLATE/factory.md`.
-6. Run the tests: `for t in factory/tests/*-test.sh; do bash "$t" >/dev/null || echo "FAILED $t"; done`.
+6. Run the tests: `factory/bin/factory test`, then `for t in factory/tests/*-test.sh; do bash "$t" >/dev/null || echo "FAILED $t"; done`.
 7. `gh auth refresh -s project && factory/bin/setup-github.sh`.
 8. Bots: every bot named in `stations.tsv` must exist in Orca (`orca bot list`). The owner creates missing ones;
    their souls are in `~/orca-bot-factory/bots/<name>/SOUL.md`. Never press Create or approve anything for the owner.
 9. Commit `factory/` to the base branch and push. Station runs work in fresh worktrees of `origin/<base>`.
-10. `factory/bin/setup-bots.sh`, then `orca automations list` shows `<project> · Nhịp`.
+10. `factory/bin/factory setup-bots`, then `orca automations list` shows `<project> · Nhịp`.
 
 Update later with the same `install.sh` command. It replaces scripts and tests, and keeps `config.sh` and the
 line's files, unless the owner asks for `--force`.
@@ -48,7 +48,7 @@ Edit the station's row in `factory/stations.tsv`. The columns are separated by t
 - `precheck` is a script in `factory/bin`. Exit 0 means there is work.
 - `section` picks the role notes and the `brief.tsv` row.
 
-Commit the change, then rerun `factory/bin/setup-bots.sh`. A new section also needs a row in
+Commit the change, then rerun `factory/bin/factory setup-bots`. A new section also needs a row in
 `factory/brief.tsv` and a `## <Section>` in `PLAYBOOK.md`.
 
 ## Pause, resume, see what happened
@@ -65,7 +65,7 @@ Commit the change, then rerun `factory/bin/setup-bots.sh`. A new section also ne
 4. Run the station's precheck by hand from the main checkout: `factory/bin/<precheck>; echo $?`. Exit 1 means no
    work, which is normal.
 5. A lease stuck from a dead run is in `nhip/<key>.lease`. Nhịp frees it after the TTL in `FACTORY_LEASE_TTL`.
-6. Out of model limit: `factory/bin/codex-limited.sh` or `fable-limited.sh` exits 0 while limited, and the chain
+6. Out of model limit: `factory/bin/factory limited codex` or `limited fable` exits 0 while limited, and the chain
    then moves to its next model.
 
 ## Start a new line (for example marketing)

@@ -17,7 +17,7 @@ The [Bot Metrics](https://github.com/ngoclinh93qt/orca-bot-metrics) plugin draws
 The repo has an **engine** shared by every line of work, and **lines**, each a process for one kind of work.
 `install.sh` puts one engine and one line into your repository as `factory/`.
 
-- `engine/`: "Nhịp" (`bin/tick.sh`), one Orca automation every 5 minutes that dispatches each station from
+- `engine/`: "Nhịp" (`factory tick`), one Orca automation every 5 minutes that dispatches each station from
   `stations.tsv`, with leases, model fallback when a model hits its limit, and no model tokens spent when there
   is no work. Also run worktrees and cleanup, the run log, stage labels, and `brief.sh`, which prints only what a
   station needs to read. `engine/RUN.md` is what a bot does in one scheduled run.
@@ -38,13 +38,13 @@ git clone https://github.com/ngoclinh93qt/orca-bot-factory ~/orca-bot-factory
 cd /path/to/your-repo
 gh auth refresh -s project && factory/bin/setup-github.sh      # labels, board, digest issue
 # create the nine bots in Orca and copy their souls from bots/
-factory/bin/setup-bots.sh                                      # one scheduler, every 5 minutes
+factory/bin/factory setup-bots                                 # one scheduler, every 5 minutes
 ```
 
 Run `install.sh` again to update: scripts and tests are replaced, your `config.sh`, playbook and stations are
 kept (`--force` replaces everything except `config.sh`).
 
-Needs macOS, Orca with Claude Code (Codex optional), `gh`, `jq` and a script that builds and tests
+Needs macOS (or Windows, see [docs/INSTALL.md](docs/INSTALL.md)), Orca with Claude Code (Codex optional), `gh`, `jq` and a script that builds and tests
 your project. **The step-by-step guide, including what to adapt from Puff to your project, is in
 [docs/INSTALL.md](docs/INSTALL.md).** To let your agent do it, copy `skill/orca-bot-factory` into its skills
 folder (for Claude Code, `~/.claude/skills/`).
