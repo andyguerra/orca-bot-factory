@@ -1,5 +1,5 @@
-"""label and stage (the books of the stage labels, by hand or from an agent) over the GitHub fake. Ported from label.sh and
-stage.sh, which had no test of their own; each test names the behavior it keeps."""
+"""label and stage (the books of the stage labels, by hand or from an agent) over the GitHub fake. Ported from the label and
+stage scripts, which had no test of their own; each test names the behavior it keeps."""
 from __future__ import annotations
 
 import unittest
@@ -37,7 +37,7 @@ class LabelTest(LabelStageCase):
 		self.assertEqual({"factory:ready", "needs:arch", "from:marketing"}, self.gh.labels(n))
 
 	def test_a_PR_is_labeled_through_the_forge_with_pr(self):
-		"""label.sh <number> on a pull request (the QA batch queue)"""
+		"""label <number> on a pull request (the QA batch queue)"""
 		n = self.gh.add_pr(labels=["factory:qa"])
 		self.assertEqual(0, self.label("pr", str(n), "+qa:batch"))
 		self.assertEqual({"factory:qa", "qa:batch"}, self.gh.labels(n))

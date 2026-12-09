@@ -225,7 +225,7 @@ class DecidingStationTest(ShipCase):
 		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 
 	def test_the_mark_verdict_sh_writes_is_read_back(self):
-		"""K1 ship.sh accepts verdict.sh's mark: merge (the mark's shape: `<!-- factory:qa:pass sha=<HEAD> -->` then `### qa · pass`)"""
+		"""K1 ship accepts verdict's mark: merge (the mark's shape: `<!-- factory:qa:pass sha=<HEAD> -->` then `### qa · pass`)"""
 		self.pr(A, comments=[f"<!-- factory:qa:pass sha={A} -->\n### qa · pass\n\n(no report)\n"])
 		self.assertEqual("PR=7 MERGED", self.only())
 

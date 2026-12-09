@@ -1,4 +1,4 @@
-"""digest (the daily digest on the digest thread) over the GitHub fake. Ported from the digest.sh half of the old
+"""digest (the daily digest on the digest thread) over the GitHub fake. Ported from the digest half of the old
 digest-test.sh (the setup-github.sh half is still there); each test names its check. The thread rules (the saved issue
 while it is open, else the oldest open one labeled factory:digest) are the adapter's, tested in test_github.py."""
 from __future__ import annotations
