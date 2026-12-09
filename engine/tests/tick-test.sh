@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests tick.sh (Nhịp, #118) with a fake clock (TICK_NOW), a fake station table and fake orca/gh/slot.sh/limits, on a copy of factory/ in a temp repo.
-# No network, no real automations. Run when tick.sh, lease.sh or stations.tsv change: bash factory/tests/tick-test.sh
+# No network, no real automations. Run when tick.sh, `factory lease` or stations.tsv change: bash factory/tests/tick-test.sh
 set -uo pipefail
 src="$(cd "$(dirname "$0")/.." && pwd -P)"
 M="$(. "$src/config.sh"; echo "$FACTORY_MAIN_CHECKOUT")"; P="$(basename "$M")" # the project name tick.sh uses
@@ -139,25 +139,17 @@ tick "2026-11-30 10:03"; check "past TTL: released" 1 "$(runs_n lease-ttl)"; che
 reset; setslot qa "2026-11-30 09:45"; lease qa "2026-11-30 09:50" codex "2026-11-30T02:51:00Z"
 FAKE_CODEX=1 tick "2026-11-30 10:03"; check "model out of limit: released" 1 "$(runs_n lease-limited)"
 check "model out of limit: opus takes it" yes "$(has "$(created 1)" "--model opus")"
-# lease.sh: start marks started, done releases; only when <at> matches the current lease.
-reset; lease qa "2026-11-30 09:50" codex; tok="qa:$(at "2026-11-30 09:50")"
-"$bin/lease.sh" start "qa:123"; check "lease.sh start with a foreign <at>: untouched" no "$(jq -r 'if .started then "yes" else "no" end' "$N/qa.lease")"
-"$bin/lease.sh" start "$tok"; check "lease.sh start" yes "$(jq -r 'if .started then "yes" else "no" end' "$N/qa.lease")"
-"$bin/lease.sh" done "qa:123"; check "lease.sh done with a foreign <at>: lease kept, exits 0" "0 yes" "$? $([ -f "$N/qa.lease" ] && echo yes)"
-"$bin/lease.sh" done "$tok"; check "lease.sh done" no "$([ -f "$N/qa.lease" ] && echo yes || echo no)"
-"$bin/lease.sh" done "khong-co:1"; check "lease.sh done without a lease: exits 0" 0 "$?"
-"$bin/lease.sh" done qa 2>/dev/null; check "lease.sh missing <at>: refused" 1 "$?"
 # An old run still alive after release does not remove the new run's lease (review #163 item 1).
 reset; table "qa|Big Head|QA|codex:gpt-x,opus:opus|high|*/15 * * * *|10|pre-yes.sh|qa|-"
-setslot qa "2026-11-30 09:45"; tick "2026-11-30 10:00"; "$bin/lease.sh" start "qa:$(at "2026-11-30 10:00")"
+setslot qa "2026-11-30 09:45"; tick "2026-11-30 10:00"; "$bin/factory" lease start "qa:$(at "2026-11-30 10:00")"
 tick "2026-11-30 12:05"; check "TTL: release run A, dispatch B" "1 2" "$(runs_n lease-ttl) $(creates)"
-"$bin/lease.sh" done "qa:$(at "2026-11-30 10:00")"; check "A calls done: B's lease stays" "$(at "2026-11-30 12:05")" "$(jq -r .at "$N/qa.lease")"
+"$bin/factory" lease done "qa:$(at "2026-11-30 10:00")"; check "A calls done: B's lease stays" "$(at "2026-11-30 12:05")" "$(jq -r .at "$N/qa.lease")"
 tick "2026-11-30 12:15"; check "TTL: no third run" 2 "$(creates)"
 reset; table "rv|Gilfoyle|Review|fable:claude-fable,codex:gpt-x,opus:opus|high|*/10 * * * *|10|pre-yes.sh|reviewer|-"
-setslot rv "2026-11-30 09:50"; tick "2026-11-30 10:00"; "$bin/lease.sh" start "rv:$(at "2026-11-30 10:00")"
+setslot rv "2026-11-30 09:50"; tick "2026-11-30 10:00"; "$bin/factory" lease start "rv:$(at "2026-11-30 10:00")"
 FAKE_FABLE=1 tick "2026-11-30 10:05"; FAKE_FABLE=1 tick "2026-11-30 10:10"
 check "limit: release A, dispatch B on codex" "1 2 yes" "$(runs_n lease-limited) $(creates) $(has "$(created 2)" "--agent codex")"
-"$bin/lease.sh" done "rv:$(at "2026-11-30 10:00")"; FAKE_FABLE=1 tick "2026-11-30 10:20"
+"$bin/factory" lease done "rv:$(at "2026-11-30 10:00")"; FAKE_FABLE=1 tick "2026-11-30 10:20"
 check "limit: A calls done, no third run" 2 "$(creates)"
 
 # K8: 4 stations due at once, slot.sh allows 1 per tick → dispatched in turn, waiting stations first, no slot lost.

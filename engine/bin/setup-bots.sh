@@ -22,7 +22,7 @@ rm_auto() { # full name
 mk() { # bot name agent model effort trigger grace precheck section task
 	local bot="$1" name="$P · $2" agent="$3" model="$4" eff="$5" trig="$6" g="$7" pre="$8" sec="$9" task="${10:-}" pc=() w=""
 	local prompt="Project: $P ($M, GitHub $FACTORY_REPO). Station: $sec. Follow $M/factory/RUN.md.${task:+ Task for this run: $task.}"
-	prompt="$prompt Start with this one command, it prints RUN.md and everything this station must read: cd \"\$($M/factory/bin/bot-workspace.sh $sec)\" && factory/bin/brief.sh $sec"
+	prompt="$prompt Start with this one command; its first line WORKTREE=<path> is this run's worktree, then it prints everything this station must read: $M/factory/bin/factory start $sec"
 	local id; id="$(echo "$existing" | jq -r --arg n "$name" '[.. | objects | select(.name? == $n) | .id][0] // empty')"
 	[ "$g" -le 10 ] || w=" --wait"
 	[ -x "$SLOT" ] && pre="$SLOT$w${pre:+ $pre}"

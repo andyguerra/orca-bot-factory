@@ -1,4 +1,4 @@
-# brief.sh: station glob <TAB> PLAYBOOK "## " headings to print (regex) <TAB> 1 = also print AGENTS.md
+# `factory start` prints the brief: station glob <TAB> PLAYBOOK "## " headings to print (regex) <TAB> 1 = also print AGENTS.md
 builder-*	^## (Stages|Builder|When real use is required)	1
 reviewer	^## (Stages|Reviewer|When real use is required)	1
 qa	^## (Stages|QA|When real use is required)	0

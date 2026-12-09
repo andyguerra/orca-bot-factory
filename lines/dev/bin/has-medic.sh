@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Medic precheck: a blocked merge, a failed release, or a gate failure on an approved PR since the last run.
-# Nhịp (#118): new errors in nhip/error.log, or a lease released for passing its TTL or a run that never started (run forgot `lease.sh done`, run died).
+# Nhịp (#118): new errors in nhip/error.log, or a lease released for passing its TTL or a run that never started (run forgot `factory lease done`, run died).
 . "$(dirname "$0")/lib.sh"
 last="$(cat "$STATE_DIR/medic-last" 2>/dev/null || echo 1970-01-01T00:00:00Z)"
 n="$(jq -r --arg s "$last" 'select(.time > $s and ((.station=="shipper" and (.result|startswith("blocked"))) or (.station=="release" and .result=="fail") or (.station=="nhip" and (.result=="lease-ttl" or .result=="lease-unstarted"))))|.ref' "$RUNS" 2>/dev/null | wc -l | tr -d ' ')"

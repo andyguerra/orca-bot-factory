@@ -2,16 +2,10 @@
 The cases where the scheduler releases a lease and dispatches a new run are in test_tick.py."""
 from __future__ import annotations
 
-import subprocess
 import unittest
 
-from factory import host, lease
+from factory import lease
 from factorytest import TempRepo
-
-
-def factory_cmd(r: TempRepo, *args: str) -> subprocess.CompletedProcess:
-	launcher = r.factory / "bin" / ("factory.cmd" if host.WINDOWS else "factory")
-	return subprocess.run([str(launcher), *args], capture_output=True, text=True, encoding="utf-8")
 
 
 class LeaseTest(unittest.TestCase):
@@ -40,14 +34,14 @@ class LeaseTest(unittest.TestCase):
 		with TempRepo() as r:
 			st = r.ctx().state_dir
 			lease.write(st, "qa", 1000, 900, "auto-1", "codex")
-			self.assertEqual(0, factory_cmd(r, "lease", "done", "qa:123").returncode)
+			self.assertEqual(0, r.run_factory("lease", "done", "qa:123").returncode)
 			self.assertIsNotNone(lease.read(st, "qa"))
-			self.assertEqual(0, factory_cmd(r, "lease", "done", "qa:1000").returncode)
+			self.assertEqual(0, r.run_factory("lease", "done", "qa:1000").returncode)
 			self.assertIsNone(lease.read(st, "qa"))
-			self.assertEqual(0, factory_cmd(r, "lease", "done", "nothing:1").returncode)
-			bad = factory_cmd(r, "lease", "done", "qa")
+			self.assertEqual(0, r.run_factory("lease", "done", "nothing:1").returncode)
+			bad = r.run_factory("lease", "done", "qa")
 			self.assertEqual(1, bad.returncode)
-			self.assertIn("<key>:<at>", bad.stderr)
+			self.assertIn("<key>:<at>", bad.stderr.decode("utf-8"))
 
 
 if __name__ == "__main__":

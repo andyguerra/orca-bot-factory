@@ -20,6 +20,6 @@ security	Gilfoyle	Weekly security	fable:claude-fable-5-2,codex:gpt-6.2-astra,opu
 compass	Monica	Weekly compass	opus:opus	high	30 8 * * 1	720	-	navigator	the Weekly compass run: follow the PLAYBOOK section "Weekly compass"
 health	Richard	Codebase health	opus:opus	high	0 10 * * 0	720	-	architect	the codebase health check
 improve	Laurie	Improve	opus:opus	medium	0 20 * * *	720	has-improve.sh	improver	-
-improve-week	Laurie	Weekly improve	opus:opus	high	0 17 * * 5	720	-	improver	the weekly review: read the last 7 days of runs.jsonl; clean old worktrees with factory/bin/bot-cleanup.sh
+improve-week	Laurie	Weekly improve	opus:opus	high	0 17 * * 5	720	-	improver	the weekly review: read the last 7 days of runs.jsonl; clean old worktrees with factory/bin/factory cleanup
 liaison	Jared	Marketing update	sonnet:sonnet	medium	0 9,17 * * *	10	has-liaison.sh	jared	-
 liaison-week	Jared	Weekly marketing summary	sonnet:sonnet	medium	0 9 * * 1	720	-	jared	the weekly summary for marketing

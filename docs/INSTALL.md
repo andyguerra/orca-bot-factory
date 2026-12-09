@@ -121,6 +121,7 @@ Then check the scripts:
 
 ```sh
 for t in factory/tests/*-test.sh; do bash "$t" >/dev/null || echo "FAILED: $t"; done
+factory/bin/factory test   # on Windows, from cmd.exe or PowerShell: factory\bin\factory.cmd test
 ```
 
 Commit `factory/` and the files above to your default branch. Station runs work in fresh worktrees
@@ -183,6 +184,6 @@ make.
   gone, then read `factory/nhip/error.log` in the git common dir.
 - **A label command fails with a Projects (classic) error:** use `factory/bin/label.sh`, not
   `gh pr edit`.
-- **The disk fills up:** each run deletes its worktree when it finishes, and old `bot-*` worktrees are
-  swept after `FACTORY_WT_MAX_AGE_HOURS`. Shared build folders are capped by `FACTORY_TARGET_MAX_GB`.
+- **The disk fills up:** each run deletes its worktree when it finishes (`factory cleanup`), and `factory start` sweeps old `bot-*`
+  worktrees after `FACTORY_WT_MAX_AGE_HOURS`. Shared build folders are capped by `FACTORY_TARGET_MAX_GB`.
 - **A model is out of limit:** the chain in `stations.tsv` moves to the next model on its own.

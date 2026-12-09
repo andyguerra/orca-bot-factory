@@ -109,7 +109,7 @@ limited() { case "$1" in fable) return "$LIM_fable" ;; codex) return "$LIM_codex
 # Release a lease: (b) past the station's TTL, (c') after 5 minutes, the run fired but Orca skipped it (skipped_*/dispatch_failed, e.g. bot paused):
 # release with `lease-skipped`. (c) the run has not started after 15 minutes: not fired (still listed, lastRunAt empty: remove it)
 # or no longer listed; fired but not marked started is kept until the TTL. (d) the run's model is out of limit (that run
-# died of the limit; the next model takes it this tick). (a) is lease.sh done.
+# died of the limit; the next model takes it this tick). (a) is `factory lease done`.
 skipnote=""
 LIST="" # "id<TAB>lastRunAt" from automations list, read once; "?" means the read failed (no release under rule c)
 for f in "$N"/*.lease; do
@@ -165,9 +165,9 @@ station() { # one station: precheck → machine slot → create → lease → .s
 	[ "$chosen" = codex ] && agent=codex
 	local prompt="Project: $P ($M, GitHub $FACTORY_REPO). Station: $sec. Follow $M/factory/RUN.md."
 	[ "$task" = - ] || prompt="$prompt Task for this run: $task."
-	prompt="$prompt Lease: $k:$NOW." # the run's own <at>: an old run's lease.sh never touches a new run's lease
-	# The opening command is in the prompt: the run spends no model call just to read RUN.md (brief.sh prints RUN.md too).
-	prompt="$prompt Start with this one command, it prints RUN.md and everything this station must read: cd \"\$($M/factory/bin/bot-workspace.sh $sec $k:$NOW)\" && factory/bin/brief.sh $sec"
+	prompt="$prompt Lease: $k:$NOW." # the run's own <at>: an old run's `factory lease` never touches a new run's lease
+	# The opening command is in the prompt: the run spends no model call just to read RUN.md (`factory start` prints RUN.md too).
+	prompt="$prompt Start with this one command; its first line WORKTREE=<path> is this run's worktree, then it prints everything this station must read: $M/factory/bin/factory start $sec $k:$NOW"
 	local out id
 	out="$("$ORCA" automations create --bot "$bot" --name "$P · $name · $(date -r "$s" '+%d/%m %H:%M')" \
 		--agent "$agent" --model "$m" --effort "$eff" --runs-in new --results-to chat --once \
