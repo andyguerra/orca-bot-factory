@@ -114,7 +114,7 @@ def gate(ctx: Context, forge: Forge, repo: Path) -> int:
 		# One file for both streams, as the script wrote them, and growing while it runs.
 		verify = subprocess.run([host.find_bash(), VERIFY], cwd=repo, stdout=out, stderr=subprocess.STDOUT)
 	if verify.returncode == 0:
-		_post(forge, sha, CheckState.SUCCESS, f"verify.sh green (3 E2E) · log {log.name}")
+		_post(forge, sha, CheckState.SUCCESS, f"verify.sh green · log {log.name}")
 		runlog.append(ctx, "gate", sha, "pass")
 		print(f"GATE=pass LOG={log.as_posix()}")
 		return 0

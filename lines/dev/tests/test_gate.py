@@ -268,7 +268,7 @@ class CleanBranch(unittest.TestCase):
 		rows = [(s["state"], s["context"]) for s in RIG.gh.statuses[self.sha]]
 		self.assertEqual([("pending", "factory/checks"), ("success", "factory/checks")], rows)
 		self.assertEqual("verify.sh running on the machine", RIG.gh.statuses[self.sha][0]["description"])
-		self.assertEqual(f"verify.sh green (3 E2E) · log gate-{self.sha[:12]}.log", RIG.gh.statuses[self.sha][1]["description"])
+		self.assertEqual(f"verify.sh green · log gate-{self.sha[:12]}.log", RIG.gh.statuses[self.sha][1]["description"])
 
 	def test_open_pr_sees_the_green_status(self):
 		self.assertEqual(CheckState.SUCCESS, RIG.forge.check(self.sha))

@@ -76,3 +76,24 @@ class InstalledLineTest(unittest.TestCase):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+class ReaderLeavesEarlyTest(unittest.TestCase):
+	def test_a_reader_that_stops_after_the_first_line_is_not_an_error(self):
+		"""`factory start review | head -1`: the worktree is made, the exit code is 0 and errors.log stays empty. On Windows
+		the closed pipe surfaces as EINVAL, which used to fail the command after its work was done."""
+		import subprocess
+		from factorytest import TempRepo
+		from factory import host
+		with TempRepo() as r:
+			r.publish()
+			launcher = r.factory / "bin" / ("factory.cmd" if host.WINDOWS else "factory")
+			p = subprocess.Popen([str(launcher), "start", "review"], cwd=r.tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+			first = p.stdout.readline()
+			p.stdout.close()
+			err = p.stderr.read()
+			p.wait(timeout=120)
+			self.assertTrue(first.startswith(b"WORKTREE="), first)
+			self.assertEqual(0, p.returncode, err)
+			self.assertNotIn(b"failed", err)
+			self.assertFalse((r.ctx().logs / "errors.log").is_file() and "start failed" in (r.ctx().logs / "errors.log").read_text())
