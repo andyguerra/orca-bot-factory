@@ -7,6 +7,7 @@ merge of a stale sha, newest-first lists), so a test that passes here is not lea
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -81,6 +82,8 @@ class FakeGitHub:
 			self.items[n]["title"] = title or f"PR {n}"
 			branch = branch or f"factory/{n}-work"
 			self.items[n].update(pr=True, head_ref=branch, head_sha=sha or self.new_sha(n), mergeable=mergeable, merged_at=merged_at)
+			if merged_at:
+				self.items[n]["updated_at"] = merged_at  # a merge is the PR's last update
 			self.branches.add(branch)
 			return n
 
@@ -286,6 +289,11 @@ class Rig:
 		self.ctx.runs.write_text("", encoding="utf-8")
 		for f in self.ctx.state_dir.glob("*.lock"):
 			f.unlink()
+
+	def use_settings(self, **changes) -> None:
+		"""Rebuild the adapters over the same fake with some of their settings changed (the standing threads, for one)."""
+		self.settings = dataclasses.replace(self.settings, **changes)
+		self.tracker, self.forge = github.pair(self.settings, self.gh.transport, lambda: self.gh.token)
 
 	def runs(self) -> list[dict]:
 		return [json.loads(x) for x in self.ctx.runs.read_text(encoding="utf-8").splitlines() if x]

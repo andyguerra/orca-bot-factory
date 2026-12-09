@@ -7,7 +7,7 @@ mkdir -p "$STATE_DIR/qa" "$STATE_DIR/digest"
 MOUSE_READY='(any(.labels[]; .name=="qa:mouse-ok") and (any(.labels[]; .name=="factory:qa") or (any(.labels[]; .name=="factory:needs-human") and any(.labels[]; .name=="qa:needs-mouse"))))'
 
 item_of_pr() { # pr -> the issue it belongs to: the mark <!-- factory:item=N --> in its body, else its first `Closes #N`; prints nothing if none.
-	# The rule of ports.item_in, in bash until verdict.sh and ship.sh are ported. It reads only the PR body.
+	# The rule of ports.item_in, in bash until verdict.sh is ported. It reads only the PR body.
 	local body n
 	body="$(gh pr view "$1" -R "$FACTORY_REPO" --json body --jq .body)" || return 1
 	n="$(printf '%s\n' "$body" | grep -oE 'factory:item=[A-Za-z0-9_-]+' | head -1 | cut -d= -f2 || true)"

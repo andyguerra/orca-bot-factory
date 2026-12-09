@@ -86,7 +86,7 @@ for example the app repo for dev and a content repo for marketing.
 
 ## Rules
 
-- Scripts keep the books and agents do the thinking. Change stage labels only through `factory/bin/stage.sh`.
-  Add or remove labels with `factory/bin/label.sh`, not `gh pr edit`.
+- Scripts keep the books and agents do the thinking. Change stage labels only through `factory stage`.
+  Add or remove labels with `factory label`, not `gh pr edit`.
 - Never move secrets out of the keychain or into files, logs, issues or chat.
 - Write everything that goes to the repo or GitHub in English. Use the owner's language only in chat.

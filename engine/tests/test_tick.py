@@ -24,7 +24,7 @@ TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 HEADER = "#key\tbot\tname\tchain\teffort\tcron\tgrace\tprecheck\tsection\ttask\n"
 QA = "qa|Big Head|QA|codex:gpt-x,opus:opus|high|*/15 * * * *|10|pre-yes.sh|qa|-"
 REVIEW = "rv|Gilfoyle|Review|fable:claude-fable,codex:gpt-x,opus:opus|high|*/10 * * * *|10|pre-yes.sh|reviewer|-"
-DIGEST = "digest|Laurie|Digest|sonnet:sonnet|low|0 21 * * *|720|-|shipper|only run digest.sh"
+DIGEST = "digest|Laurie|Digest|sonnet:sonnet|low|0 21 * * *|720|-|shipper|only run factory digest"
 
 
 def at(s: str) -> int:
@@ -204,7 +204,7 @@ class DispatchTest(TickCase):
 		self.assertEqual(0, r.creates())
 		r.tick("2026-11-30 23:10")
 		self.assertEqual(1, r.creates())
-		self.assertIn(f"Station: shipper. Follow {r.M}/factory/RUN.md. Task for this run: only run digest.sh. "
+		self.assertIn(f"Station: shipper. Follow {r.M}/factory/RUN.md. Task for this run: only run factory digest. "
 			f"Lease: digest:{at('2026-11-30 23:10')}. Start with", r.created(1)["prompt"])
 		(r.N / "digest.lease").unlink()
 		r.tick("2026-11-30 23:15")
@@ -495,15 +495,15 @@ class CreateFailsTest(TickCase):
 		self.assertEqual(2, r.creates())
 
 
-@unittest.skipUnless(shutil.which("jq") and shutil.which("gh"), "has-medic.sh needs jq and gh")
 class HasMedicTest(TickCase):
-	"""has-medic.sh (the Medic's precheck) reads error.log, so its lines must start with the time the tick wrote."""
+	"""has-medic (the Medic's precheck, a command of the dev line) reads error.log, so its lines must start with the time the tick wrote."""
 
 	def medic(self) -> int:
-		script = self.r.repo.factory / "bin" / "has-medic.sh"
-		if not script.is_file():
-			self.skipTest("has-medic.sh is part of a line, not the engine")
-		return host.run_bash(script, cwd=self.r.repo.root).returncode
+		try:
+			from line import has_medic
+		except ImportError:
+			self.skipTest("has-medic is part of a line, not the engine")
+		return has_medic.run(self.r.repo.ctx(), [])
 
 	def test_error_log_against_medic_last(self):
 		"""has-medic: medic-last newer than the error -> exits 1 | has-medic: a line without a time does not count |

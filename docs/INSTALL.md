@@ -195,7 +195,7 @@ make.
 
 - **Nothing runs:** check that Nhịp is on (`orca automations list`) and that the `paused` file is
   gone, then read `factory/nhip/error.log` in the git common dir.
-- **A label command fails with a Projects (classic) error:** use `factory/bin/label.sh`, not
+- **A label command fails with a Projects (classic) error:** use `factory label`, not
   `gh pr edit`.
 - **The disk fills up:** each run deletes its worktree when it finishes (`factory cleanup`), and `factory start` sweeps old `bot-*`
   worktrees after `FACTORY_WT_MAX_AGE_HOURS`. Shared build folders are capped by `FACTORY_TARGET_MAX_GB`.

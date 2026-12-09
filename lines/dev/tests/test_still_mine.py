@@ -164,7 +164,7 @@ class VerdictGuardTest(unittest.TestCase):
 
 
 class ItemOfPrTest(unittest.TestCase):
-	"""item_of_pr (lib-line.sh), which verdict.sh and ship.sh use until they are ported: the same rule as ports.item_in."""
+	"""item_of_pr (lib-line.sh), which verdict.sh uses until it is ported: the same rule as ports.item_in."""
 
 	@classmethod
 	def setUpClass(cls):
