@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Runs the factory program: factory <command> [arguments]. From cmd.exe or PowerShell on Windows, run factory.cmd.
+# FACTORY_PYTHON picks the interpreter; otherwise `py -3` on Windows (python3 there is the Microsoft Store stub), python3 elsewhere.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+if [ -n "${FACTORY_PYTHON:-}" ]; then exec "$FACTORY_PYTHON" -I "$here/../py/run.py" "$@"; fi
+case "$OSTYPE" in
+msys* | cygwin*) command -v py >/dev/null && exec py -3 -I "$here/../py/run.py" "$@"; exec python -I "$here/../py/run.py" "$@" ;;
+*) exec python3 -I "$here/../py/run.py" "$@" ;;
+esac

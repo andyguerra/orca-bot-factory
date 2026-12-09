@@ -1,0 +1,138 @@
+"""label and stage (the books of the stage labels, by hand or from an agent) over the GitHub fake. Ported from the label and
+stage scripts, which had no test of their own; each test names the behavior it keeps."""
+from __future__ import annotations
+
+import unittest
+from unittest import mock
+
+from factory import label, stage
+from factory.errors import Die, Usage
+from fakegithub import Rig
+
+
+class LabelStageCase(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		cls.rig = Rig()
+
+	@classmethod
+	def tearDownClass(cls):
+		cls.rig.close()
+
+	def setUp(self):
+		self.rig.reset()
+		self.gh = self.rig.gh
+
+	def label(self, *args: str) -> int:
+		return label.run(self.rig.ctx, self.rig.tracker, self.rig.forge, list(args))
+
+	def stage(self, *args: str) -> int:
+		return stage.run(self.rig.ctx, self.rig.tracker, self.rig.forge, list(args))
+
+
+class LabelTest(LabelStageCase):
+	def test_labels_are_added_and_removed_on_an_issue(self):
+		n = self.gh.add_issue(labels=["factory:ready", "size:S"])
+		self.assertEqual(0, self.label(str(n), "+needs:arch", "-size:S", "+from:marketing"))
+		self.assertEqual({"factory:ready", "needs:arch", "from:marketing"}, self.gh.labels(n))
+
+	def test_a_PR_is_labeled_through_the_forge_with_pr(self):
+		"""label <number> on a pull request (the QA batch queue)"""
+		n = self.gh.add_pr(labels=["factory:qa"])
+		self.assertEqual(0, self.label("pr", str(n), "+qa:batch"))
+		self.assertEqual({"factory:qa", "qa:batch"}, self.gh.labels(n))
+
+	def test_pr_goes_to_the_forge_and_without_it_to_the_tracker(self):
+		"""a change may live on another system than the items, so `pr` names the forge"""
+		with mock.patch.object(self.rig.forge, "set_flags") as on_forge, mock.patch.object(self.rig.tracker, "set_flags") as on_tracker:
+			self.label("pr", "5", "+a")
+			on_forge.assert_called_once_with("5", ["a"], [])
+			on_tracker.assert_not_called()
+			self.label("ABC-5", "+b", "-c")
+			on_tracker.assert_called_once_with("ABC-5", ["b"], ["c"])
+
+	def test_a_PR_number_works_without_pr_too_on_GitHub(self):
+		n = self.gh.add_pr(labels=[])
+		self.label(str(n), "+qa:batch")
+		self.assertEqual({"qa:batch"}, self.gh.labels(n))
+
+	def test_a_label_already_there_or_already_gone_is_not_an_error(self):
+		n = self.gh.add_issue(labels=["size:S"])
+		self.assertEqual(0, self.label(str(n), "+size:S", "-qa:batch"))
+		self.assertEqual({"size:S"}, self.gh.labels(n))
+
+	def test_an_argument_without_plus_or_minus_is_refused_before_any_write(self):
+		n = self.gh.add_issue()
+		for bad in ("size:S", "+", "-", ""):
+			with self.assertRaises(Die) as e:
+				self.label(str(n), "+ok", bad)
+			self.assertIn(f"argument '{bad}' must start with + or -", str(e.exception))
+		self.assertEqual([], [m for m, _ in self.gh.calls if m != "GET"])
+
+	def test_an_id_and_at_least_one_edit_are_needed(self):
+		for args in ((), ("5",), ("pr",), ("pr", "5")):
+			with self.assertRaises(Usage):
+				self.label(*args)
+
+	def test_a_write_the_forge_refuses_is_a_clean_failure(self):
+		n = self.gh.add_issue()
+		self.gh.fail("POST", "labels", 500)
+		with self.assertRaises(Die) as e:
+			self.label(str(n), "+size:S")
+		self.assertIn(f"could not change the labels on #{n}", str(e.exception))
+
+
+class StageTest(LabelStageCase):
+	def test_an_issue_moves_to_the_stage_and_loses_the_others(self):
+		n = self.gh.add_issue(labels=["factory:ready", "builder:opus"])
+		self.assertEqual(0, self.stage("issue", str(n), "arch"))
+		self.assertEqual({"factory:arch", "builder:opus"}, self.gh.labels(n))
+
+	def test_a_PR_moves_too_and_leaving_needs_human_clears_the_mouse_mark(self):
+		n = self.gh.add_pr(labels=["factory:needs-human", "qa:needs-mouse"])
+		self.stage("pr", str(n), "qa")
+		self.assertEqual({"factory:qa"}, self.gh.labels(n))
+
+	def test_the_reason_is_commented_and_logged(self):
+		n = self.gh.add_issue(labels=["factory:building"])
+		self.stage("issue", str(n), "needs-human", "gate failed 3 times: lint")
+		self.assertEqual(["→ **needs-human**: gate failed 3 times: lint"], self.gh.comments(n))
+		(line,) = self.rig.runs()
+		self.assertEqual(("stage", f"issue#{n}", "needs-human", "gate failed 3 times: lint", "board", "needs-human"),
+			(line["station"], line["ref"], line["result"], line["note"], line["role"], line["outcome"]))
+
+	def test_a_PR_reason_is_commented_on_the_PR(self):
+		n = self.gh.add_pr(labels=["factory:review"])
+		self.stage("pr", str(n), "rework", "see the review")
+		self.assertEqual(["→ **rework**: see the review"], self.gh.comments(n))
+
+	def test_without_a_reason_there_is_no_comment_and_the_log_has_an_empty_note(self):
+		n = self.gh.add_issue(labels=["factory:ready"])
+		self.stage("issue", str(n), "building")
+		self.assertEqual([], self.gh.comments(n))
+		self.assertEqual(("building", ""), (self.rig.runs()[0]["result"], self.rig.runs()[0]["note"]))
+
+	def test_a_stage_the_line_does_not_have_is_refused_and_nothing_changes(self):
+		"""the script added factory:<anything> and removed the real stage; now it stops"""
+		n = self.gh.add_issue(labels=["factory:ready"])
+		with self.assertRaises(Die) as e:
+			self.stage("issue", str(n), "shipping")
+		self.assertIn("unknown stage 'shipping'", str(e.exception))
+		self.assertEqual({"factory:ready"}, self.gh.labels(n))
+		self.assertEqual([], self.rig.runs())
+
+	def test_a_write_the_tracker_refuses_is_a_clean_failure_and_not_logged(self):
+		n = self.gh.add_issue(labels=["factory:ready"])
+		self.gh.fail("POST", "labels", 500)
+		with self.assertRaises(Die):
+			self.stage("issue", str(n), "building")
+		self.assertEqual([], self.rig.runs())
+
+	def test_the_kind_must_be_issue_or_pr_and_the_stage_is_needed(self):
+		for args in (("item", "1", "ready"), ("issue", "1"), ("issue",), (), ("pr", "1", "ready", "why", "extra")):
+			with self.assertRaises(Usage):
+				self.stage(*args)
+
+
+if __name__ == "__main__":
+	unittest.main()

@@ -1,0 +1,1 @@
+- 2026-11-30 · chủ dự án (soát quy trình): 13 PR bị review/QA lại từ đầu chỉ vì gộp main · ship.sh giữ kết luận khi HEAD chỉ hơn commit đã duyệt các lần gộp main sạch (ghi `carried`); Medic gộp main thay vì rebase và không trả PR về review khi gộp sạch · đo: số `carried` so với `blocked:unapproved-head`, số PR có từ 2 lần review pass

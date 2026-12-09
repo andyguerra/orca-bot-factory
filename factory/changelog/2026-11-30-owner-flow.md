@@ -1,0 +1,1 @@
+- 2026-11-30 · chủ dự án (soát quy trình): Sonnet bị leo thang 16/28 PR ngay lần trả lại đầu; 27/47 PR bị review trả lại; precheck Medic hỏng khi chưa có nhip/error.log · Sonnet tự sửa một vòng rồi mới leo thang, Builder tự soát diff trước khi mở PR (bước 8a), sửa has-medic.sh · đo: tỉ lệ routed:escalated và tỉ lệ PR bị review trả lại sau 20 PR

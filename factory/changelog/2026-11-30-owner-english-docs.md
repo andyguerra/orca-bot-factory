@@ -1,0 +1,1 @@
+- 2026-11-30 · owner decision (English for the record) · PLAYBOOK, RUN.md, README, every role note, stations.tsv, config.sh and the run prompts are now in English; station names in Orca are English (QA batch, Medic, Digest…) · measure: tokens of the station brief (Vietnamese text costs more tokens for the same content)

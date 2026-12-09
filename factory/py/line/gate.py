@@ -1,0 +1,132 @@
+"""gate: the machine gate (instead of CI). Scan for secrets, push the branch, run tools/dev/verify.sh, and write the commit
+status `factory/checks` through the forge. Only this command writes that status.
+
+The secret scan runs BEFORE the first push, so no Git object leaves the machine while in doubt; a scanner error also stops it.
+Only masked facts are written (rule name, file, commit); never the matching line itself.
+"""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+from factory import host, runlog
+from factory.context import Context
+from factory.errors import Die, Usage
+from factory.ports import CheckState, Forge, Refused, Tracker
+
+from . import worktree
+
+VERIFY = "tools/dev/verify.sh"
+KEEP_FAIL_LOGS = 20
+# The fallback scan, for a machine without gitleaks: an added line that looks like a key, a token or a private key block.
+SECRET = re.compile(rb"^\+.*((api[_-]?key|secret|token|password)[\"' ]*[:=] *[\"'][A-Za-z0-9_\-]{16,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY)",
+	re.IGNORECASE | re.MULTILINE)
+
+
+def find_gitleaks() -> str | None:
+	return shutil.which("gitleaks")
+
+
+def _git_bytes(repo: Path, *args: str) -> subprocess.CompletedProcess:
+	return subprocess.run(["git", "-C", str(repo), *args], capture_output=True)
+
+
+def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list[str]]:
+	"""(0 clean | 1 secret found | 2 scanner error, the lines to log). The lines never hold a matched value."""
+	lines = ["== secret scan (before push)"]
+	if host.git(repo, "fetch", "-q", "origin", base).returncode != 0:
+		return 2, [*lines, f"scanner error: could not fetch origin/{base}"]
+	span = f"origin/{base}..HEAD"
+	if gitleaks:
+		try:
+			r = subprocess.run([gitleaks, "git", f"--log-opts={span}", "--redact", "--no-banner", "."], cwd=repo,
+				capture_output=True, text=True, encoding="utf-8", errors="replace")
+		except OSError as e:
+			return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__})"]
+		if r.returncode == 0:
+			return 0, lines
+		if r.returncode == 1:
+			facts = [x for x in (r.stdout + r.stderr).splitlines() if re.match(r"(RuleID|File|Commit):", x)]
+			return 1, [*lines, "secret found (value masked):", *facts]
+		return 2, [*lines, f"scanner error: gitleaks exited {r.returncode}"]
+	# Every commit (also a secret removed in a later commit, and the ones only a merge commit adds: -m) plus the combined
+	# diff with the base. Read as bytes: a line with a non-UTF-8 byte must not be dropped.
+	history = _git_bytes(repo, "log", "-p", "-m", "--format=commit %h", span)
+	combined = _git_bytes(repo, "diff", f"origin/{base}...HEAD")
+	if history.returncode != 0 or combined.returncode != 0:
+		return 2, [*lines, "scanner error: git log/diff failed"]
+	if SECRET.search(history.stdout) or SECRET.search(combined.stdout):
+		return 1, [*lines, "secret found (pattern match; content not recorded)"]
+	return 0, lines
+
+
+def keep_fail_log(ctx: Context, log: Path) -> Path:
+	"""Copy a failed run's (masked) log to its own file named by SHA and failure time, so a rerun does not overwrite it. Keeps the newest 20."""
+	kept = log.with_name(f"{log.stem}-fail-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.log")
+	shutil.copyfile(log, kept)
+	older = sorted(ctx.logs.glob("gate-*-fail-*.log"), key=lambda p: p.stat().st_mtime, reverse=True)[KEEP_FAIL_LOGS:]
+	for p in older:
+		p.unlink(missing_ok=True)
+	return kept
+
+
+def _tail(log: Path, n: int = 40) -> None:
+	print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-n:]))
+
+
+def _post(forge: Forge, sha: str, state: CheckState, description: str) -> None:
+	try:
+		forge.set_check(sha, state, description)
+	except Refused as e:
+		raise Die(f"could not write the gate status on {sha}: {e}") from e
+
+
+def gate(ctx: Context, forge: Forge, repo: Path) -> int:
+	"""Exit code of the gate: 0 pass, 1 fail. Prints `GATE=pass LOG=<log>` or `GATE=fail:<why> LOG=<log>` and, on failure, the log's tail."""
+	base, branch = worktree.base(ctx), worktree.branch(repo)
+	if branch == base:
+		raise Die(f"do not run the gate on {base}: it is for a feature branch")
+	if host.git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip():
+		raise Die("uncommitted changes")
+	sha = worktree.head(repo)
+	log = ctx.logs / f"gate-{sha[:12]}.log"
+
+	found, facts = scan_secrets(repo, base, find_gitleaks())
+	log.write_text("\n".join(facts) + "\n", encoding="utf-8", newline="\n")
+	if found:
+		why = "secret" if found == 1 else "scanner"
+		kept = keep_fail_log(ctx, log)
+		runlog.append(ctx, "gate", sha, f"fail:{why}", "0", kept.as_posix())
+		print(f"GATE=fail:{why} (not pushed) LOG={kept.as_posix()}")
+		_tail(log)
+		return 1
+
+	pushed = host.git(repo, "push", "-q", "-u", "origin", branch)
+	if pushed.returncode != 0:
+		raise Die(f"could not push {branch}: {(pushed.stderr or pushed.stdout).strip()}")
+	_post(forge, sha, CheckState.PENDING, "verify.sh running on the machine")
+	with open(log, "ab") as out:
+		out.write(f"== {VERIFY}\n".encode())
+		out.flush()
+		# One file for both streams, as the script wrote them, and growing while it runs.
+		verify = subprocess.run([host.find_bash(), VERIFY], cwd=repo, stdout=out, stderr=subprocess.STDOUT)
+	if verify.returncode == 0:
+		_post(forge, sha, CheckState.SUCCESS, f"verify.sh green (3 E2E) · log {log.name}")
+		runlog.append(ctx, "gate", sha, "pass")
+		print(f"GATE=pass LOG={log.as_posix()}")
+		return 0
+	kept = keep_fail_log(ctx, log)
+	_post(forge, sha, CheckState.FAILURE, f"failed: verify · log {kept.name}")
+	runlog.append(ctx, "gate", sha, "fail:verify", "0", kept.as_posix())
+	print(f"GATE=fail:verify LOG={kept.as_posix()}")
+	_tail(log)
+	return 1
+
+
+def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
+	if args:
+		raise Usage("gate")
+	return gate(ctx, forge, worktree.top())

@@ -1,0 +1,69 @@
+"""Shared helpers for the factory's Python tests: a throwaway git repo holding a copy of the installed factory/."""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from factory import context, host
+from factory.cli import FACTORY_DIR
+
+
+class TempRepo:
+	"""A temp git repo with factory/ copied in. Use as a context manager; the folder is removed afterwards."""
+
+	def __init__(self, name: str = "repo"):
+		self._tmp = tempfile.TemporaryDirectory()
+		self.tmp = Path(self._tmp.name).resolve()
+		self.root = self.tmp / name
+		self.wt = self.tmp / f"{name}-wt"  # where the run worktrees of this repo live
+		self.root.mkdir()
+		subprocess.run(["git", "init", "-q", "-b", "main", str(self.root)], check=True)
+		shutil.copytree(FACTORY_DIR, self.root / "factory", ignore=shutil.ignore_patterns("__pycache__"))
+		self.factory = self.root / "factory"
+
+	def append_config(self, text: str) -> None:
+		with open(self.factory / "config.sh", "a", encoding="utf-8", newline="\n") as f:
+			f.write(text)
+
+	def ctx(self) -> context.Context:
+		return context.load(self.factory)
+
+	def git(self, *args: str, cwd: Path | None = None) -> str:
+		"""Run git in `cwd` (default: the repo) as a throwaway author; returns its stdout, raises on failure."""
+		r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(cwd or self.root), *args],
+			capture_output=True, text=True, encoding="utf-8", errors="replace")
+		if r.returncode != 0:
+			raise AssertionError(f"git {' '.join(args)}: {r.stderr}")
+		return r.stdout
+
+	def publish(self, base: str = "main") -> None:
+		"""Commit everything and push it to a bare `origin`, like a project whose factory/ is on its base branch. Points
+		FACTORY_MAIN_CHECKOUT and FACTORY_BASE at it, so `factory start` runs against this repo."""
+		remote = self.tmp / "remote.git"
+		subprocess.run(["git", "init", "-q", "--bare", "-b", base, str(remote)], check=True)
+		self.git("remote", "add", "origin", remote.as_posix())
+		self.git("add", "-A")
+		self.git("commit", "-qm", "base")
+		self.git("push", "-q", "origin", base)
+		self.append_config(f'FACTORY_MAIN_CHECKOUT="{self.root.as_posix()}"\nFACTORY_BASE="{base}"\n')
+
+	def exclude(self, pattern: str) -> None:
+		"""Ignore `pattern` in every worktree, like the project's .gitignore line for the shared build folder."""
+		with open(self.root / ".git" / "info" / "exclude", "a", encoding="utf-8", newline="\n") as f:
+			f.write(pattern + "\n")
+
+	def run_factory(self, *args: str, cwd: Path | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
+		"""Run this copy's launcher, as a bot does from bash, cmd.exe or PowerShell; stdout and stderr stay apart, as bytes."""
+		launcher = self.factory / "bin" / ("factory.cmd" if host.WINDOWS else "factory")
+		return subprocess.run([str(launcher), *args], cwd=cwd, env=env, capture_output=True)
+
+	def close(self) -> None:
+		self._tmp.cleanup()
+
+	def __enter__(self) -> "TempRepo":
+		return self
+
+	def __exit__(self, *exc) -> None:
+		self.close()

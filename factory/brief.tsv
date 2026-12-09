@@ -1,0 +1,12 @@
+# `factory start` prints the brief: station glob <TAB> PLAYBOOK "## " headings to print (regex) <TAB> 1 = also print AGENTS.md
+builder-*	^## (Stages|Builder|When real use is required)	1
+reviewer	^## (Stages|Reviewer|When real use is required)	1
+qa	^## (Stages|QA|When real use is required)	0
+shipper	^## (Stages|Shipper)	0
+medic	^## (Stages|Medic)	0
+security	^## (Stages|Security)	1
+architect	^## (Stages|Architect)	1
+improver	^## (Stages|Improver)	0
+jared	^## (Stages|Dev ↔ Marketing)	0
+navigator	^## (Stages|Navigator|Weekly compass)	0
+*	^## Stages	1
