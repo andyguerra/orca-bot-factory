@@ -33,6 +33,14 @@ find "$f/py" -name __pycache__ -prune -exec rm -rf {} +
 [ ! -d "$src/bin" ] || cp "$src"/bin/*.sh "$f/bin/"
 chmod +x "$f"/bin/*.sh "$f/bin/factory"
 cp "$here/engine/RUN.md" "$f/RUN.md"
+# Line endings inside factory/, whatever the project's core.autocrlf: every worktree a run checks out must get LF bash and
+# Python (bash fails on CRLF) and CRLF batch files (cmd.exe misreads some LF ones).
+cat >"$f/.gitattributes" <<'EOF'
+*.sh text eol=lf
+*.py text eol=lf
+bin/factory text eol=lf
+*.cmd text eol=crlf
+EOF
 mkdir -p "$f/spec" && cp "$here"/engine/spec/* "$f/spec/"
 cp "$here"/engine/tests/*.sh "$here"/engine/tests/*.py "$f/tests/" 2>/dev/null || true
 [ ! -d "$src/tests" ] || cp "$src"/tests/*.sh "$src"/tests/*.py "$f/tests/" 2>/dev/null || true
