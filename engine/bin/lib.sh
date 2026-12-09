@@ -68,48 +68,9 @@ project_sync() { # issue stage
 		--field-id "$FACTORY_STATUS_FIELD_ID" --single-select-option-id "${!opt_var}" >/dev/null 2>&1 || true
 }
 
-# The shared words of the bot run log standard (factory/spec/bot-run-log-v1.schema.json, from the Bot Metrics repo)
-# for a station and its result (this table names the dev line's stations; a line with other names redefines
-# run_words in its lib-line.sh): prints "role outcome place", place "-" when the line does not move a pr#/issue# task.
-run_words() { # station result ref
-	local st="$1" r="${2%%:*}" ref="$3" role outcome place=-
-	case "$st" in
-	stage) role=board ;; builder*) role=build ;; gate) role=gate ;; review|reviewer) role=review ;;
-	qa|qa-mouse) role=qa ;; shipper|publish) role=ship ;; nhip) role=schedule ;;
-	navigator|architect|designer) role=plan ;; *) role=ops ;;
-	esac
-	case "$r" in
-	claimed|claimed-rework) outcome=claimed ;; noship) outcome=changes ;; fail|deps-error) outcome=failed ;;
-	skipped-deps|wip-full|lease-*|skip-grace) outcome=skipped ;; yielded) outcome=released ;; escalated) outcome=handed-off ;;
-	needs-mouse|stuck) outcome=needs-human ;;
-	opened|moved|pass|changes|failed|blocked|merged|dispatched|skipped|stale|released|dropped|handed-off|needs-human) outcome="$r" ;;
-	*) outcome=info ;;
-	esac
-	[ "$role" != board ] || { [ "$r" = needs-human ] && outcome=needs-human || outcome=moved; }
-	if [[ "$ref" =~ ^(pr|issue)#[0-9]+$ ]]; then
-		if [ "$outcome" = needs-human ]; then place=human
-		else case "$role" in
-			board) case "$r" in idea|design|arch) place=plan ;; ready) place=ready ;; building|rework) place=build ;;
-				review) place=review ;; qa) place=qa ;; approved) place=ship ;; esac ;;
-			review) case "$outcome" in pass) place=qa ;; changes) place=build ;; *) place=review ;; esac ;;
-			qa) case "$outcome" in pass) place=ship ;; changes) place=build ;; dropped|released) ;; *) place=qa ;; esac ;;
-			ship) [ "$outcome" = merged ] && place=done || place=ship ;;
-			gate) place=build ;;
-			build) [ "$outcome" = opened ] && place=review || place=build ;;
-		esac; fi
-	fi
-	echo "$role $outcome $place"
-}
-
-log_run() { # station ref result [rounds] [note]
-	# One line of the bot run log standard, version 1 (factory/spec/). ws: the current run's worktree (bot-<station>-<time>),
-	# so the Bot Metrics plugin can tie the run's tokens to the right PR/issue.
-	local ws role outcome place; ws="$(basename "$REPO_ROOT")"; case "$ws" in bot-*) ;; *) ws="" ;; esac
-	read -r role outcome place <<<"$(run_words "$1" "$3" "$2")"
-	jq -cn --arg t "$(now)" --arg s "$1" --arg r "$2" --arg o "$3" --arg n "${4:-0}" --arg m "${5:-}" --arg w "$ws" \
-		--arg ro "$role" --arg oc "$outcome" --arg pl "$place" \
-		'{schema:"bot-run-log/1",time:$t,station:$s,ref:$r,result:$o,role:$ro,outcome:$oc} + (if $pl == "-" then {} else {place:$pl} end)
-		+ {rounds:($n|tonumber? // 0),note:$m} + (if $w == "" then {} else {ws:$w} end)' >> "$RUNS"
+log_run() { # station ref result [rounds] [note]: one line of the bot run log standard (factory/spec/), written by
+	# `factory log-run`, which also holds the table of shared words (factory/py/factory/runlog.py).
+	"$FACTORY_DIR/bin/factory" log-run "$1" "$2" "$3" "${4:-0}" "${5:-}"
 }
 
 # The line's own helpers (PRs, lanes, dependencies...).

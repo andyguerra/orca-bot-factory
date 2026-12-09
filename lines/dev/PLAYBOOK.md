@@ -4,11 +4,11 @@ The product development pipeline for Puff (this repo). It covers **product devel
 
 Every bot reads the root `AGENTS.md` first, then its own SOUL.md (`~/.orca/bots/<name>`), then the Puff notes for its role in `factory/roles/<station>.md`, then its section here. State lives in **GitHub labels** (`factory:<stage>`); the GitHub Project board only mirrors the labels. **Scripts keep the books, agents do the thinking**: never edit labels by hand where a script exists. Add or remove a label on an issue or PR only through `factory/bin/label.sh <number> +label -label` (stage changes still go through `stage.sh`); do not use `gh pr edit`, which always fails on Projects classic.
 
-`$STATE` below is `$(git rev-parse --git-common-dir)/factory` (shared by every worktree, never committed). Run log: `$STATE/runs.jsonl`, in the [bot run log standard](spec/README.md) (write it only through `log_run`/`log-run.sh`, which add the shared words).
+`$STATE` below is `$(git rev-parse --git-common-dir)/factory` (shared by every worktree, never committed). Run log: `$STATE/runs.jsonl`, in the [bot run log standard](spec/README.md) (write it only through `factory/bin/factory log-run <station> <ref> <result> [rounds] [note]`, which adds the shared words).
 
 ## Language: English for the record, Vietnamese only in chat
 
-Owner decision, 2026-11-30. **Everything a bot writes into the repo or GitHub is in English:** issue and PR titles and bodies, commits, issue and PR comments, review and QA reports, `stage.sh`/`log-run.sh` notes, changelog entries, new or edited docs in `docs/` and `factory/`, code comments, Orca Items, and messages between bots (`orca orchestration send`).
+Owner decision, 2026-11-30. **Everything a bot writes into the repo or GitHub is in English:** issue and PR titles and bodies, commits, issue and PR comments, review and QA reports, `stage.sh` and `factory log-run` notes, changelog entries, new or edited docs in `docs/` and `factory/`, code comments, Orca Items, and messages between bots (`orca orchestration send`).
 
 **Vietnamese is only for chat with the owner:** answer the owner in the language they write in (Vietnamese or English); the closing summary of a run goes to that chat and is written in Vietnamese.
 

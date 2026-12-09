@@ -1,0 +1,34 @@
+"""Where a command runs: the installed factory/ folder, the repository around it, its settings and the shared state folder."""
+from __future__ import annotations
+
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from .config import Config
+
+
+@dataclass(frozen=True)
+class Context:
+	factory_dir: Path  # <repo>/factory, the copy this command was started from
+	repo_root: Path    # the checkout or worktree holding that factory/
+	state_dir: Path    # <git common dir>/factory: shared by every worktree, never committed
+	cfg: Config
+
+	@property
+	def runs(self) -> Path:
+		return self.state_dir / "runs.jsonl"
+
+	@property
+	def logs(self) -> Path:
+		return self.state_dir / "logs"
+
+
+def load(factory_dir: Path) -> Context:
+	factory_dir = factory_dir.resolve()
+	repo_root = factory_dir.parent
+	common = subprocess.run(["git", "-C", str(repo_root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+		capture_output=True, text=True, check=True).stdout.strip()
+	state_dir = Path(common) / "factory"
+	(state_dir / "logs").mkdir(parents=True, exist_ok=True)
+	return Context(factory_dir, repo_root, state_dir, Config.load(factory_dir))

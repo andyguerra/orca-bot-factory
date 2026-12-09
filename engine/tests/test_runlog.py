@@ -1,0 +1,110 @@
+"""The run log writes the bot run log standard, version 1 (factory/spec/bot-run-log-v1.schema.json): every line has the
+required fields and only the schema's words, and each station and result gets the same role, outcome and place that
+Bot Metrics works out for older lines (its src/runlog.test.ts uses this table too)."""
+from __future__ import annotations
+
+import json
+import re
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from factory import host, runlog
+from factory.cli import FACTORY_DIR
+from factorytest import TempRepo
+
+# station | result | ref | role outcome place ("-" = no place)
+TABLE = """
+stage|ready|issue#1|board moved ready
+stage|needs-human|issue#1|board needs-human human
+builder-opus|claimed-rework|pr#1|build claimed build
+builder-sonnet|opened|pr#1|build opened review
+builder-sonnet|escalated|issue#1|build handed-off build
+builder-opus|wip-full|-|build skipped -
+gate|fail:verify|0123456789abcdef0123456789abcdef01234567|gate failed -
+review|changes|pr#1|review changes build
+review|pass|pr#1|review pass qa
+qa|needs-mouse|pr#1|qa needs-human human
+qa-mouse|released|pr#1|qa released -
+shipper|merged|pr#1|ship merged done
+shipper|blocked:merge|pr#1|ship blocked ship
+nhip|lease-skipped|review|schedule skipped -
+jared|posted|issue#3|ops info -
+"""
+
+SCHEMA = json.loads((FACTORY_DIR / "spec" / "bot-run-log-v1.schema.json").read_text(encoding="utf-8"))
+
+
+def schema_problems(line: dict) -> list[str]:
+	p = SCHEMA["properties"]
+	bad = [f"missing {k}" for k in SCHEMA["required"] if k not in line]
+	if line.get("schema") != p["schema"]["const"]:
+		bad.append("schema")
+	if not re.match(p["time"]["pattern"], line.get("time", "")):
+		bad.append("time")
+	for k in ("role", "outcome"):
+		if line.get(k) not in p[k]["enum"]:
+			bad.append(f"{k} {line.get(k)}")
+	if "place" in line:
+		if line["place"] not in p["place"]["enum"]:
+			bad.append(f"place {line['place']}")
+		if not re.match(r"^(pr|issue)#[0-9]+$", line["ref"]):
+			bad.append(f"place on {line['ref']}")
+	r = line.get("rounds")
+	if not isinstance(r, int) or isinstance(r, bool) or r < 0:
+		bad.append("rounds")
+	return bad
+
+
+def lines(runs: Path) -> list[dict]:
+	return [json.loads(x) for x in runs.read_text(encoding="utf-8").splitlines() if x.strip()]
+
+
+class RunLogTest(unittest.TestCase):
+	def test_shared_words(self):
+		with TempRepo() as r:
+			ctx = r.ctx()
+			for row in filter(None, TABLE.strip().splitlines()):
+				st, res, ref, want = row.split("|")
+				with self.subTest(row=row):
+					ctx.runs.unlink(missing_ok=True)
+					runlog.append(ctx, st, ref, res, "2", "a note")
+					got = lines(ctx.runs)[0]
+					self.assertEqual(want, f"{got['role']} {got['outcome']} {got.get('place', '-')}")
+
+	def test_lines_meet_the_schema(self):
+		with TempRepo() as r:
+			ctx = r.ctx()
+			runlog.append(ctx, "review", "pr#9", "pass", "1", "sha=abc")
+			runlog.append(ctx, "nhip", "build-opus", "dispatched")
+			wt = r.tmp / "bot-reviewer-20261202T000000"  # a run's worktree shares the repo's state folder
+			runlog.append(replace(ctx, repo_root=wt, factory_dir=wt / "factory"), "review", "pr#9", "changes", "3")
+			got = lines(ctx.runs)
+			self.assertEqual(3, len(got))
+			self.assertEqual([], [p for line in got for p in schema_problems(line)])
+			self.assertEqual([1, 0, 3], [line["rounds"] for line in got])
+			self.assertEqual("sha=abc", got[0]["note"])
+			self.assertEqual(["-", "-", "bot-reviewer-20261202T000000"], [line.get("ws", "-") for line in got])
+			self.assertEqual("bot-run-log/1", SCHEMA["properties"]["schema"]["const"])
+
+	def test_bad_rounds_become_zero(self):
+		with TempRepo() as r:
+			ctx = r.ctx()
+			self.assertEqual(0, runlog.append(ctx, "review", "pr#1", "pass", "x")["rounds"])
+			self.assertEqual(0, runlog.append(ctx, "review", "pr#1", "pass", "")["rounds"])
+
+	def test_shell_scripts_write_through_lib_sh(self):
+		"""Station scripts keep calling log_run from lib.sh; it hands the line to `factory log-run`."""
+		with TempRepo() as r:
+			script = r.tmp / "call.sh"
+			script.write_text('gh() { :; }; export -f gh\n. factory/bin/lib.sh\nlog_run review pr#4 pass 1 "from bash"\n',
+				encoding="utf-8", newline="\n")
+			out = host.run_bash(script, cwd=r.root)
+			self.assertEqual(0, out.returncode, out.stderr)
+			got = lines(r.ctx().runs)
+			self.assertEqual([("review", "pr#4", "pass", "qa", 1, "from bash")],
+				[(x["station"], x["ref"], x["result"], x["place"], x["rounds"], x["note"]) for x in got])
+
+
+if __name__ == "__main__":
+	unittest.main()

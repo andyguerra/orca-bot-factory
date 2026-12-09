@@ -26,12 +26,13 @@ f="$dest/factory"
 mkdir -p "$f/bin" "$f/tests"
 
 # 1. Code: engine first, then the line (a line may replace an engine script on purpose).
-cp "$here"/engine/bin/*.sh "$f/bin/"
+cp "$here"/engine/bin/*.sh "$here/engine/bin/factory" "$here/engine/bin/factory.cmd" "$f/bin/"
+rm -rf "$f/py" && cp -R "$here/engine/py" "$f/py" && rm -rf "$f"/py/factory/__pycache__
 [ ! -d "$src/bin" ] || cp "$src"/bin/*.sh "$f/bin/"
-chmod +x "$f"/bin/*.sh
+chmod +x "$f"/bin/*.sh "$f/bin/factory"
 cp "$here/engine/RUN.md" "$f/RUN.md"
 mkdir -p "$f/spec" && cp "$here"/engine/spec/* "$f/spec/"
-cp "$here"/engine/tests/*.sh "$f/tests/" 2>/dev/null || true
+cp "$here"/engine/tests/*.sh "$here"/engine/tests/*.py "$f/tests/" 2>/dev/null || true
 [ ! -d "$src/tests" ] || cp "$src"/tests/*.sh "$f/tests/"
 
 # 2. The line's own files.
@@ -51,15 +52,7 @@ if [ "$fresh_config" = 1 ]; then
 	url="$(git -C "$dest" remote get-url origin 2>/dev/null || true)"
 	slug="$(sed -E 's#^(git@github\.com:|https://github\.com/)##; s#\.git$##' <<<"$url")"
 	base="$(git -C "$dest" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)"
-	set_cfg() { # key value
-		python3 -I - "$f/config.sh" "$1" "$2" <<'PY'
-import re, sys
-p, k, v = sys.argv[1:]
-s = open(p, encoding="utf-8").read()
-s = re.sub(rf'^{k}="[^"]*"', f'{k}="{v}"', s, count=1, flags=re.M)
-open(p, "w", encoding="utf-8").write(s)
-PY
-	}
+	set_cfg() { "$f/bin/factory" config-set "$1" "$2"; } # key value
 	case "$slug" in */*) set_cfg FACTORY_REPO "$slug"; set_cfg FACTORY_OWNER "${slug%%/*}" ;; esac
 	[ -z "$base" ] || set_cfg FACTORY_BASE "$base"
 	set_cfg FACTORY_MAIN_CHECKOUT "$dest"
