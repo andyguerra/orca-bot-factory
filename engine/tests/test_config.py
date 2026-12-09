@@ -27,7 +27,8 @@ D="${D:-from file}"
 		self.assertEqual("d", cfg.get("NOWHERE", "d"))
 
 	def test_rejects_what_it_cannot_read(self):
-		for bad in ('A="open', "A=one two", "not a line"):
+		for bad in ('A="open', "A=one two", "not a line", "A=$(date)", 'A="$(date)"', "A=`date`",
+				'A="${B:=x}"', 'A=$((1+2))'):
 			with self.subTest(bad=bad), self.assertRaises(ConfigError):
 				parse(bad, {})
 

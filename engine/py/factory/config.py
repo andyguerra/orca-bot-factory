@@ -1,7 +1,8 @@
 """Reads factory/config.sh and factory/project.env the way bash sources them, without starting bash.
 
 The files are lines of KEY=value. A value is "double quoted" (with $NAME, ${NAME} and ${NAME:-default} expanded),
-'single quoted' (literal) or a bare word, optionally followed by a # comment. Like bash, a value set in the file wins
+'single quoted' (literal) or a bare word, optionally followed by a # comment. Anything else bash would run or expand ($(...), `...`, other ${...}
+forms) is an error, not a different value. Like bash, a value set in the file wins
 over the environment, and a key the file does not set comes from the environment.
 """
 from __future__ import annotations
@@ -32,6 +33,11 @@ def parse(text: str, env: Mapping[str, str]) -> dict[str, str]:
 			return got if got or m.group(2) is None else expand(m.group(2))
 		return _EXPAND.sub(one, s)
 
+	def shell_only(s: str) -> bool:
+		"""Syntax bash would run or expand that this reader does not: $(...), $((...)), `...`, other ${...} forms."""
+		rest = _EXPAND.sub("", s)
+		return "$(" in rest or "${" in rest or "`" in rest
+
 	for n, raw in enumerate(text.splitlines(), 1):
 		line = raw.strip()
 		if not line or line.startswith("#"):
@@ -44,6 +50,8 @@ def parse(text: str, env: Mapping[str, str]) -> dict[str, str]:
 			end = rest.find('"', 1)
 			if end < 0:
 				raise ConfigError(f"line {n}: no closing double quote")
+			if shell_only(rest[1:end]):
+				raise ConfigError(f"line {n}: command or expansion this reader cannot run: {raw}")
 			value, tail = expand(rest[1:end]), rest[end + 1:]
 		elif rest.startswith("'"):
 			end = rest.find("'", 1)
@@ -52,6 +60,8 @@ def parse(text: str, env: Mapping[str, str]) -> dict[str, str]:
 			value, tail = rest[1:end], rest[end + 1:]
 		else:
 			word = re.match(r"[^\s#]*", rest).group(0)
+			if shell_only(word):
+				raise ConfigError(f"line {n}: command or expansion this reader cannot run: {raw}")
 			value, tail = expand(word), rest[len(word):]
 		if tail.strip() and not tail.strip().startswith("#"):
 			raise ConfigError(f"line {n}: unexpected text after the value: {raw}")

@@ -725,5 +725,18 @@ class WrapperTest(unittest.TestCase):
 			self.assertEqual(0, run_shell(line, {**env, "FACTORY_STATIONS": str(r.tmp / "khong-co.tsv")}))
 			self.assertEqual(0, run_shell(setup_bots.precheck_command(str(r.factory / "khong-co"))))
 
+	def test_a_failure_before_the_state_folder_alarms_at_most_once_an_hour(self):
+		"""A tick that cannot even read its config has no state folder to keep its alarm hour in; it still alarms (0) once,
+		then stays quiet (1) for an hour, so a broken install does not start a model run every 5 minutes."""
+		with TempRepo() as r:
+			r.append_config("FACTORY_BROKEN=\"no closing quote\n")
+			env = {**os.environ, "TEMP": str(r.tmp), "TMP": str(r.tmp), "TMPDIR": str(r.tmp)}
+			codes = []
+			for when in ("2026-11-30 10:00", "2026-11-30 10:05", "2026-11-30 10:59", "2026-11-30 11:00"):
+				p = r.run_factory("tick", env={**env, "TICK_NOW": str(at(when))})
+				self.assertIn(b"tick failed", p.stderr)
+				codes.append(p.returncode)
+			self.assertEqual([0, 1, 1, 0], codes)
+
 if __name__ == "__main__":
 	unittest.main()

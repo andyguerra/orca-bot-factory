@@ -1,9 +1,13 @@
 """factory <command> [arguments]: the commands the scheduler, the station scripts and the bots run."""
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
 import traceback
 import unittest
 from pathlib import Path
@@ -64,8 +68,9 @@ def _lease(args: list[str]) -> int:
 
 
 def _tick(args: list[str]) -> int:
-	"""One tick of the scheduler. The automation's precheck treats exit 1 as normal and any other code as an alarm, so a
-	failure that stops the tick before it has a state folder to log in also exits 0."""
+	"""One tick of the scheduler. The automation's precheck treats exit 1 as normal and 0 as an alarm. A failure before
+	the tick has a state folder (an unreadable config, no git repo) alarms at most once an hour too: its hour is kept in
+	the temp folder, one stamp per factory folder."""
 	if args not in ([], ["--seed"]):
 		raise Usage("tick [--seed]")
 	try:
@@ -73,6 +78,15 @@ def _tick(args: list[str]) -> int:
 		return tick.Tick(ctx, tick.real_deps(ctx)).run(seed=bool(args))
 	except Exception as e:
 		print(f"factory: tick failed: {type(e).__name__}: {e}", file=sys.stderr)
+		now = int(os.environ.get("TICK_NOW") or time.time())
+		key = hashlib.sha1(str(FACTORY_DIR).encode()).hexdigest()[:12]
+		stamp = Path(tempfile.gettempdir()) / f"factory-tick-alarm-{key}"
+		try:
+			if now - int(stamp.read_text()) < 3600:
+				return 1
+		except (OSError, ValueError):
+			pass
+		host.write_atomic(stamp, str(now))
 		return 0
 
 
