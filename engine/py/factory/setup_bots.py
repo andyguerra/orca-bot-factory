@@ -135,10 +135,16 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 	launcher = f"{B}/{stations.LAUNCHER}"
 	for st in table:
 		labels = ",".join(c.label for c in st.chain)
-		script, args = (f"{B}/{st.precheck[0]}", st.precheck[1:]) if st.precheck else ("", ())
+		direct = bool(st.precheck) and st.precheck[0] == "factory"  # `factory <command>` runs through the launcher, not Git's bash
+		if direct:
+			script, args = launcher, st.precheck[1:]
+		else:
+			script, args = (f"{B}/{st.precheck[0]}", st.precheck[1:]) if st.precheck else ("", ())
 		for i, link in enumerate(st.chain):
 			if len(st.chain) > 1:  # `factory lane` decides whether this model has its turn, then runs the station's precheck
 				cmd = " ".join([f'"{launcher}"', "lane", labels, link.label, *([f'"{script}"', *args] if script else [])])
+			elif direct:
+				cmd = " ".join([f'"{script}"', *args])
 			else:
 				cmd = _script(script, *args) if script else ""
 			mk(st, link, st.name + ("" if i == 0 else _suffix(link.label)), cmd)

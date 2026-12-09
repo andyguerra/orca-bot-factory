@@ -42,7 +42,7 @@ for pr in $(gh pr list -R "$FACTORY_REPO" --state open --label factory:approved 
 	fi
 	if [ "$appr" != "$sha" ]; then
 		# Not counted as a `changes` round: the PR just goes back to review to approve this HEAD.
-		set_stage pr "$pr" review; issue="$(issue_of_pr "$pr")"; [ -z "$issue" ] || set_stage issue "$issue" review
+		set_stage pr "$pr" review; issue="$(item_of_pr "$pr")"; [ -z "$issue" ] || set_stage issue "$issue" review
 		shown="${appr:0:12}"
 		gh pr comment "$pr" -R "$FACTORY_REPO" --body "→ **review**: current HEAD ${sha:0:12} differs from the approved commit ${shown:-(no SHA found in the verdict)}; not merged, this HEAD needs review/QA again." >/dev/null
 		log_run shipper "pr#$pr" "blocked:unapproved-head" 0 "HEAD ${sha:0:12} != approved ${appr:-none}"; echo "PR=$pr BLOCKED head not approved"; continue

@@ -14,7 +14,9 @@ FACTORY_STATIONS=<table>, ORCA=<orca command>, SLOT=<slot.sh>, TICK_BUDGET=<seco
 """
 from __future__ import annotations
 
+import contextlib
 import fnmatch
+import io
 import os
 import time
 import traceback
@@ -50,6 +52,16 @@ class Deps:
 	wall: Callable[[], float] = time.time      # the real clock: error.log lines and the `--by` time of a one-off run
 
 
+def run_precheck(bin_dir: Path, words: list[str]) -> bool:
+	"""A station's precheck: exit 0 means there is work. `factory <command>` runs in this process, with no spawn and one
+	GitHub token for every station; any other first word is a script in factory/bin, run with Git's bash."""
+	if words[0] == "factory":
+		from . import cli
+		with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+			return cli.main(words[1:]) == 0
+	return host.run_bash(bin_dir / words[0], *words[1:]).returncode == 0
+
+
 def real_deps(ctx: Context, env: Mapping[str, str] | None = None) -> Deps:
 	env = os.environ if env is None else env
 	bin_dir = ctx.factory_dir / "bin"
@@ -59,7 +71,7 @@ def real_deps(ctx: Context, env: Mapping[str, str] | None = None) -> Deps:
 		orca=Orca(env.get("ORCA") or None),
 		now=int(env["TICK_NOW"]) if env.get("TICK_NOW") else int(time.time()),
 		table=Path(env.get("FACTORY_STATIONS") or ctx.factory_dir / "stations.tsv"),
-		precheck=lambda words: host.run_bash(bin_dir / words[0], *words[1:]).returncode == 0,
+		precheck=lambda words: run_precheck(bin_dir, words),
 		machine_slot=lambda: not slot.is_file() or host.run_bash(slot).returncode == 0,
 		fable_limited=lambda: limits.fable_limited(probe)[0],
 		codex_limited=lambda: limits.codex_limited(probe)[0],

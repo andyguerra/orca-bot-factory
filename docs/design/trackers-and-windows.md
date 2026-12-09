@@ -23,7 +23,7 @@ Measured on commit `e83a181`:
 - Agents call `gh` directly in 7 places, all in `lines/dev/PLAYBOOK.md`: `gh issue create` (Navigator), `gh pr list --search` (Weekly compass), `gh pr checkout` and `gh pr diff` (Builder, Reviewer, QA). The role notes in `roles/` and `engine/RUN.md` contain no `gh` calls.
 - Stage lives in `factory:<stage>` labels on both the issue and its pull request. `set_stage` in `engine/bin/lib.sh` writes both, and `project_sync` mirrors the issue stage to a GitHub Project column.
 - An item id is a number everywhere: `#N` in "Depends on" lines, `Closes #N` in PR bodies, `issue#N` in the run log, `factory/<N>-<slug>` in branch names.
-- Two rules in the tracker are security rules, not plumbing. `ready_issues` takes only issues authored by `FACTORY_OWNER`, so a stranger's issue never reaches a builder. `mouse.sh` treats removing the `qa:mouse-ok` label as a one-time permission.
+- Two rules in the tracker are security rules, not plumbing. The builders' list of ready issues takes only issues authored by `FACTORY_OWNER`, so a stranger's issue never reaches a builder. `mouse.sh` treats removing the `qa:mouse-ok` label as a one-time permission.
 
 ## What stops it on Windows today
 
@@ -34,12 +34,12 @@ Each item below was observed on this Windows 11 host with Orca, Git Bash 5.3, `g
 | Orca runs prechecks in `cmd.exe` | `setup-bots.sh:54` writes `"$B/tick.sh"; [ $? -eq 1 ] && exit 1; exit 0` | Orca's bundle spawns prechecks with Node `spawn(cmd, {shell: true})`, which is `cmd.exe` on Windows. `cmd.exe` cannot parse that string. |
 | `python3` is the Microsoft Store stub | `install.sh:55`, `tick.sh`, `codex-limited.sh`, `fable-limited.sh` | `install.sh` fails, so `./test.sh dev` fails before any test runs. |
 | No IANA time zone data | `tick.sh` `slots()` uses `zoneinfo` | `ZoneInfo('Asia/Ho_Chi_Minh')` raises `ZoneInfoNotFoundError`. Windows Python needs the `tzdata` package. |
-| No `lockf` | `tick.sh`, `claim.sh` | `lockf` is a BSD tool. Git Bash has neither `lockf` nor `flock`. |
+| No `lockf` | `tick.sh`, and the Builder's claim script | `lockf` is a BSD tool. Git Bash has neither `lockf` nor `flock`. |
 | BSD `date` flags | `date -r <epoch>` in `tick.sh` (4 places), `date -j` and `date -v` in tests | GNU `date -r` reads a file's time, so `date -r 0` fails. |
 | Symlinks off | the run workspace script's `ln -s` for the shared build folder (now `factory start`, a junction on Windows) | `core.symlinks=false`. Git Bash `ln -s` copies or fails without Developer Mode. |
 | macOS paths and tools | `/Applications/Orca.app` (3 scripts), `/opt/homebrew/bin`, `lsof`, `osascript`, `ditto`, `open -a` | The Orca CLI is at `%LOCALAPPDATA%\Programs\orca\resources\bin\orca`. |
 | `ffmpeg -pattern_type glob` | `evidence.sh` | Windows builds of ffmpeg do not support glob input. The frames are already numbered `%05d.jpg`. |
-| Codex runs commands in PowerShell | Playbook commands such as `eval "$(factory/bin/claim.sh opus)"` | Claude Code on Windows uses Git Bash. Codex uses PowerShell, so a station on a `codex:` model cannot run bash syntax. Inferred from Codex's Windows behavior, not tested here. |
+| Codex runs commands in PowerShell | Playbook commands such as the Builder's `eval "$(...)"` around its claim script | Claude Code on Windows uses Git Bash. Codex uses PowerShell, so a station on a `codex:` model cannot run bash syntax. Inferred from Codex's Windows behavior, not tested here. |
 
 ### Process spawn cost decides the implementation language
 
@@ -149,7 +149,7 @@ The station logic, such as claim, verdict, ship, and escalate, becomes plain fun
 ### Decisions inside the model
 
 - **Stage stays a label in every tracker.** GitHub uses `factory:ready`. Jira uses a label with a configurable prefix, `factory-ready` by default, because Jira labels allow no spaces and the colon has not been tested. The label is the source of truth, so the factory works with any Jira workflow and needs no Jira admin. Jira status becomes an optional board mirror, the same job `project_sync` does for the GitHub Project today. The mirror maps a stage to a status name and moves the item by transition name at run time, never by a saved transition id. A stage with no mapped status leaves the board alone.
-- **The pull request finds its item through a hidden marker,** `<!-- factory:item=ABC-123 -->`, in the PR body. The GitHub tracker adds `Closes #N`, and the Jira tracker puts the key in the PR title so Jira's development panel links it. This removes the GraphQL `closingIssuesReferences` call in `issue_of_pr`, which works only when issues and pull requests live in the same GitHub repository.
+- **The pull request finds its item through a hidden marker,** `<!-- factory:item=ABC-123 -->`, in the PR body. The GitHub tracker adds `Closes #N`, and the Jira tracker puts the key in the PR title so Jira's development panel links it. This removes the GraphQL `closingIssuesReferences` call in the shell helper that finds a pull request's issue, which works only when issues and pull requests live in the same GitHub repository.
 - **Dependencies keep the body convention.** The line `Depends on: #12, ABC-7` works in every tracker, and the parser accepts both id shapes. A tracker may also read native links, such as Jira "is blocked by". An unreadable dependency still raises `Unverified` and never counts as closed.
 - **Trust stays in the adapter.** GitHub checks the author. Jira checks the reporter's account id against `FACTORY_OWNER_JIRA`. Jira projects often have many reporters, so this rule matters more there than on GitHub.
 - **`take_flag` is the mouse rule.** The GitHub version is the current label DELETE that fails with 404 when the label is already gone. Jira has no conditional label delete. The Jira version must remove the label and then read the issue history to confirm that this run removed it. Until that exists, keep `qa:mouse-ok` on the forge side, where it lives today anyway.
@@ -190,7 +190,7 @@ factory/
 
 Project-specific commands become config entries, not line scripts. Examples are `verify = "tools/dev/verify.sh"`, `run_app`, and `release`. `release.sh` and `run-app.sh` are Puff's install and launch steps for macOS. They belong to the project, not the dev line.
 
-The playbook keeps its words. Its commands change from `factory/bin/claim.sh opus` to `factory claim opus`, and the 7 direct `gh` calls become `factory item create`, `factory change list --merged-since`, `factory change checkout`, and `factory change diff`. No command uses `eval` or `$(...)`, so the same line runs in every shell.
+The playbook keeps its words. Its commands change from the scripts in `factory/bin` to `factory claim opus` and the like, and the 7 direct `gh` calls become `factory item create`, `factory change list --merged-since`, `factory change checkout`, and `factory change diff`. No command uses `eval` or `$(...)`, so the same line runs in every shell.
 
 ## What not to port
 
@@ -207,7 +207,7 @@ Each phase ends with a check that runs on both macOS and Windows.
 
 1. **Subtract.** Move Puff's `release.sh`, `run-app.sh`, the Godot app name, and the Vietnamese chat default into project config. Check: `./test.sh dev` passes on macOS with no behavior change.
 2. **Engine in Python.** Port `tick`, `lease`, `workspace`, `cleanup`, `brief`, the run log, and the limit checks. The line's bash scripts call `factory log-run` and friends. Delete each engine script in the same change that ports it. Check: the `tick-test.sh` and `cleanup-test.sh` cases pass as Python tests on both systems. Then run one real scheduled Nhịp on Windows through `factory.cmd tick` and time it.
-3. **Ports with GitHub adapters.** Write `ports.py`, the in-memory fakes, and the GitHub tracker and forge. Port one dev-line script at a time, in this order: `still-mine`, `next-pr`, `has-work`, `claim`, `open-pr`, `gate`, `verdict`, `escalate`, `ship`, `mouse`, `digest`, `liaison`. Port each script's test cases first, then delete the script and update the playbook lines that call it. Check: the full dev suite passes, then one PR goes through build, review, QA, and ship on a test repository.
+3. **Ports with GitHub adapters.** Write `ports.py`, the in-memory fakes, and the GitHub tracker and forge. Port one dev-line script at a time, in this order: `still-mine`, `next-pr`, `has-work`, `claim` (done: the GitHub adapter, its in-memory fake, the line's Python commands and these four), `open-pr`, `gate`, `verdict`, `escalate`, `ship`, `mouse`, `digest`, `liaison`. Port each script's test cases first, then delete the script and update the playbook lines that call it. Check: the full dev suite passes, then one PR goes through build, review, QA, and ship on a test repository.
 4. **Jira tracker.** Add the Jira adapter, `factory setup jira` to create labels and record the status map, and the run log v1.1 change agreed with Bot Metrics. Check: one Jira item goes from `ready` to merged with its pull request on GitHub.
 
 ## Open questions to settle by running

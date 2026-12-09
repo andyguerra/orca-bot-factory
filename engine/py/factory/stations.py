@@ -30,7 +30,7 @@ class Station:
 	effort: str
 	cron: str
 	grace: int  # minutes a missed slot may still be dispatched
-	precheck: tuple[str, ...]  # a script in factory/bin and its arguments; empty = always work
+	precheck: tuple[str, ...]  # a script in factory/bin, or `factory <command>`, with its arguments; empty = always work
 	section: str
 	task: str  # "" = none
 

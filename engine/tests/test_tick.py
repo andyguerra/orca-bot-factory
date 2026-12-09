@@ -2,7 +2,9 @@
 slot, prechecks and limit checks, in a temp repo that holds a copy of the installed factory/. No network, no real automations."""
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import io
 import json
 import os
 import re
@@ -14,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from factory import host, lease, setup_bots, stations, tick
+from factory import cli, host, lease, setup_bots, stations, tick
 from factorytest import TempRepo
 from fakes import FakeOrca
 
@@ -605,6 +607,18 @@ class AlarmTest(TickCase):
 		self.assertEqual(r.ctx.factory_dir / "stations.tsv", tick.real_deps(r.ctx, {}).table)
 
 
+	def test_a_factory_command_precheck_runs_in_this_process_and_prints_nothing(self):
+		"""`factory <command>` in the precheck column: its exit code decides, its output is not the tick's"""
+		def main(argv):
+			print("oldest PR: 7")
+			return 0 if argv == ["next-pr", "qa"] else 1
+		out = io.StringIO()
+		with mock.patch("factory.cli.main", side_effect=main), contextlib.redirect_stdout(out):
+			self.assertTrue(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "qa"]))
+			self.assertFalse(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "review"]))
+		self.assertEqual("", out.getvalue())
+
+
 class SeedTest(TickCase):
 	def test_seed_fills_only_missing_slots(self):
 		"""--seed keeps an existing .slot | --seed records the latest slot | --seed dispatches nothing"""
@@ -642,6 +656,14 @@ class RealTableTest(TickCase):
 		"""real table: every row has 10 columns | real table: valid keys"""
 		self.assertEqual([], [x for x in self.rows if len(x.split("\t")) != 10])
 		self.assertEqual([], [x for x in self.rows if not re.fullmatch(r"[a-z0-9-]+", x.split("\t")[0])])
+
+	def test_every_precheck_is_a_script_in_bin_or_a_factory_command(self):
+		"""real table: every precheck exists"""
+		for row in self.rows:
+			words = row.split("\t")[7].split()
+			if words and words != ["-"]:
+				found = cli._find(words[1]) if words[0] == "factory" and len(words) > 1 else (self.real.parent / "bin" / words[0]).is_file()
+				self.assertTrue(found, row)
 
 	def test_every_station_has_the_expected_latest_slot(self):
 		"""real table: every station has a slot | real table: compass Monday 8:30 | real table: health Sunday 10:00 |

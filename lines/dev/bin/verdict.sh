@@ -15,7 +15,7 @@ if [ -n "$want" ]; then
 		die "PR #$pr is at '${cur:-no stage}', no longer $want: another run already finished it. No verdict written; stopping this run." ;;
 	esac
 fi
-issue="$(issue_of_pr "$pr")"
+issue="$(item_of_pr "$pr")"
 # A hidden mark records the PR's HEAD SHA at verdict time so the Shipper merges only the approved commit.
 # If HEAD cannot be read, stop before writing anything: a verdict without a SHA can never ship.
 head_sha="$(gh pr view "$pr" -R "$FACTORY_REPO" --json headRefOid --jq .headRefOid 2>/dev/null || true)"

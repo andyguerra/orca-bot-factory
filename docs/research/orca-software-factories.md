@@ -30,7 +30,7 @@ Three limits rule these products out as replacements. First, **each one is a sin
 
 | Project | Trackers | Native Windows | Stage model | Claiming / leasing | License | Maturity (stars, last activity) | Closeness to orca-bot-factory |
 |---|---|---|---|---|---|---|---|
-| orca-bot-factory ([repo](https://github.com/ngoclinh93qt/orca-bot-factory)) | GitHub Issues + Project | No: "Needs macOS" | 9 stages, one persona bot per station, owner-gated design/arch | Local TTL lease file + assignee (`engine/bin/factory lease`, `lines/dev/bin/claim.sh`) | MIT | 4, 2026-12-02 | Baseline |
+| orca-bot-factory ([repo](https://github.com/ngoclinh93qt/orca-bot-factory)) | GitHub Issues + Project | No: "Needs macOS" | 9 stages, one persona bot per station, owner-gated design/arch | Local TTL lease file + assignee (`engine/bin/factory lease`, `factory claim`) | MIT | 4, 2026-12-02 | Baseline |
 | vmxmy/orca-factory ([repo](https://github.com/vmxmy/orca-factory)) | GitHub, Feishu | No: always-on macOS | Coordinator + workers, gate rerun, FIFO merge, risk lanes | Single-instance driver lock, `ready-for-agent` label | MIT | 1, 2026-12-01 | High (architecture), no Jira |
 | clioo/orca-kanban ([repo](https://github.com/clioo/orca-kanban)) | Jira, Linear, GitHub import | No: macOS ARM only | Column prompts on entry, cron, PR change | Local SQLite board | MIT | 1, 2026-10-12 | Medium (has Jira) |
 | razshlomo/orca-kanban ([repo](https://github.com/razshlomo/orca-kanban)) | Own board | Not mentioned | One card at a time | Atomic SQLite claim | MIT | 0, 2026-09-24 | Low |

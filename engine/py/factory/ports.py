@@ -15,11 +15,18 @@ ItemId = NewType("ItemId", str)
 ChangeId = NewType("ChangeId", str)
 
 ITEM_MARK = re.compile(r"<!-- factory:item=([A-Za-z0-9_-]+) -->")
+CLOSES = re.compile(r"\b(?:closes|fixes|resolves)\s+#(\d+)", re.IGNORECASE)
+DEPENDS_LINE = re.compile(r"depends on|phụ thuộc", re.IGNORECASE)  # "Phụ thuộc" is what older issues say
+DEPENDENCY = re.compile(r"#(\d+)|\b([A-Z][A-Z0-9]*-\d+)\b")
 VERDICT_MARK = re.compile(r"\A<!-- factory:([a-z]+):([a-z-]+)(?: sha=([0-9a-f]{40}))? -->")
 
 
 class Unverified(Exception):
 	"""A fact the caller needs could not be read (network, permissions, a missing item). Never treat it as a yes or a no."""
+
+
+class Refused(Exception):
+	"""A write that did not happen (network, permissions, a refusal). The item or change is as it was, or in an unknown state."""
 
 
 @dataclass(frozen=True)
@@ -32,6 +39,7 @@ class Item:
 	trusted: bool              # written by the owner (the adapter decides how to tell)
 	open: bool
 	url: str
+	created_at: str            # ISO 8601 UTC; items of several trackers are ordered by it
 
 
 @dataclass(frozen=True)
@@ -89,9 +97,29 @@ def verdicts_in(comments: Iterable[Comment]) -> list[Verdict]:
 	return out
 
 
+def item_in(body: str) -> ItemId | None:
+	"""The item a change's body names: the factory's mark, else the first `Closes #N` (older changes have only that)."""
+	m = ITEM_MARK.search(body)
+	if m:
+		return ItemId(m.group(1))
+	m = CLOSES.search(body)
+	return ItemId(m.group(1)) if m else None
+
+
+def dependencies_in(body: str, own: str = "") -> list[str]:
+	"""Ids on the body's "Depends on" lines ("#12" or "ABC-7"), once each, in the order written. A mention on any other
+	line is not a dependency, and neither is the item itself."""
+	found: dict[str, None] = {}
+	for line in body.splitlines():
+		if DEPENDS_LINE.search(line):
+			found.update(dict.fromkeys(a or b for a, b in DEPENDENCY.findall(line)))
+	found.pop(own, None)
+	return list(found)
+
+
 class Tracker(Protocol):
 	def get(self, id: ItemId) -> Item: ...                      # consistent read; raises Unverified
-	# Open items at that stage (None: any) carrying every flag, lowest id first; a consistent read, never a lagging search.
+	# Open items at that stage (None: any) carrying every flag, oldest created first (ties: id); a consistent read, never a lagging search.
 	def query(self, stage: str | None = None, flags: Iterable[str] = (), trusted_only: bool = True) -> list[Item]: ...
 	def set_stage(self, id: ItemId, stage: str) -> None: ...    # idempotent; drops every other stage
 	def set_flags(self, id: ItemId, add: Iterable[str] = (), remove: Iterable[str] = ()) -> None: ...
@@ -104,7 +132,7 @@ class Tracker(Protocol):
 
 class Forge(Protocol):
 	def get(self, id: ChangeId) -> Change: ...                  # raises Unverified
-	def query(self, stage: str | None = None, flags: Iterable[str] = ()) -> list[Change]: ...  # open, lowest id first
+	def query(self, stage: str | None = None, flags: Iterable[str] = ()) -> list[Change]: ...  # open, oldest created first (ties: id)
 	def find_open(self, branch: str) -> Change | None: ...
 	def merged_since(self, since: str) -> list[Change]: ...
 	def with_flag(self, flag: str) -> list[Change]: ...         # open or merged (not closed unmerged), any age

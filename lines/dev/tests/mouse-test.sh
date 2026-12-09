@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests the QA picker (next-pr.sh) and the mouse lock (mouse.sh) with a fake gh, on a copy of factory/ in a temp repo.
-# Run when either changes: bash factory/tests/mouse-test.sh
+# Tests the mouse lock (mouse.sh) with a fake gh, on a copy of factory/ in a temp repo. (The QA picker, `factory next-pr qa`,
+# is tested in test_next_pr.py.) Run when mouse.sh changes: bash factory/tests/mouse-test.sh
 set -uo pipefail
 src="$(cd "$(dirname "$0")/.." && pwd -P)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
@@ -47,19 +47,7 @@ pr() { # number label...
 }
 fixture() { jq -s . >"$FIX"; }
 
-# 1. Picker: qa:mouse-ok only matters at factory:qa, or needs-human with QA's qa:needs-mouse mark.
-{ pr 1 factory:review qa:mouse-ok; pr 2 factory:rework qa:mouse-ok; pr 4 factory:needs-human qa:mouse-ok
-  pr 6 factory:qa size:S; } | fixture
-check "other review/rework/needs-human do not jump ahead, falls back to factory:qa" 6 "$("$bin/next-pr.sh" qa)"
-{ pr 1 factory:review qa:mouse-ok; pr 5 factory:needs-human qa:needs-mouse qa:mouse-ok; pr 6 factory:qa size:S; } | fixture
-check "needs-human waiting for the mouse goes first" 5 "$("$bin/next-pr.sh" qa)"
-check "size filter still applies (S)" 6 "$("$bin/next-pr.sh" qa S)"
-check "size filter still applies (M)" 5 "$("$bin/next-pr.sh" qa M)"
-check "the Reviewer ignores the mouse label" 1 "$("$bin/next-pr.sh" review)"
-{ pr 1 factory:review qa:mouse-ok; } | fixture
-"$bin/next-pr.sh" qa >/dev/null 2>&1; check "no QA PR means exit 1" 1 "$?"
-
-# 2. The mouse lock.
+# 1. The mouse lock.
 { pr 1 factory:review qa:mouse-ok; pr 5 factory:needs-human qa:needs-mouse qa:mouse-ok; } | fixture
 "$bin/mouse.sh" claim 1 >/dev/null 2>&1; check "a PR still in review cannot borrow the mouse" 1 "$?"
 check "...and the label stays" true "$(jq '.[]|select(.number==1)|any(.labels[];.name=="qa:mouse-ok")' "$FIX")"
@@ -70,7 +58,7 @@ check "the approval label is removed" false "$(jq '.[]|select(.number==5)|any(.l
 "$bin/mouse.sh" release 5; check "release the lock" 0 "$?"
 "$bin/mouse.sh" claim 5 >/dev/null 2>&1; check "an approval is used once" 1 "$?"
 
-# 3. The mouse only after GitHub confirms the label removal; every failure releases the lock.
+# 2. The mouse only after GitHub confirms the label removal; every failure releases the lock.
 lock="$tmp/repo/.git/factory/mouse.lock"
 held() { [ -d "$lock" ] && echo yes || echo no; }
 for mode in read delete; do
@@ -83,7 +71,7 @@ GH_RACE=7 "$bin/mouse.sh" claim 7 >/dev/null 2>&1; check "label withdrawn mid-cl
 check "...and releases the lock" no "$(held)"
 ( GH_FAIL=read; . "$bin/lib.sh"; label_rm 7 qa:mouse-ok ) >/dev/null 2>&1 || r=$?; check "label_rm fails when the label read fails" 1 "${r:-0}"
 
-# 4. The lock never expires by itself: a long QA run keeps the mouse, the next run waits.
+# 3. The lock never expires by itself: a long QA run keeps the mouse, the next run waits.
 { pr 7 factory:qa qa:mouse-ok; pr 8 factory:qa qa:mouse-ok; } | fixture
 "$bin/mouse.sh" claim 7 >/dev/null; check "the first run gets the mouse for PR 7" yes "$(held)"
 touch -t 202001010000 "$lock"
