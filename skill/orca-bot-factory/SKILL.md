@@ -46,7 +46,7 @@ line's files, unless the owner asks for `--force`.
 Edit the station's row in `factory/stations.tsv`. The columns are separated by tabs:
 `key bot name chain effort cron grace precheck section task`.
 
-- `precheck` is a script in `factory/bin`. Exit 0 means there is work.
+- `precheck` is a script in `factory/bin`, or `factory <command> [arguments]` (for example `factory next-pr qa`). Exit 0 means there is work.
 - `section` picks the role notes and the `brief.tsv` row.
 
 Commit the change, then rerun `factory/bin/factory setup-bots`. A new section also needs a row in
@@ -63,7 +63,7 @@ Commit the change, then rerun `factory/bin/factory setup-bots`. A new section al
 1. `orca automations list`: Nhịp exists and is enabled.
 2. There is no `nhip/paused` file.
 3. Read the tail of `nhip/error.log`.
-4. Run the station's precheck by hand from the main checkout: `factory/bin/<precheck>; echo $?`. Exit 1 means no
+4. Run the station's precheck by hand from the main checkout: `factory/bin/<precheck>; echo $?` (for `factory <command>`: `factory/bin/factory <command>; echo $?`). Exit 1 means no
    work, which is normal.
 5. A lease stuck from a dead run is in `nhip/<key>.lease`. Nhịp frees it after the TTL in `FACTORY_LEASE_TTL`.
 6. Out of model limit: `factory/bin/factory limited codex` or `limited fable` exits 0 while limited, and the chain
@@ -76,7 +76,9 @@ Commit the change, then rerun `factory/bin/factory setup-bots`. A new section al
 3. Write `PLAYBOOK.md`, with a `## Stages` section and one `## <Section>` per station, and fill `brief.tsv`.
 4. Write `stations.tsv` and one precheck per station that takes work. A precheck must be cheap: `gh` and files
    only, never a model.
-5. Put the line's helpers in `bin/lib-line.sh`. The engine's `factory/bin/lib.sh` sources it.
+5. Put the line's helpers in `bin/lib-line.sh`. The engine's `factory/bin/lib.sh` sources it. A line's own Python commands go in
+   `py/line/__init__.py` as `COMMANDS = {name: fn(args) -> exit code}`; `install.sh` copies them to `factory/py/line/` and
+   `factory <name>` runs them. Its tests are `tests/test_*.py`.
 6. Run `./test.sh <name>` in the factory source, then `install.sh --line <name> <repo>`.
 
 A repository holds one line in `factory/`. To run two lines on one product, give each line its own repository,

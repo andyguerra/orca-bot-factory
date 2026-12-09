@@ -12,7 +12,7 @@ from factorytest import TempRepo
 from fakes import FakeOrca
 
 TABLE = ("#key\tbot\tname\tchain\teffort\tcron\tgrace\tprecheck\tsection\ttask\n"
-	"qa\tBig Head\tQA\tcodex:gpt-x,opus:opus\thigh\t*/15 * * * *\t10\tnext-pr.sh qa\tqa\t-\n"
+	"qa\tBig Head\tQA\tcodex:gpt-x,opus:opus\thigh\t*/15 * * * *\t10\tfactory next-pr qa\tqa\t-\n"
 	"digest\tLaurie\tDigest\tsonnet:sonnet\tlow\t0 21 * * *\t720\t-\tshipper\tonly run digest.sh\n")
 
 
@@ -119,8 +119,8 @@ class StationsModeTest(SetupCase):
 		qa, qa2 = self.orca.created
 		self.assertEqual(("acme-app · QA", "Big Head", "codex", "gpt-x", "*/15 * * * *", 10),
 			(qa["name"], qa["bot"], qa["agent"], qa["model"], qa["trigger"], qa["grace"]))
-		self.assertEqual(f'"{self.launcher}" lane codex,opus codex "{self.B}/next-pr.sh" qa', qa["precheck"])
-		self.assertEqual(("acme-app · QA (Opus fallback)", "claude", "opus", f'"{self.launcher}" lane codex,opus opus "{self.B}/next-pr.sh" qa'),
+		self.assertEqual(f'"{self.launcher}" lane codex,opus codex "{self.launcher}" next-pr qa', qa["precheck"])
+		self.assertEqual(("acme-app · QA (Opus fallback)", "claude", "opus", f'"{self.launcher}" lane codex,opus opus "{self.launcher}" next-pr qa'),
 			(qa2["name"], qa2["agent"], qa2["model"], qa2["precheck"]))
 		self.assertEqual(f"Project: acme-app ({self.M}, GitHub acme/app). Station: qa. Follow {self.M}/factory/RUN.md. "
 			"Start with this one command; its first line WORKTREE=<path> is this run's worktree, then it prints everything "
@@ -130,6 +130,16 @@ class StationsModeTest(SetupCase):
 		self.assertIn("Task for this run: only run digest.sh.", d["prompt"])
 		self.assertEqual(["removed acme-app · Nhịp", "removed pending run p1", "created acme-app · QA",
 			"created acme-app · QA (Opus fallback)", "updated acme-app · Digest"], self.said)
+
+	def test_a_factory_command_precheck_runs_through_the_launcher_not_bash(self):
+		table = self.repo.factory / "stations.tsv"
+		table.write_text(TABLE.splitlines(True)[0] + "ship\tLaurie\tShip\tsonnet:sonnet\tlow\t25,55 * * * *\t10\tfactory next-pr approved\tshipper\t-\n",
+			encoding="utf-8", newline="\n")
+		try:
+			self.run_setup(self.ctx('FACTORY_SCHEDULER="stations"\n'))
+		finally:
+			table.write_text(TABLE, encoding="utf-8", newline="\n")
+		self.assertEqual(f'"{self.launcher}" next-pr approved', self.orca.created[0]["precheck"])
 
 	def test_the_machine_slot_gate_goes_in_front_and_waits_for_daily_jobs(self):
 		slot = self.repo.tmp / "slot.sh"

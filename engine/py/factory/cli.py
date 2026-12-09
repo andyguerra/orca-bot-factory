@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import os
 import re
 import subprocess
@@ -30,6 +31,24 @@ USAGE = """usage: factory <command> [arguments]
   start <station> [<key>:<at>]                      make this run's worktree; print WORKTREE=<path> and the brief
   test                                              run the factory's Python tests
   tick [--seed]                                     one scheduler tick: exit 1 normal, 0 alarm; --seed only records the current slots"""
+
+
+def _line():
+	"""The installed line's own commands: its `line` package (factory/py/line), or None when the line ships no Python."""
+	return importlib.import_module("line") if importlib.util.find_spec("line") else None
+
+
+def _find(name: str):
+	"""A command of the engine, else of the line."""
+	if name in COMMANDS:
+		return COMMANDS[name]
+	line = _line()
+	return line.COMMANDS.get(name) if line else None
+
+
+def usage() -> str:
+	line = _line()
+	return USAGE + (f"\n{line.USAGE}" if line else "")
 
 
 def _log_run(args: list[str]) -> int:
@@ -154,11 +173,12 @@ COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "lane": _lane, "leas
 
 
 def main(argv: list[str]) -> int:
-	if not argv or argv[0] in ("-h", "--help") or argv[0] not in COMMANDS:
-		print(USAGE, file=sys.stderr)
+	command = _find(argv[0]) if argv else None
+	if command is None:
+		print(usage(), file=sys.stderr)
 		return 2
 	try:
-		return COMMANDS[argv[0]](argv[1:])
+		return command(argv[1:])
 	except Usage as e:
 		print(f"usage: factory {e}", file=sys.stderr)
 		return 2

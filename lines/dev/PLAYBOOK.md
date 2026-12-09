@@ -6,6 +6,8 @@ Every bot reads the root `AGENTS.md` first, then its own SOUL.md (`~/.orca/bots/
 
 `$STATE` below is `$(git rev-parse --git-common-dir)/factory` (shared by every worktree, never committed). Run log: `$STATE/runs.jsonl`, in the [bot run log standard](spec/README.md) (write it only through `factory/bin/factory log-run <station> <ref> <result> [rounds] [note]`, which adds the shared words).
 
+`factory <command>` below means `factory/bin/factory <command>`. In cmd.exe or PowerShell on Windows type `factory\bin\factory.cmd <command>` instead (`RUN.md` step 1); the arguments and the output are the same.
+
 ## Language: English for the record, Vietnamese only in chat
 
 Owner decision, 2026-11-30. **Everything a bot writes into the repo or GitHub is in English:** issue and PR titles and bodies, commits, issue and PR comments, review and QA reports, `stage.sh` and `factory log-run` notes, changelog entries, new or edited docs in `docs/` and `factory/`, code comments, Orca Items, and messages between bots (`orca orchestration send`).
@@ -80,7 +82,7 @@ Monica **does not code**: no edits to code, config or docs, no workers that edit
    - `needs:arch` if it touches any of: state ownership, protocol (`protocol/proto`), the Core/Body boundary, runtime order, persistence or DB migration, a new crate or service, a large dependency, money or permission flows (exactly the list in AGENTS.md §10).
    - `risk:*` if it touches money, auth, user data or infrastructure.
    - `builder:opus` for `size:M` or `ui`; otherwise `builder:sonnet`.
-   - When issues have an order: write one line `**Depends on: #N, #M (merge first).**` in the issue (older issues with `Phụ thuộc:` are still read). `claim.sh` and `has-work.sh` skip an issue while any `#N` on that line is still open (logging `skipped-deps` in `runs.jsonl`); when the state of a `#N` cannot be read the issue is skipped until the next run as well (logging `deps-error`), never treated as closed. Put only the dependency numbers on that line; do not mention other issue numbers there.
+   - When issues have an order: write one line `**Depends on: #N, #M (merge first).**` in the issue (older issues with `Phụ thuộc:` are still read). `factory claim` and `factory has-work` skip an issue while any `#N` on that line is still open (logging `skipped-deps` in `runs.jsonl`); when the state of a `#N` cannot be read the issue is skipped until the next run as well (logging `deps-error`), never treated as closed. Put only the dependency numbers on that line; do not mention other issue numbers there.
 3. Create the issue from `.github/ISSUE_TEMPLATE/factory.md` with `gh issue create -R acme/app --body-file …`, the labels above and **one** stage label: `factory:design` with needs:design, otherwise `factory:arch` with needs:arch, otherwise `factory:ready`.
 4. Write 1–3 **hidden scenarios** for QA in `$STATE/qa/holdout-<issue>.md`. Never put them in the issue.
 5. With `needs:design`: hand it to Gavin (`bot:Gavin`). The design team runs itself: Gavin writes the brief with concept images in the issue and hands Erlich the job of building 2–3 options in Claude Design (each with its key states); the two discuss, **Erlich decides** and writes "Decided" with the artifact link in the issue, and Gavin reports back to Monica. Monica only checks that the chosen option serves the issue's goal and criteria (if not, back to Gavin with the reason; no artifact link, back again), then `factory/bin/stage.sh issue <n> arch` (if needs:arch remains) or `ready`.
@@ -109,8 +111,8 @@ Keeps the project on course. Monica only reads and reports; she changes nothing.
 
 ## Builder · Dinesh (`builder-opus` at :00/:30, `builder-sonnet` at :15/:45, 8–23h)
 
-1. `eval "$(factory/bin/claim.sh <opus|sonnet>)"`. No work: stop.
-2. `MODE=new`: `git fetch -q origin && git switch -c "$BRANCH" origin/main`. `MODE=rework`: `gh pr checkout "$PR"`, read the latest `factory:*:changes` comments on the PR.
+1. `factory/bin/factory claim <opus|sonnet>`. It prints the lines `MODE=`, `ISSUE=`, `PR=` and `BRANCH=`; use those values below. Exit 1 (no work, or the lane is full): stop.
+2. `MODE=new`: `git fetch -q origin`, then `git switch -c <BRANCH> origin/main`. `MODE=rework`: `gh pr checkout <PR>`, read the latest `factory:*:changes` comments on the PR.
 3. Per `docs/handoffs/README.md`: task id `<YYYY-MM-DD>-factory-<issue>`, create the checkpoint, register it.
 4. Read the issue: user scenarios, chosen design, approved architecture. **Do not read** `$STATE/qa/holdout-*`.
 5. Stay in scope and follow the four Karpathy principles: state your assumptions, and where the issue is ambiguous ask Monica instead of choosing silently; minimal code, no abstraction or configuration nobody asked for; surgical changes, every changed line traces to the issue, no drive-by refactors; turn the criteria into steps with a check. Follow AGENTS.md (architecture, docs, an ADR when needed). **Not every task gets a test.** Write tests only for the complex, error-prone parts: branching logic, calculations, state and protocol, stored data, `risk:*` work, or a bug that came back. Small fixes, UI tweaks, copy and config get none.
@@ -148,7 +150,7 @@ How to use it for real (QA and the Reviewer, each in its own run):
 
 ## Reviewer · Gilfoyle · `reviewer` (Fable → GPT → Opus, at :10 and :40, 8–23h)
 
-1. `n=$(factory/bin/next-pr.sh review)` (the oldest PR waiting for review, any size). Before each heavy step, and when the run resumes after a pause: `factory/bin/still-mine.sh $n review review`; exit 1 means stop with `NO_REPLY`, any other code means skip the heavy step and report the error (see `RUN.md` 3a).
+1. `factory/bin/factory next-pr review` prints the number of the oldest PR waiting for review (any size); that is `$n` below, and no output (exit 1) means no PR: stop. Before each heavy step, and when the run resumes after a pause: `factory/bin/factory still-mine $n review review`; exit 1 means stop with `NO_REPLY`, any other code means skip the heavy step and report the error (see `RUN.md` 3a).
 2. Read the issue (scenarios, approved architecture), `gh pr diff $n`, the files involved.
 3. Check: wrong logic, edge cases, scope drifting from the spec, dead code, data deletion, violations of AGENTS.md §2/§6/§7. **Architecture drift**: the diff touches the §10 list while the issue has no `needs:arch`, or differs from the approved note → `needs-human`.
 4. Tests: require them only for the complex, error-prone parts (see Builder step 5). Do not require tests for simple work, do not argue style, do not audit security (Gilfoyle does that in the weekly `security` run).
@@ -157,7 +159,7 @@ How to use it for real (QA and the Reviewer, each in its own run):
 
 ## QA · Big Head · `qa` (GPT → Sonnet, at :20 and :50, 8–23h)
 
-1. `n=$(factory/bin/next-pr.sh qa)` (the oldest PR waiting for QA, any size). A PR the owner lent the mouse to (`qa:mouse-ok`) is taken first, but only while it is in `factory:qa`, or in `needs-human` with the `qa:needs-mouse` mark QA wrote; on a PR still in review, rework, or needs-human for another reason the label has no effect. Put the PR in one of the three tiers (section above) and write the tier and the reason at the top of the report. Before each heavy step, and when the run resumes after a pause: `factory/bin/still-mine.sh $n qa qa`; exit 1 means stop with `NO_REPLY`, any other code means skip the heavy step and report the error (see `RUN.md` 3a).
+1. `factory/bin/factory next-pr qa` prints the number of the oldest PR waiting for QA (any size); that is `$n` below, and no output (exit 1) means no PR: stop. A PR the owner lent the mouse to (`qa:mouse-ok`) is taken first, but only while it is in `factory:qa`, or in `needs-human` with the `qa:needs-mouse` mark QA wrote; on a PR still in review, rework, or needs-human for another reason the label has no effect. Put the PR in one of the three tiers (section above) and write the tier and the reason at the top of the report. Before each heavy step, and when the run resumes after a pause: `factory/bin/factory still-mine $n qa qa`; exit 1 means stop with `NO_REPLY`, any other code means skip the heavy step and report the error (see `RUN.md` 3a).
 2. **Batch** or **not needed:** read the diff and the issue, check each criterion, look at the gate, conclude. Do not run the app. Batch tier: label the PR `qa:batch`.
 3. **Use it now:** Settings on the Mac is SwiftUI (`TobiNativeUI`); a build without `libTobiNativeUI.dylib` is a defect. `gh pr checkout $n`, run the app isolated, and use it like a user as described above: each scenario in the issue, then the hidden scenarios in `$STATE/qa/holdout-<issue>.md`, then explore like a newcomer (first encounter, wrong input, rapid clicking, hide/show, restart, no network). Record each scenario, capture the moments worth noting, comment under every image or clip.
 3a. **The real mouse, only with the owner's consent for each run.** A scenario that only works with the real mouse (the window reports `background_unavailable`, a real pointer hover is needed, a click must go through the window server) must not pass on a headless test.

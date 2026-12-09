@@ -38,7 +38,8 @@ git clone https://github.com/ngoclinh93qt/orca-bot-factory ~/orca-bot-factory
 cd /path/to/your-repo
 ```
 
-This creates `factory/`: the engine and dev line scripts in `factory/bin`, their tests in `factory/tests`, and the
+This creates `factory/`: the engine and dev line scripts in `factory/bin`, the Python program behind `factory <command>`
+in `factory/py` (the engine's and the line's commands), their tests in `factory/tests`, and the
 line's playbook, stations, role notes and a new `config.sh`. To update later, run the same command: scripts and
 tests are replaced, your edited files are kept.
 
@@ -131,7 +132,7 @@ These parts are written for Puff. Change them to fit your repo:
 Then check the scripts:
 
 ```sh
-factory/bin/factory test      # the engine's Python tests: the scheduler, the run log, leases
+factory/bin/factory test      # the Python tests: the scheduler, the run log, leases, the GitHub adapter, the line's commands
 for t in factory/tests/*-test.sh; do bash "$t" >/dev/null || echo "FAILED: $t"; done
 factory/bin/factory test   # on Windows, from cmd.exe or PowerShell: factory\bin\factory.cmd test
 ```

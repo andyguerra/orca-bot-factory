@@ -1,0 +1,297 @@
+"""An in-memory GitHub REST server for the adapters' tests: issues and pull requests (one number space, like GitHub),
+labels, comments, assignees, commit statuses, merges, ref deletes, Project mutations, and Link-header pagination.
+
+`FakeGitHub.transport` is what `factory.github.Client` calls in place of the network, so the real adapters run over it
+with no sockets. A request is answered the way GitHub answers it (404 for a label that is not on the item, 409 for a
+merge of a stale sha, newest-first lists), so a test that passes here is not leaning on a convenience the real API lacks.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import threading
+import time
+import urllib.parse
+from pathlib import Path
+
+from factory import github
+from factorytest import TempRepo
+
+TOKEN = "test-token"
+CONFIG = """FACTORY_REPO="acme/app"
+FACTORY_OWNER="acme"
+FACTORY_STATUS_CONTEXT="factory/checks"
+FACTORY_STAGES="idea design arch ready building review rework qa approved needs-human"
+FACTORY_PR_CLEAR_OFF_NEEDS_HUMAN="qa:needs-mouse"
+FACTORY_WIP_OPUS=1
+FACTORY_WIP_SONNET=1
+FACTORY_PROJECT_ID=""
+FACTORY_STATUS_FIELD_ID=""
+FACTORY_DIGEST_ISSUE=""
+FACTORY_LIAISON_ISSUE=""
+FACTORY_TRACKER=""
+"""
+
+
+class FakeGitHub:
+	def __init__(self, repo: str = "acme/app", page_size: int = 100, latency: float = 0.0):
+		self.repo = repo
+		self.page_size = page_size      # the most items a page holds, whatever per_page asks for
+		self.latency = latency          # seconds a list request takes: widens the window two parallel callers race in
+		self.token = TOKEN
+		self.signed_out = False
+		self.actor = "factory-bot"      # who comments and statuses come from
+		self.items: dict[int, dict] = {}
+		self.statuses: dict[str, list[dict]] = {}
+		self.branches: set[str] = set()
+		self.deleted_branches: list[str] = []
+		self.graphql: list[dict] = []   # the bodies of /graphql requests
+		self.graphql_errors = False
+		self.calls: list[tuple[str, str]] = []  # (method, path and query) of every request, in order
+		self._rules: list[list] = []
+		self._tick = 0
+		self._status_id = 0
+		self._lock = threading.RLock()
+
+	# --- building the world ---
+
+	def _now(self) -> str:
+		self._tick += 1
+		return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(1_700_000_000 + self._tick))
+
+	def _number(self, number: int | None) -> int:
+		return number or max(self.items, default=0) + 1
+
+	def add_issue(self, title: str = "", labels=(), body: str = "", author: str = "acme", state: str = "open",
+			number: int | None = None) -> int:
+		with self._lock:
+			n = self._number(number)
+			self.items[n] = {"number": n, "pr": False, "title": title or f"Task {n}", "body": body, "state": state,
+				"labels": list(labels), "user": author, "assignees": [], "comments": [],
+				"created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(1_600_000_000 + n * 10))}  # GitHub numbers rise with time
+			self.items[n]["updated_at"] = self.items[n]["created_at"]
+			return n
+
+	def add_pr(self, title: str = "", labels=(), body: str = "", branch: str | None = None, sha: str | None = None,
+			author: str = "acme", state: str = "open", number: int | None = None, mergeable: bool = True,
+			merged_at: str | None = None) -> int:
+		with self._lock:
+			n = self.add_issue(title, labels, body, author, state, number)
+			self.items[n]["title"] = title or f"PR {n}"
+			branch = branch or f"factory/{n}-work"
+			self.items[n].update(pr=True, head_ref=branch, head_sha=sha or self.new_sha(n), mergeable=mergeable, merged_at=merged_at)
+			self.branches.add(branch)
+			return n
+
+	def new_sha(self, seed: object = "") -> str:
+		self._tick += 1
+		return hashlib.sha1(f"{seed}-{self._tick}".encode()).hexdigest()
+
+	def push(self, n: int) -> str:
+		"""A new commit on the PR's branch: its HEAD moves."""
+		with self._lock:
+			self.items[n]["head_sha"] = self.new_sha(n)
+			return self.items[n]["head_sha"]
+
+	def labels(self, n: int) -> set[str]:
+		return set(self.items[n]["labels"])
+
+	def comments(self, n: int) -> list[str]:
+		return [c["body"] for c in self.items[n]["comments"]]
+
+	def add_comment(self, n: int, body: str, author: str = "factory-bot") -> None:
+		with self._lock:
+			self.items[n]["comments"].append({"user": author, "body": body, "created_at": self._now()})
+
+	def add_status(self, sha: str, state: str, context: str = "factory/checks") -> None:
+		with self._lock:
+			rows = self.statuses.setdefault(sha, [])
+			self._status_id += 1
+			rows.append({"id": self._status_id, "state": state, "context": context, "description": "",
+				"created_at": self._now()})
+
+	def fail(self, method: str, contains: str, status: int = 503, times: int | None = None) -> None:
+		"""Answer a matching request with `status`, the next `times` of them (None: every one)."""
+		self._rules.append([method, contains, status, times])
+
+	def called(self, method: str, contains: str = "") -> list[str]:
+		return [p for m, p in self.calls if m == method and contains in p]
+
+	# --- the transport ---
+
+	def transport(self, method: str, url: str, headers, body: bytes | None):
+		parts = urllib.parse.urlsplit(url)
+		query = urllib.parse.parse_qsl(parts.query)
+		if self.latency and method == "GET" and re.search(r"/(issues|pulls)$", parts.path):
+			time.sleep(self.latency)
+		with self._lock:
+			self.calls.append((method, parts.path.lstrip("/") + (f"?{parts.query}" if parts.query else "")))
+			status, extra, obj = self._answer(method, parts.path, query, headers, json.loads(body) if body else None)
+		return status, {"Content-Type": "application/json", **extra}, json.dumps(obj).encode()
+
+	def _answer(self, method, path, query, headers, body):
+		if self.signed_out or headers.get("Authorization") != f"Bearer {self.token}":
+			return 401, {}, {"message": "Bad credentials"}
+		for rule in self._rules:
+			if rule[0] == method and rule[1] in path and rule[3] != 0:
+				if rule[3] is not None:
+					rule[3] -= 1
+				return rule[2], {}, {"message": "injected failure"}
+		segs = [urllib.parse.unquote(s) for s in path.strip("/").split("/")]
+		if segs == ["graphql"] and method == "POST":
+			return self._graphql(body)
+		if segs[:3] != ["repos", *self.repo.split("/")]:
+			return 404, {}, {"message": "Not Found"}
+		route = segs[3:]
+		q = dict(query)
+		try:
+			return self._route(method, route, q, query, path, body)
+		except KeyError:
+			return 404, {}, {"message": "Not Found"}
+
+	def _route(self, method, r, q, query, path, body):
+		if r == ["issues"] and method == "GET":
+			return self._list(self._issues(q), query, path)
+		if r == ["pulls"] and method == "GET":
+			return self._list(self._pulls(q), query, path)
+		if r == ["pulls"] and method == "POST":
+			return self._open_pr(body)
+		if len(r) >= 2 and r[0] in ("issues", "pulls"):
+			it = self.items[int(r[1])]
+			if r[0] == "pulls" and not it["pr"]:
+				raise KeyError
+			rest = r[2:]
+			if not rest and method == "GET":
+				return 200, {}, self._pull(it) if r[0] == "pulls" else self._issue(it)
+			if rest == ["labels"] and method == "GET":
+				return 200, {}, [{"name": n} for n in it["labels"]]
+			if rest == ["labels"] and method == "POST":
+				it["labels"] += [n for n in body["labels"] if n not in it["labels"]]
+				return 200, {}, [{"name": n} for n in it["labels"]]
+			if len(rest) == 2 and rest[0] == "labels" and method == "DELETE":
+				if rest[1] not in it["labels"]:
+					return 404, {}, {"message": "Label does not exist"}
+				it["labels"].remove(rest[1])
+				return 200, {}, [{"name": n} for n in it["labels"]]
+			if rest == ["comments"] and method == "POST":
+				self.add_comment(it["number"], body["body"], self.actor)
+				return 201, {}, {"body": body["body"]}
+			if rest == ["comments"] and method == "GET":
+				since = q.get("since", "")
+				rows = [{"user": {"login": c["user"]}, "body": c["body"], "created_at": c["created_at"],
+					"html_url": f"https://github.com/{self.repo}/issues/{it['number']}#c"}
+					for c in it["comments"] if c["created_at"] >= since]
+				return self._list(rows, query, path)
+			if rest == ["assignees"] and method == "POST":
+				it["assignees"] += [a for a in body["assignees"] if a not in it["assignees"]]
+				return 201, {}, self._issue(it)
+			if rest == ["merge"] and method == "PUT":
+				return self._merge(it, body)
+		if r[:3] == ["git", "refs", "heads"] and method == "DELETE":
+			ref = "/".join(r[3:])
+			if ref not in self.branches:
+				return 422, {}, {"message": "Reference does not exist"}
+			self.branches.discard(ref)
+			self.deleted_branches.append(ref)
+			return 204, {}, None
+		if len(r) == 2 and r[0] == "statuses" and method == "POST":
+			if body.get("state") not in ("error", "failure", "pending", "success"):
+				return 422, {}, {"message": "Validation Failed"}
+			self.add_status(r[1], body["state"], body["context"])
+			self.statuses[r[1]][-1]["description"] = body.get("description", "")
+			return 201, {}, {"state": body["state"]}
+		if len(r) == 3 and r[0] == "commits" and r[2] == "statuses" and method == "GET":
+			return self._list(list(reversed(self.statuses.get(r[1], []))), query, path)
+		raise KeyError
+
+	def _issues(self, q):
+		want = [x for x in q.get("labels", "").split(",") if x]
+		state = q.get("state", "open")
+		rows = [self._issue(it) for it in self.items.values()
+			if state in ("all", it["state"]) and all(w in it["labels"] for w in want)]
+		return sorted(rows, key=lambda j: -j["number"])  # newest first, as GitHub lists them
+
+	def _pulls(self, q):
+		state = q.get("state", "open")
+		head = q.get("head", "").partition(":")[2]
+		its = [it for it in self.items.values() if it["pr"] and state in ("all", it["state"]) and (not head or it["head_ref"] == head)]
+		key = (lambda it: it["updated_at"]) if q.get("sort") == "updated" else (lambda it: it["number"])
+		return [self._pull(it) for it in sorted(its, key=key, reverse=True)]
+
+	def _list(self, rows, query, path):
+		q = dict(query)
+		per, page = min(int(q.get("per_page", 30)), self.page_size), int(q.get("page", 1))
+		chunk = rows[(page - 1) * per: page * per]
+		extra = {}
+		if page * per < len(rows):
+			nxt = [(k, v) for k, v in query if k != "page"] + [("page", str(page + 1))]
+			extra["Link"] = f'<{github.API}{path}?{urllib.parse.urlencode(nxt)}>; rel="next", <{github.API}{path}?page=99>; rel="last"'
+		return 200, extra, chunk
+
+	def _issue(self, it):
+		j = {"number": it["number"], "title": it["title"], "body": it["body"] or None, "state": it["state"],
+			"user": {"login": it["user"]}, "labels": [{"name": n} for n in it["labels"]],
+			"assignees": [{"login": a} for a in it["assignees"]], "node_id": f"I_{it['number']}",
+			"created_at": it["created_at"], "updated_at": it["updated_at"],
+			"html_url": f"https://github.com/{self.repo}/{'pull' if it['pr'] else 'issues'}/{it['number']}"}
+		if it["pr"]:
+			j["pull_request"] = {"merged_at": it["merged_at"]}
+		return j
+
+	def _pull(self, it):
+		j = self._issue(it)
+		j.pop("pull_request")
+		j.update(head={"ref": it["head_ref"], "sha": it["head_sha"], "repo": {"full_name": self.repo}},
+			merged_at=it["merged_at"], merged=bool(it["merged_at"]))
+		return j
+
+	def _open_pr(self, body):
+		n = self.add_pr(body["title"], (), body["body"], body["head"])
+		self.items[n]["base"] = body["base"]
+		return 201, {}, self._pull(self.items[n])
+
+	def _merge(self, it, body):
+		if it["state"] != "open" or not it["mergeable"]:
+			return 405, {}, {"message": "Pull Request is not mergeable"}
+		if body.get("sha") != it["head_sha"]:
+			return 409, {}, {"message": "Head branch was modified. Review and try the merge again."}
+		it.update(state="closed", merged_at=self._now(), merge_method=body.get("merge_method"))
+		it["updated_at"] = it["merged_at"]
+		return 200, {}, {"merged": True, "sha": it["head_sha"]}
+
+	def _graphql(self, body):
+		self.graphql.append(body)
+		if self.graphql_errors:
+			return 200, {}, {"errors": [{"message": "Resource not accessible by personal access token"}]}
+		if "addProjectV2ItemById" in body["query"]:
+			return 200, {}, {"data": {"addProjectV2ItemById": {"item": {"id": "PVTI_1"}}}}
+		return 200, {}, {"data": {"updateProjectV2ItemFieldValue": {"projectV2Item": {"id": "PVTI_1"}}}}
+
+
+class Rig:
+	"""A temp install of the factory wired to a fake GitHub: its Context, the real adapters over the fake, and the run log
+	to read back. `reset` starts every test from an empty repository and an empty log."""
+
+	def __init__(self, extra_config: str = ""):
+		self.repo = TempRepo()
+		self.repo.append_config(CONFIG + extra_config)
+		self.ctx = self.repo.ctx()
+		self.reset()
+
+	def reset(self, **fake) -> None:
+		self.gh = FakeGitHub(self.ctx.cfg.get("FACTORY_REPO"), **fake)
+		self.settings = github.Settings.from_config(self.ctx.cfg)
+		self.tracker, self.forge = github.pair(self.settings, self.gh.transport, lambda: self.gh.token)
+		self.ctx.runs.write_text("", encoding="utf-8")
+		for f in self.ctx.state_dir.glob("*.lock"):
+			f.unlink()
+
+	def runs(self) -> list[dict]:
+		return [json.loads(x) for x in self.ctx.runs.read_text(encoding="utf-8").splitlines() if x]
+
+	def lock_path(self, lane: str) -> Path:
+		return self.ctx.state_dir / f"claim-{lane}.lock"
+
+	def close(self) -> None:
+		self.repo.close()
