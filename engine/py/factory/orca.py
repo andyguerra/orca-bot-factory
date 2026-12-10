@@ -77,8 +77,11 @@ class Orca:
 	def create_worktree(self, *, repo: str, base: str, name: str, comment: str) -> tuple[str, str]:
 		"""`orca worktree create` (docs/site/content/docs/cli/reference.mdx in github.com/stablyai/orca): (path, "") of the
 		new workspace, or ("", why) when Orca refuses. Run from a bot's session, Orca records that bot as its owner."""
-		p = self.run("worktree", "create", "--repo", f"path:{repo}", "--base-branch", base, "--name", name,
-			"--comment", comment, "--json")
+		try:
+			p = self.run("worktree", "create", "--repo", f"path:{repo}", "--base-branch", base, "--name", name,
+				"--comment", comment, "--json")
+		except OSError as e:
+			return "", f"could not run {self.exe}: {e}"
 		d = self._json(p)
 		try:
 			if p.returncode == 0:

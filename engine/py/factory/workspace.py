@@ -101,7 +101,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 
 	host.git(main, "fetch", "-q", "origin", check=True)
 	path, why = (orca or Orca()).create_worktree(repo=main.as_posix(), base=f"origin/{base}",
-		name=f"{station}-{(now or datetime.now()):%Y%m%dT%H%M%S}", comment=f"{station} run")
+		name=f"bot-{station}-{(now or datetime.now()):%Y%m%dT%H%M%S}", comment=f"{station} run")
 	if not path:
 		raise Die(f"orca worktree create failed: {why}")
 	worktree = Path(host.native_path(path))

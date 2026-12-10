@@ -16,7 +16,7 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from factory import brief, cleanup, host, lease, workspace
+from factory import brief, cleanup, host, lease, runlog, workspace
 from factory.config import Config
 from factory.errors import Die
 from factorytest import TempRepo
@@ -313,9 +313,14 @@ class StartTest(ScenarioTest):
 
 	def test_asks_orca_for_a_workspace_named_after_the_station_and_the_time(self):
 		"""workspace: finishes"""
-		self.assertEqual({"repo": self.r.root.as_posix(), "base": "origin/main", "name": "test-20261209T100000",
+		self.assertEqual({"repo": self.r.root.as_posix(), "base": "origin/main", "name": "bot-test-20261209T100000",
 			"comment": "test run"}, self.orca.worktrees[0])
-		self.assertEqual("test-20261209T100000", self.first.name)
+		self.assertEqual("bot-test-20261209T100000", self.first.name)
+
+	def test_run_log_lines_written_in_the_workspace_name_it(self):
+		"""workspace: run log lines carry ws"""
+		ctx = replace(self.r.ctx(), repo_root=self.first, factory_dir=self.first / "factory")
+		self.assertEqual("bot-test-20261209T100000", runlog.append(ctx, "test", "pr#1", "pass").get("ws"))
 
 	def test_creates_the_worktree_from_the_base_branch(self):
 		"""workspace: created"""
