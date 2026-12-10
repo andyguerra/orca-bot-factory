@@ -48,10 +48,10 @@ Defaults:
 | PR | Change | Depends on | Issue |
 |---|---|---|---|
 | 0 | Tests stop reading the install's own config | none | #9 |
-| 1 | `factory start` creates a bot-owned Orca workspace | none | new |
-| 2 | Run end removes the run's workspaces through Orca | 1 | new |
-| 3 | `factory worker-start`: workers in child workspaces, ceiling, defaults | 1 | new |
-| 4 | Skills in each bot's SOUL.md; pstack hook off for bot runs | none (3 for the worker-brief part) | new |
+| 1 | `factory start` creates a bot-owned Orca workspace | none | #12 |
+| 2 | Run end removes the run's workspaces through Orca | 1 | #13 |
+| 3 | `factory worker-start`: workers in child workspaces, ceiling, defaults | 1 | #14 |
+| 4 | Skills in each bot's SOUL.md; pstack hook off for bot runs | none (3 for the worker-brief part) | #15 |
 
 PR 0, 1 and 4 can start in parallel. PR 2 and 3 wait for 1.
 
