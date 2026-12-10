@@ -1,0 +1,148 @@
+"""What a line needs from a tracker (where work items live) and a forge (where changes are reviewed and merged).
+
+A line's commands talk only to these two ports; `trackers.load(ctx)` picks the adapters from config. Ids are opaque
+strings: "123" on GitHub, "ABC-123" on Jira. A stage is one of the line's FACTORY_STAGES; every other label is a flag and
+keeps its full name ("builder:opus", "qa:mouse-ok", "factory:feedback").
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from enum import Enum
+from typing import Iterable, NewType, Protocol
+
+ItemId = NewType("ItemId", str)
+ChangeId = NewType("ChangeId", str)
+
+ITEM_MARK = re.compile(r"<!-- factory:item=([A-Za-z0-9_-]+) -->")
+CLOSES = re.compile(r"\b(?:closes|fixes|resolves)\s+#(\d+)", re.IGNORECASE)
+DEPENDS_LINE = re.compile(r"depends on|phụ thuộc", re.IGNORECASE)  # "Phụ thuộc" is what older issues say
+DEPENDENCY = re.compile(r"#(\d+)|\b([A-Z][A-Z0-9]*-\d+)\b")
+VERDICT_MARK = re.compile(r"\A<!-- factory:([a-z]+):([a-z-]+)(?: sha=([0-9a-f]{40}))? -->")
+
+
+class Unverified(Exception):
+	"""A fact the caller needs could not be read (network, permissions, a missing item). Never treat it as a yes or a no."""
+
+
+class Refused(Exception):
+	"""A write that did not happen (network, permissions, a refusal). The item or change is as it was, or in an unknown state."""
+
+
+@dataclass(frozen=True)
+class Item:
+	id: ItemId
+	title: str
+	body: str                  # Markdown
+	stages: frozenset[str]     # normally one; a hand-made second stage label stays visible instead of being guessed away
+	flags: frozenset[str]
+	trusted: bool              # written by the owner (the adapter decides how to tell)
+	open: bool
+	url: str
+	created_at: str            # ISO 8601 UTC; items of several trackers are ordered by it
+
+
+@dataclass(frozen=True)
+class Verdict:
+	station: str
+	result: str                # pass | changes | needs-human | noship | needs-mouse
+	sha: str | None            # the change's HEAD when the verdict was given
+	body: str                  # the whole comment, mark included
+
+
+@dataclass(frozen=True)
+class Change:
+	id: ChangeId
+	title: str
+	body: str
+	branch: str
+	head_sha: str
+	stages: frozenset[str]
+	flags: frozenset[str]
+	item: ItemId | None        # from the body's item mark
+	state: str                 # open | merged | closed
+	created_at: str            # ISO 8601 UTC
+	merged_at: str | None
+	url: str
+
+
+@dataclass(frozen=True)
+class Comment:
+	author: str
+	body: str
+	created_at: str
+	url: str
+
+
+class CheckState(str, Enum):
+	SUCCESS = "success"
+	FAILURE = "failure"
+	PENDING = "pending"
+	NONE = "none"
+
+
+class MergeResult(str, Enum):
+	MERGED = "merged"
+	HEAD_MOVED = "head-moved"  # the change's HEAD is no longer the commit that was checked
+	REFUSED = "refused"        # conflict, branch protection, or any other refusal
+
+
+def verdicts_in(comments: Iterable[Comment]) -> list[Verdict]:
+	"""Verdicts in comment order. Only a comment that opens with the mark counts; a mark quoted inside another comment does not."""
+	out = []
+	for c in comments:
+		m = VERDICT_MARK.match(c.body)
+		if m:
+			out.append(Verdict(m.group(1), m.group(2), m.group(3), c.body))
+	return out
+
+
+def item_in(body: str) -> ItemId | None:
+	"""The item a change's body names: the factory's mark, else the first `Closes #N` (older changes have only that)."""
+	m = ITEM_MARK.search(body)
+	if m:
+		return ItemId(m.group(1))
+	m = CLOSES.search(body)
+	return ItemId(m.group(1)) if m else None
+
+
+def dependencies_in(body: str, own: str = "") -> list[str]:
+	"""Ids on the body's "Depends on" lines ("#12" or "ABC-7"), once each, in the order written. A mention on any other
+	line is not a dependency, and neither is the item itself."""
+	found: dict[str, None] = {}
+	for line in body.splitlines():
+		if DEPENDS_LINE.search(line):
+			found.update(dict.fromkeys(a or b for a, b in DEPENDENCY.findall(line)))
+	found.pop(own, None)
+	return list(found)
+
+
+class Tracker(Protocol):
+	def get(self, id: ItemId) -> Item: ...                      # consistent read; raises Unverified
+	# Open items at that stage (None: any) carrying every flag, oldest created first (ties: id); a consistent read, never a lagging search.
+	def query(self, stage: str | None = None, flags: Iterable[str] = (), trusted_only: bool = True) -> list[Item]: ...
+	def set_stage(self, id: ItemId, stage: str) -> None: ...    # idempotent; drops every other stage
+	def set_flags(self, id: ItemId, add: Iterable[str] = (), remove: Iterable[str] = ()) -> None: ...
+	def comment(self, id: ItemId, markdown: str) -> None: ...
+	def comments(self, id: ItemId, since: str | None = None) -> list[Comment]: ...
+	def assign_owner(self, id: ItemId) -> None: ...
+	def open_dependencies(self, id: ItemId) -> list[ItemId]: ...  # raises Unverified when any one cannot be read
+	def thread(self, name: str) -> ItemId | None: ...           # a standing item: "digest", "liaison"
+
+
+class Forge(Protocol):
+	def get(self, id: ChangeId) -> Change: ...                  # raises Unverified
+	def query(self, stage: str | None = None, flags: Iterable[str] = ()) -> list[Change]: ...  # open, oldest created first (ties: id)
+	def find_open(self, branch: str) -> Change | None: ...
+	def merged_since(self, since: str) -> list[Change]: ...
+	def with_flag(self, flag: str) -> list[Change]: ...         # open or merged (not closed unmerged), any age
+	def open(self, branch: str, base: str, title: str, body: str, item: ItemId, flags: Iterable[str]) -> ChangeId: ...
+	def set_stage(self, id: ChangeId, stage: str) -> None: ...
+	def set_flags(self, id: ChangeId, add: Iterable[str] = (), remove: Iterable[str] = ()) -> None: ...
+	def take_flag(self, id: ChangeId, flag: str) -> bool: ...   # remove once; True only for the caller that removed it
+	def comment(self, id: ChangeId, markdown: str) -> None: ...
+	def comments(self, id: ChangeId) -> list[Comment]: ...
+	def set_check(self, sha: str, state: CheckState, description: str) -> None: ...
+	def check(self, sha: str) -> CheckState: ...
+	def merge(self, id: ChangeId, expected_sha: str) -> MergeResult: ...  # squash, then delete the branch
+	def fetch_ref(self, id: ChangeId) -> str: ...               # the git ref `git fetch origin <ref>` brings the HEAD with

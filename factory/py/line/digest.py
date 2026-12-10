@@ -1,0 +1,51 @@
+"""digest: the daily digest, posted as a comment on the digest thread (the tracker's notifications reach the owner's phone)
+and printed. It says what shipped in the last 24 hours, what waits on the owner, how many items sit at each stage, and
+what the stations did. A section that cannot be read stops the digest: a digest with an empty "Waiting on the owner" that
+was only unreadable would mislead."""
+from __future__ import annotations
+
+from collections import Counter
+from datetime import datetime, timedelta
+
+from factory import clock, runlog
+from factory.context import Context
+from factory.errors import Die, Usage
+from factory.ports import Forge, Tracker
+
+PIPELINE = ("ready", "building", "review", "qa", "approved")
+BUILDERS = {"builder:opus", "builder:sonnet"}
+
+
+def build(ctx: Context, tracker: Tracker, forge: Forge, since: str, today: str) -> str:
+	def waiting(stage: str):
+		return tracker.query(stage, trusted_only=False)
+
+	out = [f"## 📋 Digest {today}", "", "**Shipped**"]
+	out += [f"- #{c.id} {c.title}" for c in forge.merged_since(since) if BUILDERS & c.flags]
+	out += ["", "**Waiting on the owner**"]
+	out += [f"- #{i.id} {i.title}" for i in waiting("needs-human")]
+	out += [f"- PR #{c.id} {c.title}" for c in forge.query("needs-human")]
+	out += [f"- 🎨 #{i.id} {i.title} (design to be chosen)" for i in waiting("design")]
+	out += [f"- 🏛 #{i.id} {i.title} (architecture to be closed)" for i in waiting("arch")]
+	out += ["", "**In the pipeline**"]
+	out += [f"- {stage}: {len(waiting(stage))}" for stage in PIPELINE]
+	out += ["", "**Run 24h qua**"]
+	runs = Counter(f"{r.get('station')} {r.get('result')}" for r in runlog.read(ctx) if str(r.get("time", "")) >= since)
+	out += [f"- {runs[k]} {k}" for k in sorted(runs)]
+	return "\n".join(out) + "\n"
+
+
+def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str], now: datetime | None = None) -> int:
+	if args:
+		raise Usage("digest")
+	thread = tracker.thread("digest")
+	if thread is None:
+		raise Die("no digest issue (label factory:digest): run factory/bin/setup-github.sh")
+	now = now or clock.now()
+	text = build(ctx, tracker, forge, clock.stamp(now - timedelta(days=1)), now.astimezone().strftime("%Y-%m-%d"))
+	folder = ctx.state_dir / "digest"
+	folder.mkdir(parents=True, exist_ok=True)
+	(folder / f"{now.astimezone():%Y-%m-%d}.md").write_text(text, encoding="utf-8", newline="\n")
+	tracker.comment(thread, text)
+	print(text, end="")
+	return 0

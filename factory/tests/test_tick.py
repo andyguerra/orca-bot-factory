@@ -1,0 +1,764 @@
+"""The scheduler (Nhịp, #118): `factory tick` run in-process with a fake clock, a fake station table and a fake Orca, machine
+slot, prechecks and limit checks, in a temp repo that holds a copy of the installed factory/. No network, no real automations."""
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest import mock
+from zoneinfo import ZoneInfo
+
+from factory import cli, host, lease, setup_bots, stations, tick
+from factorytest import TempRepo
+from fakes import FakeOrca
+
+TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+HEADER = "#key\tbot\tname\tchain\teffort\tcron\tgrace\tprecheck\tsection\ttask\n"
+QA = "qa|Big Head|QA|codex:gpt-x,opus:opus|high|*/15 * * * *|10|pre-yes.sh|qa|-"
+REVIEW = "rv|Gilfoyle|Review|fable:claude-fable,codex:gpt-x,opus:opus|high|*/10 * * * *|10|pre-yes.sh|reviewer|-"
+DIGEST = "digest|Laurie|Digest|sonnet:sonnet|low|0 21 * * *|720|-|shipper|only run factory digest"
+
+
+def at(s: str) -> int:
+	"""Epoch of "2026-11-30 10:03" in the time zone of the station table's cron column."""
+	return int(datetime.strptime(s, "%Y-%m-%d %H:%M").replace(tzinfo=TZ).timestamp())
+
+
+class Rig:
+	"""A temp install, its state folder, and the fakes a tick is handed. `reset` makes it new again between tests."""
+
+	def __init__(self):
+		self.repo = TempRepo()
+		self.M = f"{self.repo.tmp.as_posix()}/acme-app"
+		self.P = "acme-app"
+		self.repo.append_config(f'FACTORY_REPO="acme/app"\nFACTORY_MAIN_CHECKOUT="{self.M}"\nFACTORY_TZ="Asia/Ho_Chi_Minh"\n'
+			'FACTORY_LEASE_TTL="builder-*=240 reviewer=120 qa=120"\n')
+		self.ctx = self.repo.ctx()
+		self.state = self.ctx.state_dir
+		self.N = self.state / "nhip"
+		self.table_path = self.repo.tmp / "stations.tsv"
+		self.reset()
+
+	def close(self) -> None:
+		self.repo.__exit__()
+
+	def reset(self) -> None:
+		shutil.rmtree(self.N, ignore_errors=True)
+		self.N.mkdir(parents=True)
+		self.ctx.runs.write_text("", encoding="utf-8")
+		self.orca = FakeOrca()
+		self.fable = self.codex = False  # out of limit
+		self.machine_slots = 99          # how many more runs the machine lets start
+		self.prechecks: list[list[str]] = []
+		self.table()
+
+	def table(self, *rows: str) -> None:
+		self.table_path.write_text(HEADER + "".join(r.replace("|", "\t") + "\n" for r in rows), encoding="utf-8", newline="\n")
+
+	def _precheck(self, words: list[str]) -> bool:
+		self.prechecks.append(words)
+		return words[0] == "pre-yes.sh"
+
+	def _machine_slot(self) -> bool:
+		if self.machine_slots <= 0:
+			return False
+		self.machine_slots -= 1
+		return True
+
+	def deps(self, when: str, **over) -> tick.Deps:
+		d = tick.Deps(orca=self.orca, now=at(when), table=self.table_path, precheck=self._precheck,
+			machine_slot=self._machine_slot, fable_limited=lambda: self.fable, codex_limited=lambda: self.codex,
+			monotonic=lambda: 0.0)
+		return dataclasses.replace(d, **over)
+
+	def tick(self, when: str, seed: bool = False, **over) -> int:
+		return tick.Tick(self.ctx, self.deps(when, **over)).run(seed=seed)
+
+	# --- the state folder, as a test reads and sets it ---
+	def setslot(self, key: str, when: str) -> None:
+		(self.N / f"{key}.slot").write_text(f"{at(when)}\n")
+
+	def slot(self, key: str) -> int:
+		return int((self.N / f"{key}.slot").read_text())
+
+	def lease(self, key: str, when: str, model: str, started: bool = False) -> None:
+		lease.write(self.state, key, at(when), at(when), "auto-old", model)
+		if started:
+			lease.start(self.state, lease.Token(key, at(when)))
+
+	def has_lease(self, key: str) -> bool:
+		return (self.N / f"{key}.lease").is_file()
+
+	def runs(self, result: str | None = None) -> list[dict]:
+		lines = [json.loads(x) for x in self.ctx.runs.read_text(encoding="utf-8").splitlines() if x.strip()]
+		return [x for x in lines if x["station"] == "nhip" and (result is None or x["result"] == result)]
+
+	def creates(self) -> int:
+		return len(self.orca.created)
+
+	def created(self, i: int) -> dict:
+		return self.orca.created[i - 1]
+
+	def error_log(self) -> str:
+		p = self.N / "error.log"
+		return p.read_text(encoding="utf-8") if p.is_file() else ""
+
+
+class TickCase(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		cls.rig = Rig()
+
+	@classmethod
+	def tearDownClass(cls):
+		cls.rig.close()
+
+	def setUp(self):
+		self.r = self.rig
+		self.r.reset()
+
+
+class DispatchTest(TickCase):
+	def test_no_work_exits_1_and_records_the_slot(self):
+		"""K7 no work: exits 1 | K7 creates no run | K7 a slot without work is still recorded"""
+		r = self.r
+		r.table("qa|Big Head|QA|codex:gpt-x,opus:opus|high|*/15 * * * *|10|pre-no.sh|qa|-")
+		r.setslot("qa", "2026-11-30 09:45")
+		self.assertEqual(1, r.tick("2026-11-30 10:03"))
+		self.assertEqual(0, r.creates())
+		self.assertEqual(at("2026-11-30 10:00"), r.slot("qa"))
+
+	def test_dispatch_once_on_the_first_model(self):
+		"""dispatch: tick still exits 1 | dispatches exactly 1 run | run uses codex | one-off run for the right bot | prompt has
+		Lease <key>:<at> | has --once --by | lease records id and model | runs.jsonl dispatched | next tick, same slot: no second dispatch"""
+		r = self.r
+		r.table(QA)
+		r.setslot("qa", "2026-11-30 09:45")
+		self.assertEqual(1, r.tick("2026-11-30 10:03"))
+		self.assertEqual(1, r.creates())
+		c = r.created(1)
+		self.assertEqual(("codex", "gpt-x", "high"), (c["agent"], c["model"], c["effort"]))
+		self.assertEqual("Big Head", c["bot"])
+		self.assertEqual(f"{r.P} · QA · 30/11 10:00", c["name"])
+		tok = f"qa:{at('2026-11-30 10:03')}"
+		cmd = f"{r.M}/factory/bin/{stations.LAUNCHER} start qa {tok}"
+		self.assertEqual(f"Project: {r.P} ({r.M}, GitHub acme/app). Station: qa. Follow {r.M}/factory/RUN.md. Lease: {tok}. "
+			"Start with this one command; its first line WORKTREE=<path> is this run's worktree, then it prints "
+			f"everything this station must read: {cmd}", c["prompt"])
+		self.assertRegex(c["by"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")  # a one-off run, to start within the minute
+		self.assertEqual("", c.get("trigger", ""))
+		self.assertEqual("Asia/Ho_Chi_Minh", c["timezone"])
+		got = lease.read(r.state, "qa")
+		self.assertEqual(("auto-1", "codex"), (got["automation_id"], got["model"]))
+		self.assertEqual(1, len(r.runs("dispatched")))
+		self.assertEqual("codex gpt-x auto-1", r.runs("dispatched")[0]["note"])
+		(r.N / "qa.lease").unlink()
+		r.tick("2026-11-30 10:08")
+		self.assertEqual(1, r.creates())
+
+	def test_codex_out_of_limit_goes_to_opus(self):
+		"""K3 codex out of limit -> opus"""
+		r = self.r
+		r.table(QA)
+		r.codex = True
+		r.tick("2026-11-30 10:03")
+		self.assertEqual(("claude", "opus"), (r.created(1)["agent"], r.created(1)["model"]))
+
+	def test_three_model_chain(self):
+		"""fable out -> codex | both out -> opus | none out -> fable"""
+		r = self.r
+		r.table(REVIEW)
+		r.fable = True
+		r.tick("2026-11-30 10:01")
+		self.assertEqual(("codex", "gpt-x"), (r.created(1)["agent"], r.created(1)["model"]))
+		r.reset()
+		r.table(REVIEW)
+		r.fable = r.codex = True
+		r.tick("2026-11-30 10:01")
+		self.assertEqual(("claude", "opus"), (r.created(1)["agent"], r.created(1)["model"]))
+		r.reset()
+		r.table(REVIEW)
+		r.tick("2026-11-30 10:01")
+		self.assertEqual(("claude", "claude-fable"), (r.created(1)["agent"], r.created(1)["model"]))
+
+	def test_precheck_gets_its_arguments(self):
+		r = self.r
+		r.table("a|Dinesh|A|opus:opus|high|*/10 * * * *|10|pre-yes.sh opus x|builder-opus|-")
+		r.tick("2026-11-30 10:01")
+		self.assertEqual([["pre-yes.sh", "opus", "x"]], r.prechecks)
+
+	def test_daily_job_catches_up_once(self):
+		"""K5 20:00 not due yet | K5 awake 23:10: Digest dispatched | K5 prompt carries the task | K5 exactly once"""
+		r = self.r
+		r.table(DIGEST)
+		r.setslot("digest", "2026-11-29 21:00")
+		r.tick("2026-11-30 20:00")
+		self.assertEqual(0, r.creates())
+		r.tick("2026-11-30 23:10")
+		self.assertEqual(1, r.creates())
+		self.assertIn(f"Station: shipper. Follow {r.M}/factory/RUN.md. Task for this run: only run factory digest. "
+			f"Lease: digest:{at('2026-11-30 23:10')}. Start with", r.created(1)["prompt"])
+		(r.N / "digest.lease").unlink()
+		r.tick("2026-11-30 23:15")
+		self.assertEqual(1, r.creates())
+
+	def test_slot_older_than_grace_is_skipped_once(self):
+		"""daily slot over 720 minutes: no dispatch | skip-grace logged | skip-grace logged once"""
+		r = self.r
+		r.table(DIGEST)
+		r.setslot("digest", "2026-11-28 21:00")
+		r.tick("2026-11-30 09:05")
+		self.assertEqual(0, r.creates())
+		self.assertEqual(1, len(r.runs("skip-grace")))
+		self.assertEqual("slot 29/11 21:00", r.runs("skip-grace")[0]["note"])
+		r.tick("2026-11-30 09:10")
+		self.assertEqual(1, len(r.runs("skip-grace")))
+
+	def test_no_ship_while_asleep_overnight(self):
+		"""K4 02:00 no run | K4 07:55 still none | K4 08:01 Ship runs again"""
+		r = self.r
+		r.table("ship|Laurie|Ship|sonnet:sonnet|low|*/15 8-23 * * *|10|pre-yes.sh|shipper|-",
+			"liaison|Jared|Marketing update|opus:opus|medium|0 9-21 * * *|10|pre-yes.sh|jared|-")
+		r.setslot("ship", "2026-11-30 23:30")
+		r.setslot("liaison", "2026-11-30 21:00")
+		r.tick("2026-12-01 02:00")
+		self.assertEqual(0, r.creates())
+		r.tick("2026-12-01 07:55")
+		self.assertEqual(0, r.creates())
+		r.tick("2026-12-01 08:01")
+		self.assertEqual(1, r.creates())
+
+	def test_chain_label_without_model_uses_the_label(self):
+		r = self.r
+		r.table("a|Dinesh|A|opus|high|*/10 * * * *|10|-|builder-opus|-")
+		r.tick("2026-11-30 10:01")
+		self.assertEqual(("claude", "opus"), (r.created(1)["agent"], r.created(1)["model"]))
+
+
+class LeaseTest(TickCase):
+	def setUp(self):
+		super().setUp()
+		self.r.table(QA)
+
+	def test_live_lease_blocks_dispatch(self):
+		"""K6 lease held: no dispatch | K6 .slot unchanged"""
+		r = self.r
+		r.setslot("qa", "2026-11-30 09:45")
+		r.lease("qa", "2026-11-30 09:50", "codex", started=True)
+		r.tick("2026-11-30 10:03")
+		self.assertEqual(0, r.creates())
+		self.assertEqual(at("2026-11-30 09:45"), r.slot("qa"))
+
+	def test_started_run_is_never_released_by_the_unstarted_rules(self):
+		"""started minute 20: no dispatch | started minute 20: lease kept"""
+		r = self.r
+		r.setslot("qa", "2026-11-30 09:45")
+		r.lease("qa", "2026-11-30 09:43", "codex", started=True)
+		r.tick("2026-11-30 10:03")
+		self.assertEqual(0, r.creates())
+		self.assertTrue(r.has_lease("qa"))
+
+	def test_unstarted_and_unlisted_is_released_after_15_minutes(self):
+		"""unstarted minute 16: lease released | unstarted: dispatched again | unstarted: automation no longer listed is not removed"""
+		r = self.r
+		r.setslot("qa", "2026-11-30 09:45")
+		r.lease("qa", "2026-11-30 09:47", "codex")
+		r.tick("2026-11-30 10:03")
+		self.assertEqual(1, len(r.runs("lease-unstarted")))
+		self.assertEqual(1, r.creates())
+		self.assertEqual([], r.orca.removed)
+
+	def test_unstarted_and_never_fired_is_removed(self):
+		"""unstarted still listed: removed"""
+		r = self.r
+		r.setslot("qa", "2026-11-30 09:45")
+		r.lease("qa", "2026-11-30 09:47", "codex")
+		r.orca.listing = {"result": {"automations": [{"id": "auto-old"}]}}
+		r.tick("2026-11-30 10:03")
+		self.assertEqual(["auto-old"], r.orca.removed)
+
+	def test_fired_but_not_started_is_kept_until_the_ttl(self):
+		"""fired not started: not removed | fired not started: no dispatch | fired not started: lease kept |
+		fired not started: no lease-unstarted"""
+		r = self.r
+		r.setslot("qa", "2026-11-30 09:45")
+		r.lease("qa", "2026-11-30 09:43", "codex")
+		r.orca.listing = {"result": {"automations": [{"id": "auto-old", "lastRunAt": "2026-11-30T02:43:05Z"}]}}
+		r.tick("2026-11-30 10:03")
+		self.assertEqual([], r.orca.removed)
+		self.assertEqual(0, r.creates())
+		self.assertTrue(r.has_lease("qa"))
+		self.assertEqual([], r.runs("lease-unstarted"))
+
+	def test_run_skipped_by_orca_is_released_at_once(self):
+		"""skipped minute 6: lease-skipped release | skipped: run removed | skipped: lease gone, reason logged |
+		skipped: the old slot is not dispatched again at once"""
+		r = self.r
+		r.setslot("qa", "2026-11-30 10:00")
+		r.lease("qa", "2026-11-30 09:57", "codex")
+		r.orca.listing = {"result": {"automations": [{"id": "auto-old", "lastRunAt": "2026-11-30T02:58:05Z"}]}}
+		r.orca.runs["auto-old"] = ("skipped_unavailable", "botPaused")
+		r.tick("2026-11-30 10:03")
+		self.assertEqual((1, 0), (len(r.runs("lease-skipped")), len(r.runs("lease-unstarted"))))
+		self.assertEqual(["auto-old"], r.orca.removed)
+		self.assertFalse(r.has_lease("qa"))
+		self.assertEqual("codex auto-old (skipped_unavailable botPaused)", r.runs("lease-skipped")[0]["note"])
+		self.assertEqual(0, r.creates())
+
+	def test_run_that_failed_to_dispatch_is_released_too(self):
+		r = self.r
+		r.setslot("qa", "2026-11-30 10:00")
+		r.lease("qa", "2026-11-30 09:57", "codex")
+		r.orca.listing = {"result": {"automations": [{"id": "auto-old", "lastRunAt": "2026-11-30T02:58:05Z"}]}}
+		r.orca.runs["auto-old"] = ("dispatch_failed", "")
+		r.tick("2026-11-30 10:03")
+		self.assertEqual(1, len(r.runs("lease-skipped")))
+
+	def test_really_running_is_kept(self):
+		"""running minute 6: lease kept"""
+		r = self.r
+		r.setslot("qa", "2026-11-30 10:00")
+		r.lease("qa", "2026-11-30 09:57", "codex")
+		r.orca.listing = {"result": {"automations": [{"id": "auto-old", "lastRunAt": "2026-11-30T02:58:05Z"}]}}
+		r.orca.runs["auto-old"] = ("running", "")
+		r.tick("2026-11-30 10:03")
+		self.assertTrue(r.has_lease("qa"))
+		self.assertEqual([], r.runs("lease-skipped"))
+
+	def test_unreadable_list_releases_nothing(self):
+		"""list error: no release, no dispatch"""
+		r = self.r
+		r.setslot("qa", "2026-11-30 09:45")
+		r.lease("qa", "2026-11-30 09:47", "codex")
+		r.orca.listing = None
+		r.tick("2026-11-30 10:03")
+		self.assertEqual((0, 0), (len(r.runs("lease-unstarted")), r.creates()))
+		self.assertTrue(r.has_lease("qa"))
+
+	def test_list_is_read_once_for_all_leases(self):
+		r = self.r
+		r.table(QA, "b|Dinesh|B|opus:opus|high|*/10 * * * *|10|pre-yes.sh|builder-opus|-")
+		r.lease("qa", "2026-11-30 09:47", "codex")
+		r.lease("b", "2026-11-30 09:47", "opus")
+		r.tick("2026-11-30 10:03")
+		self.assertEqual(1, [e[0] for e in r.orca.events].count("list"))
+
+	def test_lease_past_its_ttl(self):
+		"""past TTL: released | past TTL: dispatched (QA: 2 hours)"""
+		r = self.r
+		r.setslot("qa", "2026-11-30 09:45")
+		r.lease("qa", "2026-11-30 07:50", "codex", started=True)
+		r.tick("2026-11-30 10:03")
+		self.assertEqual(1, len(r.runs("lease-ttl")))
+		self.assertEqual(1, r.creates())
+
+	def test_ttl_default_is_an_hour(self):
+		r = self.r
+		r.table("x|Laurie|X|sonnet:sonnet|low|*/10 * * * *|10|pre-yes.sh|shipper|-")
+		r.setslot("x", "2026-11-30 09:50")
+		r.lease("x", "2026-11-30 08:55", "sonnet", started=True)
+		r.tick("2026-11-30 10:01")
+		self.assertEqual(1, len(r.runs("lease-ttl")))
+
+	def test_broken_lease_is_released(self):
+		r = self.r
+		r.setslot("qa", "2026-11-30 10:00")
+		(r.N / "qa.lease").write_text("not json", encoding="utf-8")
+		r.tick("2026-11-30 10:03")
+		self.assertFalse(r.has_lease("qa"))
+		self.assertIn("lease qa broken, released", r.error_log())
+
+	def test_model_out_of_limit_hands_over_to_the_next(self):
+		"""model out of limit: released | model out of limit: opus takes it"""
+		r = self.r
+		r.setslot("qa", "2026-11-30 09:45")
+		r.lease("qa", "2026-11-30 09:50", "codex", started=True)
+		r.codex = True
+		r.tick("2026-11-30 10:03")
+		self.assertEqual(1, len(r.runs("lease-limited")))
+		self.assertEqual("opus", r.created(1)["model"])
+
+	def test_old_run_calling_done_does_not_free_the_new_runs_lease_ttl(self):
+		"""TTL: release run A, dispatch B | A calls done: B's lease stays | TTL: no third run"""
+		r = self.r
+		r.setslot("qa", "2026-11-30 09:45")
+		r.tick("2026-11-30 10:00")
+		lease.start(r.state, lease.Token("qa", at("2026-11-30 10:00")))
+		r.tick("2026-11-30 12:05")
+		self.assertEqual((1, 2), (len(r.runs("lease-ttl")), r.creates()))
+		self.assertFalse(lease.done(r.state, lease.Token("qa", at("2026-11-30 10:00"))))
+		self.assertEqual(at("2026-11-30 12:05"), lease.read(r.state, "qa")["at"])
+		r.tick("2026-11-30 12:15")
+		self.assertEqual(2, r.creates())
+
+	def test_old_run_calling_done_does_not_free_the_new_runs_lease_limit(self):
+		"""limit: release A, dispatch B on codex | limit: A calls done, no third run"""
+		r = self.r
+		r.table(REVIEW)
+		r.setslot("rv", "2026-11-30 09:50")
+		r.tick("2026-11-30 10:00")
+		lease.start(r.state, lease.Token("rv", at("2026-11-30 10:00")))
+		r.fable = True
+		r.tick("2026-11-30 10:05")
+		r.tick("2026-11-30 10:10")
+		self.assertEqual((1, 2, "codex"), (len(r.runs("lease-limited")), r.creates(), r.created(2)["agent"]))
+		self.assertFalse(lease.done(r.state, lease.Token("rv", at("2026-11-30 10:00"))))
+		r.tick("2026-11-30 10:20")
+		self.assertEqual(2, r.creates())
+
+
+class QueueTest(TickCase):
+	def test_stations_waiting_for_the_machine_go_first(self):
+		"""K8 two ticks: 2 runs | K8 tick 1 dispatches a | K8 tick 2 dispatches b | K8 waiting stations before new ones: c, d, then a |
+		K8 no station loses its slot"""
+		r = self.r
+		r.table("a|Dinesh|A|opus:opus|high|*/10 * * * *|10|pre-yes.sh|builder-opus|-",
+			"b|Dinesh|B|sonnet:sonnet|medium|*/10 * * * *|10|pre-yes.sh|builder-sonnet|-",
+			"c|Big Head|C|opus:opus|high|*/15 * * * *|10|pre-yes.sh|qa|-",
+			"d|Gilfoyle|D|opus:opus|high|*/10 * * * *|10|pre-yes.sh|reviewer|-")
+		for k in "abcd":
+			r.setslot(k, "2026-11-30 09:30")
+		for t in ("10:00", "10:05"):
+			r.machine_slots = 1
+			r.tick(f"2026-11-30 {t}")
+		self.assertEqual(2, r.creates())
+		self.assertIn(f"{r.P} · A · ", r.created(1)["name"])
+		self.assertIn(f"{r.P} · B · ", r.created(2)["name"])
+		(r.N / "a.lease").unlink()  # a is done; its 10:10 slot is due, but c and d have waited since 10:00
+		for t in ("10:10", "10:15", "10:20"):
+			r.machine_slots = 1
+			r.tick(f"2026-11-30 {t}")
+		self.assertEqual(["C", "D", "A"], [re.search(r" · (\w) · ", r.created(i)["name"]).group(1) for i in (3, 4, 5)])
+		self.assertEqual(5, r.creates())
+
+	def test_longest_wait_goes_first(self):
+		r = self.r
+		r.table("a|Dinesh|A|opus:opus|high|*/10 * * * *|10|pre-yes.sh|builder-opus|-",
+			"b|Dinesh|B|opus:opus|high|*/10 * * * *|10|pre-yes.sh|builder-sonnet|-")
+		r.setslot("a", "2026-11-30 09:50")
+		r.setslot("b", "2026-11-30 09:50")
+		(r.N / "b.wait").write_text(f"{at('2026-11-30 09:55')}\n")
+		r.machine_slots = 1
+		r.tick("2026-11-30 10:01")
+		self.assertIn(f"{r.P} · B · ", r.created(1)["name"])  # b waited, a did not, though a is first in the table
+		self.assertTrue((r.N / "a.wait").is_file())
+		self.assertFalse((r.N / "b.wait").is_file())
+
+	def test_no_machine_slot_leaves_the_slot_unrecorded(self):
+		r = self.r
+		r.table(QA)
+		r.setslot("qa", "2026-11-30 09:45")
+		r.machine_slots = 0
+		self.assertEqual(1, r.tick("2026-11-30 10:03"))
+		self.assertEqual((0, at("2026-11-30 09:45")), (r.creates(), r.slot("qa")))
+		self.assertEqual(at("2026-11-30 10:03"), int((r.N / "qa.wait").read_text()))
+
+	def test_budget_stops_dispatching_but_the_tick_finishes(self):
+		r = self.r
+		r.table(QA)
+		r.setslot("qa", "2026-11-30 09:45")
+		clock = iter([0.0, 100.0, 100.0, 100.0])
+		self.assertEqual(1, r.tick("2026-11-30 10:03", monotonic=lambda: next(clock), budget=90))
+		self.assertEqual(0, r.creates())
+		self.assertEqual(at("2026-11-30 10:03"), int((r.N / "last").read_text()))
+		r.tick("2026-11-30 10:08")  # the next tick has its own budget
+		self.assertEqual(1, r.creates())
+
+
+class CreateFailsTest(TickCase):
+	def test_failed_create_changes_nothing_else(self):
+		"""create fails: tick exits 1 | create fails: .slot unchanged | create fails: later station still considered |
+		create fails: error.log gets stderr | create fails: every error.log line has a time |
+		create fails: the next tick dispatches again"""
+		r = self.r
+		r.table("a|Dinesh|A|opus:opus|high|*/10 * * * *|10|pre-yes.sh|builder-opus|-",
+			"b|Dinesh|B|opus:opus|high|*/10 * * * *|10|pre-no.sh|builder-sonnet|-")
+		r.setslot("a", "2026-11-30 09:50")
+		r.setslot("b", "2026-11-30 09:50")
+		r.orca.fail_create = True
+		self.assertEqual(1, r.tick("2026-11-30 10:01"))
+		self.assertEqual(at("2026-11-30 09:50"), r.slot("a"))
+		self.assertEqual(at("2026-11-30 10:00"), r.slot("b"))
+		self.assertIn("station a: automations create returned no id: fake error", r.error_log())
+		for line in r.error_log().splitlines():
+			self.assertRegex(line, r"^\d{4}-\d\d-\d\dT", line)
+		r.orca.fail_create = False
+		r.tick("2026-11-30 10:06")
+		self.assertEqual(2, r.creates())
+
+
+class HasMedicTest(TickCase):
+	"""has-medic (the Medic's precheck, a command of the dev line) reads error.log, so its lines must start with the time the tick wrote."""
+
+	def medic(self) -> int:
+		try:
+			from line import has_medic
+		except ImportError:
+			self.skipTest("has-medic is part of a line, not the engine")
+		return has_medic.run(self.r.repo.ctx(), [])
+
+	def test_error_log_against_medic_last(self):
+		"""has-medic: medic-last newer than the error -> exits 1 | has-medic: a line without a time does not count |
+		has-medic: error newer than medic-last -> exits 0"""
+		r = self.r
+		r.table("a|Dinesh|A|opus:opus|high|*/10 * * * *|10|pre-yes.sh|builder-opus|-")
+		r.setslot("a", "2026-11-30 09:50")
+		r.orca.fail_create = True
+		r.tick("2026-11-30 10:01")
+		(r.state / "medic-last").write_text("2999-01-01T00:00:00Z\n")
+		self.assertEqual(1, self.medic())
+		with open(r.N / "error.log", "a", encoding="utf-8") as f:
+			f.write("Error: stray line without a time\n")
+		self.assertEqual(1, self.medic())
+		(r.state / "medic-last").unlink()
+		self.assertEqual(0, self.medic())
+
+
+class AlarmTest(TickCase):
+	def test_a_failing_tick_alarms_once_an_hour(self):
+		"""error in 3 ticks: one alarm | error written to error.log"""
+		r = self.r
+		r.table("a|Dinesh|A|opus:opus|high|*/10 * * * *|10|pre-yes.sh|builder-opus|-")
+		missing = r.repo.tmp / "khong-co.tsv"
+		self.assertEqual([0, 1, 1], [r.tick(f"2026-11-30 {t}", table=missing) for t in ("10:00", "10:05", "10:10")])
+		self.assertIn("factory tick failed midway", r.error_log())
+		self.assertIn("FileNotFoundError", r.error_log())
+		self.assertEqual(at("2026-11-30 10:00"), int((r.N / "alarm-last").read_text()))
+
+	def test_unfinished_previous_tick_alarms(self):
+		"""previous tick unfinished: alarm"""
+		r = self.r
+		(r.N / "begin").write_text(f"{at('2026-11-30 09:55')}\n")
+		(r.N / "last").write_text(f"{at('2026-11-30 09:50')}\n")
+		self.assertEqual(0, r.tick("2026-11-30 10:00"))
+		self.assertIn("tick at 30/11 09:55 did not finish", r.error_log())
+
+	def test_first_tick_is_no_alarm(self):
+		"""first tick (no begin yet): no alarm"""
+		self.assertEqual(1, self.r.tick("2026-11-30 10:00"))
+
+	def test_station_that_crashes_alarms_and_the_next_one_still_runs(self):
+		r = self.r
+		r.table("a|Dinesh|A|opus:opus|high|*/10 * * * *|10|boom.sh|builder-opus|-",
+			"b|Dinesh|B|opus:opus|high|*/10 * * * *|10|pre-yes.sh|builder-sonnet|-")
+
+		def precheck(words):
+			if words[0] == "boom.sh":
+				raise RuntimeError("bash is gone")
+			return True
+		self.assertEqual(0, r.tick("2026-11-30 10:01", precheck=precheck))
+		self.assertEqual(1, r.creates())
+		self.assertIn("station a: error RuntimeError: bash is gone", r.error_log())
+		self.assertIn("alarm: station a failed (code 2)", r.error_log())
+
+	def test_time_zone_that_cannot_load_names_the_fix(self):
+		r = self.r
+		r.table(QA)
+		t = tick.Tick(r.ctx, r.deps("2026-11-30 10:00"))
+		t.tzname = "Nowhere/Land"
+		self.assertEqual(0, t.run())
+		self.assertIn("py -3 -m pip install tzdata", r.error_log())
+		self.assertEqual(0, r.creates())
+
+	def test_a_tick_that_holds_the_lock_stops_the_next(self):
+		"""One tick at a time: not held -> exit 1, nothing touched"""
+		r = self.r
+		r.table(QA)
+		r.setslot("qa", "2026-11-30 09:45")
+		with host.lock(r.N / "tick.lock") as held:
+			self.assertTrue(held)
+			self.assertEqual(1, r.tick("2026-11-30 10:03"))
+			self.assertEqual(0, r.creates())
+			self.assertFalse((r.N / "begin").exists())
+		self.assertEqual(1, r.tick("2026-11-30 10:03"))
+		self.assertEqual(1, r.creates())
+
+	def test_paused_dispatches_nothing(self):
+		"""paused: no dispatch, exits 1"""
+		r = self.r
+		r.table(QA)
+		(r.N / "paused").touch()
+		self.assertEqual(1, r.tick("2026-11-30 10:01"))
+		self.assertEqual(0, r.creates())
+
+	def test_paused_over_24_hours_alarms_once(self):
+		"""paused over 24 hours: one alarm"""
+		r = self.r
+		(r.N / "paused").touch()
+		old = at("2026-11-28 00:00")
+		os.utime(r.N / "paused", (old, old))
+		self.assertEqual(0, r.tick("2026-11-30 10:01"))
+		self.assertEqual(1, r.tick("2026-11-30 10:06"))
+
+	def test_environment_still_sets_the_clock_table_and_orca(self):
+		"""TICK_NOW, FACTORY_STATIONS, ORCA, SLOT and TICK_BUDGET are honored"""
+		r = self.r
+		d = tick.real_deps(r.ctx, {"TICK_NOW": "1234", "FACTORY_STATIONS": "x.tsv", "ORCA": "my-orca", "SLOT": "my-slot", "TICK_BUDGET": "7"})
+		self.assertEqual((1234, Path("x.tsv"), "my-orca", 7.0), (d.now, d.table, d.orca.exe, d.budget))
+		self.assertTrue(d.machine_slot())  # no such slot.sh: nothing gates the machine
+		self.assertEqual(r.ctx.factory_dir / "stations.tsv", tick.real_deps(r.ctx, {}).table)
+
+
+	def test_a_factory_command_precheck_runs_in_this_process_and_prints_nothing(self):
+		"""`factory <command>` in the precheck column: its exit code decides, its output is not the tick's"""
+		def main(argv):
+			print("oldest PR: 7")
+			return 0 if argv == ["next-pr", "qa"] else 1
+		out = io.StringIO()
+		with mock.patch("factory.cli.main", side_effect=main), contextlib.redirect_stdout(out):
+			self.assertTrue(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "qa"]))
+			self.assertFalse(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "review"]))
+		self.assertEqual("", out.getvalue())
+
+
+class SeedTest(TickCase):
+	def test_seed_fills_only_missing_slots(self):
+		"""--seed keeps an existing .slot | --seed records the latest slot | --seed dispatches nothing"""
+		r = self.r
+		r.table("a|Dinesh|A|opus:opus|high|*/10 * * * *|10|pre-yes.sh|builder-opus|-")
+		r.setslot("a", "2026-11-30 09:00")
+		self.assertEqual(0, r.tick("2026-11-30 10:03", seed=True))
+		self.assertEqual(at("2026-11-30 09:00"), r.slot("a"))
+		(r.N / "a.slot").unlink()
+		r.tick("2026-11-30 10:03", seed=True)
+		self.assertEqual(at("2026-11-30 10:00"), r.slot("a"))
+		self.assertEqual(0, r.creates())
+		self.assertFalse((r.N / "begin").exists())
+
+	def test_setup_bots_seed_waits_for_a_running_tick_then_gives_up(self):
+		r = self.r
+		r.table(QA)
+		real = host.lock
+		with host.lock(r.N / "tick.lock"), mock.patch.object(host, "lock", lambda path, wait=0: real(path, 0.2)):  # the real wait is 30 s
+			with self.assertRaises(tick.TickError):
+				tick.Tick(r.ctx, r.deps("2026-11-30 10:03")).seed()
+
+
+class RealTableTest(TickCase):
+	"""The stations.tsv the line ships (the temp repo starts from it, not from the owner's edited copy)."""
+
+	def setUp(self):
+		super().setUp()
+		self.real = self.r.repo.factory / "stations.tsv"
+		if not self.real.is_file():
+			self.skipTest("no stations.tsv: this is not an installed line")
+		self.rows = [x for x in self.real.read_text(encoding="utf-8").splitlines() if x.strip() and not x.startswith("#")]
+
+	def test_every_row_has_10_columns_and_a_valid_key(self):
+		"""real table: every row has 10 columns | real table: valid keys"""
+		self.assertEqual([], [x for x in self.rows if len(x.split("\t")) != 10])
+		self.assertEqual([], [x for x in self.rows if not re.fullmatch(r"[a-z0-9-]+", x.split("\t")[0])])
+
+	def test_every_precheck_is_a_script_in_bin_or_a_factory_command(self):
+		"""real table: every precheck exists"""
+		for row in self.rows:
+			words = row.split("\t")[7].split()
+			if words and words != ["-"]:
+				found = cli._find(words[1]) if words[0] == "factory" and len(words) > 1 else (self.real.parent / "bin" / words[0]).is_file()
+				self.assertTrue(found, row)
+
+	def test_every_station_has_the_expected_latest_slot(self):
+		"""real table: every station has a slot | real table: compass Monday 8:30 | real table: health Sunday 10:00 |
+		real table: QA batch 10,15,20 | real table: Ship :25/:55 8-23"""
+		r = self.r
+		self.assertEqual(0, r.tick("2026-11-30 10:03", seed=True, table=self.real))
+		self.assertEqual(len(self.rows), len(list(r.N.glob("*.slot"))))
+		self.assertEqual(at("2026-11-30 08:30"), r.slot("compass"))
+		self.assertEqual(at("2026-11-29 10:00"), r.slot("health"))
+		self.assertEqual(at("2026-11-30 10:00"), r.slot("qa-batch"))
+		self.assertEqual(at("2026-11-30 09:55"), r.slot("ship"))
+
+
+class CronTest(unittest.TestCase):
+	def test_day_of_month_or_day_of_week_when_both_given(self):
+		"""cron: a day-of-month and a day-of-week together match either"""
+		# 2026-11-30 is a Monday; "0 8 15 * 1" fires on the 15th and on Mondays
+		self.assertEqual(at("2026-11-30 08:00"), stations.latest_slot("0 8 15 * 1", at("2026-11-30 12:00"), TZ))
+		self.assertEqual(at("2026-11-30 08:00"), stations.latest_slot("0 8 * * 7,1", at("2026-11-30 12:00"), TZ))  # 7 is Sunday too
+		self.assertEqual(at("2026-11-29 08:00"), stations.latest_slot("0 8 * * 7", at("2026-11-30 12:00"), TZ))
+		self.assertIsNone(stations.latest_slot("0 8 30 2 *", at("2026-11-30 12:00"), TZ))  # no 30 February
+
+	def test_steps_and_ranges(self):
+		self.assertEqual(at("2026-11-30 09:55"), stations.latest_slot("25,55 8-23 * * *", at("2026-11-30 10:03"), TZ))
+		self.assertEqual(at("2026-11-30 10:00"), stations.latest_slot("*/15 * * * *", at("2026-11-30 10:03"), TZ))
+		self.assertEqual(at("2026-11-30 10:00"), stations.latest_slot("0 10,15,20 * * *", at("2026-11-30 12:03"), TZ))
+
+
+# --- the precheck line of the Nhịp automation, as the shell Orca runs it ---
+
+def run_shell(line: str, env: dict[str, str] | None = None) -> int:
+	"""Run `line` the way Orca does: cmd.exe /d /s /c on Windows (the command line goes through untouched), sh elsewhere."""
+	e = {**os.environ, **(env or {})}
+	if host.WINDOWS:
+		return subprocess.run(f'cmd.exe /d /s /c "{line}"', env=e, capture_output=True).returncode
+	return subprocess.run(["sh", "-c", line], env=e, capture_output=True).returncode
+
+
+class WrapperTest(unittest.TestCase):
+	"""setup_bots.precheck_command: exit code 1 of the tick stays 1, and 0, 2, a crash or a missing launcher become 0."""
+
+	def fake_launcher(self, d: Path) -> None:
+		d.mkdir(parents=True)
+		if host.WINDOWS:
+			(d / "factory.cmd").write_bytes(b"@echo off\r\nexit /b %FAKE_RC%\r\n")
+		else:
+			(d / "factory").write_text("#!/bin/sh\nexit $FAKE_RC\n")
+			(d / "factory").chmod(0o755)
+
+	def codes(self, d: Path, rcs) -> list[int]:
+		line = lambda p: setup_bots.precheck_command(str(p))
+		return [run_shell(line(d), {"FAKE_RC": str(rc)}) for rc in rcs]
+
+	@unittest.skipUnless(host.WINDOWS, "the cmd.exe line")
+	def test_cmd_exe_line(self):
+		"""wrapper: normal tick -> 1 | launcher missing -> 0, in cmd.exe, in a folder with a space in its name"""
+		with TempRepo() as r:
+			d = r.tmp / "bin dir"
+			self.fake_launcher(d)
+			self.assertEqual([0, 1, 0, 0, 0, 0], self.codes(d, (0, 1, 2, 255, -1, 9009)))
+			self.assertEqual(0, run_shell(setup_bots.precheck_command(str(r.tmp / "no such dir"))))
+
+	@unittest.skipIf(host.WINDOWS, "the sh line")
+	def test_sh_line(self):
+		"""wrapper: normal tick -> 1 | launcher missing -> 0"""
+		with TempRepo() as r:
+			d = r.tmp / "bin dir"
+			self.fake_launcher(d)
+			self.assertEqual([0, 1, 0, 0, 0], self.codes(d, (0, 1, 2, 255, 127)))
+			self.assertEqual(0, run_shell(setup_bots.precheck_command(str(r.tmp / "no such dir"))))
+
+	def test_real_launcher_through_the_shell(self):
+		"""wrapper: normal tick -> 1 (the installed launcher, a real tick with nothing due) | a failing tick -> 0 |
+		wrapper: launcher renamed -> 0 (the launcher is missing)"""
+		with TempRepo() as r:
+			table = r.tmp / "stations.tsv"
+			table.write_text(HEADER, encoding="utf-8")
+			line = setup_bots.precheck_command(str(r.factory / "bin"))
+			env = {"TICK_NOW": str(at("2026-11-30 10:01")), "FACTORY_STATIONS": str(table)}
+			self.assertEqual(1, run_shell(line, env))
+			self.assertEqual(0, run_shell(line, {**env, "FACTORY_STATIONS": str(r.tmp / "khong-co.tsv")}))
+			self.assertEqual(0, run_shell(setup_bots.precheck_command(str(r.factory / "khong-co"))))
+
+	def test_a_failure_before_the_state_folder_alarms_at_most_once_an_hour(self):
+		"""A tick that cannot even read its config has no state folder to keep its alarm hour in; it still alarms (0) once,
+		then stays quiet (1) for an hour, so a broken install does not start a model run every 5 minutes."""
+		with TempRepo() as r:
+			r.append_config("FACTORY_BROKEN=\"no closing quote\n")
+			env = {**os.environ, "TEMP": str(r.tmp), "TMP": str(r.tmp), "TMPDIR": str(r.tmp)}
+			codes = []
+			for when in ("2026-11-30 10:00", "2026-11-30 10:05", "2026-11-30 10:59", "2026-11-30 11:00"):
+				p = r.run_factory("tick", env={**env, "TICK_NOW": str(at(when))})
+				self.assertIn(b"tick failed", p.stderr)
+				codes.append(p.returncode)
+			self.assertEqual([0, 1, 1, 0], codes)
+
+if __name__ == "__main__":
+	unittest.main()

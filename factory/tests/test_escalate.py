@@ -1,0 +1,133 @@
+"""escalate (work stuck at builder:sonnet moves to builder:opus, once) over the GitHub fake and a real checkout with an origin.
+The old escalate.sh had no test of its own; verdict's Sonnet round-2 escalation is in test_verdict.py."""
+from __future__ import annotations
+
+import contextlib
+import io
+import unittest
+from unittest import mock
+
+from factory.errors import Die, Usage
+from line import escalate, worktree
+from linerig import BuilderRig
+
+WHY = "gate failed twice: boom"
+
+
+class EscalateTest(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		cls.rig = BuilderRig()
+
+	@classmethod
+	def tearDownClass(cls):
+		cls.rig.close()
+
+	def setUp(self):
+		self.rig.reset()
+		self.gh = self.rig.gh
+		self.rig.fresh_branch("factory/7-add-thing", pushed=True)
+		self.gh.add_issue(number=7, title="Add the thing", labels=["factory:building", "builder:sonnet", "size:M"])
+
+	def escalate(self, pr: str = "", repo="default") -> str:
+		return escalate.escalate(self.rig.ctx, self.rig.tracker, self.rig.forge, "7", WHY, pr, self.rig.root if repo == "default" else repo)
+
+	def sent_to_opus(self, n: int, stage: str, size: bool = True) -> None:
+		want = {f"factory:{stage}", "builder:opus", "routed:escalated"} | ({"size:M"} if size else set())
+		self.assertEqual(want, self.gh.labels(n))
+
+	def test_a_PR_goes_to_rework_for_opus_and_the_item_back_to_building(self):
+		self.gh.add_pr(number=8, labels=["factory:review", "builder:sonnet"], branch="factory/7-add-thing", body="Closes #7")
+		self.assertEqual("8", self.escalate("8"))
+		self.sent_to_opus(8, "rework")
+		self.sent_to_opus(7, "building")
+
+	def test_the_item_gets_a_comment_and_the_run_log_a_line(self):
+		self.gh.add_pr(number=8, labels=["factory:review", "builder:sonnet"], body="Closes #7")
+		self.escalate("8")
+		self.assertEqual([f"⬆️ Escalated from Builder Sonnet to Builder Opus: {WHY}"], self.gh.comments(7))
+		(line,) = [r for r in self.rig.runs() if r["result"] == "escalated"]
+		self.assertEqual(("builder-sonnet", "issue#7", WHY, "handed-off"), (line["station"], line["ref"], line["note"], line["outcome"]))
+
+	def test_run_prints_what_happened(self):
+		self.gh.add_pr(number=8, labels=["factory:review", "builder:sonnet"], body="Closes #7")
+		out = io.StringIO()
+		with contextlib.redirect_stdout(out):
+			rc = escalate.run(self.rig.ctx, self.rig.tracker, self.rig.forge, ["7", WHY, "8"])
+		self.assertEqual((0, "ESCALATED issue=7 pr=8\n"), (rc, out.getvalue()))
+
+	def test_already_opus_there_is_no_higher_tier(self):
+		self.gh.items[7]["labels"] = ["factory:building", "builder:opus"]
+		with self.assertRaises(Die) as caught:
+			self.escalate()
+		self.assertEqual("issue 7 is already builder:opus, no higher tier", str(caught.exception))
+		self.assertEqual({"factory:building", "builder:opus"}, self.gh.labels(7))
+		self.assertEqual([], self.gh.called("POST"))
+		self.assertEqual([], self.rig.runs())
+
+	def test_an_item_with_no_lane_is_opus_already(self):
+		self.gh.items[7]["labels"] = ["factory:building"]
+		with self.assertRaises(Die):
+			self.escalate()
+
+	def test_a_branch_with_commits_and_no_PR_gets_one_for_opus(self):
+		self.rig.commit()
+		pr = self.escalate()
+		self.assertEqual("8", pr)
+		self.assertTrue(self.rig.remote_has("factory/7-add-thing"))
+		made = self.gh.items[8]
+		self.assertEqual(("Add the thing", "factory/7-add-thing", "main"), (made["title"], made["head_ref"], made["base"]))
+		self.assertEqual("Closes #7\n\nBuilder Sonnet did not finish (gate failed twice: boom); Opus continues on this branch."
+			"\n\n<!-- factory:item=7 -->", made["body"])
+		self.sent_to_opus(8, "rework")
+		self.sent_to_opus(7, "building")
+
+	def test_a_branch_with_a_PR_open_uses_it(self):
+		self.rig.commit()
+		self.gh.add_pr(number=8, labels=["factory:building", "builder:sonnet"], branch="factory/7-add-thing", body="Closes #7")
+		self.assertEqual("8", self.escalate())
+		self.assertEqual([], self.gh.called("POST", "pulls"))
+		self.sent_to_opus(8, "rework")
+
+	def test_an_empty_branch_sends_the_item_back_to_ready_for_opus(self):
+		self.assertEqual("", self.escalate())
+		self.assertEqual({"factory:ready", "builder:opus", "routed:escalated", "size:M"}, self.gh.labels(7))
+		self.assertEqual([], self.gh.called("POST", "pulls"))
+		self.assertFalse(self.rig.remote_has("factory/7-add-thing"))
+
+	def test_the_base_branch_is_never_pushed_or_opened(self):
+		self.rig.git("checkout", "-q", "main")
+		self.assertEqual("", self.escalate())
+		self.assertIn("factory:ready", self.gh.labels(7))
+
+	def test_outside_a_checkout_the_item_goes_back_to_ready(self):
+		with mock.patch.object(worktree, "top", side_effect=Die("not a git checkout")):
+			self.assertEqual("", self.escalate(repo=None))
+		self.assertIn("factory:ready", self.gh.labels(7))
+
+	def test_run_without_a_PR_looks_at_the_checkout_it_runs_in(self):
+		self.rig.commit()
+		out = io.StringIO()
+		with mock.patch.object(worktree, "top", return_value=self.rig.root), contextlib.redirect_stdout(out):
+			escalate.run(self.rig.ctx, self.rig.tracker, self.rig.forge, ["7", WHY])
+		self.assertEqual("ESCALATED issue=7 pr=8\n", out.getvalue())
+
+	def test_a_failed_push_stops_with_a_message(self):
+		self.rig.commit()
+		self.rig.git("remote", "set-url", "origin", (self.rig.repo.tmp / "missing.git").as_posix())
+		try:
+			with self.assertRaises(Die) as caught:
+				self.escalate()
+			self.assertIn("could not push factory/7-add-thing", str(caught.exception))
+			self.assertEqual([], self.gh.called("POST", "pulls"))
+		finally:
+			self.rig.git("remote", "set-url", "origin", self.rig.remote.as_posix())
+
+	def test_a_wrong_command_line_is_a_usage_error(self):
+		for args in ([], ["7"], ["7", WHY, "8", "9"], ["7", ""]):
+			with self.assertRaises(Usage):
+				escalate.run(self.rig.ctx, self.rig.tracker, self.rig.forge, args)
+
+
+if __name__ == "__main__":
+	unittest.main()

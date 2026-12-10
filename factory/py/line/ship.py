@@ -1,0 +1,129 @@
+"""ship: the Shipper merges the changes at `approved` when the gate is green on that exact HEAD. It never merges any other change.
+
+The approved commit is the SHA in the last `pass` verdict of the deciding station: QA, or review for a change labeled
+`qa:skip`. Setting `approved` by hand cannot merge a HEAD that has no such verdict. The merge itself is pinned to the
+commit that was checked: if the HEAD moves midway, nothing merges.
+"""
+from __future__ import annotations
+
+import re
+
+from factory import host, runlog
+from factory.context import Context
+from factory.errors import Usage
+from factory.ports import Change, CheckState, Comment, Forge, MergeResult, Tracker, Unverified, verdicts_in
+
+SHA = re.compile(r"[0-9a-f]{40}")
+MAX_CARRY_STEPS = 20
+
+
+def approved_sha(change: Change, comments: list[Comment]) -> str:
+	"""The SHA of the deciding station's last `pass` verdict, or "" when there is none (or the last one names no SHA: an
+	earlier pass never stands in for it). Only a comment that opens with the mark counts."""
+	station = "review" if "qa:skip" in change.flags else "qa"
+	passes = [v for v in verdicts_in(comments) if v.station == station and v.result == "pass"]
+	return passes[-1].sha or "" if passes else ""
+
+
+def carried(ctx: Context, forge: Forge, change: Change, approved: str, head: str) -> bool:
+	"""A new HEAD that adds only clean merges of the base on top of the approved commit leaves the change's own work as it
+	was, so the approval stands (owner's call on 30/11: 13 PRs went through review and QA again only because of a main
+	merge). Any miss voids it:
+	  - the approved commit is an ancestor of HEAD;
+	  - every commit on the first-parent path from HEAD back to it is a merge of exactly 2 parents, the second on origin/<base>;
+	  - each merge's tree equals the tree git makes by itself (`git merge-tree`): no conflicts, no hand edits in the merge;
+	  - at most 20 such merges, and at least one.
+	A rebase, a plain commit or a hand-edited merge needs a fresh review. The gate must still be green on the new HEAD."""
+	if not SHA.fullmatch(approved):
+		return False
+	base = ctx.cfg.get("FACTORY_BASE")
+
+	def git(*args: str):
+		return host.git(ctx.repo_root, *args)
+
+	git("fetch", "-q", "origin", forge.fetch_ref(change.id), base)  # best effort: what is already here may be enough
+	if git("cat-file", "-e", f"{head}^{{commit}}").returncode or git("cat-file", "-e", f"{approved}^{{commit}}").returncode:
+		return False
+	if git("merge-base", "--is-ancestor", approved, head).returncode:
+		return False
+	commit, steps = head, 0
+	while commit != approved:
+		steps += 1
+		if steps > MAX_CARRY_STEPS:
+			return False
+		parents = git("rev-list", "--parents", "-n", "1", commit).stdout.split()
+		if len(parents) != 3:  # not a 2-parent merge
+			return False
+		_, first, second = parents
+		if git("merge-base", "--is-ancestor", second, f"origin/{base}").returncode:
+			return False
+		made = git("merge-tree", "--write-tree", first, second)
+		tree = made.stdout.splitlines()[:1]
+		if made.returncode or not tree or tree[0] != git("rev-parse", f"{commit}^{{tree}}").stdout.strip():
+			return False
+		commit = first
+	return steps > 0
+
+
+def _twelve(sha: str) -> str:
+	return sha[:12]
+
+
+def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
+	"""Decide one approved change. Returns its line of output: `PR=<id> MERGED`, or `PR=<id> BLOCKED <why>`."""
+	base = ctx.cfg.get("FACTORY_BASE")
+	change = forge.get(id)
+	sha = change.head_sha
+	approved = approved_sha(change, forge.comments(id))
+	ref = f"pr#{id}"
+	if approved != sha and carried(ctx, forge, change, approved, sha):
+		forge.comment(id, f"HEAD {_twelve(sha)} is the approved commit {_twelve(approved)} plus clean merges of `{base}` only "
+			"(merged by git, no hand edits): the approval stands; only the gate must be green on this HEAD.")
+		runlog.append(ctx, "shipper", ref, "carried", "0", f"approved {_twelve(approved)} → HEAD {_twelve(sha)} (clean merge of {base})")
+		approved = sha
+	if approved != sha:
+		# Not counted as a `changes` round: the change just goes back to review to approve this HEAD.
+		_to_review(tracker, forge, change)
+		shown = _twelve(approved) or "(no SHA found in the verdict)"
+		forge.comment(id, f"→ **review**: current HEAD {_twelve(sha)} differs from the approved commit {shown}; "
+			"not merged, this HEAD needs review/QA again.")
+		runlog.append(ctx, "shipper", ref, "blocked:unapproved-head", "0", f"HEAD {_twelve(sha)} != approved {approved or 'none'}")
+		return f"PR={id} BLOCKED head not approved"
+	if forge.check(sha) != CheckState.SUCCESS:
+		forge.set_stage(id, "needs-human")
+		runlog.append(ctx, "shipper", ref, "blocked:gate-not-green")
+		return f"PR={id} BLOCKED gate"
+	result = forge.merge(id, sha)  # only the commit that passed the gate: if the HEAD moved, the base stays as it was
+	if result == MergeResult.MERGED:
+		runlog.append(ctx, "shipper", ref, "merged")
+		return f"PR={id} MERGED"
+	if result == MergeResult.HEAD_MOVED:
+		_to_review(tracker, forge, change)
+		try:
+			now = _twelve(forge.get(id).head_sha)
+		except Unverified:
+			now = "(unreadable)"
+		forge.comment(id, f"→ **review**: HEAD changed from {_twelve(sha)} to {now} after passing the gate; "
+			"not merged, the new HEAD needs another look.")
+		runlog.append(ctx, "shipper", ref, "blocked:head-changed")
+		return f"PR={id} BLOCKED head changed"
+	forge.set_stage(id, "needs-human")
+	runlog.append(ctx, "shipper", ref, "blocked:merge")
+	return f"PR={id} BLOCKED merge (conflict?)"
+
+
+def _to_review(tracker: Tracker, forge: Forge, change: Change) -> None:
+	forge.set_stage(change.id, "review")
+	if change.item:
+		tracker.set_stage(change.item, "review")
+
+
+def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
+	if args:
+		raise Usage("ship")
+	for listed in forge.query("approved"):
+		print(ship_one(ctx, tracker, forge, listed.id), flush=True)
+	checkout = host.native_path(ctx.cfg.get("FACTORY_MAIN_CHECKOUT"))
+	if checkout:
+		host.git(checkout, "fetch", "-q", "origin")  # best effort: the team's own checkout follows the merges
+	return 0

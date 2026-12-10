@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ngoclinh93qt/orca-bot-metrics/spec/bot-run-log/v1.schema.json",
+  "title": "Bot run log, version 1",
+  "description": "One line of a bot team's run log (runs.jsonl): something a station did to a task. See README.md next to this file.",
+  "type": "object",
+  "required": ["schema", "time", "station", "ref", "result", "role", "outcome"],
+  "properties": {
+    "schema": { "const": "bot-run-log/1", "description": "Names this standard and its major version." },
+    "time": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+      "description": "When it happened, RFC 3339 in UTC with a Z."
+    },
+    "station": { "type": "string", "minLength": 1, "description": "The writer's own name for the step that ran (builder-opus, review, nhip...)." },
+    "ref": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What the line is about: pr#<n>, issue#<n>, a 40-character commit sha, or a free word (a lane, a station key, '-')."
+    },
+    "result": { "type": "string", "minLength": 1, "description": "The writer's own word for what happened. Free text; readers use outcome for meaning." },
+    "role": {
+      "enum": ["plan", "board", "build", "gate", "review", "qa", "ship", "schedule", "ops"],
+      "description": "What kind of step wrote the line."
+    },
+    "outcome": {
+      "enum": ["claimed", "opened", "moved", "pass", "changes", "failed", "blocked", "merged", "dispatched", "skipped", "stale", "released", "dropped", "handed-off", "needs-human", "info"],
+      "description": "What happened, in the shared words."
+    },
+    "place": {
+      "enum": ["plan", "ready", "build", "review", "qa", "ship", "done", "human"],
+      "description": "Where the task named by ref stands after this line. Only for pr#/issue# refs; leave it out when the line does not move the task."
+    },
+    "rounds": { "type": "integer", "minimum": 0, "description": "How many times this task has been through this step before." },
+    "note": { "type": "string", "description": "Free text for people." },
+    "ws": { "type": "string", "description": "The run's workspace (worktree folder name). Joins the line to the agent session that ran in that folder." }
+  },
+  "additionalProperties": true
+}

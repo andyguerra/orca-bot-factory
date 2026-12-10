@@ -1,0 +1,388 @@
+"""gate (the secret scan before any push, the push, tools/dev/verify.sh, the factory/checks status) over the GitHub fake and a real
+checkout with an origin. The secret-scan cases are ported from the old gate-scan-test.sh: each runs the gate once against a
+branch with a planted fake secret and then checks the four things that script checked (names in the docstrings, `name: check`).
+The marker is built at run time, so this file holds no fake secret itself."""
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import subprocess
+import unittest
+from unittest import mock
+
+from factory import host
+from factory.errors import Die, Usage
+from factory.ports import CheckState
+from line import gate
+from linerig import BuilderRig
+
+MARKER = "sk-" + "Q" * 24
+LEAK = f'token = "{MARKER}"\n'
+RIG: BuilderRig
+
+
+def setUpModule():
+	global RIG
+	RIG = BuilderRig()
+
+
+def tearDownModule():
+	RIG.close()
+
+
+def fake_gitleaks(folder, code: int, out=(), err=()) -> str:
+	"""A gitleaks that prints these lines and exits with `code`; works as a .cmd on Windows and a shell script elsewhere."""
+	folder.mkdir(exist_ok=True)
+	if host.WINDOWS:
+		path = folder / "gitleaks.cmd"
+		lines = ["@echo off", *[f"echo {x}" for x in out], *[f"echo {x} 1>&2" for x in err], f"exit /b {code}"]
+		path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8", newline="")
+	else:
+		path = folder / "gitleaks"
+		lines = ["#!/bin/sh", *[f"echo '{x}'" for x in out], *[f"echo '{x}' >&2" for x in err], f"exit {code}"]
+		path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+		path.chmod(0o755)
+	return str(path)
+
+
+def run_gate(gitleaks: str | None = None):
+	"""(exit code, what it printed, the Die message). No scanner on the machine unless `gitleaks` names one."""
+	out = io.StringIO()
+	why = ""
+	try:
+		with mock.patch.object(gate, "find_gitleaks", return_value=gitleaks), contextlib.redirect_stdout(out):
+			rc = gate.gate(RIG.ctx, RIG.forge, RIG.root)
+	except Die as e:
+		rc, why = 1, str(e)
+	return rc, out.getvalue(), why
+
+
+def all_gate_logs() -> str:
+	return "".join(p.read_text(encoding="utf-8", errors="replace") for p in RIG.ctx.logs.glob("gate-*.log"))
+
+
+class LeakMixin:
+	"""One planted secret, the gate run once. Subclasses plant it (`plant`) and may name a scanner (`gitleaks`)."""
+	name = ""
+
+	@classmethod
+	def plant(cls):
+		raise NotImplementedError
+
+	@classmethod
+	def gitleaks(cls) -> str | None:
+		return None
+
+	@classmethod
+	def setUpClass(cls):
+		RIG.reset()
+		RIG.fresh_branch("factory/test", pushed=True)  # pushed: a gate that wrongly passed an earlier case must not redden this one
+		cls.plant()
+		cls.rc, cls.out, cls.why = run_gate(cls.gitleaks())
+
+	def shortDescription(self):
+		doc = self._testMethodDoc
+		return f"{self.name}: {doc.strip().splitlines()[0]}" if doc else None
+
+	def test_gate_fails(self):
+		"""gate fails"""
+		self.assertEqual(1, self.rc, self.why)
+		self.assertIn("GATE=fail:", self.out)
+
+	def test_no_marker_in_stdout_stderr(self):
+		"""no marker in stdout/stderr"""
+		self.assertNotIn(MARKER, self.out + self.why)
+
+	def test_no_marker_in_the_log(self):
+		"""no marker in the log"""
+		self.assertNotIn(MARKER, all_gate_logs())
+
+	def test_remote_untouched(self):
+		"""remote untouched"""
+		self.assertFalse(RIG.remote_has("factory/test"))
+		self.assertEqual({}, RIG.gh.statuses)
+
+
+class FallbackSecret(LeakMixin, unittest.TestCase):
+	name = "fallback/secret"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+
+	def test_the_log_says_pattern_match_and_the_run_log_fail_secret(self):
+		self.assertIn("secret found (pattern match; content not recorded)", all_gate_logs())
+		self.assertIn("GATE=fail:secret (not pushed) LOG=", self.out)
+		(line,) = [r for r in RIG.runs() if r["result"] == "fail:secret"]
+		self.assertEqual(("gate", "failed"), (line["station"], line["outcome"]))
+
+
+class FallbackError(LeakMixin, unittest.TestCase):
+	name = "fallback/error"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+		RIG.git("remote", "set-url", "origin", (RIG.repo.tmp / "missing.git").as_posix())
+
+	@classmethod
+	def tearDownClass(cls):
+		RIG.git("remote", "set-url", "origin", RIG.remote.as_posix())
+
+	def test_it_is_a_scanner_error_not_a_secret(self):
+		self.assertIn("GATE=fail:scanner (not pushed)", self.out)
+		self.assertIn("scanner error: could not fetch origin/main", self.out)
+
+
+class GitleaksSecret(LeakMixin, unittest.TestCase):
+	name = "gitleaks/secret"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 1, out=["RuleID:      generic", "File:        leak.txt", f"Line: {LEAK.strip()}"])
+
+	def test_only_the_masked_facts_are_kept(self):
+		log = all_gate_logs()
+		self.assertIn("secret found (value masked):", log)
+		self.assertIn("RuleID:", log)
+		self.assertIn("File:        leak.txt", log)
+		self.assertNotIn("Line:", log)
+
+
+class GitleaksError(LeakMixin, unittest.TestCase):
+	name = "gitleaks/error"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 2, err=[f"boom {MARKER}"])
+
+	def test_it_is_a_scanner_error(self):
+		self.assertIn("GATE=fail:scanner (not pushed)", self.out)
+		self.assertIn("scanner error: gitleaks exited 2", self.out)
+
+
+class FallbackLargeDiff(LeakMixin, unittest.TestCase):
+	"""The marker on the first line, then over 64 KB of added lines (grep -q in a pipe once missed it through SIGPIPE)."""
+	name = "fallback/large diff"
+
+	@classmethod
+	def plant(cls):
+		lines = [LEAK] + [f"added line number {i}, long enough to overflow the pipe buffer\n" for i in range(2000)]
+		RIG.commit("big.txt", "".join(lines), "big")
+
+
+class FallbackMergeCommit(LeakMixin, unittest.TestCase):
+	"""The marker only lives in a merge commit (git log -p skips merge diffs by default)."""
+	name = "fallback/merge"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "side", "main")
+		RIG.commit("side.txt", "side\n", "side")
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.git("merge", "-q", "--no-ff", "--no-commit", "side")
+		RIG.commit("evil.txt", LEAK, "merge")
+
+
+class FallbackMergeThenRemoved(LeakMixin, unittest.TestCase):
+	"""The marker added in a merge commit and removed in a later commit: the combined diff with the base no longer shows it."""
+	name = "fallback/merge-removed"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "side2", "main")
+		RIG.commit("side2.txt", "side2\n", "side2")
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.git("merge", "-q", "--no-ff", "--no-commit", "side2")
+		RIG.commit("evil2.txt", LEAK, "merge2")
+		RIG.git("rm", "-q", "evil2.txt")
+		RIG.git("commit", "-q", "-m", "remove")
+
+
+class FallbackRemovedLater(LeakMixin, unittest.TestCase):
+	"""The marker added in one commit and removed in the next: every commit is scanned, not only the final diff."""
+	name = "fallback/removed later"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("oops.txt", LEAK, "oops")
+		RIG.git("rm", "-q", "oops.txt")
+		RIG.git("commit", "-q", "-m", "remove it")
+
+
+class FallbackOddByte(LeakMixin, unittest.TestCase):
+	"""The marker after a non-UTF-8 byte on the same line (a scan that reads text drops the line)."""
+	name = "fallback/odd byte"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("bin.txt", b"\xff" + LEAK.encode(), "bin")
+
+
+class FallbackOtherPatterns(unittest.TestCase):
+	"""The other shapes the fallback scan stops: an AWS key id, a private key block, a quoted api_key."""
+
+	def stopped(self, line: str) -> bool:
+		RIG.reset()
+		RIG.fresh_branch("factory/test-patterns", pushed=True)
+		RIG.commit("p.txt", line + "\n", "p")
+		return run_gate()[0] == 1 and not RIG.remote_has("factory/test-patterns")
+
+	def test_each_pattern(self):
+		for line in ("id = AKIA" + "A" * 16, "-----BEGIN RSA PRIVATE KEY-----", 'API_KEY: "' + "x1" * 10 + '"',
+				'password = "' + "z" * 16 + '"'):
+			with self.subTest(line=line[:12]):
+				self.assertTrue(self.stopped(line))
+
+
+class CleanBranch(unittest.TestCase):
+	"""A branch with nothing in it the scan stops passes: it is pushed, the status goes pending, then success."""
+
+	@classmethod
+	def setUpClass(cls):
+		RIG.reset()
+		RIG.fresh_branch("factory/test-clean", pushed=True)
+		# Lines that look a little like secrets but are not: a short value and a lookup.
+		cls.sha = RIG.commit("clean.txt", 'token = "short"\napi_key = os.environ["X"]\n', "clean")
+		cls.rc, cls.out, cls.why = run_gate()
+
+	def test_clean_branch_gate_passes(self):
+		"""7. clean branch: gate passes"""
+		self.assertEqual((0, ""), (self.rc, self.why))
+		self.assertTrue(self.out.startswith("GATE=pass LOG="), self.out)
+
+	def test_clean_branch_remote_has_the_branch(self):
+		"""7. clean branch: remote has the branch"""
+		self.assertTrue(RIG.remote_has("factory/test-clean"))
+
+	def test_the_status_goes_pending_then_success_on_the_exact_commit(self):
+		rows = [(s["state"], s["context"]) for s in RIG.gh.statuses[self.sha]]
+		self.assertEqual([("pending", "factory/checks"), ("success", "factory/checks")], rows)
+		self.assertEqual("verify.sh running on the machine", RIG.gh.statuses[self.sha][0]["description"])
+		self.assertEqual(f"verify.sh green · log gate-{self.sha[:12]}.log", RIG.gh.statuses[self.sha][1]["description"])
+
+	def test_open_pr_sees_the_green_status(self):
+		self.assertEqual(CheckState.SUCCESS, RIG.forge.check(self.sha))
+
+	def test_the_log_holds_the_scan_then_the_verify_run_and_the_run_log_says_pass(self):
+		log = (RIG.ctx.logs / f"gate-{self.sha[:12]}.log").read_text(encoding="utf-8")
+		self.assertTrue(log.startswith("== secret scan (before push)\n== tools/dev/verify.sh\n"), log)
+		(line,) = [r for r in RIG.runs() if r["station"] == "gate"]
+		self.assertEqual((self.sha, "pass"), (line["ref"], line["result"]))
+
+
+class VerifyFailsTest(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		RIG.reset()
+		RIG.fresh_branch("factory/test-fail", pushed=True)
+		cls.sha = RIG.commit("tools/dev/verify.sh", "#!/bin/sh\necho verify-said-boom\necho and-on-stderr >&2\nexit 3\n", "a verify that fails")
+		cls.rc, cls.out, cls.why = run_gate()
+
+	def test_the_gate_fails_with_the_log_name_and_the_tail(self):
+		self.assertEqual(1, self.rc, self.why)
+		self.assertIn("GATE=fail:verify LOG=", self.out)
+		self.assertIn("verify-said-boom", self.out)
+
+	def test_both_streams_are_in_the_log_in_order(self):
+		log = next(RIG.ctx.logs.glob(f"gate-{self.sha[:12]}-fail-*.log")).read_text(encoding="utf-8")
+		self.assertLess(log.index("verify-said-boom"), log.index("and-on-stderr"))
+
+	def test_the_branch_was_pushed_and_the_status_is_failure_naming_the_kept_log(self):
+		self.assertTrue(RIG.remote_has("factory/test-fail"))
+		rows = RIG.gh.statuses[self.sha]
+		self.assertEqual(["pending", "failure"], [s["state"] for s in rows])
+		kept = next(RIG.ctx.logs.glob(f"gate-{self.sha[:12]}-fail-*.log"))
+		self.assertEqual(f"failed: verify · log {kept.name}", rows[1]["description"])
+
+	def test_the_run_log_says_fail_verify_with_the_kept_log(self):
+		(line,) = [r for r in RIG.runs() if r["station"] == "gate"]
+		self.assertEqual(("fail:verify", "failed"), (line["result"], line["outcome"]))
+		self.assertIn("-fail-", line["note"])
+
+
+class KeepFailLogsTest(unittest.TestCase):
+	def test_the_newest_20_failure_logs_are_kept(self):
+		"""keep-fail-log: copy the log to its own file and keep the newest 20"""
+		RIG.reset()
+		logs = RIG.ctx.logs
+		for p in logs.glob("gate-*-fail-*.log"):
+			p.unlink()
+		for i in range(25):
+			p = logs / f"gate-{i:012d}-fail-20260101T0000{i:02d}Z.log"
+			p.write_text("old\n", encoding="utf-8")
+			os.utime(p, (1_700_000_000 + i, 1_700_000_000 + i))
+		log = logs / "gate-abcdef123456.log"
+		log.write_text("this run\n", encoding="utf-8")
+		kept = gate.keep_fail_log(RIG.ctx, log)
+		left = sorted(p.name for p in logs.glob("gate-*-fail-*.log"))
+		self.assertEqual(20, len(left))
+		self.assertIn(kept.name, left)
+		self.assertEqual("this run\n", kept.read_text(encoding="utf-8"))
+		self.assertTrue(kept.name.startswith("gate-abcdef123456-fail-"))
+		self.assertNotIn("gate-000000000000-fail-20260101T000000Z.log", left)   # the oldest went
+		self.assertIn("gate-000000000024-fail-20260101T000024Z.log", left)      # the newest old one stayed
+		self.assertTrue(log.exists())                                           # the run's own log is not rotated
+
+
+class RefusalsTest(unittest.TestCase):
+	def setUp(self):
+		RIG.reset()
+
+	def test_not_on_the_base_branch(self):
+		RIG.git("checkout", "-q", "-f", "main")
+		rc, _, why = run_gate()
+		self.assertEqual(1, rc)
+		self.assertIn("do not run the gate on main", why)
+		self.assertEqual({}, RIG.gh.statuses)
+
+	def test_not_with_uncommitted_changes(self):
+		RIG.fresh_branch("factory/test-dirty")
+		sha = RIG.commit("d.txt", "d\n", "d")
+		RIG.write("d.txt", "changed\n")
+		rc, _, why = run_gate()
+		self.assertEqual((1, "uncommitted changes"), (rc, why))
+		self.assertFalse(RIG.remote_has("factory/test-dirty"))
+		self.assertNotIn(sha, RIG.gh.statuses)
+
+	def test_a_push_that_fails_stops_before_any_status_and_says_why(self):
+		RIG.fresh_branch("factory/test-nopush")
+		RIG.commit("n.txt", "n\n", "n")
+		with mock.patch.object(gate.host, "git", side_effect=self.fail_push(gate.host.git)):
+			rc, _, why = run_gate()
+		self.assertEqual(1, rc)
+		self.assertIn("could not push factory/test-nopush", why)
+		self.assertEqual({}, RIG.gh.statuses)
+
+	@staticmethod
+	def fail_push(real):
+		def git(repo, *args, **kw):
+			if args[:1] == ("push",):
+				return subprocess.CompletedProcess(["git", *args], 1, "", "remote: rejected")
+			return real(repo, *args, **kw)
+		return git
+
+	def test_a_status_the_forge_refuses_is_an_error_not_a_pass(self):
+		RIG.fresh_branch("factory/test-refused", pushed=True)
+		RIG.commit("r.txt", "r\n", "r")
+		RIG.gh.fail("POST", "statuses", 500)
+		rc, _, why = run_gate()
+		self.assertEqual(1, rc)
+		self.assertIn("could not write the gate status", why)
+
+	def test_a_gate_command_takes_no_arguments(self):
+		with self.assertRaises(Usage):
+			gate.run(RIG.ctx, RIG.tracker, RIG.forge, ["x"])
+
+
+if __name__ == "__main__":
+	unittest.main()
