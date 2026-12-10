@@ -1,4 +1,5 @@
-"""The Orca command line (`orca automations ...`) as the scheduler and setup-bots use it.
+"""The Orca command line as the scheduler and setup-bots (`orca automations ...`) and `factory start` (`orca worktree
+create`) use it.
 
 Tests replace this class with a fake that has the same methods (engine/tests/fakes.py).
 """
@@ -72,6 +73,25 @@ class Orca:
 			return str(r.get("status") or ""), str(r.get("errorCode") or "")
 		except (KeyError, IndexError, TypeError, AttributeError):
 			return "", ""
+
+	def create_worktree(self, *, repo: str, base: str, name: str, comment: str) -> tuple[str, str]:
+		"""`orca worktree create` (docs/site/content/docs/cli/reference.mdx in github.com/stablyai/orca): (path, "") of the
+		new workspace, or ("", why) when Orca refuses. Run from a bot's session, Orca records that bot as its owner."""
+		try:
+			p = self.run("worktree", "create", "--repo", f"path:{repo}", "--base-branch", base, "--name", name,
+				"--comment", comment, "--json")
+		except OSError as e:
+			return "", f"could not run {self.exe}: {e}"
+		d = self._json(p)
+		try:
+			if p.returncode == 0:
+				return str(d["result"]["worktree"]["path"]), ""
+		except (KeyError, TypeError):
+			pass
+		try:
+			return "", str(d["error"]["message"])
+		except (KeyError, TypeError):
+			return "", (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
 
 	def remove(self, id: str) -> bool:
 		return self.run("automations", "remove", "--id", id, "--json").returncode == 0

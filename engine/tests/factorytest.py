@@ -1,8 +1,10 @@
 """Shared helpers for the factory's Python tests: a throwaway git repo holding a copy of the installed factory/."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -59,10 +61,23 @@ class TempRepo:
 		with open(self.root / ".git" / "info" / "exclude", "a", encoding="utf-8", newline="\n") as f:
 			f.write(pattern + "\n")
 
+	def fake_orca_env(self, env: dict | None = None) -> dict:
+		"""`env` (default: this process's) with ORCA set to fake_orca.py, so the launcher never reaches the owner's Orca."""
+		script = Path(__file__).with_name("fake_orca.py")
+		if host.WINDOWS:
+			wrapper = self.tmp / "orca.cmd"
+			wrapper.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+		else:
+			wrapper = self.tmp / "orca"
+			wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+			wrapper.chmod(0o755)
+		return {**(os.environ if env is None else env), "ORCA": str(wrapper)}
+
 	def run_factory(self, *args: str, cwd: Path | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
-		"""Run this copy's launcher, as a bot does from bash, cmd.exe or PowerShell; stdout and stderr stay apart, as bytes."""
+		"""Run this copy's launcher, as a bot does from bash, cmd.exe or PowerShell; stdout and stderr stay apart, as bytes.
+		Its `orca` is always the fake (fake_orca_env)."""
 		launcher = self.factory / "bin" / ("factory.cmd" if host.WINDOWS else "factory")
-		return subprocess.run([str(launcher), *args], cwd=cwd, env=env, capture_output=True)
+		return subprocess.run([str(launcher), *args], cwd=cwd, env=self.fake_orca_env(env), capture_output=True)
 
 	def close(self) -> None:
 		self._tmp.cleanup()
