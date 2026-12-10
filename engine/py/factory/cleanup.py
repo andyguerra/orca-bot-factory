@@ -1,10 +1,11 @@
-"""`factory cleanup`: removes bot-* worktrees. Two ways to call it:
+"""`factory cleanup`: removes bot-* worktrees through Orca (`orca worktree rm`), so they leave the bot's place on the board,
+together with the worker workspaces Orca lists under them (and theirs). Two ways to call it:
   factory cleanup <worktree>...   at the end of each run (RUN.md step 5): remove the finished run's worktree now.
   factory cleanup                 at the start of each run (`factory start`): sweep every bot-* older than
                                   FACTORY_WT_MAX_AGE_HOURS hours, a safety net for runs that died midway or skipped step 5.
-Only a clean worktree (no uncommitted changes) whose HEAD is already on a remote branch is removed, and a sweep never
-removes the worktree it runs in. A worktree that must stay (dirty or unpushed) still loses its build folder
-(FACTORY_SHARED_TARGET, default `target/`) so the disk does not fill. With FACTORY_SHARED_TARGET set, `factory start` makes
+Only a clean worktree (no uncommitted changes) whose HEAD is already on a remote branch is removed, each workspace judged
+on its own, and a sweep never removes the worktree it runs in. A worktree that must stay (dirty or unpushed) still loses
+its build folder (FACTORY_SHARED_TARGET, default `target/`) so the disk does not fill. With FACTORY_SHARED_TARGET set, `factory start` makes
 that folder a link (symlink, or a junction on Windows) to the station's shared build folder. Removing a worktree removes
 the link and never what it points at: git for Windows stops at a junction and leaves it behind, and a delete that followed
 one would wipe the shared build, so every link goes first (host.drop_links).
@@ -19,6 +20,7 @@ from typing import TextIO
 from . import host
 from .context import Context
 from .errors import Die
+from .orca import Orca
 
 
 def main_checkout(ctx: Context) -> Path:
@@ -45,25 +47,36 @@ def _keep_reason(d: Path) -> str:
 	return "" if pushed.returncode == 0 and pushed.stdout.strip() else "HEAD not pushed to a remote"
 
 
-def _remove_worktree(main: Path, d: Path) -> bool:
-	"""True when `d` is gone. Links first (see the module docstring), then git, then whatever git left."""
+def _remove_worktree(orca: Orca, d: Path) -> str:
+	""""" when `d` is gone, else why not. Links first (see the module docstring), then Orca, then whatever git left."""
 	host.drop_links(d)
-	removed = host.git(main, "worktree", "remove", "--force", str(d))
-	if removed.returncode != 0:
-		return not d.exists()
+	why = orca.remove_worktree(f"path:{d.as_posix()}")
+	if why:
+		return why if d.exists() else ""
 	if d.exists():  # git for Windows can leave an empty folder behind
 		try:
 			host.remove_tree(d)
-		except OSError:
-			return False
-	return True
+		except OSError as e:
+			return str(e)
+	return ""
+
+
+def _children(orca: Orca, d: Path) -> list[Path]:
+	"""The worker workspaces Orca lists under `d`."""
+	paths = []
+	for id in (orca.worktree(f"path:{d.as_posix()}") or {}).get("childWorktreeIds") or []:
+		child = orca.worktree(f"id:{id}")
+		if child and child.get("path"):
+			paths.append(Path(host.native_path(child["path"])))
+	return paths
 
 
 def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: Path | None = None,
-		hours: int | None = None, out: TextIO | None = None, err: TextIO | None = None) -> int:
+		hours: int | None = None, out: TextIO | None = None, err: TextIO | None = None, orca: Orca | None = None) -> int:
 	"""Clean the given worktrees, or sweep when none are given. Returns the exit code: 1 when a worktree that should
 	have gone could not be removed (logged to errors.log for the Medic, and the rest still go), else 0."""
 	out, err = out or sys.stdout, err or sys.stderr
+	orca = orca or Orca()
 	main = main or main_checkout(ctx)
 	here = (here or Path.cwd()).resolve()
 	hours = ctx.cfg.int("FACTORY_WT_MAX_AGE_HOURS", 3) if hours is None else hours
@@ -73,6 +86,8 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 
 	def clean_one(d: Path) -> None:
 		nonlocal failed
+		for child in _children(orca, d):  # workers first, so none is left under a removed parent
+			clean_one(child)
 		why = _keep_reason(d)
 		if why:
 			link = d / build
@@ -83,10 +98,11 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 			except OSError as e:
 				print(f"kept {d.as_posix()} ({why}), could not remove {build}/: {e}", file=err)
 			return
-		if _remove_worktree(main, d):
+		why = _remove_worktree(orca, d)
+		if not why:
 			print(f"removed {d.as_posix()}", file=out)
-		elif d.exists():  # still there (e.g. locked): log it for the Medic, go on with the next
-			msg = f"factory cleanup: could not remove {d.as_posix()}"
+		else:  # still there (e.g. locked): log it for the Medic, go on with the next
+			msg = f"factory cleanup: could not remove {d.as_posix()}: {why}"
 			print(msg, file=err)
 			ctx.log_error(msg)
 			failed = True

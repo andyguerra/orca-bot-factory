@@ -1,6 +1,9 @@
 """Fakes for the scheduler's tests: an Orca that answers from memory and records what it was asked."""
 from __future__ import annotations
 
+import subprocess
+from pathlib import Path
+
 from factory.orca import Result
 from fake_orca import make_worktree
 
@@ -20,6 +23,9 @@ class FakeOrca:
 		self.disabled: list[str] = []
 		self.worktrees: list[dict] = []   # the arguments of each create_worktree call
 		self.fail_worktree = ""           # when set, create_worktree fails with this message
+		self.children: dict[str, list[str]] = {}  # workspace path (posix) -> ids of its worker workspaces, as `worktree show` lists them
+		self.removed_worktrees: list[str] = []    # the path of each workspace remove_worktree removed
+		self.fail_rm = ""                         # when set, remove_worktree refuses with this message
 		self._n = 0
 
 	def automations(self) -> dict | None:
@@ -37,6 +43,32 @@ class FakeOrca:
 		if self.fail_worktree:
 			return "", self.fail_worktree
 		return make_worktree(kw["repo"], kw["base"], kw["name"]).as_posix(), ""
+
+	@staticmethod
+	def id_of(path: Path) -> str:
+		"""A workspace id the way Orca writes one: <repo id>::<path>."""
+		return f"fake::{path.as_posix()}"
+
+	def worktree(self, selector: str) -> dict | None:
+		"""Orca's record of an existing folder, selected by `path:<path>` or `id:<id_of(path)>`."""
+		self.events.append(("show_worktree", selector))
+		kind, _, value = selector.partition(":")
+		path = value.partition("::")[2] if kind == "id" else value
+		if not Path(path).is_dir():
+			return None
+		return {"id": self.id_of(Path(path)), "path": path, "childWorktreeIds": self.children.get(path, [])}
+
+	def remove_worktree(self, selector: str) -> str:
+		"""Removes the git worktree at `path:<path>` as Orca does; `fail_rm` is Orca's refusal instead."""
+		self.events.append(("rm_worktree", selector))
+		if self.fail_rm:
+			return self.fail_rm
+		path = selector.partition(":")[2]
+		p = subprocess.run(["git", "-C", path, "worktree", "remove", "--force", path], capture_output=True, text=True)
+		if p.returncode != 0:
+			return p.stderr.strip()
+		self.removed_worktrees.append(path)
+		return ""
 
 	def remove(self, id: str) -> bool:
 		self.events.append(("remove", id))

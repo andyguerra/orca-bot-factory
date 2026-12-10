@@ -176,7 +176,7 @@ class SweepTest(ScenarioTest):
 		r.git("commit", "-q", "--allow-empty", "-m", "local", cwd=cls.dirs["oldunpushed"])
 		for n in ("oldclean", "olddirty", "oldunpushed", "current"):
 			age(cls.dirs[n])
-		cls.rc = cleanup.run(r.ctx(), [], here=cls.dirs["current"], out=io.StringIO(), err=io.StringIO())
+		cls.rc = cleanup.run(r.ctx(), [], here=cls.dirs["current"], out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
 
 	def test_finishes(self):
 		"""finishes"""
@@ -208,10 +208,10 @@ class SweepTest(ScenarioTest):
 		d = add_worktree(r, "sixhours")
 		age(d, 6)
 		r.append_config('FACTORY_WT_MAX_AGE_HOURS="12"\n')
-		cleanup.run(r.ctx(), [], here=self.dirs["current"], out=io.StringIO(), err=io.StringIO())
+		cleanup.run(r.ctx(), [], here=self.dirs["current"], out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
 		self.assertEqual("kept", self.swept(d))
 		r.append_config('FACTORY_WT_MAX_AGE_HOURS="5"\n')
-		cleanup.run(r.ctx(), [], here=self.dirs["current"], out=io.StringIO(), err=io.StringIO())
+		cleanup.run(r.ctx(), [], here=self.dirs["current"], out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
 		self.assertEqual("gone", self.swept(d))
 
 
@@ -225,15 +225,17 @@ class EndOfRunTest(ScenarioTest):
 		for d in (cls.done, cls.dirty):
 			fill(d / "target")
 		(cls.dirty / "f.txt").write_text("x\n", encoding="utf-8")
-		cls.rc = cleanup.run(r.ctx(), [str(cls.done), str(cls.dirty), str(r.tmp)], here=r.tmp, out=io.StringIO(), err=io.StringIO())
+		cls.orca = FakeOrca()
+		cls.rc = cleanup.run(r.ctx(), [str(cls.done), str(cls.dirty), str(r.tmp)], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=cls.orca)
 
 	def test_finishes(self):
 		"""end of run: finishes"""
 		self.assertEqual(0, self.rc)
 
-	def test_clean_and_pushed_is_removed_even_when_young(self):
+	def test_clean_and_pushed_is_removed_through_orca_even_when_young(self):
 		"""end of run: clean+pushed (young): removed"""
 		self.assertEqual("gone", self.swept(self.done))
+		self.assertEqual([self.done.as_posix()], self.orca.removed_worktrees, "Orca removed it, and nothing else")
 
 	def test_dirty_is_kept(self):
 		"""end of run: dirty: kept"""
@@ -252,9 +254,57 @@ class EndOfRunTest(ScenarioTest):
 		"""A bot-* path counts only for the worktree folder itself; a folder inside one is skipped, not removed."""
 		d = add_worktree(self.r, "inner")
 		err = io.StringIO()
-		cleanup.run(self.r.ctx(), [str(d / "factory")], here=self.r.tmp, out=io.StringIO(), err=err)
+		cleanup.run(self.r.ctx(), [str(d / "factory")], here=self.r.tmp, out=io.StringIO(), err=err, orca=FakeOrca())
 		self.assertIn("not a bot-* worktree", err.getvalue())
 		self.assertTrue((d / "factory").is_dir())
+
+
+class WorkersTest(ScenarioTest):
+	"""The run's workers: the workspaces Orca lists under the run's workspace (and under theirs) go with it, each kept when
+	it is dirty."""
+
+	@classmethod
+	def setUpClass(cls):
+		r = cls.build()
+		cls.run_ws = add_worktree(r, "run")
+		workers = r.tmp / "orca" / "workspaces"  # where Orca puts a worker's workspace, outside the bot-* folder
+		cls.worker, cls.dirty_worker, cls.grandchild = (workers / n for n in ("worker", "dirtyworker", "grandchild"))
+		for d in (cls.worker, cls.dirty_worker, cls.grandchild):
+			r.git("worktree", "add", "-q", "--detach", str(d), "main")
+		(cls.dirty_worker / "f.txt").write_text("x\n", encoding="utf-8")
+		cls.orca = FakeOrca()
+		cls.orca.children = {cls.run_ws.as_posix(): [FakeOrca.id_of(cls.worker), FakeOrca.id_of(cls.dirty_worker)],
+			cls.worker.as_posix(): [FakeOrca.id_of(cls.grandchild)]}
+		cls.rc = cleanup.run(r.ctx(), [str(cls.run_ws)], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=cls.orca)
+
+	def test_finishes(self):
+		self.assertEqual(0, self.rc)
+
+	def test_the_run_and_its_clean_workers_are_removed_workers_first(self):
+		self.assertEqual([self.grandchild.as_posix(), self.worker.as_posix(), self.run_ws.as_posix()], self.orca.removed_worktrees)
+
+	def test_a_dirty_worker_is_kept(self):
+		self.assertEqual("kept", self.swept(self.dirty_worker))
+		self.assertTrue((self.dirty_worker / "f.txt").is_file())
+
+
+class OrcaRefusesRemovalTest(ScenarioTest):
+	"""Orca refuses to remove a finished run's workspace: it stays, the reason goes to errors.log, the exit code says so."""
+
+	@classmethod
+	def setUpClass(cls):
+		r = cls.build()
+		cls.done = add_worktree(r, "done")
+		orca = FakeOrca()
+		orca.fail_rm = "worktree_has_running_terminal"
+		cls.rc = cleanup.run(r.ctx(), [str(cls.done)], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=orca)
+
+	def test_exits_non_zero_and_keeps_it(self):
+		self.assertEqual((1, "kept"), (self.rc, self.swept(self.done)))
+
+	def test_errors_log_has_orcas_reason(self):
+		log = (self.r.ctx().logs / "errors.log").read_text(encoding="utf-8")
+		self.assertIn(f"could not remove {self.done.as_posix()}: worktree_has_running_terminal", log)
 
 
 class LockedWorktreeTest(ScenarioTest):
@@ -267,7 +317,7 @@ class LockedWorktreeTest(ScenarioTest):
 		r.git("worktree", "lock", str(cls.locked))
 		age(cls.locked)
 		cls.err = io.StringIO()
-		cls.rc = cleanup.run(r.ctx(), [], here=r.tmp, out=io.StringIO(), err=cls.err)
+		cls.rc = cleanup.run(r.ctx(), [], here=r.tmp, out=io.StringIO(), err=cls.err, orca=FakeOrca())
 
 	def test_exits_non_zero(self):
 		"""locked: non-zero exit"""
@@ -500,8 +550,8 @@ class LinkSafetyTest(ScenarioTest):
 		(cls.dirty / "f.txt").write_text("x\n", encoding="utf-8")
 		age(cls.old)
 		cls.statuses = [r.git("status", "--porcelain", cwd=d) for d in (cls.done, cls.old)]
-		cls.rc_sweep = cleanup.run(r.ctx(), [], here=r.tmp, out=io.StringIO(), err=io.StringIO())
-		cls.rc_end = cleanup.run(r.ctx(), [str(cls.done), str(cls.dirty)], here=r.tmp, out=io.StringIO(), err=io.StringIO())
+		cls.rc_sweep = cleanup.run(r.ctx(), [], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
+		cls.rc_end = cleanup.run(r.ctx(), [str(cls.done), str(cls.dirty)], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
 
 	def test_the_links_do_not_dirty_the_worktrees(self):
 		self.assertEqual(["", ""], self.statuses)

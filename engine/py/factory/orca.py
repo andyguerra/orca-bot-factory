@@ -1,5 +1,5 @@
-"""The Orca command line as the scheduler and setup-bots (`orca automations ...`) and `factory start` (`orca worktree
-create`) use it.
+"""The Orca command line as the scheduler and setup-bots (`orca automations ...`), `factory start` (`orca worktree
+create`) and `factory cleanup` (`orca worktree show` and `rm`) use it.
 
 Tests replace this class with a fake that has the same methods (engine/tests/fakes.py).
 """
@@ -92,6 +92,32 @@ class Orca:
 			return "", str(d["error"]["message"])
 		except (KeyError, TypeError):
 			return "", (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
+
+	def worktree(self, selector: str) -> dict | None:
+		"""`orca worktree show --worktree <selector> --json`: Orca's record of a workspace, with its `path` and the ids of
+		its worker workspaces in `childWorktreeIds` (src/cli/workspaces/workspace-format.ts in github.com/stablyai/orca);
+		None when Orca does not know it or does not answer."""
+		try:
+			p = self.run("worktree", "show", "--worktree", selector, "--json")
+			d = self._json(p)
+			return d["result"]["worktree"] if p.returncode == 0 and isinstance(d["result"]["worktree"], dict) else None
+		except (OSError, KeyError, TypeError):
+			return None
+
+	def remove_worktree(self, selector: str) -> str:
+		"""`orca worktree rm --worktree <selector> --force --json` (docs/site/content/docs/cli/reference.mdx): "" when Orca
+		removed it, else why not. --force as `git worktree remove --force` before it: the caller has already checked the
+		workspace is clean and pushed, and the run's agent sessions there have ended."""
+		try:
+			p = self.run("worktree", "rm", "--worktree", selector, "--force", "--json")
+		except OSError as e:
+			return f"could not run {self.exe}: {e}"
+		if p.returncode == 0:
+			return ""
+		try:
+			return str(self._json(p)["error"]["message"])
+		except (KeyError, TypeError):
+			return (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
 
 	def remove(self, id: str) -> bool:
 		return self.run("automations", "remove", "--id", id, "--json").returncode == 0
