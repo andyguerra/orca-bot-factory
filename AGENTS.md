@@ -1,0 +1,16 @@
+# Working on Orca Bot Factory
+
+This repo is the factory itself: the engine (`engine/`), the dev line (`lines/dev/`), the bots' souls (`bots/`) and the installer (`install.sh`). A project gets the factory by running `install.sh`, which copies it into that project's `factory/` folder.
+
+- Test from a fresh install, not from the source tree: `install.sh <empty git repo>`, then `factory/bin/factory test` there. The tests need an installed `factory/`.
+- The design and the current plans are in `docs/design/`.
+
+## Rules and what enforces them
+
+Each rule exists because an agent got it wrong. When the owner corrects a mistake, fix it and add the rule here. A rule with nothing enforcing it that is broken again gets an enforcement in the same change.
+
+| Rule | Enforced by |
+|---|---|
+| A test run's failures can be read from its last line alone. | `factory test` ends with `factory test: N failed: <ids>` (`run_tests` in `engine/py/factory/cli.py`, tested in `engine/tests/test_cli.py`). #16 |
+| Tests never read the install's own `factory/config.sh` or `stations.tsv`. | Not yet: #9. |
+| Before relying on how Orca behaves (automations, bots, workspaces, orchestration, the sidebar), read Orca's docs and source at github.com/stablyai/orca (`docs/site/content/docs/`, `skill-guides/`), and cite the path in the code comment that depends on it. Don't infer Orca's behaviour from CLI help or JSON alone. | Nothing; a judgment call. #17 |
