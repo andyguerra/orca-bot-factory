@@ -12,5 +12,5 @@ Each rule exists because an agent got it wrong. When the owner corrects a mistak
 | Rule | Enforced by |
 |---|---|
 | A test run's failures can be read from its last line alone. | `factory test` ends with `factory test: N failed: <ids>` (`run_tests` in `engine/py/factory/cli.py`, tested in `engine/tests/test_cli.py`). #16 |
-| Tests never read the install's own `factory/config.sh` or `stations.tsv`. | Not yet: #9. |
+| Tests never read the install's own `factory/config.sh` or `stations.tsv`. | `install.sh` ships the line's copies as `factory/tests/shipped-*`, and `TempRepo` (`engine/tests/factorytest.py`) starts from them; `engine/tests/test_factorytest.py` fails if a temp repo sees an owner's edit. #9 |
 | Before relying on how Orca behaves (automations, bots, workspaces, orchestration, the sidebar), read Orca's docs and source at github.com/stablyai/orca (`docs/site/content/docs/`, `skill-guides/`), and cite the path in the code comment that depends on it. Don't infer Orca's behaviour from CLI help or JSON alone. | Nothing; a judgment call. #17 |

@@ -643,7 +643,7 @@ class SeedTest(TickCase):
 
 
 class RealTableTest(TickCase):
-	"""The shipped stations.tsv of the installed line."""
+	"""The stations.tsv the line ships (the temp repo starts from it, not from the owner's edited copy)."""
 
 	def setUp(self):
 		super().setUp()

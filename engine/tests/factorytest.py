@@ -22,6 +22,11 @@ class TempRepo:
 		subprocess.run(["git", "init", "-q", "-b", "main", str(self.root)], check=True)
 		shutil.copytree(FACTORY_DIR, self.root / "factory", ignore=shutil.ignore_patterns("__pycache__"))
 		self.factory = self.root / "factory"
+		# Start from the line's shipped settings, never the owner's edited config.sh and stations.tsv (#9).
+		for name in ("config.sh", "stations.tsv"):
+			shipped = FACTORY_DIR / "tests" / f"shipped-{name}"
+			if shipped.is_file():
+				shutil.copyfile(shipped, self.factory / name)
 
 	def append_config(self, text: str) -> None:
 		with open(self.factory / "config.sh", "a", encoding="utf-8", newline="\n") as f:
