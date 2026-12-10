@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the factory engine and one line into a git repository, as <repo>/factory/.
 #   install.sh [--line <name>] [--force] <path to your repo>
-# Code (factory/bin, factory/tests, factory/RUN.md) is always replaced by this version.
+# Code (factory/bin, factory/py, factory/tests, factory/RUN.md) is always replaced by this version.
 # The line's own files (config.sh, stations.tsv, PLAYBOOK.md, roles/, brief.tsv, RUN-line.md...) are copied only when
 # missing, so your edits survive an update; --force replaces them too, except config.sh, which is never overwritten.
 # A fresh config.sh gets FACTORY_REPO, FACTORY_OWNER, FACTORY_BASE and FACTORY_MAIN_CHECKOUT filled in from the repo.
@@ -23,22 +23,49 @@ src="$here/lines/$line"
 dest="$(cd "$dest" && pwd -P)"
 git -C "$dest" rev-parse --git-dir >/dev/null 2>&1 || { echo "install.sh: $dest is not a git repository" >&2; exit 2; }
 f="$dest/factory"
+
+# 0. An install from before the Python port names bash scripts that this version no longer ships. Its stations.tsv,
+# PLAYBOOK.md and roles/ (owner files, kept on update) would still call them, so stop before changing anything.
+if [ "$force" != 1 ] && [ -f "$f/stations.tsv" ]; then
+	stale="$(awk -F'\t' '!/^#/ && NF >= 8 { split($8, w, " "); if (w[1] ~ /\.sh$/) print w[1] }' "$f/stations.tsv" | sort -u |
+		while read -r s; do [ -e "$here/engine/bin/$s" ] || [ -e "$src/bin/$s" ] || printf '%s ' "$s"; done)"
+	if [ -n "$stale" ]; then
+		echo "install.sh: factory/stations.tsv runs scripts this version replaced with factory commands: $stale" >&2
+		echo "Rerun with --force to replace stations.tsv, PLAYBOOK.md and roles/ with the line's (config.sh is kept; note your edits to the others first)." >&2
+		exit 2
+	fi
+fi
+
 mkdir -p "$f/bin" "$f/tests"
+rm -f "$f"/bin/*.sh "$f"/tests/*.sh "$f"/tests/*.py   # code: a script this version no longer ships must not linger
 
 # 1. Code: engine first, then the line (a line may replace an engine script on purpose).
-cp "$here"/engine/bin/*.sh "$f/bin/"
+cp "$here"/engine/bin/*.sh "$here/engine/bin/factory" "$here/engine/bin/factory.cmd" "$f/bin/"
+rm -rf "$f/py" && cp -R "$here/engine/py" "$f/py"
+[ ! -d "$src/py" ] || cp -R "$src"/py/. "$f/py/"   # the line's Python commands: factory/py/line/
+find "$f/py" -name __pycache__ -prune -exec rm -rf {} +
 [ ! -d "$src/bin" ] || cp "$src"/bin/*.sh "$f/bin/"
-chmod +x "$f"/bin/*.sh
+chmod +x "$f"/bin/*.sh "$f/bin/factory"
 cp "$here/engine/RUN.md" "$f/RUN.md"
+# Line endings inside factory/, whatever the project's core.autocrlf: every worktree a run checks out must get LF bash and
+# Python (bash fails on CRLF) and CRLF batch files (cmd.exe misreads some LF ones).
+cat >"$f/.gitattributes" <<'EOF'
+*.sh text eol=lf
+*.py text eol=lf
+bin/factory text eol=lf
+*.cmd text eol=crlf
+EOF
 mkdir -p "$f/spec" && cp "$here"/engine/spec/* "$f/spec/"
-cp "$here"/engine/tests/*.sh "$f/tests/" 2>/dev/null || true
-[ ! -d "$src/tests" ] || cp "$src"/tests/*.sh "$f/tests/"
+cp "$here"/engine/tests/*.sh "$here"/engine/tests/*.py "$f/tests/" 2>/dev/null || true
+[ ! -d "$src/tests" ] || cp "$src"/tests/*.sh "$src"/tests/*.py "$f/tests/" 2>/dev/null || true
+# The line's shipped config.sh and stations.tsv, for the tests: they must never read the owner's edited copies (#9).
+for name in config.sh stations.tsv; do [ ! -f "$src/$name" ] || cp "$src/$name" "$f/tests/shipped-$name"; done
 
 # 2. The line's own files.
 fresh_config=0
 for item in "$src"/*; do
 	name="$(basename "$item")"
-	case "$name" in bin | tests) continue ;; esac
+	case "$name" in bin | py | tests) continue ;; esac
 	if [ "$name" = config.sh ]; then
 		[ -e "$f/config.sh" ] || { cp "$item" "$f/config.sh"; fresh_config=1; }
 		continue
@@ -51,15 +78,7 @@ if [ "$fresh_config" = 1 ]; then
 	url="$(git -C "$dest" remote get-url origin 2>/dev/null || true)"
 	slug="$(sed -E 's#^(git@github\.com:|https://github\.com/)##; s#\.git$##' <<<"$url")"
 	base="$(git -C "$dest" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)"
-	set_cfg() { # key value
-		python3 -I - "$f/config.sh" "$1" "$2" <<'PY'
-import re, sys
-p, k, v = sys.argv[1:]
-s = open(p, encoding="utf-8").read()
-s = re.sub(rf'^{k}="[^"]*"', f'{k}="{v}"', s, count=1, flags=re.M)
-open(p, "w", encoding="utf-8").write(s)
-PY
-	}
+	set_cfg() { "$f/bin/factory" config-set "$1" "$2"; } # key value
 	case "$slug" in */*) set_cfg FACTORY_REPO "$slug"; set_cfg FACTORY_OWNER "${slug%%/*}" ;; esac
 	[ -z "$base" ] || set_cfg FACTORY_BASE "$base"
 	set_cfg FACTORY_MAIN_CHECKOUT "$dest"
@@ -73,8 +92,9 @@ echo "Installed the factory engine ($rev) and the '$line' line into $f"
 cat <<EOF
 Next:
   1. Edit factory/config.sh and factory/stations.tsv (bots, models, schedule).
-  2. bash factory/tests/<name>-test.sh   # every test should print PASS
+  2. factory/bin/factory test            # the Python tests; then bash factory/tests/<name>-test.sh, each should print PASS
   3. factory/bin/setup-github.sh         # labels (and, for the dev line, the board and digest issue)
   4. Create the bots in Orca and copy their souls from bots/ (docs/INSTALL.md, step 4)
-  5. Commit factory/, then factory/bin/setup-bots.sh   # one Nhịp automation, every 5 minutes
+  5. Commit factory/, then factory/bin/factory setup-bots   # one Nhịp automation, every 5 minutes
+     (Windows: Git for Windows and Python 3, then: py -3 -m pip install tzdata; from cmd or PowerShell run factory\bin\factory.cmd)
 EOF

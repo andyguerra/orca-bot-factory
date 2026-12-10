@@ -9,7 +9,7 @@ and step 6 lists what to change.
 
 ## What you need
 
-- **macOS.** The scripts use `lockf`, and QA records the app on screen.
+- **macOS or Windows.** QA records the app on screen, which the scripts do on macOS. See "Windows" below.
 - **[Orca](https://orca.dev)** with **Claude Code** signed in. **Codex** is optional: QA, Medic and the
   reviewer's fallback use it first, then fall back to Claude.
 - **A GitHub repository you own**, and the GitHub CLI signed in: `gh auth login`.
@@ -17,7 +17,18 @@ and step 6 lists what to change.
 - **A check script** that builds and tests your project (step 6). The factory uses it instead of CI.
 
 The `orca` command ships inside the app. If it is not on your `PATH`, use
-`/Applications/Orca.app/Contents/Resources/bin/orca`.
+`/Applications/Orca.app/Contents/Resources/bin/orca` on macOS or
+`%LOCALAPPDATA%\Programs\orca\resources\bin\orca.exe` on Windows.
+
+### Windows
+
+- **Git for Windows.** Its Git Bash runs the station scripts. Install it with the default options.
+- **Python 3.9 or newer** from python.org, so that `py -3` works. Then run `py -3 -m pip install tzdata`: Windows has no
+  time zone data, and the scheduler needs it to read the `cron` column in your `FACTORY_TZ`. If it is missing, the scheduler
+  alarms with this command in `nhip/error.log`.
+- **Run `factory.cmd` from cmd.exe or PowerShell**, in place of `factory/bin/factory` below, for example
+  `factory\bin\factory.cmd setup-bots`. In Git Bash, `factory/bin/factory` works as written.
+- Orca runs the scheduler's check in cmd.exe. `setup-bots` writes the line for it, so you do not.
 
 ## 1. Install the factory into your repository
 
@@ -27,7 +38,8 @@ git clone https://github.com/ngoclinh93qt/orca-bot-factory ~/orca-bot-factory
 cd /path/to/your-repo
 ```
 
-This creates `factory/`: the engine and dev line scripts in `factory/bin`, their tests in `factory/tests`, and the
+This creates `factory/`: the engine and dev line scripts in `factory/bin`, the Python program behind `factory <command>`
+in `factory/py` (the engine's and the line's commands), their tests in `factory/tests`, and the
 line's playbook, stations, role notes and a new `config.sh`. To update later, run the same command: scripts and
 tests are replaced, your edited files are kept.
 
@@ -43,7 +55,9 @@ repository. Check them, and edit the rest of `factory/config.sh`:
 | `FACTORY_BASE` | the branch PRs merge into, usually `main` |
 | `FACTORY_MAIN_CHECKOUT` | the absolute path of this checkout |
 | `FACTORY_PROJECT_TITLE` | the name of the GitHub Project board to create |
-| `FACTORY_APP` | the app QA records (an app name, or `pid:N`) |
+| `FACTORY_APP` | the app window QA records (an app name, or `pid:N`); empty for none |
+| `FACTORY_RUN_APP` | the command that starts your app for QA and review, run at the worktree's top folder with `FACTORY_QA_DIR` and `TMPDIR` set |
+| `FACTORY_RELEASE` | the command that builds and installs `origin/<base>` after `verify.sh` passes; empty for no releases |
 | `FACTORY_MAX_ROUNDS` | how many times a PR may be sent back before it needs you (default 2) |
 | `FACTORY_LIAISON_ISSUE` | the issue Jared uses to talk with a marketing team; ignore it if you have none |
 | `FACTORY_TZ` | the time zone of the schedule in `stations.tsv` (default `UTC`) |
@@ -103,10 +117,11 @@ A chain may be a single model.
 
 These parts are written for Puff. Change them to fit your repo:
 
-- **`tools/dev/verify.sh`**: `factory/bin/gate.sh` runs this script on every PR, instead of CI. Create
+- **`tools/dev/verify.sh`**: `factory/bin/factory gate` runs this script on every PR, instead of CI. Create
   it in your repo so that it builds, tests and exits non-zero on failure.
-- **`factory/bin/run-app.sh`**: starts the app for QA. **`factory/bin/release.sh`**: builds and installs
-  a release. Point both at your app, or remove the `release` row from `stations.tsv`.
+- **`FACTORY_RUN_APP`** and **`FACTORY_RELEASE`** in `factory/config.sh`: the commands that start your app for QA
+  and install a release. Leave `FACTORY_RELEASE` empty, or remove the `release` row from `stations.tsv`, if you do
+  not install releases on the factory's machine.
 - **`factory/PLAYBOOK.md`** and **`factory/roles/`**: the process and each role's project notes.
   Replace Puff's specifics (the `GOALS.md` path, the architecture list, design-system links) with
   yours.
@@ -117,7 +132,9 @@ These parts are written for Puff. Change them to fit your repo:
 Then check the scripts:
 
 ```sh
+factory/bin/factory test      # the Python tests: the scheduler, the run log, leases, the GitHub adapter, the line's commands
 for t in factory/tests/*-test.sh; do bash "$t" >/dev/null || echo "FAILED: $t"; done
+factory/bin/factory test   # on Windows, from cmd.exe or PowerShell: factory\bin\factory.cmd test
 ```
 
 Commit `factory/` and the files above to your default branch. Station runs work in fresh worktrees
@@ -126,12 +143,12 @@ of that branch.
 ## 7. Start the schedule
 
 ```sh
-factory/bin/setup-bots.sh
+factory/bin/factory setup-bots
 orca automations list                # shows "<repo> · Nhịp"
 ```
 
 This creates one automation, **Nhịp**, on Laurie, running every 5 minutes. Each tick, its precheck
-(`factory/bin/tick.sh`) looks at the rows of `stations.tsv` whose time has come. For each station it
+(`factory tick`) looks at the rows of `stations.tsv` whose time has come. For each station it
 runs the station's own work check, and starts a run on the first model in the chain that still has
 limit. When there is no work, no model runs, so an idle factory costs nothing. Run the script again
 after you edit `stations.tsv`.
@@ -178,8 +195,8 @@ make.
 
 - **Nothing runs:** check that Nhịp is on (`orca automations list`) and that the `paused` file is
   gone, then read `factory/nhip/error.log` in the git common dir.
-- **A label command fails with a Projects (classic) error:** use `factory/bin/label.sh`, not
+- **A label command fails with a Projects (classic) error:** use `factory label`, not
   `gh pr edit`.
-- **The disk fills up:** each run deletes its worktree when it finishes, and old `bot-*` worktrees are
-  swept after `FACTORY_WT_MAX_AGE_HOURS`. Shared build folders are capped by `FACTORY_TARGET_MAX_GB`.
+- **The disk fills up:** each run deletes its worktree when it finishes (`factory cleanup`), and `factory start` sweeps old `bot-*`
+  worktrees after `FACTORY_WT_MAX_AGE_HOURS`. Shared build folders are capped by `FACTORY_TARGET_MAX_GB`.
 - **A model is out of limit:** the chain in `stations.tsv` moves to the next model on its own.

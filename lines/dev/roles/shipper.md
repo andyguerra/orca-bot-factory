@@ -2,7 +2,7 @@
 
 Character and craft principles are in the bot's SOUL.md (`~/.orca/bots/`), shared by every project. This file holds only what is specific to Puff.
 
-- Merge: `factory/bin/ship.sh`. Release: `factory/bin/release.sh` (qualifies in staging before replacing `/Applications/Puff.app` on the team's machine, per AGENTS.md; it does not reach users). Digest: `factory/bin/digest.sh`, posted to the pinned issue.
+- Merge: `factory ship`. Release: `factory/bin/release.sh` (qualifies in staging before replacing `/Applications/Puff.app` on the team's machine, per AGENTS.md; it does not reach users). Digest: `factory digest`, posted to the pinned issue.
 
 ## Release criteria
 
@@ -17,7 +17,7 @@ A build meant for release is "ready" only with evidence for **all six** items:
 3. **No key needed:** the core loop runs with no key at all.
 4. **Purchase path:** that channel's purchase path gets into Puff (the right channel per ADR-0098; itch moves to production only when the ADR-0098 conditions are met. ADR-0098 is not on main yet: the full text is in issue #60, the file in PR #94).
 5. **No dev leftovers:** the package has no placeholder art, dev keys or dev configuration. Every id has real art (ADR-0102 decision 7, not on main yet: see issues #76 and #66).
-6. **Main is releasable:** `verify.sh` and the build are green on the exact sha. Prevented up front: `ship.sh` merges only PRs with a green `factory/checks` on the exact HEAD, so a PR that would make main unreleasable cannot merge. If main is broken anyway, stop merging and open a `factory:idea` issue for Laurie (Medic).
+6. **Main is releasable:** `verify.sh` and the build are green on the exact sha. Prevented up front: `factory ship` merges only PRs with a green `factory/checks` on the exact HEAD, so a PR that would make main unreleasable cannot merge. If main is broken anyway, stop merging and open a `factory:idea` issue for Laurie (Medic).
 
 For the gift feature (#63): after receiving a gift and reopening the app the item is still there, once the feature is in the build.
 

@@ -1,25 +1,25 @@
-# The project's station table: the single source for the Nhịp schedule (factory/bin/tick.sh) and for the older "stations" mode (setup-bots.sh). See #118.
+# The project's station table: the single source for the Nhịp schedule (`factory tick`) and for the older "stations" mode (`factory setup-bots`). See #118.
 # Columns are separated by TAB; an empty cell is "-".
 # key: the lease name and the state file name ($STATE/nhip/<key>.*). chain: <label>:<model>, in order of preference when a model is limited
 #   (labels fable/codex are checked for limits; the agent is codex for the codex label, claude otherwise; the last model always runs).
 # grace (minutes): 10 for intraday schedules (a missed slot is dropped), 720 for daily/weekly ones (run once when the machine wakes).
-# precheck: a command in factory/bin; exit 0 means there is work.
+# precheck: a script in factory/bin or a `factory <command>` with its arguments; exit 0 means there is work.
 # Pipeline rhythm (8–23h, two slots an hour per station, staggered so work flows in order): build :00/:30 and :15/:45 → review :10/:40 → QA :20/:50 → ship :25/:55.
 # One lane per station: a lease stops a second run while one is running; with no work the precheck skips the slot and no model runs.
 #key	bot	name	chain	effort	cron	grace	precheck	section	task
-build-opus	Dinesh	Build (Opus)	opus:opus	high	0,30 8-23 * * *	10	has-work.sh opus	builder-opus	-
-build-sonnet	Dinesh	Build (Sonnet)	sonnet:sonnet	medium	15,45 8-23 * * *	10	has-work.sh sonnet	builder-sonnet	-
-review	Gilfoyle	Review	fable:claude-fable-5-2,codex:gpt-6.2-astra,opus:opus	high	10,40 8-23 * * *	10	next-pr.sh review	reviewer	-
-qa	Big Head	QA	codex:gpt-6.2-sol,sonnet:sonnet	high	20,50 8-23 * * *	10	next-pr.sh qa	qa	-
-qa-batch	Big Head	QA batch	codex:gpt-6.2-sol,sonnet:sonnet	high	0 10,15,20 * * *	10	has-qa-batch.sh	qa	the QA batch run: follow the PLAYBOOK section "QA batch"
-ship	Laurie	Ship	sonnet:sonnet	low	25,55 8-23 * * *	10	next-pr.sh approved	shipper	only run factory/bin/ship.sh and report
-digest	Laurie	Digest	sonnet:sonnet	low	0 21 * * *	720	-	shipper	only run factory/bin/digest.sh and report
+build-opus	Dinesh	Build (Opus)	opus:opus	high	0,30 8-23 * * *	10	factory has-work opus	builder-opus	-
+build-sonnet	Dinesh	Build (Sonnet)	sonnet:sonnet	medium	15,45 8-23 * * *	10	factory has-work sonnet	builder-sonnet	-
+review	Gilfoyle	Review	fable:claude-fable-5-2,codex:gpt-6.2-astra,opus:opus	high	10,40 8-23 * * *	10	factory next-pr review	reviewer	-
+qa	Big Head	QA	codex:gpt-6.2-sol,sonnet:sonnet	high	20,50 8-23 * * *	10	factory next-pr qa	qa	-
+qa-batch	Big Head	QA batch	codex:gpt-6.2-sol,sonnet:sonnet	high	0 10,15,20 * * *	10	factory has-qa-batch	qa	the QA batch run: follow the PLAYBOOK section "QA batch"
+ship	Laurie	Ship	sonnet:sonnet	low	25,55 8-23 * * *	10	factory next-pr approved	shipper	only run factory ship and report
+digest	Laurie	Digest	sonnet:sonnet	low	0 21 * * *	720	-	shipper	only run factory digest and report
 release	Laurie	Release	sonnet:sonnet	low	30 21 * * *	720	-	shipper	only run factory/bin/release.sh and report
-medic	Laurie	Medic	codex:gpt-6.2-sol,sonnet:sonnet	medium	5 8-23 * * *	10	has-medic.sh	medic	-
+medic	Laurie	Medic	codex:gpt-6.2-sol,sonnet:sonnet	medium	5 8-23 * * *	10	factory has-medic	medic	-
 security	Gilfoyle	Weekly security	fable:claude-fable-5-2,codex:gpt-6.2-astra,opus:opus	high	0 18 * * 5	720	-	security	-
 compass	Monica	Weekly compass	opus:opus	high	30 8 * * 1	720	-	navigator	the Weekly compass run: follow the PLAYBOOK section "Weekly compass"
 health	Richard	Codebase health	opus:opus	high	0 10 * * 0	720	-	architect	the codebase health check
-improve	Laurie	Improve	opus:opus	medium	0 20 * * *	720	has-improve.sh	improver	-
-improve-week	Laurie	Weekly improve	opus:opus	high	0 17 * * 5	720	-	improver	the weekly review: read the last 7 days of runs.jsonl; clean old worktrees with factory/bin/bot-cleanup.sh
-liaison	Jared	Marketing update	sonnet:sonnet	medium	0 9,17 * * *	10	has-liaison.sh	jared	-
+improve	Laurie	Improve	opus:opus	medium	0 20 * * *	720	factory has-improve	improver	-
+improve-week	Laurie	Weekly improve	opus:opus	high	0 17 * * 5	720	-	improver	the weekly review: read the last 7 days of runs.jsonl; clean old worktrees with factory/bin/factory cleanup
+liaison	Jared	Marketing update	sonnet:sonnet	medium	0 9,17 * * *	10	factory has-liaison	jared	-
 liaison-week	Jared	Weekly marketing summary	sonnet:sonnet	medium	0 9 * * 1	720	-	jared	the weekly summary for marketing

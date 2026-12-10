@@ -1,0 +1,83 @@
+"""The lease of a station run dispatched by the scheduler: <state>/nhip/<key>.lease, one JSON object.
+
+The scheduler writes it when it dispatches a run: {"at", "slot", "automation_id", "model"}. `at` is the dispatch time in
+epoch seconds and is unique per run, so a token "<key>:<at>" names one run's lease. The run marks it started when its
+workspace is made and releases it when it finishes. A token whose <at> differs from the file's belongs to an older run
+that was already released (past its TTL, or its model ran out of limit), so it changes nothing.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import host
+
+_KEY = re.compile(r"^[a-z0-9-]+$")
+
+
+class BadToken(ValueError):
+	pass
+
+
+@dataclass(frozen=True)
+class Token:
+	key: str
+	at: int
+
+	@classmethod
+	def parse(cls, s: str) -> "Token":
+		key, sep, at = s.partition(":")
+		if not key or not _KEY.match(key):
+			raise BadToken(f"invalid lease key: {s}")
+		if not sep or not at.isdigit():
+			raise BadToken(f"lease must look like <key>:<at>: {s}")
+		return cls(key, int(at))
+
+	def __str__(self) -> str:
+		return f"{self.key}:{self.at}"
+
+
+def path(state_dir: Path, key: str) -> Path:
+	return state_dir / "nhip" / f"{key}.lease"
+
+
+def read(state_dir: Path, key: str) -> dict | None:
+	"""The lease's fields, or None when there is no lease or the file is not a lease with a numeric `at`."""
+	try:
+		d = json.loads(path(state_dir, key).read_text(encoding="utf-8"))
+	except (OSError, ValueError):
+		return None
+	return d if isinstance(d, dict) and isinstance(d.get("at"), int) else None
+
+
+def write(state_dir: Path, key: str, at: int, slot: int, automation_id: str, model: str) -> None:
+	p = path(state_dir, key)
+	p.parent.mkdir(parents=True, exist_ok=True)
+	host.write_atomic(p, json.dumps({"at": at, "slot": slot, "automation_id": automation_id, "model": model},
+		separators=(",", ":")) + "\n")
+
+
+def _mine(state_dir: Path, tok: Token) -> dict | None:
+	d = read(state_dir, tok.key)
+	return d if d is not None and d["at"] == tok.at else None
+
+
+def start(state_dir: Path, tok: Token, now: datetime | None = None) -> bool:
+	"""Mark the run started so the scheduler knows it began. False when the lease is gone or another run's."""
+	d = _mine(state_dir, tok)
+	if d is None:
+		return False
+	d["started"] = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+	host.write_atomic(path(state_dir, tok.key), json.dumps(d, separators=(",", ":")) + "\n")
+	return True
+
+
+def done(state_dir: Path, tok: Token) -> bool:
+	"""Release the lease so the next tick can dispatch the station again. False when it is gone or another run's."""
+	if _mine(state_dir, tok) is None:
+		return False
+	path(state_dir, tok.key).unlink(missing_ok=True)
+	return True

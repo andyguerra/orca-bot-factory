@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# QA: runs Puff from the current worktree with its own data and socket, never touching the owner's real Puff.
+# Runs the project's app from the current worktree with its own QA folder, never touching the owner's installed app.
+# The command is FACTORY_RUN_APP in config.sh. It runs at the worktree's top folder with FACTORY_QA_DIR set and TMPDIR
+# inside it; the command passes them to the app's own settings.
 . "$(dirname "$0")/lib.sh"
+[ -n "${FACTORY_RUN_APP:-}" ] || die "FACTORY_RUN_APP is empty in factory/config.sh: set the command that starts the app"
 tag="${1:-qa}"
 qa="$STATE_DIR/qa/$tag"; mkdir -p "$qa/data" "$qa/tmp" "$qa/shots"
-export TMPDIR="$qa/tmp/" TOBI_DATA_DIR="$qa/data" TOBI_SUPERVISOR_START_FULL=1
+export FACTORY_QA_DIR="$qa" TMPDIR="$qa/tmp/"
 echo "QA_DIR=$qa SHOTS=$qa/shots"
-cd "$(git rev-parse --show-toplevel)" && exec ./tools/dev/run-desktop.sh
+cd "$(git rev-parse --show-toplevel)" && exec bash -c "$FACTORY_RUN_APP"
