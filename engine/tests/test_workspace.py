@@ -20,6 +20,7 @@ from factory import brief, cleanup, host, lease, runlog, workspace
 from factory.config import Config
 from factory.errors import Die
 from factorytest import TempRepo
+from fake_orca import make_worktree
 from fakes import FakeOrca
 
 RUN_MD = "# Run\nOne command. Nhịp dispatches it.\n"
@@ -172,9 +173,10 @@ class SweepTest(ScenarioTest):
 	def setUpClass(cls):
 		r = cls.build()
 		cls.dirs = {n: add_worktree(r, n) for n in ("oldclean", "olddirty", "oldunpushed", "young", "current")}
+		cls.dirs["orcamade"] = make_worktree(str(r.root), "main", "bot-orcamade")
 		(cls.dirs["olddirty"] / "f.txt").write_text("x\n", encoding="utf-8")
 		r.git("commit", "-q", "--allow-empty", "-m", "local", cwd=cls.dirs["oldunpushed"])
-		for n in ("oldclean", "olddirty", "oldunpushed", "current"):
+		for n in ("oldclean", "olddirty", "oldunpushed", "current", "orcamade"):
 			age(cls.dirs[n])
 		cls.rc = cleanup.run(r.ctx(), [], here=cls.dirs["current"], out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
 
@@ -185,6 +187,10 @@ class SweepTest(ScenarioTest):
 	def test_old_clean_pushed_is_removed(self):
 		"""old+clean+pushed: removed"""
 		self.assertEqual("gone", self.swept(self.dirs["oldclean"]))
+
+	def test_old_in_orcas_workspace_folder_is_removed(self):
+		"""Orca makes a run's workspace in its own folder, not in <main>-wt."""
+		self.assertEqual("gone", self.swept(self.dirs["orcamade"]))
 
 	def test_old_dirty_is_kept(self):
 		"""old+dirty: kept"""
@@ -222,11 +228,12 @@ class EndOfRunTest(ScenarioTest):
 	def setUpClass(cls):
 		r = cls.build()
 		cls.done, cls.dirty = add_worktree(r, "donenow"), add_worktree(r, "donedirty")
+		cls.orca_made = make_worktree(str(r.root), "main", "bot-orcamade")
 		for d in (cls.done, cls.dirty):
 			fill(d / "target")
 		(cls.dirty / "f.txt").write_text("x\n", encoding="utf-8")
 		cls.orca = FakeOrca()
-		cls.rc = cleanup.run(r.ctx(), [str(cls.done), str(cls.dirty), str(r.tmp)], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=cls.orca)
+		cls.rc = cleanup.run(r.ctx(), [str(cls.done), str(cls.dirty), str(cls.orca_made), str(r.tmp)], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=cls.orca)
 
 	def test_finishes(self):
 		"""end of run: finishes"""
@@ -235,7 +242,9 @@ class EndOfRunTest(ScenarioTest):
 	def test_clean_and_pushed_is_removed_through_orca_even_when_young(self):
 		"""end of run: clean+pushed (young): removed"""
 		self.assertEqual("gone", self.swept(self.done))
-		self.assertEqual([self.done.as_posix()], self.orca.removed_worktrees, "Orca removed it, and nothing else")
+		self.assertEqual([self.done.as_posix(), self.orca_made.as_posix()], self.orca.removed_worktrees,
+			"Orca removed them, and nothing else")
+		self.assertEqual("gone", self.swept(self.orca_made), "in Orca's own workspace folder too")
 
 	def test_dirty_is_kept(self):
 		"""end of run: dirty: kept"""

@@ -64,7 +64,10 @@ class FakeOrca:
 		if self.fail_rm:
 			return self.fail_rm
 		path = selector.partition(":")[2]
-		p = subprocess.run(["git", "-C", path, "worktree", "remove", "--force", path], capture_output=True, text=True)
+		common = subprocess.run(["git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+			capture_output=True, text=True).stdout.strip()
+		main = Path(common).parent  # run git from the main checkout: Windows cannot delete the folder git runs in
+		p = subprocess.run(["git", "-C", str(main), "worktree", "remove", "--force", path], capture_output=True, text=True)
 		if p.returncode != 0:
 			return p.stderr.strip()
 		self.removed_worktrees.append(path)

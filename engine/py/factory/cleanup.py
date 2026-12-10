@@ -32,8 +32,23 @@ def main_checkout(ctx: Context) -> Path:
 
 
 def worktrees_dir(main: Path) -> Path:
-	"""Where the main checkout's run worktrees live: <main>-wt, next to it."""
+	"""<main>-wt, next to the main checkout: the stations' shared build folders (.targets), and older runs' worktrees."""
 	return main.with_name(main.name + "-wt")
+
+
+def _bot_worktrees(main: Path) -> list[Path]:
+	"""The main checkout's bot-* worktrees, wherever they are: Orca makes them in its own workspace folder, older runs
+	made them in <main>-wt."""
+	found = []
+	for line in host.git(main, "worktree", "list", "--porcelain").stdout.splitlines():
+		if line.startswith("worktree "):
+			try:
+				d = Path(host.native_path(line[len("worktree "):])).resolve(strict=True)
+			except OSError:  # gone from disk, left for the prune
+				continue
+			if d.name.startswith("bot-"):
+				found.append(d)
+	return found
 
 
 def _keep_reason(d: Path) -> str:
@@ -81,7 +96,7 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 	here = (here or Path.cwd()).resolve()
 	hours = ctx.cfg.int("FACTORY_WT_MAX_AGE_HOURS", 3) if hours is None else hours
 	build = ctx.cfg.get("FACTORY_SHARED_TARGET") or "target"
-	wt = worktrees_dir(main)
+	bots = _bot_worktrees(main)
 	failed = False
 
 	def clean_one(d: Path) -> None:
@@ -113,15 +128,14 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 				d = Path(host.native_path(arg)).resolve(strict=True)
 			except OSError:
 				continue
-			if d.parent == wt.resolve() and d.name.startswith("bot-"):
+			if d in bots:
 				clean_one(d)
 			else:
 				print(f"skipping {d.as_posix()}: not a bot-* worktree", file=err)
-	elif wt.is_dir():
+	else:
 		cutoff = time.time() - hours * 3600
-		for d in sorted(wt.glob("bot-*")):
+		for d in sorted(bots):
 			try:
-				d = d.resolve(strict=True)
 				if not d.is_dir() or here == d or d in here.parents or d.stat().st_mtime > cutoff:
 					continue
 			except OSError:  # another run just removed it
