@@ -1,0 +1,1 @@
+- 2026-11-30 · chủ dự án: bot tạm dừng thì lượt Nhịp giao bị Orca bỏ qua nhưng lease vẫn giữ tới TTL (2–4 giờ) · tick.sh hỏi trạng thái lượt sau 5 phút; bị bỏ qua thì nhả lease (`lease-skipped`) và xoá lượt · đo: không còn lease của lượt skipped quá 10 phút

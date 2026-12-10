@@ -1,0 +1,4 @@
+*.sh text eol=lf
+*.py text eol=lf
+bin/factory text eol=lf
+*.cmd text eol=crlf

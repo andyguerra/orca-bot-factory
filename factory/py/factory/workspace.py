@@ -1,0 +1,110 @@
+"""`factory start <station> [<key>:<at>]`: the one command a station run opens with.
+
+Bots run from their home (~/.orca/bots/<name>), not inside the repo. `start` makes a clean worktree from origin/<base branch>
+for this run and prints `WORKTREE=<path>`, then the brief (brief.py). Everything else it says goes to stderr, so a
+caller that captures stdout gets only those. <key>:<at> is the value of the prompt's "Lease: ..." line when the scheduler
+dispatched the run; `start` marks that lease started.
+"""
+from __future__ import annotations
+
+import os
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import TextIO
+
+from . import brief, cleanup, host, lease
+from .context import Context
+from .errors import Die
+
+_STATION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def _dir_bytes(p: Path) -> int:
+	"""Size of the files under `p`, links not followed."""
+	total, todo = 0, [str(p)]
+	while todo:
+		try:
+			entries = list(os.scandir(todo.pop()))
+		except OSError:
+			continue
+		for e in entries:
+			if e.is_dir(follow_symlinks=False) and not host.is_link(e.path):
+				todo.append(e.path)
+			elif e.is_file(follow_symlinks=False):
+				total += e.stat(follow_symlinks=False).st_size
+	return total
+
+
+def _building(shared: Path) -> bool:
+	"""True when a build is running in the shared folder. Cargo holds an exclusive lock on its `.cargo*lock` file for the
+	whole build (flock, LockFileEx on Windows), so a lock we cannot take means another run is building. A file we cannot
+	even open counts as held."""
+	for f in [*shared.glob(".cargo*lock"), *shared.glob("*/.cargo*lock")]:
+		try:
+			with host.lock(f) as got:
+				if not got:
+					return True
+		except OSError:
+			return True
+	return False
+
+
+def _share_build_folder(ctx: Context, main: Path, station: str, worktree: Path, err: TextIO) -> None:
+	"""Optional shared build folder (config.sh FACTORY_SHARED_TARGET, e.g. "target" for Rust): the worktree's <name> is a
+	link to the station's shared folder, so the next run reuses the last build and a removed worktree leaves nothing big
+	behind. Parallel runs of one station queue on the build tool's own lock. The project's .gitignore must list `/<name>`
+	(no trailing /). Over FACTORY_TARGET_MAX_GB the shared folder is wiped for a fresh build, unless a build holds its lock."""
+	name = ctx.cfg.get("FACTORY_SHARED_TARGET")
+	if not name:
+		return
+	shared = cleanup.worktrees_dir(main) / ".targets" / station
+	shared.mkdir(parents=True, exist_ok=True)
+	max_gb = ctx.cfg.int("FACTORY_TARGET_MAX_GB", 12)
+	if _dir_bytes(shared) > max_gb * 1024 ** 3 and not _building(shared):
+		host.remove_tree(shared)
+		shared.mkdir(parents=True)
+		print(f"factory: shared build folder {shared.as_posix()} was over {max_gb}G, wiped", file=err)
+	host.link_dir(shared, worktree / name)
+
+
+def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO | None = None,
+		err: TextIO | None = None, now: datetime | None = None) -> Path:
+	"""Make this run's worktree, write WORKTREE=<path> and the brief to `out`, and return the path."""
+	out, err = out or sys.stdout, err or sys.stderr
+	if not _STATION.match(station):
+		raise Die(f"invalid station: {station}")
+	main, base = ctx.cfg.get("FACTORY_MAIN_CHECKOUT"), ctx.cfg.get("FACTORY_BASE")
+	if not main or not base:
+		raise Die("FACTORY_MAIN_CHECKOUT and FACTORY_BASE must be set in factory/config.sh")
+	main = Path(host.native_path(main))
+
+	if token:
+		try:
+			lease.start(ctx.state_dir, lease.Token.parse(token))
+		except (lease.BadToken, OSError) as e:
+			print(f"factory: warning: could not mark lease {token} started: {e}", file=err)
+
+	# Clean old worktrees before the fetch (a full disk breaks the fetch too). A failed cleanup warns and goes on: it must
+	# not fail the run, so any error stops here, not only the one it reports through its exit code.
+	try:
+		cleanup_failed = cleanup.run(ctx, [], out=err, err=err) != 0
+		why = "a worktree could not be removed"
+	except Exception as e:
+		cleanup_failed, why = True, f"{type(e).__name__}: {e}"
+	if cleanup_failed:
+		print(f"factory: warning: cleanup failed, skipping ({why})", file=err)
+		ctx.log_error(f"factory start: cleanup failed ({why})")
+
+	host.git(main, "fetch", "-q", "origin", check=True)
+	worktree = cleanup.worktrees_dir(main) / f"bot-{station}-{(now or datetime.now()):%Y%m%dT%H%M%S}"
+	added = host.git(main, "worktree", "add", "-q", "--detach", str(worktree), f"origin/{base}", check=True)
+	err.write(added.stdout + added.stderr)
+	_share_build_folder(ctx, main, station, worktree, err)
+
+	out.write(f"WORKTREE={worktree.as_posix()}\n")
+	out.flush()
+	out.write(brief.build(worktree / "factory", station))
+	out.flush()
+	return worktree

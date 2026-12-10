@@ -1,0 +1,1 @@
+- 2026-11-30 · owner decision: Vietnamese is only for chat with the owner · everything written to the repo or GitHub is English (PLAYBOOK §Ngôn ngữ, RUN.md step 6, issue templates, text the scripts post); dependency line is now `Depends on:` (old `Phụ thuộc:` still read) · measure: new issues, PRs and commits in English
