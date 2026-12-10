@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from factory.orca import Result
+from fake_orca import make_worktree
 
 
 class FakeOrca:
@@ -17,6 +18,8 @@ class FakeOrca:
 		self.edited: list[tuple[str, dict]] = []
 		self.removed: list[str] = []
 		self.disabled: list[str] = []
+		self.worktrees: list[dict] = []   # the arguments of each create_worktree call
+		self.fail_worktree = ""           # when set, create_worktree fails with this message
 		self._n = 0
 
 	def automations(self) -> dict | None:
@@ -26,6 +29,14 @@ class FakeOrca:
 	def last_run(self, id: str) -> tuple[str, str]:
 		self.events.append(("runs", id))
 		return self.runs.get(id, ("", ""))
+
+	def create_worktree(self, **kw) -> tuple[str, str]:
+		"""A real git worktree where Orca would put it (fake_orca.make_worktree); `fail_worktree` is Orca's refusal instead."""
+		self.events.append(("create_worktree", kw["name"]))
+		self.worktrees.append(kw)
+		if self.fail_worktree:
+			return "", self.fail_worktree
+		return make_worktree(kw["repo"], kw["base"], kw["name"]).as_posix(), ""
 
 	def remove(self, id: str) -> bool:
 		self.events.append(("remove", id))

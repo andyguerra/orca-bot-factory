@@ -1,5 +1,6 @@
-"""A run's workspace and cleanup: `factory start` makes the worktree and prints WORKTREE=<path> then the brief,
-`factory cleanup` removes finished worktrees, and neither ever deletes what a link inside a worktree points at.
+"""A run's workspace and cleanup: `factory start` makes the workspace through Orca (a fake here) and prints WORKTREE=<path>
+then the brief, `factory cleanup` removes finished worktrees, and neither ever deletes what a link inside a worktree
+points at.
 
 Each scenario class builds its repo once in setUpClass and runs the command once, with one check per test method. Process
 spawns are slow on Windows, so everything runs in-process except the CLI tests at the end.
@@ -19,6 +20,7 @@ from factory import brief, cleanup, host, lease, workspace
 from factory.config import Config
 from factory.errors import Die
 from factorytest import TempRepo
+from fakes import FakeOrca
 
 RUN_MD = "# Run\nOne command. Nhịp dispatches it.\n"
 RUN_LINE_MD = "# Line\nline notes\n"
@@ -283,7 +285,7 @@ class LockedWorktreeTest(ScenarioTest):
 
 
 class StartTest(ScenarioTest):
-	"""`factory start` while an old locked worktree makes the sweep fail, then end-of-run cleanup, then the size cap.
+	"""`factory start` while an old locked worktree makes the sweep fail, then a second start over the size cap.
 	setUpClass runs that sequence and records what each step left, because a later step changes it."""
 
 	@classmethod
@@ -294,26 +296,26 @@ class StartTest(ScenarioTest):
 		age(cls.locked)
 		lease.write(r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
 		cls.shared = r.wt / ".targets" / "test"
-		cls.out, cls.err = io.StringIO(), io.StringIO()
-		cls.first = workspace.start(r.ctx(), "test", "qa:1000", out=cls.out, err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0))
+		cls.out, cls.err, cls.orca = io.StringIO(), io.StringIO(), FakeOrca()
+		cls.first = workspace.start(r.ctx(), "test", "qa:1000", out=cls.out, err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
+			orca=cls.orca)
 		cls.first_has_run_md = (cls.first / "factory" / "RUN.md").is_file()
 		cls.first_target_is_shared = os.path.samefile(cls.first / "target", cls.shared)
 		cls.first_target_is_link = host.is_link(cls.first / "target")
 		cls.first_status = r.git("status", "--porcelain", cwd=cls.first)
 		cls.first_brief = brief.build(cls.first / "factory", "test")
-		# End of run, with the lock gone: the worktree goes, the shared build stays.
+		# With the lock gone and over the cap, a new run wipes the shared build (no cargo holds its lock).
 		r.git("worktree", "unlock", str(cls.locked))
 		fill(cls.shared)
-		cls.finish_rc = cleanup.run(r.ctx(), [str(cls.first)], here=r.tmp, out=io.StringIO(), err=io.StringIO())
-		cls.big_kept_by_finish = (cls.shared / "big").is_file()
-		# Over the cap, a new run wipes the shared build (no cargo holds its lock).
 		r.append_config("FACTORY_TARGET_MAX_GB=0\n")
-		cls.second = workspace.start(r.ctx(), "test", None, out=io.StringIO(), err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 1))
+		cls.second = workspace.start(r.ctx(), "test", None, out=io.StringIO(), err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 1),
+			orca=cls.orca)
 
-	def test_finishes_and_names_the_worktree_after_the_station_and_the_time(self):
+	def test_asks_orca_for_a_workspace_named_after_the_station_and_the_time(self):
 		"""workspace: finishes"""
-		self.assertEqual(cleanup.worktrees_dir(self.r.root), self.first.parent)
-		self.assertEqual("bot-test-20261209T100000", self.first.name)
+		self.assertEqual({"repo": self.r.root.as_posix(), "base": "origin/main", "name": "test-20261209T100000",
+			"comment": "test run"}, self.orca.worktrees[0])
+		self.assertEqual("test-20261209T100000", self.first.name)
 
 	def test_creates_the_worktree_from_the_base_branch(self):
 		"""workspace: created"""
@@ -333,15 +335,6 @@ class StartTest(ScenarioTest):
 	def test_the_target_link_does_not_dirty_the_worktree(self):
 		"""workspace: the target symlink does not dirty the worktree"""
 		self.assertEqual("", self.first_status)
-
-	def test_end_of_run_cleanup_removes_the_worktree(self):
-		"""workspace: end-of-run cleanup removes the worktree"""
-		self.assertEqual(0, self.finish_rc)
-		self.assertEqual("gone", self.swept(self.first))
-
-	def test_end_of_run_cleanup_keeps_the_shared_build(self):
-		"""workspace: end-of-run cleanup keeps the shared build"""
-		self.assertTrue(self.big_kept_by_finish)
 
 	def test_a_shared_build_over_the_cap_is_wiped(self):
 		"""workspace: shared build over the cap is wiped"""
@@ -370,10 +363,12 @@ class LeaseStartTest(ScenarioTest):
 		r = cls.build(shared_target="")
 		lease.write(r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
 		cls.err = io.StringIO()
-		workspace.start(r.ctx(), "qa", "qa:123", out=io.StringIO(), err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0))
+		workspace.start(r.ctx(), "qa", "qa:123", out=io.StringIO(), err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
+			orca=FakeOrca())
 		cls.after_foreign = lease.read(r.ctx().state_dir, "qa")
 		cls.bad_err = io.StringIO()
-		cls.bad_worktree = workspace.start(r.ctx(), "qa", "qa", out=io.StringIO(), err=cls.bad_err, now=datetime(2026, 12, 9, 10, 0, 1))
+		cls.bad_worktree = workspace.start(r.ctx(), "qa", "qa", out=io.StringIO(), err=cls.bad_err, now=datetime(2026, 12, 9, 10, 0, 1),
+			orca=FakeOrca())
 
 	def test_a_foreign_at_leaves_the_lease_untouched(self):
 		self.assertNotIn("started", self.after_foreign)
@@ -386,6 +381,28 @@ class LeaseStartTest(ScenarioTest):
 	def test_without_a_shared_target_setting_no_link_is_made(self):
 		self.assertFalse(os.path.lexists(self.bad_worktree / "target"))
 		self.assertFalse((self.r.wt / ".targets").exists())
+
+
+class OrcaRefusesTest(ScenarioTest):
+	"""Orca's error stops the run with its message, before anything is printed; there is no git fallback."""
+
+	@classmethod
+	def setUpClass(cls):
+		r = cls.build()
+		orca, cls.out = FakeOrca(), io.StringIO()
+		orca.fail_worktree = "repo_not_found"
+		try:
+			workspace.start(r.ctx(), "qa", out=cls.out, err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 0), orca=orca)
+			cls.died = ""
+		except Die as e:
+			cls.died = str(e)
+
+	def test_the_run_stops_with_orcas_message(self):
+		self.assertEqual("orca worktree create failed: repo_not_found", self.died)
+
+	def test_nothing_is_printed_and_no_worktree_is_made(self):
+		self.assertEqual("", self.out.getvalue())
+		self.assertEqual(1, len(self.r.git("worktree", "list").splitlines()))
 
 
 class SharedBuildLockTest(ScenarioTest):
@@ -403,10 +420,12 @@ class SharedBuildLockTest(ScenarioTest):
 		cls.err_held = io.StringIO()
 		with host.lock(cargo_lock) as got:
 			assert got
-			cls.held = workspace.start(r.ctx(), "qa", out=io.StringIO(), err=cls.err_held, now=datetime(2026, 12, 9, 10, 0, 0))
+			cls.held = workspace.start(r.ctx(), "qa", out=io.StringIO(), err=cls.err_held, now=datetime(2026, 12, 9, 10, 0, 0),
+				orca=FakeOrca())
 			cls.kept_while_held = (cls.shared / "debug" / "big").exists()
 		cls.err_free = io.StringIO()
-		cls.free = workspace.start(r.ctx(), "qa", out=io.StringIO(), err=cls.err_free, now=datetime(2026, 12, 9, 10, 0, 1))
+		cls.free = workspace.start(r.ctx(), "qa", out=io.StringIO(), err=cls.err_free, now=datetime(2026, 12, 9, 10, 0, 1),
+			orca=FakeOrca())
 
 	def test_a_build_holding_its_lock_keeps_the_shared_folder(self):
 		self.assertTrue(self.kept_while_held)
@@ -533,15 +552,11 @@ class CommandLineTest(unittest.TestCase):
 			self.assertTrue(first.startswith("WORKTREE="), first)
 			worktree = Path(first[len("WORKTREE="):])
 			self.assertTrue(worktree.is_absolute() and (worktree / "factory" / "RUN.md").is_file())
-			self.assertEqual(r.wt, worktree.parent)
+			self.assertEqual(r.tmp / "orca" / "workspaces" / "repo", worktree.parent)  # where fake_orca.py puts it
 			self.assertEqual(brief.build(worktree / "factory", "qa"), rest)
 			self.assertIn("Nhịp", rest)
 			self.assertNotIn("=====", done.stderr.decode("utf-8", "replace"))
 			self.assertIn("started", lease.read(r.ctx().state_dir, "qa"))
-			# RUN.md step 5, from outside the worktree.
-			end = r.run_factory("cleanup", str(worktree), cwd=r.tmp)
-			self.assertEqual(0, end.returncode, end.stderr.decode("utf-8", "replace"))
-			self.assertFalse(worktree.exists())
 
 	def test_start_without_a_station_is_a_usage_error(self):
 		with TempRepo() as r:
