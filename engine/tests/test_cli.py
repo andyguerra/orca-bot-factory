@@ -97,3 +97,34 @@ class ReaderLeavesEarlyTest(unittest.TestCase):
 			self.assertEqual(0, p.returncode, err)
 			self.assertNotIn(b"failed", err)
 			self.assertFalse((r.ctx().logs / "errors.log").is_file() and "start failed" in (r.ctx().logs / "errors.log").read_text())
+
+
+class TestRunTest(unittest.TestCase):
+	"""factory test names every failed test on its last line, so a caller keeping only the tail still knows which."""
+
+	def test_the_last_line_names_each_failure_and_error(self):
+		import tempfile
+		from pathlib import Path
+		with tempfile.TemporaryDirectory() as d:
+			Path(d, "test_tailprobe.py").write_text(
+				"import unittest\n"
+				"class T(unittest.TestCase):\n"
+				"\tdef test_ok(self): pass\n"
+				"\tdef test_wrong(self): self.assertEqual(1, 2)\n"
+				"\tdef test_broken(self): raise RuntimeError('x')\n", encoding="utf-8")
+			out = io.StringIO()
+			code = cli.run_tests(Path(d), "test_tailprobe.py", out)
+		last = out.getvalue().rstrip("\n").splitlines()[-1]
+		self.assertEqual(1, code)
+		self.assertEqual("factory test: 2 failed: test_tailprobe.T.test_wrong, test_tailprobe.T.test_broken", last)
+
+	def test_a_green_run_adds_no_line(self):
+		import tempfile
+		from pathlib import Path
+		with tempfile.TemporaryDirectory() as d:
+			Path(d, "test_tailgreen.py").write_text(
+				"import unittest\nclass T(unittest.TestCase):\n\tdef test_ok(self): pass\n", encoding="utf-8")
+			out = io.StringIO()
+			code = cli.run_tests(Path(d), "test_tailgreen.py", out)
+		self.assertEqual(0, code)
+		self.assertNotIn("factory test:", out.getvalue())

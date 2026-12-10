@@ -179,11 +179,19 @@ def _improver_mark(args: list[str]) -> int:
 	return improver_mark.run(context.load(FACTORY_DIR), args)
 
 
-def _test(args: list[str]) -> int:
-	suite = unittest.defaultTestLoader.discover(str(FACTORY_DIR / "tests"), pattern=args[0] if args else "test_*.py",
-		top_level_dir=str(FACTORY_DIR / "tests"))
-	result = unittest.TextTestRunner(verbosity=2).run(suite)
+def run_tests(tests: Path, pattern: str, stream=None) -> int:
+	"""Runs the tests; the last line names every failed one, so a caller keeping only the tail still knows which (#16)."""
+	stream = stream or sys.stderr
+	suite = unittest.defaultTestLoader.discover(str(tests), pattern=pattern, top_level_dir=str(tests))
+	result = unittest.TextTestRunner(stream=stream, verbosity=2).run(suite)
+	failed = [t.id() for t, _ in result.failures + result.errors]
+	if failed:
+		print(f"factory test: {len(failed)} failed: {', '.join(failed)}", file=stream)
 	return 0 if result.wasSuccessful() and result.testsRun > 0 else 1
+
+
+def _test(args: list[str]) -> int:
+	return run_tests(FACTORY_DIR / "tests", args[0] if args else "test_*.py")
 
 
 COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "has-improve": _ported(has_improve),
