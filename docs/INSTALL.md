@@ -105,6 +105,11 @@ so you create them once.
    The bot names and Monica's folder (`monicai`) must match what `orca bot list` shows. Other
    factory scripts and the station table refer to bots by name.
 
+   The souls of Dinesh, Gilfoyle, Big Head and Laurie have a **Skills** section. It names the
+   skills this factory's owner has installed (pstack, code-review, security-review, cscheck) and
+   the step each one is used in. If your agents have other skills, or lack some of these, edit
+   that list in `bots/*/SOUL.md` before you copy the souls.
+
 ## 5. Choose the models
 
 Every scheduled job is one row of `factory/stations.tsv`: which bot runs it, on which schedule, with
