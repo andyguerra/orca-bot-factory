@@ -23,7 +23,21 @@ src="$here/lines/$line"
 dest="$(cd "$dest" && pwd -P)"
 git -C "$dest" rev-parse --git-dir >/dev/null 2>&1 || { echo "install.sh: $dest is not a git repository" >&2; exit 2; }
 f="$dest/factory"
+
+# 0. An install from before the Python port names bash scripts that this version no longer ships. Its stations.tsv,
+# PLAYBOOK.md and roles/ (owner files, kept on update) would still call them, so stop before changing anything.
+if [ "$force" != 1 ] && [ -f "$f/stations.tsv" ]; then
+	stale="$(awk -F'\t' '!/^#/ && NF >= 8 { split($8, w, " "); if (w[1] ~ /\.sh$/) print w[1] }' "$f/stations.tsv" | sort -u |
+		while read -r s; do [ -e "$here/engine/bin/$s" ] || [ -e "$src/bin/$s" ] || printf '%s ' "$s"; done)"
+	if [ -n "$stale" ]; then
+		echo "install.sh: factory/stations.tsv runs scripts this version replaced with factory commands: $stale" >&2
+		echo "Rerun with --force to replace stations.tsv, PLAYBOOK.md and roles/ with the line's (config.sh is kept; note your edits to the others first)." >&2
+		exit 2
+	fi
+fi
+
 mkdir -p "$f/bin" "$f/tests"
+rm -f "$f"/bin/*.sh "$f"/tests/*.sh "$f"/tests/*.py   # code: a script this version no longer ships must not linger
 
 # 1. Code: engine first, then the line (a line may replace an engine script on purpose).
 cp "$here"/engine/bin/*.sh "$here/engine/bin/factory" "$here/engine/bin/factory.cmd" "$f/bin/"

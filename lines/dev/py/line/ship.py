@@ -123,7 +123,7 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 		raise Usage("ship")
 	for listed in forge.query("approved"):
 		print(ship_one(ctx, tracker, forge, listed.id), flush=True)
-	checkout = ctx.cfg.get("FACTORY_MAIN_CHECKOUT")
+	checkout = host.native_path(ctx.cfg.get("FACTORY_MAIN_CHECKOUT"))
 	if checkout:
 		host.git(checkout, "fetch", "-q", "origin")  # best effort: the team's own checkout follows the merges
 	return 0
