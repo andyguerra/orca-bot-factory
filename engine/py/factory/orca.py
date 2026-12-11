@@ -118,8 +118,8 @@ class Orca:
 		"""`orca worktree rm --worktree <selector> --force --json` (docs/site/content/docs/cli/reference.mdx): "" when Orca
 		removed it, else why not. --force as `git worktree remove --force` before it: the caller has already checked the
 		workspace is clean and pushed, and, for a worker's workspace, that its agent no longer works there. Without --force
-		Orca would not spare a live agent either: it closes the workspace's agent sessions and refuses only when it cannot confirm they stopped
-		(src/main/runtime/workspaces/removal/worktree-teardown.ts in github.com/stablyai/orca)."""
+		Orca would not spare a live agent either: it closes the workspace's agent sessions and refuses only when it cannot
+		confirm they stopped (src/main/runtime/workspaces/removal/worktree-teardown.ts in github.com/stablyai/orca)."""
 		try:
 			p = self.run("worktree", "rm", "--worktree", selector, "--force", "--json")
 		except OSError as e:

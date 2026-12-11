@@ -4,12 +4,14 @@ together with the worker workspaces Orca lists under them (and theirs). Two ways
   factory cleanup                 at the start of each run (`factory start`): sweep every bot-* older than
                                   FACTORY_WT_MAX_AGE_HOURS hours, a safety net for runs that died midway or skipped step 5.
 Only a clean worktree (no uncommitted changes) whose HEAD is already on a remote branch is removed, each workspace judged
-on its own, and a sweep never removes the worktree it runs in. A worktree that stays keeps its workers. A worker's
-workspace goes only once Orca shows its agent finished; until then it and every workspace above it stay. A worktree that must stay (dirty or unpushed) still loses
+on its own, and a sweep never removes the worktree it runs in. A worktree that must stay (dirty or unpushed) still loses
 its build folder (FACTORY_SHARED_TARGET, default `target/`) so the disk does not fill. With FACTORY_SHARED_TARGET set, `factory start` makes
 that folder a link (symlink, or a junction on Windows) to the station's shared build folder. Removing a worktree removes
 the link and never what it points at: git for Windows stops at a junction and leaves it behind, and a delete that followed
 one would wipe the shared build, so every link goes first (host.drop_links).
+
+Workers: a worktree that stays keeps its workers. A worker's workspace goes only once Orca shows its agent finished;
+until then it and every workspace above it stay.
 """
 from __future__ import annotations
 
