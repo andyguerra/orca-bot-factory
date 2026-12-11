@@ -1,0 +1,5 @@
+# Read by tools/dev/verify.sh, which fails on any ShellCheck finding. Each rule turned off says why.
+# SC1091: scripts source lib.sh through "$(dirname "$0")", a path ShellCheck cannot follow; in this repo lib.sh is in engine/bin, in an install it is next to them.
+disable=SC1091
+# SC2012: ls only lists or counts folders whose entries the factory names itself (lines/, video frames, a QA folder), never arbitrary filenames.
+disable=SC2012

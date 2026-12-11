@@ -54,4 +54,5 @@ reset; echo "FACTORY_DIGEST_ISSUE=151" >"$env"
 GH_FAIL_API=1 "$bin/setup-github.sh" >/dev/null 2>&1; rc=$?; check "gh fails: setup exits non-zero" yes "$([ "$rc" -ne 0 ] && echo yes || echo no)"
 check "gh fails: setup creates nothing" 0 "$(lines "$CREATED")"
 
-[ "$fails" -eq 0 ] && echo "digest-test: all passed" || { echo "digest-test: $fails failed"; exit 1; }
+[ "$fails" -eq 0 ] || { echo "digest-test: $fails failed"; exit 1; }
+echo "digest-test: all passed"
