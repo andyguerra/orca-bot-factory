@@ -68,7 +68,7 @@ idea → [design] → [arch] → ready → building → review → qa → approv
                                        └─ rework ←┴───────┘     needs-human: the pipeline is waiting on a person
 ```
 
-`design` (work with UI) and `arch` (work that adds or changes architecture) are the team's gates: Erlich closes the design (after discussing it with Gavin), Richard closes the architecture after Gavin's critique. `needs-human` means the pipeline has stopped for a decision: Monica handles it first (Richard for architecture); it goes to the owner only when it is one of the three kinds above or needs a real person.
+`design` (work with UI) and `arch` (work that adds or changes architecture) are the team's gates: Erlich closes the design (after discussing it with Gavin), Richard closes the architecture after Gavin's critique. `needs-human` means the pipeline has stopped for a decision: Monica handles it first (Richard for architecture); it goes to the owner only when it is one of the three kinds above or needs a real person. Every step that sets `needs-human` then runs `factory/bin/factory notify "needs-human: #<n>" "<reason>"`, so the owner gets a desktop alert (`RUN.md`).
 
 ## Navigator · Monica · `navigator` (chat with the owner)
 
