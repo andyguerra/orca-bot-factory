@@ -67,7 +67,8 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 			"No verdict written; stopping this run.")
 	if not FULL_SHA.fullmatch(change.head_sha):
 		raise Die(f"could not read the HEAD of PR #{pr} ('{change.head_sha}'): no verdict written, run again later.")
-	rounds = sum(v.result == "changes" for v in earlier) + (result == "changes")
+	before = sum(v.result == "changes" for v in earlier)  # the run log's `rounds`: send-backs before this verdict
+	rounds = before + (result == "changes")
 	item = change.item
 
 	forge.comment(ChangeId(pr), f"<!-- factory:{station}:{result} sha={change.head_sha} -->\n### {station} · {result}\n\n{text}")
@@ -97,7 +98,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 			mouse.release(ctx, pr)
 		except Die:
 			pass
-	runlog.append(ctx, station, f"pr#{pr}", logged, str(rounds))
+	runlog.append(ctx, station, f"pr#{pr}", logged, str(before))
 	return logged, rounds
 
 
