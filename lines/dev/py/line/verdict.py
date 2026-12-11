@@ -18,13 +18,14 @@ from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import ChangeId, Forge, ItemId, Refused, Tracker, Unverified, verdicts_in
 
-from . import escalate, mouse
+from . import escalate, mouse, needs
 from . import lane as lanes
 
 RESULTS = ("pass", "changes", "needs-human", "noship", "needs-mouse")
 STAGED = ("review", "qa", "design")  # the stations whose verdict is valid only while the PR is at their stage
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 NEXT_STAGE = {"review": "qa"}  # after a pass; any other station goes to approved
+NEEDS_LINE = ("review", "qa")  # the stations whose report must say what each need of their steps was done with (#26)
 
 
 def _report(path: str) -> str:
@@ -49,6 +50,9 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		raise Die(f"invalid verdict: {result}")
 	if result == "needs-mouse" and station != "qa":
 		raise Die("only QA may give needs-mouse")
+	text = _report(report)
+	if station in NEEDS_LINE:
+		needs.require(text, "the report")
 	try:
 		change = forge.get(ChangeId(pr))
 		earlier = verdicts_in(forge.comments(ChangeId(pr)))
@@ -66,7 +70,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 	rounds = sum(v.result == "changes" for v in earlier) + (result == "changes")
 	item = change.item
 
-	forge.comment(ChangeId(pr), f"<!-- factory:{station}:{result} sha={change.head_sha} -->\n### {station} · {result}\n\n{_report(report)}")
+	forge.comment(ChangeId(pr), f"<!-- factory:{station}:{result} sha={change.head_sha} -->\n### {station} · {result}\n\n{text}")
 	logged = result
 	if result == "pass":
 		nxt = NEXT_STAGE.get(station, "approved")

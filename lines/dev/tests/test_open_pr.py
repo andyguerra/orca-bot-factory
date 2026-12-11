@@ -12,6 +12,9 @@ from line import open_pr, worktree
 from linerig import BuilderRig
 
 
+SUMMARY = "Adds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\n"
+
+
 class OpenPrTest(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
@@ -29,6 +32,7 @@ class OpenPrTest(unittest.TestCase):
 		self.sha = self.rig.commit()
 		self.gh.add_issue(number=7, title="Add the thing", labels=["factory:building", "builder:sonnet", "size:S"])
 		self.gh.add_status(self.sha, "success")
+		self.summary(SUMMARY)
 
 	def open(self, item: str = "7") -> str:
 		return open_pr.open_pr(self.rig.ctx, self.rig.tracker, self.rig.forge, item, self.rig.root)
@@ -37,20 +41,36 @@ class OpenPrTest(unittest.TestCase):
 		(self.rig.ctx.state_dir / "summary-7.md").write_text(text, encoding="utf-8", newline="\n")
 
 	def test_the_PR_is_opened_for_the_branch_against_the_base(self):
-		self.summary("Adds the thing.\n\nIt does X.\n")
 		self.assertEqual("8", self.open())
 		pr = self.gh.items[8]
 		self.assertEqual(("Add the thing", "factory/7-add-thing", "main"), (pr["title"], pr["head_ref"], pr["base"]))
 
 	def test_the_body_has_the_summary_the_gate_footer_and_names_the_item(self):
-		self.summary("Adds the thing.\n\nIt does X.\n")
 		self.open()
-		self.assertEqual(f"Closes #7\n\nAdds the thing.\n\nIt does X.\n\n---\nBuilder·sonnet · gate `factory/checks` green on {self.sha[:12]}"
+		self.assertEqual(f"Closes #7\n\nAdds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\n\n---\nBuilder·sonnet · gate `factory/checks` green on {self.sha[:12]}"
 			"\n\n<!-- factory:item=7 -->", self.gh.items[8]["body"])
 
-	def test_without_a_summary_the_body_says_so(self):
-		self.open()
-		self.assertIn("(the Builder wrote no summary)", self.gh.items[8]["body"])
+	def test_a_summary_without_the_needs_line_opens_nothing(self):
+		"""#26: the builder says what each need of its steps was done with; a list it only reads gets skipped."""
+		for text in (None, "Adds the thing.\n", "Adds the thing.\nNeeds: a cleanup pass\n"):
+			with self.subTest(text=text):
+				path = self.rig.ctx.state_dir / "summary-7.md"
+				path.unlink(missing_ok=True)
+				if text is not None:
+					self.summary(text)
+				with self.assertRaises(Die) as caught:
+					self.open()
+				self.assertEqual(f"{path} has no `Needs: <need> → <skill or \"by hand\">` line: add one, with one entry per need "
+					"your role file's steps name. Nothing written.", str(caught.exception))
+				self.assertEqual([], self.gh.called("POST"))
+				self.assertEqual({"factory:building", "builder:sonnet", "size:S"}, self.gh.labels(7))
+
+	def test_a_PR_sent_back_to_review_needs_the_line_too(self):
+		self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework", "builder:sonnet"], body="Closes #7")
+		self.summary("Fixed it.\n")
+		with self.assertRaises(Die):
+			self.open()
+		self.assertEqual({"factory:rework", "builder:sonnet"}, self.gh.labels(8))
 
 	def test_the_PR_and_the_item_go_to_review_and_the_PR_carries_the_lane_and_size(self):
 		self.open()

@@ -105,9 +105,9 @@ so you create them once.
    The bot names and Monica's folder (`monicai`) must match what `orca bot list` shows. Other
    factory scripts and the station table refer to bots by name.
 
-   The souls name no skills. Each station's role file (`factory/roles/<station>.md`) has a
-   **What the steps need** list in plain words, and the agent picks the matching skill from its
-   own skill list, or does the step itself when none matches (`factory/RUN.md`). To change which
+   The souls name no skills. Each station's role file (`factory/roles/<station>.md`) says in its
+   steps, in plain words, what each step needs, and the agent picks the matching skill from its
+   own skill list, or does the step itself when none matches (`factory/RUN.md` step 3). To change which
    skills your bots use, install or remove skills on their agents; the souls stay as they are.
 
 ## 5. Choose the models
