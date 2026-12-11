@@ -52,9 +52,11 @@ def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list
 			facts = [x for x in (r.stdout + r.stderr).splitlines() if re.match(r"(RuleID|File|Commit):", x)]
 			return 1, [*lines, "secret found (value masked):", *facts]
 		return 2, [*lines, f"scanner error: gitleaks exited {r.returncode}"]
-	# Every commit (also a secret removed in a later commit, and the ones only a merge commit adds: -m) plus the combined
-	# diff with the base. Read as bytes: a line with a non-UTF-8 byte must not be dropped.
-	history = _git_bytes(repo, "log", "-p", "-m", "--format=commit %h", span)
+	# Every commit (also a secret removed in a later commit) plus the combined diff with the base. A merge is diffed
+	# against its first parent only: that is what it brings to the branch, so a secret only a merge adds is caught, while
+	# against the other parent it would replay what the base already holds (an upstream merge, #36). Read as bytes: a line
+	# with a non-UTF-8 byte must not be dropped.
+	history = _git_bytes(repo, "log", "-p", "--diff-merges=first-parent", "--format=commit %h", span)
 	combined = _git_bytes(repo, "diff", f"origin/{base}...HEAD")
 	if history.returncode != 0 or combined.returncode != 0:
 		return 2, [*lines, "scanner error: git log/diff failed"]

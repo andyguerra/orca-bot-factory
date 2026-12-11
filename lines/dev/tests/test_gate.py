@@ -208,6 +208,34 @@ class FallbackMergeThenRemoved(LeakMixin, unittest.TestCase):
 		RIG.git("commit", "-q", "-m", "remove")
 
 
+class FallbackMergeOfOlderHistory(unittest.TestCase):
+	"""A merge of a history that forked before main gained a pattern match (an upstream merge, #36): the merge is diffed
+	against its first parent only, so main's own match is not replayed and the gate passes."""
+
+	@classmethod
+	def setUpClass(cls):
+		RIG.reset()
+		cls.main = RIG.git("rev-parse", "main").strip()
+		RIG.git("checkout", "-q", "-f", "main")
+		fork = RIG.commit("fixture.txt", "head\nmiddle\n", "fixture")
+		RIG.commit("fixture.txt", "head\nmiddle\n" + LEAK, "fixture gains a pattern match")
+		RIG.git("push", "-q", "origin", "main")
+		RIG.git("checkout", "-q", "-f", "-B", "upstream", fork)
+		RIG.commit("fixture.txt", "Head\nmiddle\n", "upstream touches the fixture")
+		RIG.fresh_branch("factory/test-upstream", pushed=True)
+		RIG.git("merge", "-q", "--no-ff", "-m", "merge upstream", "upstream")
+		cls.rc, cls.out, cls.why = run_gate()
+
+	@classmethod
+	def tearDownClass(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "main", cls.main)
+		RIG.git("push", "-q", "-f", "origin", "main")
+
+	def test_gate_passes_and_pushes(self):
+		self.assertEqual((0, ""), (self.rc, self.why), self.out)
+		self.assertTrue(RIG.remote_has("factory/test-upstream"))
+
+
 class FallbackRemovedLater(LeakMixin, unittest.TestCase):
 	"""The marker added in one commit and removed in the next: every commit is scanned, not only the final diff."""
 	name = "fallback/removed later"
