@@ -81,6 +81,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 	if not main or not base:
 		raise Die("FACTORY_MAIN_CHECKOUT and FACTORY_BASE must be set in factory/config.sh")
 	main = Path(host.native_path(main))
+	orca = orca or Orca()
 
 	if token:
 		try:
@@ -91,7 +92,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 	# Clean old worktrees before the fetch (a full disk breaks the fetch too). A failed cleanup warns and goes on: it must
 	# not fail the run, so any error stops here, not only the one it reports through its exit code.
 	try:
-		cleanup_failed = cleanup.run(ctx, [], out=err, err=err) != 0
+		cleanup_failed = cleanup.run(ctx, [], out=err, err=err, orca=orca) != 0
 		why = "a worktree could not be removed"
 	except Exception as e:
 		cleanup_failed, why = True, f"{type(e).__name__}: {e}"
@@ -100,7 +101,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 		ctx.log_error(f"factory start: cleanup failed ({why})")
 
 	host.git(main, "fetch", "-q", "origin", check=True)
-	path, why = (orca or Orca()).create_worktree(repo=main.as_posix(), base=f"origin/{base}",
+	path, why = orca.create_worktree(repo=main.as_posix(), base=f"origin/{base}",
 		name=f"bot-{station}-{(now or datetime.now()):%Y%m%dT%H%M%S}", comment=f"{station} run")
 	if not path:
 		raise Die(f"orca worktree create failed: {why}")
