@@ -64,9 +64,7 @@ def _keep_reason(d: Path) -> str:
 
 
 def _working(orca: Orca, d: Path) -> str:
-	"""Why a worker's workspace must stay because its agent has not finished; empty when it can go. An agent Orca shows
-	as `done` is idle at its prompt; `working`, `blocked` and `waiting` are not finished
-	(src/cli/workspaces/worktree-ps-format.ts in github.com/stablyai/orca)."""
+	"""Why a worker's workspace must stay because an agent there has not finished its turn; empty when it can go."""
 	agents = orca.agents(d.as_posix())
 	if agents is None:
 		return "Orca does not say whether its agent has finished"

@@ -1,5 +1,5 @@
 """The Orca command line as the scheduler and setup-bots (`orca automations ...`), `factory start` (`orca worktree
-create`) and `factory cleanup` (`orca worktree show` and `rm`) use it.
+create`) and `factory cleanup` (`orca worktree show` and `rm`, `orca agent list`) use it.
 
 Tests replace this class with a fake that has the same methods (engine/tests/fakes.py).
 """
@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-from pathlib import Path
 from typing import Iterator, NamedTuple
 
 from . import host
@@ -106,18 +105,14 @@ class Orca:
 			return None
 
 	def agents(self, path: str) -> list[dict] | None:
-		"""The agents `orca worktree ps --json` shows open in the workspace at `path`, each with its `state`; None when
-		Orca does not answer or does not list that workspace."""
+		"""`orca agent list --worktree path:<path> --json`: the chat and terminal agents of the workspace at `path`, each
+		with its `state`: working, blocked, waiting, or done (finished its turn) (docs/site/content/docs/cli/reference.mdx
+		in github.com/stablyai/orca); None when Orca does not answer."""
 		try:
-			p = self.run("worktree", "ps", "--limit", "500", "--json")
-			rows = self._json(p)["result"]["worktrees"] if p.returncode == 0 else []
-			want = Path(host.native_path(path))
-			for row in rows:
-				if Path(host.native_path(row["path"])) == want:
-					return list(row.get("agents") or [])
+			p = self.run("agent", "list", "--worktree", f"path:{path}", "--json")
+			return list(self._json(p)["result"]["agents"]) if p.returncode == 0 else None
 		except (OSError, KeyError, TypeError):
-			pass
-		return None
+			return None
 
 	def remove_worktree(self, selector: str) -> str:
 		"""`orca worktree rm --worktree <selector> --force --json` (docs/site/content/docs/cli/reference.mdx): "" when Orca
