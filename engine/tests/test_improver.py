@@ -117,14 +117,23 @@ class HasImproveTest(ImproverCase):
 		self.assertEqual(1, self.has())
 
 	def test_each_kind_of_incident_is_work(self):
-		for result in ("stuck", "needs-human", "noship", "fail:verify", "blocked:merge", "revert"):
+		"""by the line's outcome: changes, failed, blocked, needs-human"""
+		for result in ("changes", "noship", "fail:verify", "deps-error", "blocked:merge", "needs-human", "stuck"):
 			self.rig.reset()
 			self.incident(result)
 			self.assertEqual(0, self.has(), result)
 
 	def test_an_ordinary_result_is_not(self):
-		for result in ("merged", "claimed", "pass", "changes"):
+		for result in ("merged", "claimed", "opened", "pass", "stale", "wip-full", "revert"):
 			self.incident(result)
+		self.assertEqual(1, self.has())
+
+	def test_a_review_send_back_is_work_until_a_run_handles_it(self):
+		"""#27: a send-back logs result `changes`, which the old result pattern never matched"""
+		runlog.append(self.ctx, "review", "pr#22", "changes", "0", now=at(30))
+		self.assertEqual(0, self.has())
+		self.mark("begin", now=at(60))
+		self.mark(now=at(90))
 		self.assertEqual(1, self.has())
 
 	def test_an_incident_the_last_run_already_covered_is_not(self):

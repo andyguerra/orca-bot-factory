@@ -226,6 +226,12 @@ class RoundsTest(VerdictCase):
 		self.assertEqual("builder:sonnet,factory:rework", self.labels(7))
 		self.assertEqual([], self.results("escalated"))
 
+	def test_the_run_log_counts_only_the_send_backs_before_this_one(self):
+		"""#27: the schema's `rounds` is "times through this step before", so a first send-back logs 0"""
+		self.pr("factory:review", "builder:opus")
+		self.give("review", "changes")
+		self.assertEqual([0], [r["rounds"] for r in self.results("changes")])
+
 	def test_the_second_send_back_moves_Sonnets_work_to_Opus(self):
 		self.pr("factory:qa", "builder:sonnet")
 		self.earlier_changes(1)
@@ -258,7 +264,7 @@ class RoundsTest(VerdictCase):
 		self.assertEqual("builder:opus,factory:needs-human", self.labels(7))
 		self.assertEqual("builder:sonnet,factory:needs-human", self.labels(12))
 		(line,) = self.results("stuck")
-		self.assertEqual(("needs-human", 3), (line["outcome"], line["rounds"]))
+		self.assertEqual(("needs-human", 2), (line["outcome"], line["rounds"]))
 
 	def test_the_limit_is_FACTORY_MAX_ROUNDS(self):
 		self.pr("factory:review", "builder:opus")
