@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034 # sourced by factory/bin/lib.sh; the scripts that source it read these values
 # Dev line configuration. install.sh fills in the repo, owner, base and checkout; check every other value. The Improver may propose changes here (except the safety limits, see PLAYBOOK §Improver).
 FACTORY_REPO="acme/app"
 FACTORY_OWNER="acme"

@@ -1,3 +1,10 @@
 #!/usr/bin/env bash
-# The factory gate's check for this repo: install every line fresh and run all its tests (test.sh).
-exec bash "$(dirname "$0")/../../test.sh"
+# The factory gate's check for this repo: ShellCheck every tracked shell script outside factory/ (any finding fails,
+# since an unquoted $var is only a note), then install every line fresh and run all its tests (test.sh).
+cd "$(dirname "$0")/../.." || exit 1
+command -v shellcheck >/dev/null || { echo "FAIL shellcheck not found: install it (scoop install shellcheck, brew install shellcheck or apt install shellcheck)"; exit 1; }
+fail=0
+if git ls-files -z -- '*.sh' engine/bin/factory install.sh test.sh ':(exclude)factory/*' | xargs -0 shellcheck; then echo "ok   shellcheck"
+else echo "FAIL shellcheck"; fail=1; fi
+bash test.sh || fail=1
+exit "$fail"

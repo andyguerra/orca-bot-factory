@@ -4,6 +4,7 @@
 set -Eeuo pipefail
 # Orca runs bots with a minimal PATH: add Homebrew to get gh.
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+# shellcheck disable=SC2154 # rc and msg are assigned inside the trap string itself
 trap 'rc=$?; msg="factory: error $rc at ${BASH_SOURCE[0]##*/}:$LINENO: $BASH_COMMAND"; echo "$msg" >&2; echo "$(date -u +%FT%TZ) $msg" >> "${STATE_DIR:-/tmp}/logs/errors.log" 2>/dev/null' ERR
 command -v gh >/dev/null || { echo "factory: gh not found" >&2; exit 1; }
 FACTORY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -15,7 +16,6 @@ REPO_ROOT="$(cd "$FACTORY_DIR/.." && pwd -P)"
 COMMON_DIR="$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir)"
 STATE_DIR="$COMMON_DIR/factory"
 mkdir -p "$STATE_DIR/logs"
-RUNS="$STATE_DIR/runs.jsonl"
 
 die() { echo "factory: $*" >&2; exit 1; }
 # Digest issue: the saved number (FACTORY_DIGEST_ISSUE in project.env) if that issue is still open, else the lowest open issue labeled
