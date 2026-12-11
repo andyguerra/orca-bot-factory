@@ -68,3 +68,7 @@ When a published build has a serious defect, run from the repo root, in a new sh
 4. The bad build has its `rolled-back` line, so step 1 never picks it again. It can be released again only when the evidence file of a new sha records all of K1–K6.
 
 `/Applications/Puff.app` is not part of going back: that evening's Release run still installs `origin/main` on the team's machine as usual.
+
+## What the steps need
+
+- Merging and releasing: `factory ship` and the release script only, never a generic shipping or PR-watching workflow.

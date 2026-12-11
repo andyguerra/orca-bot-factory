@@ -24,3 +24,10 @@ Feel: understood at once x/5 · smooth x/5 · trust x/5 · "still Puff" x/5
 Silent errors: app log …
 ```
 SHIP → pass. BLOCKER/MAJOR → changes. Wrong product direction → noship.
+
+## What the steps need
+
+- Test-gap finding on the changed logic: what the tests run but do not check.
+- A claim about speed or jank: vet the measurement before you report it.
+- Driving the app: `factory/bin/run-app.sh` and `orca computer` only, never a tool that launches the owner's own app.
+- If the repo has C#: a hunt for the bugs the tests miss in the changed logic.
