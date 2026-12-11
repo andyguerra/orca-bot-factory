@@ -4,7 +4,8 @@ together with the worker workspaces Orca lists under them (and theirs). Two ways
   factory cleanup                 at the start of each run (`factory start`): sweep every bot-* older than
                                   FACTORY_WT_MAX_AGE_HOURS hours, a safety net for runs that died midway or skipped step 5.
 Only a clean worktree (no uncommitted changes) whose HEAD is already on a remote branch is removed, each workspace judged
-on its own, and a sweep never removes the worktree it runs in. A worktree that must stay (dirty or unpushed) still loses
+on its own, and a sweep never removes the worktree it runs in. A worktree that stays keeps its workers. A worker's
+workspace goes only once Orca shows its agent finished; until then it and every workspace above it stay. A worktree that must stay (dirty or unpushed) still loses
 its build folder (FACTORY_SHARED_TARGET, default `target/`) so the disk does not fill. With FACTORY_SHARED_TARGET set, `factory start` makes
 that folder a link (symlink, or a junction on Windows) to the station's shared build folder. Removing a worktree removes
 the link and never what it points at: git for Windows stops at a junction and leaves it behind, and a delete that followed
@@ -62,6 +63,17 @@ def _keep_reason(d: Path) -> str:
 	return "" if pushed.returncode == 0 and pushed.stdout.strip() else "HEAD not pushed to a remote"
 
 
+def _working(orca: Orca, d: Path) -> str:
+	"""Why a worker's workspace must stay because its agent has not finished; empty when it can go. An agent Orca shows
+	as `done` is idle at its prompt; `working`, `blocked` and `waiting` are not finished
+	(src/cli/workspaces/worktree-ps-format.ts in github.com/stablyai/orca)."""
+	agents = orca.agents(d.as_posix())
+	if agents is None:
+		return "Orca does not say whether its agent has finished"
+	busy = [a.get("state") for a in agents if a.get("state") != "done"]
+	return f"its agent is still {busy[0]}" if busy else ""
+
+
 def _remove_worktree(orca: Orca, d: Path) -> str:
 	""""" when `d` is gone, else why not. Links first (see the module docstring), then Orca, then whatever git left."""
 	host.drop_links(d)
@@ -99,11 +111,18 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 	bots = _bot_worktrees(main)
 	failed = False
 
-	def clean_one(d: Path) -> None:
+	def clean_one(d: Path, worker: bool = False) -> bool:
+		"""Remove `d` and the workers under it that can go. True when a worker's agent there or under it has not finished:
+		that keeps every workspace above it too, as the run is not over."""
 		nonlocal failed
-		for child in _children(orca, d):  # workers first, so none is left under a removed parent
-			clean_one(child)
+		running = False
 		why = _keep_reason(d)
+		if not why and worker:
+			why = _working(orca, d)
+			running = bool(why)
+		if not why:  # workers before their parent, so none is left under a removed parent; a kept parent keeps them all
+			running = any([clean_one(child, worker=True) for child in _children(orca, d)])
+			why = "a worker under it has not finished" if running else ""
 		if why:
 			link = d / build
 			try:
@@ -112,7 +131,7 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 					print(f"kept {d.as_posix()} ({why}), removed {build}/", file=out)
 			except OSError as e:
 				print(f"kept {d.as_posix()} ({why}), could not remove {build}/: {e}", file=err)
-			return
+			return running
 		why = _remove_worktree(orca, d)
 		if not why:
 			print(f"removed {d.as_posix()}", file=out)
@@ -121,6 +140,7 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 			print(msg, file=err)
 			ctx.log_error(msg)
 			failed = True
+		return False
 
 	if worktrees:
 		for arg in worktrees:

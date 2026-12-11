@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 from typing import Iterator, NamedTuple
 
 from . import host
@@ -104,10 +105,26 @@ class Orca:
 		except (OSError, KeyError, TypeError):
 			return None
 
+	def agents(self, path: str) -> list[dict] | None:
+		"""The agents `orca worktree ps --json` shows open in the workspace at `path`, each with its `state`; None when
+		Orca does not answer or does not list that workspace."""
+		try:
+			p = self.run("worktree", "ps", "--limit", "500", "--json")
+			rows = self._json(p)["result"]["worktrees"] if p.returncode == 0 else []
+			want = Path(host.native_path(path))
+			for row in rows:
+				if Path(host.native_path(row["path"])) == want:
+					return list(row.get("agents") or [])
+		except (OSError, KeyError, TypeError):
+			pass
+		return None
+
 	def remove_worktree(self, selector: str) -> str:
 		"""`orca worktree rm --worktree <selector> --force --json` (docs/site/content/docs/cli/reference.mdx): "" when Orca
 		removed it, else why not. --force as `git worktree remove --force` before it: the caller has already checked the
-		workspace is clean and pushed, and the run's agent sessions there have ended."""
+		workspace is clean and pushed, and, for a worker's workspace, that its agent no longer works there. Without --force
+		Orca would not spare a live agent either: it closes the workspace's agent sessions and refuses only when it cannot confirm they stopped
+		(src/main/runtime/workspaces/removal/worktree-teardown.ts in github.com/stablyai/orca)."""
 		try:
 			p = self.run("worktree", "rm", "--worktree", selector, "--force", "--json")
 		except OSError as e:

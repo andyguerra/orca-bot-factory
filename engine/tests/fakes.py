@@ -26,6 +26,7 @@ class FakeOrca:
 		self.children: dict[str, list[str]] = {}  # workspace path (posix) -> ids of its worker workspaces, as `worktree show` lists them
 		self.removed_worktrees: list[str] = []    # the path of each workspace remove_worktree removed
 		self.fail_rm = ""                         # when set, remove_worktree refuses with this message
+		self.agent_states: dict[str, list[str]] = {}  # workspace path (posix) -> the states of its agents, as `worktree ps` shows them
 		self._n = 0
 
 	def automations(self) -> dict | None:
@@ -57,6 +58,11 @@ class FakeOrca:
 		if not Path(path).is_dir():
 			return None
 		return {"id": self.id_of(Path(path)), "path": path, "childWorktreeIds": self.children.get(path, [])}
+
+	def agents(self, path: str) -> list[dict] | None:
+		"""The agents of an existing folder, from `agent_states`."""
+		self.events.append(("agents", path))
+		return [{"state": s} for s in self.agent_states.get(path, [])] if Path(path).is_dir() else None
 
 	def remove_worktree(self, selector: str) -> str:
 		"""Removes the git worktree at `path:<path>` as Orca does; `fail_rm` is Orca's refusal instead."""

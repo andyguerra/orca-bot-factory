@@ -297,6 +297,40 @@ class WorkersTest(ScenarioTest):
 		self.assertTrue((self.dirty_worker / "f.txt").is_file())
 
 
+class UnfinishedWorkersTest(ScenarioTest):
+	"""A run that is not over keeps its workers: a worker's clean workspace is not proof that its agent finished, and
+	Orca's rm would close a live agent rather than refuse."""
+
+	@classmethod
+	def setUpClass(cls):
+		r = cls.build()
+		cls.dirty_run, cls.run_ws = add_worktree(r, "dirtyrun"), add_worktree(r, "run")
+		(cls.dirty_run / "f.txt").write_text("x\n", encoding="utf-8")
+		workers = r.tmp / "orca" / "workspaces"
+		cls.fresh, cls.live, cls.idle = (workers / n for n in ("fresh", "live", "idle"))
+		for d in (cls.fresh, cls.live, cls.idle):
+			r.git("worktree", "add", "-q", "--detach", str(d), "main")
+		cls.orca = FakeOrca()
+		cls.orca.children = {cls.dirty_run.as_posix(): [FakeOrca.id_of(cls.fresh)],
+			cls.run_ws.as_posix(): [FakeOrca.id_of(cls.idle), FakeOrca.id_of(cls.live)]}
+		cls.orca.agent_states = {cls.live.as_posix(): ["done", "working"], cls.idle.as_posix(): ["done"]}
+		cls.rc = cleanup.run(r.ctx(), [str(cls.dirty_run), str(cls.run_ws)], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=cls.orca)
+
+	def test_a_kept_run_keeps_its_clean_worker(self):
+		self.assertEqual(("kept", "kept"), (self.swept(self.dirty_run), self.swept(self.fresh)))
+		self.assertNotIn(("agents", self.fresh.as_posix()), self.orca.events, "a kept run's workers are not looked at")
+
+	def test_a_worker_whose_agent_is_working_keeps_itself_and_its_run(self):
+		self.assertEqual(("kept", "kept"), (self.swept(self.live), self.swept(self.run_ws)))
+
+	def test_a_finished_worker_still_goes(self):
+		self.assertEqual([self.idle.as_posix()], self.orca.removed_worktrees)
+
+	def test_an_unfinished_worker_is_not_a_failed_cleanup(self):
+		self.assertEqual(0, self.rc)
+		self.assertFalse((self.r.ctx().logs / "errors.log").exists())
+
+
 class OrcaRefusesRemovalTest(ScenarioTest):
 	"""Orca refuses to remove a finished run's workspace: it stays, the reason goes to errors.log, the exit code says so."""
 
@@ -305,7 +339,7 @@ class OrcaRefusesRemovalTest(ScenarioTest):
 		r = cls.build()
 		cls.done = add_worktree(r, "done")
 		orca = FakeOrca()
-		orca.fail_rm = "worktree_has_running_terminal"
+		orca.fail_rm = "cannot remove a locked working tree"  # git's refusal, which Orca keeps even with --force
 		cls.rc = cleanup.run(r.ctx(), [str(cls.done)], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=orca)
 
 	def test_exits_non_zero_and_keeps_it(self):
@@ -313,7 +347,7 @@ class OrcaRefusesRemovalTest(ScenarioTest):
 
 	def test_errors_log_has_orcas_reason(self):
 		log = (self.r.ctx().logs / "errors.log").read_text(encoding="utf-8")
-		self.assertIn(f"could not remove {self.done.as_posix()}: worktree_has_running_terminal", log)
+		self.assertIn(f"could not remove {self.done.as_posix()}: cannot remove a locked working tree", log)
 
 
 class LockedWorktreeTest(ScenarioTest):
