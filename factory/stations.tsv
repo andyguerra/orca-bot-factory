@@ -9,7 +9,7 @@
 #key	bot	name	chain	effort	cron	grace	precheck	section	task
 build-opus	Dinesh	Build (Opus)	opus:opus	high	0,30 8-23 * * *	10	factory has-work opus	builder-opus	-
 build-sonnet	Dinesh	Build (Sonnet)	sonnet:sonnet	medium	15,45 8-23 * * *	10	factory has-work sonnet	builder-sonnet	-
-review	Gilfoyle	Review	opus:opus	high	10,40 8-23 * * *	10	factory next-pr review	reviewer	-
+review	Gilfoyle	Review	fable:claude-fable-5-2,opus:opus	high	10,40 8-23 * * *	10	factory next-pr review	reviewer	-
 qa	Big Head	QA	opus:opus	high	20,50 8-23 * * *	10	factory next-pr qa	qa	-
 ship	Laurie	Ship	opus:opus	low	25,55 8-23 * * *	10	factory next-pr approved	shipper	only run factory ship and report
 medic	Laurie	Medic	opus:opus	medium	5 8-23 * * *	10	factory has-medic	medic	-
