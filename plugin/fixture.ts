@@ -28,8 +28,15 @@ export function makeMachine(): { env: Env; repo: string; root: string } {
   bot('dinesh', 'Dinesh', 'Builds things.\n')
   bot('laurie', 'Laurie', fs.readFileSync(path.join(SRC, 'bots', 'laurie', 'SOUL.md'), 'utf8'))
   bot('helper', 'Helper', 'Not a factory bot.\n')
-  const orca = path.join(root, 'orca')
-  fs.writeFileSync(orca, `#!/bin/sh\ncase "$1 $2" in\n"automations list") echo '{"id":"1","ok":true,"result":{"automations":[{"id":"a1","name":"app · Nhịp","enabled":true}]}}' ;;\n*) echo "fake orca $*" ;;\nesac\n`)
+  // The fake orca is a Node script behind a launcher: orca.cmd on Windows, a shell script elsewhere.
+  const fake = path.join(root, 'orca.js')
+  fs.writeFileSync(fake, `const a = process.argv.slice(2)
+if (a[0] === 'automations' && a[1] === 'list') console.log(JSON.stringify({ id: '1', ok: true, result: { automations: [{ id: 'a1', name: 'app · Nhịp', enabled: true }] } }))
+else console.log('fake orca ' + a.join(' '))
+`)
+  const windows = process.platform === 'win32'
+  const orca = path.join(root, windows ? 'orca.cmd' : 'orca')
+  fs.writeFileSync(orca, windows ? `@"${process.execPath}" "${fake}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`)
   fs.chmodSync(orca, 0o755)
   return { env: { home, orca, src: SRC }, repo, root }
 }

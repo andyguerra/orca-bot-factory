@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import {
-  applySouls, botPrompt, botStates, live, readFactoryFile, repoInfo, setPaused, startJob, stationProblems, writeFactoryFile,
+  applySouls, botPrompt, botStates, jobCommand, live, readFactoryFile, repoInfo, setPaused, startJob, stationProblems, writeFactoryFile,
   type Env, type Job
 } from './core'
 import { git, makeMachine, SRC } from './fixture'
@@ -28,6 +28,14 @@ test('looks at a repository before and after installing the dev line', async () 
     assert.equal(info.notPushed, true)
     assert.ok(fs.existsSync(path.join(repo, 'factory', 'spec', 'bot-run-log-v1.schema.json')))
     assert.equal(info.installed?.managed, true)
+    // Tests and Go live run `factory <command>` from the installed factory (factory.cmd on Windows).
+    for (const [kind, command] of [['tests', 'test'], ['golive', 'setup-bots']] as const) {
+      const [cmd, args] = jobCommand(env, kind, repo)
+      const program = cmd === 'bash' ? args[0] : cmd
+      assert.ok(fs.existsSync(program), program)
+      assert.match(path.basename(program), /^factory(\.cmd)?$/)
+      assert.deepEqual(args.slice(-1), [command])
+    }
     fs.rmSync(path.join(repo, 'factory', '.factory-version'))
     assert.deepEqual((await repoInfo(repo)).installed, { engine: 'its own copy', line: 'dev', managed: false })
     git(repo, 'symbolic-ref', '--delete', 'refs/remotes/origin/HEAD')

@@ -32,6 +32,13 @@ The `orca` command ships inside the app. If it is not on your `PATH`, use
 
 ## 1. Install the factory into your repository
 
+Or let Orca's **Bot Factory** panel walk steps 1 to 7 (see the README). Install the plugin from this fork, never from
+upstream (ngoclinh93qt): upstream's panel installs its bash engine over this one.
+
+```sh
+orca plugin install andyguerra/orca-bot-factory      # then again with --approve <fingerprint>
+```
+
 ```sh
 git clone https://github.com/ngoclinh93qt/orca-bot-factory ~/orca-bot-factory
 ~/orca-bot-factory/install.sh --line dev /path/to/your-repo

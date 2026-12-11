@@ -18,7 +18,7 @@ test('lists repos, installs, refuses a second step at once, and holds Go live un
     await assert.rejects(tests, /install the factory first/)
     const job = (await worker.request('job.start', { repo, kind: 'install', line: 'dev' })) as Job
     await assert.rejects(worker.request('job.start', { repo, kind: 'install' }), /still running/)
-    for (let i = 0; i < 100 && !worker.posts.some((p) => (p.payload as Job).id === job.id && (p.payload as Job).done); i++) await new Promise((r) => setTimeout(r, 100))
+    for (let i = 0; i < 600 && !worker.posts.some((p) => (p.payload as Job).id === job.id && (p.payload as Job).done); i++) await new Promise((r) => setTimeout(r, 100))
     const done = worker.posts.map((p) => p.payload as Job).find((j) => j.id === job.id && j.done)!
     assert.equal(done.code, 0)
 

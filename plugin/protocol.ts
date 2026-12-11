@@ -19,7 +19,7 @@ declare module 'orca' {
     'checks.get': { output: { checks: Check[] } }
     'file.get': { input: { repo: string; name: Editable }; output: { text: string | null } }
     'file.save': { input: { repo: string; name: Editable; text: string }; output: { ok: boolean; problems: string[] } }
-    /** Starts install.sh, the tests, setup-github.sh or setup-bots.sh; progress comes as `job.changed`. */
+    /** Starts install.sh, `factory test`, setup-github.sh or `factory setup-bots`; progress comes as `job.changed`. */
     'job.start': { input: { repo: string; kind: JobKind; line?: string }; output: Job }
     'bots.prompt': { output: { prompt: string } }
     'bots.applySouls': { output: { applied: string[]; skipped: string[] } }

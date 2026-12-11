@@ -1,8 +1,8 @@
 // What the Bot Factory panel does, as plain functions over a repository folder: look at it, install the
 // factory into it, edit its config, bring the bot team up and start or pause the scheduler.
-// Commands run the factory's own scripts (install.sh, factory/bin/*.sh) and the orca CLI; nothing here
+// Commands run the factory's own scripts (install.sh, setup-github.sh, `factory <command>`) and the orca CLI; nothing here
 // talks to the network itself. Tests point `Env` at a made-up home and a fake orca.
-import { execFile, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -26,7 +26,11 @@ export function defaultEnv(): Env {
   }
 }
 
-const PATH = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin', process.env.PATH ?? ''].join(':')
+const WIN = process.platform === 'win32'
+// Orca starts the worker with a minimal PATH; on macOS gh, jq and a Homebrew python3 live in these folders.
+const MAC_PATH = process.platform === 'darwin'
+  ? ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin', process.env.PATH ?? ''].join(path.delimiter)
+  : null
 const read = (f: string) => {
   try {
     return fs.readFileSync(f, 'utf8')
@@ -35,10 +39,19 @@ const read = (f: string) => {
   }
 }
 
+const childEnv = (extra: Record<string, string> = {}) => ({ ...process.env, ...(MAC_PATH && { PATH: MAC_PATH }), ...extra })
+
+/** On Windows a .cmd runs only through cmd.exe, so it goes there as one quoted line (no Windows path holds a double quote). */
+function launch(cmd: string, args: string[]): [string, string[], { shell?: boolean }] {
+  if (WIN && /\.(cmd|bat)$/i.test(cmd)) return [[cmd, ...args].map((a) => `"${a}"`).join(' '), [], { shell: true }]
+  return [cmd, args, {}]
+}
+
 /** Runs a short command; never throws. */
 export function run(cmd: string, args: string[], cwd?: string, timeoutMs = 15_000): Promise<{ code: number; out: string }> {
+  const [c, a, o] = launch(cmd, args)
   return new Promise((resolve) => {
-    execFile(cmd, args, { cwd, timeout: timeoutMs, env: { ...process.env, PATH }, maxBuffer: 4 << 20 }, (err, stdout, stderr) => {
+    execFile(c, a, { ...o, cwd, timeout: timeoutMs, env: childEnv(), maxBuffer: 4 << 20 }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? ((err as { code: number }).code) : 127) : 0
       resolve({ code, out: (String(stdout) + String(stderr)).trim() })
     })
@@ -85,7 +98,8 @@ export async function repoInfo(repo: string): Promise<RepoInfo> {
     const v = Object.fromEntries(ver.trim().split('\n').map((l) => l.split(' ') as [string, string]))
     info.installed = { engine: v.engine ?? '?', line: v.line ?? '?', managed: true }
   } else if (fs.existsSync(path.join(repo, 'factory', 'bin', 'lib.sh'))) {
-    info.installed = { engine: 'its own copy', line: fs.existsSync(path.join(repo, 'factory', 'bin', 'claim.sh')) ? 'dev' : '?', managed: false }
+    const line = /^FACTORY_LINE="?(\w+)"?/m.exec(read(path.join(repo, 'factory', 'config.sh')) ?? '')
+    info.installed = { engine: 'its own copy', line: line ? line[1] : '?', managed: false }
   }
   if (info.installed?.line === 'dev')
     info.missing = ['tools/dev/verify.sh', 'AGENTS.md', '.github/ISSUE_TEMPLATE/factory.md'].filter((f) => !fs.existsSync(path.join(repo, f)))
@@ -113,19 +127,22 @@ export async function checks(env: Env): Promise<Check[]> {
     has('gh', ['auth', 'status']),
     has('jq', ['--version']),
     has('git', ['--version']),
-    has('python3', ['--version']),
+    WIN ? has('py', ['-3', '--version']).then((r) => (r.code ? has('python', ['--version']) : r)) : has('python3', ['--version']),
     has(env.orca, ['status', '--json']),
     has('claude', ['--version']),
     has('codex', ['--version'])
   ])
   const first = (s: string) => s.split('\n')[0].slice(0, 120)
+  const fix = WIN
+    ? { gh: 'winget install GitHub.cli', jq: 'winget install jqlang.jq', git: 'winget install Git.Git', py: 'winget install Python.Python.3.13', orca: 'Keep Orca open; the CLI is in %LOCALAPPDATA%\\Programs\\orca\\resources\\bin' }
+    : { gh: 'brew install gh', jq: 'brew install jq', git: 'xcode-select --install', py: 'xcode-select --install', orca: 'Keep Orca open; the CLI is in Orca.app/Contents/Resources/bin' }
   return [
-    { id: 'gh', label: 'GitHub CLI', ok: !gh.code, detail: gh.code ? 'not found' : first(gh.out), fix: 'brew install gh' },
+    { id: 'gh', label: 'GitHub CLI', ok: !gh.code, detail: gh.code ? 'not found' : first(gh.out), fix: fix.gh },
     { id: 'gh-auth', label: 'GitHub sign-in', ok: !auth.code, detail: auth.code ? 'not signed in' : 'signed in', fix: 'gh auth login, then gh auth refresh -s project' },
-    { id: 'jq', label: 'jq', ok: !jq.code, detail: jq.code ? 'not found' : first(jq.out), fix: 'brew install jq' },
-    { id: 'git', label: 'git', ok: !git.code, detail: git.code ? 'not found' : first(git.out), fix: 'xcode-select --install' },
-    { id: 'python3', label: 'Python 3', ok: !py.code, detail: py.code ? 'not found' : first(py.out), fix: 'xcode-select --install' },
-    { id: 'orca', label: 'Orca CLI', ok: !orca.code, detail: orca.code ? 'cannot reach Orca' : env.orca, fix: 'Keep Orca open; the CLI is in Orca.app/Contents/Resources/bin' },
+    { id: 'jq', label: 'jq', ok: !jq.code, detail: jq.code ? 'not found' : first(jq.out), fix: fix.jq },
+    { id: 'git', label: 'git', ok: !git.code, detail: git.code ? 'not found' : first(git.out), fix: fix.git },
+    { id: 'python3', label: 'Python 3', ok: !py.code, detail: py.code ? 'not found' : first(py.out), fix: fix.py },
+    { id: 'orca', label: 'Orca CLI', ok: !orca.code, detail: orca.code ? 'cannot reach Orca' : env.orca, fix: fix.orca },
     { id: 'claude', label: 'Claude Code', ok: !claude.code, detail: claude.code ? 'not found' : first(claude.out), fix: 'Install Claude Code and sign in', optional: true },
     { id: 'codex', label: 'Codex', ok: !codex.code, detail: codex.code ? 'not found (remove codex: models from stations.tsv)' : first(codex.out), optional: true }
   ]
@@ -309,24 +326,44 @@ export type Job = { id: string; kind: JobKind; repo: string; started: number; do
 
 const MAX_OUT = 200_000
 
-/** The command a job runs: [program, args, cwd]. */
+/** The bash that runs install.sh and setup-github.sh. On Windows that is Git for Windows' bash.exe, never
+ *  System32's bash.exe, which starts WSL (the same search as find_bash in engine/py/factory/host.py). */
+export function findBash(): string {
+  if (process.env.FACTORY_BASH) return process.env.FACTORY_BASH
+  if (!WIN) return 'bash'
+  let exec = '' // <Git>/mingw64/libexec/git-core
+  try {
+    exec = execFileSync('git', ['--exec-path'], { timeout: 15_000 }).toString().trim()
+  } catch {
+    /* no git on PATH */
+  }
+  const roots = [exec && path.resolve(exec, '..', '..', '..'), ...['ProgramFiles', 'ProgramW6432', 'LOCALAPPDATA'].flatMap((v) => (process.env[v] ? [path.join(process.env[v]!, 'Git'), path.join(process.env[v]!, 'Programs', 'Git')] : []))]
+  const found = roots.filter(Boolean).map((r) => path.join(r, 'bin', 'bash.exe')).find((f) => fs.existsSync(f))
+  if (!found) throw new Error("Git for Windows' bash.exe not found; install Git for Windows or set FACTORY_BASH")
+  return found
+}
+
+/** The command a job runs: [program, args, cwd]. Factory steps go through `factory <command>` (factory.cmd on Windows). */
 export function jobCommand(env: Env, kind: JobKind, repo: string, line = 'dev'): [string, string[], string] {
+  const factory = (...args: string[]): [string, string[], string] =>
+    WIN ? [path.join(repo, 'factory', 'bin', 'factory.cmd'), args, repo] : ['bash', [path.join(repo, 'factory', 'bin', 'factory'), ...args], repo]
   switch (kind) {
     case 'install':
-      return ['bash', [path.join(env.src, 'install.sh'), '--line', line, repo], repo]
+      return [findBash(), [path.join(env.src, 'install.sh'), '--line', line, repo], repo]
     case 'tests':
-      return ['bash', ['-c', 'fail=0; for t in factory/tests/*-test.sh; do if bash "$t" >/tmp/bf-test.$$ 2>&1; then echo "ok   $(basename "$t")"; else echo "FAIL $(basename "$t")"; tail -8 /tmp/bf-test.$$ | sed "s/^/     /"; fail=1; fi; done; rm -f /tmp/bf-test.$$; exit $fail'], repo]
+      return factory('test')
     case 'github':
-      return ['bash', [path.join(repo, 'factory', 'bin', 'setup-github.sh')], repo]
+      return [findBash(), [path.join(repo, 'factory', 'bin', 'setup-github.sh')], repo]
     case 'golive':
-      return ['bash', [path.join(repo, 'factory', 'bin', 'setup-bots.sh')], repo]
+      return factory('setup-bots')
   }
 }
 
 export function startJob(env: Env, kind: JobKind, repo: string, onChange: (j: Job) => void, line?: string): Job {
   const [cmd, args, cwd] = jobCommand(env, kind, repo, line)
   const job: Job = { id: `${kind}-${Date.now().toString(36)}`, kind, repo, started: Date.now(), done: false, code: null, out: `$ ${[cmd, ...args].map((a) => (/\s/.test(a) ? q(a) : a)).join(' ')}\n` }
-  const p = spawn(cmd, args, { cwd, env: { ...process.env, PATH, ORCA: env.orca } })
+  const [c, a, o] = launch(cmd, args)
+  const p = spawn(c, a, { ...o, cwd, env: childEnv({ ORCA: env.orca }) })
   let timer: NodeJS.Timeout | null = null
   const tell = () => {
     if (timer) return
