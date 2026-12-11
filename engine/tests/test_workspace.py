@@ -281,6 +281,7 @@ class WorkersTest(ScenarioTest):
 		for d in (cls.worker, cls.dirty_worker, cls.grandchild):
 			r.git("worktree", "add", "-q", "--detach", str(d), "main")
 		(cls.dirty_worker / "f.txt").write_text("x\n", encoding="utf-8")
+		cls.dirty_build = fill(cls.dirty_worker / "target")
 		cls.orca = FakeOrca()
 		cls.orca.children = {cls.run_ws.as_posix(): [FakeOrca.id_of(cls.worker), FakeOrca.id_of(cls.dirty_worker)],
 			cls.worker.as_posix(): [FakeOrca.id_of(cls.grandchild)]}
@@ -295,6 +296,7 @@ class WorkersTest(ScenarioTest):
 	def test_a_dirty_worker_is_kept(self):
 		self.assertEqual("kept", self.swept(self.dirty_worker))
 		self.assertTrue((self.dirty_worker / "f.txt").is_file())
+		self.assertTrue(self.dirty_build.is_file(), "a kept worker keeps its build folder: its agent may still be building")
 
 
 class UnfinishedWorkersTest(ScenarioTest):
@@ -310,6 +312,7 @@ class UnfinishedWorkersTest(ScenarioTest):
 		cls.fresh, cls.live, cls.idle = (workers / n for n in ("fresh", "live", "idle"))
 		for d in (cls.fresh, cls.live, cls.idle):
 			r.git("worktree", "add", "-q", "--detach", str(d), "main")
+		cls.live_build = fill(cls.live / "target")
 		cls.orca = FakeOrca()
 		cls.orca.children = {cls.dirty_run.as_posix(): [FakeOrca.id_of(cls.fresh)],
 			cls.run_ws.as_posix(): [FakeOrca.id_of(cls.idle), FakeOrca.id_of(cls.live)]}
@@ -322,6 +325,9 @@ class UnfinishedWorkersTest(ScenarioTest):
 
 	def test_a_worker_whose_agent_is_working_keeps_itself_and_its_run(self):
 		self.assertEqual(("kept", "kept"), (self.swept(self.live), self.swept(self.run_ws)))
+
+	def test_a_working_worker_keeps_its_build_folder(self):
+		self.assertTrue(self.live_build.is_file())
 
 	def test_a_finished_worker_still_goes(self):
 		self.assertEqual([self.idle.as_posix()], self.orca.removed_worktrees)

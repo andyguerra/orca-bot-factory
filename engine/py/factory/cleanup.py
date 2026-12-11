@@ -11,7 +11,7 @@ the link and never what it points at: git for Windows stops at a junction and le
 one would wipe the shared build, so every link goes first (host.drop_links).
 
 Workers: a worktree that stays keeps its workers. A worker's workspace goes only once Orca shows its agent finished;
-until then it and every workspace above it stay.
+until then it and every workspace above it stay. A worker that stays keeps its build folder too: its agent may be using it.
 """
 from __future__ import annotations
 
@@ -123,6 +123,8 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 		if not why:  # workers before their parent, so none is left under a removed parent; a kept parent keeps them all
 			running = any([clean_one(child, worker=True) for child in _children(orca, d)])
 			why = "a worker under it has not finished" if running else ""
+		if why and worker:  # untouched: its agent may still be building there, or its uncommitted work is not done
+			return running
 		if why:
 			link = d / build
 			try:
