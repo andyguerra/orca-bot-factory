@@ -49,6 +49,32 @@ your project. **The step-by-step guide, including what to adapt from Puff to you
 [docs/INSTALL.md](docs/INSTALL.md).** To let your agent do it, copy `skill/orca-bot-factory` into its skills
 folder (for Claude Code, `~/.claude/skills/`).
 
+## Set it up from Orca (plugin, preview)
+
+This repository is also an Orca plugin, **Bot Factory**: a panel that walks the same setup in six
+steps, for a repository Orca already knows.
+
+1. **This machine**: gh (signed in), jq, git, Python 3, the Orca CLI, Claude Code or Codex.
+2. **Install**: runs `install.sh` for the line you pick, and lists what the dev line still needs.
+3. **Configure and test**: edit `factory/config.sh` and `factory/stations.tsv` in place (the station
+   table is checked before it is saved), then run every factory test.
+4. **The bot team**: which of the nine bots Orca has, and which still need their factory soul. Orca
+   lets only you create bots, so the panel gives you a prompt to paste into any bot's chat: it offers
+   one card per missing bot, and you press **Create bot** on each. **Apply souls** then writes each
+   bot's SOUL.md (the old one is kept as SOUL.orig.md).
+5. **GitHub**: `setup-github.sh` (labels, board, digest issue).
+6. **Go live**: once `factory/` is committed and pushed, `setup-bots.sh` creates the one Nhịp
+   automation. **Pause** and **Resume** stop and restart dispatching.
+
+```sh
+orca plugin install ngoclinh93qt/orca-bot-factory      # then again with --approve <fingerprint>
+orca plugin open ngoclinh93qt.bot-factory --panel bot-factory
+```
+
+The plugin runs this repository's scripts on your machine as you (it is a `trusted-worker`), and
+creates nothing in Orca or on GitHub until you press a button. Its code is in `plugin/`; run its tests
+with `orca plugin test .`.
+
 ## Companion: Bot Metrics
 
 A bot team spends a lot of tokens. **[Bot Metrics](https://github.com/ngoclinh93qt/orca-bot-metrics)**
