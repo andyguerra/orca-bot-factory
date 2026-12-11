@@ -47,3 +47,8 @@ def run(args: list[str], platform: str = sys.platform, runner=subprocess.run) ->
 	if r.returncode:
 		print(f"factory: notify: no alert shown: {cmd[0]} exited {r.returncode}: {(r.stderr or r.stdout).strip()}", file=sys.stderr)
 	return 0
+
+
+def needs_human(number: str, reason: str, runner=None) -> None:
+	"""The alert for a move to needs-human. Every engine move to needs-human sends it itself, so no bot has to remember."""
+	run([f"needs-human: #{number}", reason or "(no reason given)"], runner=runner or subprocess.run)

@@ -2,12 +2,17 @@
 stage scripts, which had no test of their own; each test names the behavior it keeps."""
 from __future__ import annotations
 
+import contextlib
+import functools
+import io
 import unittest
 from unittest import mock
 
-from factory import label, stage
+from factory import label, notify, stage
 from factory.errors import Die, Usage
 from fakegithub import Rig
+
+REAL_NEEDS_HUMAN = notify.needs_human  # taken before a Rig replaces it with its recorder
 
 
 class LabelStageCase(unittest.TestCase):
@@ -100,6 +105,26 @@ class StageTest(LabelStageCase):
 		(line,) = self.rig.runs()
 		self.assertEqual(("stage", f"issue#{n}", "needs-human", "gate failed 3 times: lint", "board", "needs-human"),
 			(line["station"], line["ref"], line["result"], line["note"], line["role"], line["outcome"]))
+
+	def test_needs_human_alerts_the_owner_once_with_the_number_and_the_reason(self):
+		"""#30: the engine sends the alert itself"""
+		n = self.gh.add_issue(labels=["factory:building"])
+		self.stage("issue", str(n), "needs-human", "gate failed 3 times: lint")
+		self.assertEqual([(str(n), "gate failed 3 times: lint")], self.rig.alerts)
+
+	def test_a_move_to_any_other_stage_sends_no_alert(self):
+		n = self.gh.add_pr(labels=["factory:review"])
+		self.stage("pr", str(n), "rework", "see the review")
+		self.assertEqual([], self.rig.alerts)
+
+	def test_an_alert_that_cannot_be_shown_does_not_fail_the_move(self):
+		n = self.gh.add_issue(labels=["factory:building"])
+		def raises(*a, **kw):
+			raise OSError("no powershell here")
+		with mock.patch.object(notify, "needs_human", functools.partial(REAL_NEEDS_HUMAN, runner=raises)), \
+				contextlib.redirect_stderr(io.StringIO()):
+			self.assertEqual(0, self.stage("issue", str(n), "needs-human", "why"))
+		self.assertEqual({"factory:needs-human"}, self.gh.labels(n))
 
 	def test_a_PR_reason_is_commented_on_the_PR(self):
 		n = self.gh.add_pr(labels=["factory:review"])

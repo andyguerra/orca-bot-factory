@@ -249,6 +249,32 @@ class StageMovesTest(VerdictCase):
 	def test_needs_human_stops_both(self):
 		self.moved(("factory:review",), "review", "needs-human", "factory:needs-human", "factory:needs-human")
 
+	def test_needs_human_alerts_the_owner_once_for_the_PR_and_its_item(self):
+		"""#30: the engine sends the alert, not a rule a bot can forget; one move of PR and item is one alert"""
+		self.moved(("factory:review",), "review", "needs-human", "factory:needs-human", "factory:needs-human")
+		self.assertEqual([("12", "review gave needs-human on PR #7")], self.rig.alerts)
+
+	def test_noship_and_needs_mouse_alert_too(self):
+		for result in ("noship", "needs-mouse"):
+			self.rig.reset()
+			self.gh = self.rig.gh
+			self.moved(("factory:qa",), "qa", result, "factory:needs-human", "factory:needs-human")
+			self.assertEqual([("12", f"qa gave {result} on PR #7")], self.rig.alerts)
+
+	def test_a_PR_without_an_item_alerts_with_its_own_number(self):
+		self.pr("factory:review", body="no closing line here")
+		self.give("review", "needs-human")
+		self.assertEqual([("7", "review gave needs-human on PR #7")], self.rig.alerts)
+
+	def test_a_move_to_any_other_stage_sends_no_alert(self):
+		for labels, station, result in ((("factory:review",), "review", "pass"), (("factory:qa",), "qa", "pass"),
+				(("factory:review",), "review", "changes")):
+			self.rig.reset()
+			self.gh = self.rig.gh
+			self.pr(*labels)
+			self.assertEqual(0, self.give(station, result)[0], self.why)
+			self.assertEqual([], self.rig.alerts, result)
+
 	def test_noship_stops_both_and_the_log_keeps_the_word(self):
 		self.moved(("factory:qa",), "qa", "noship", "factory:needs-human", "factory:needs-human")
 		(line,) = self.results("noship")
@@ -312,6 +338,7 @@ class RoundsTest(VerdictCase):
 		self.assertEqual("builder:sonnet,factory:needs-human", self.labels(12))
 		(line,) = self.results("stuck")
 		self.assertEqual(("needs-human", 2), (line["outcome"], line["rounds"]))
+		self.assertEqual([("12", "review sent PR #7 back 3 times, past the round limit")], self.rig.alerts)
 
 	def test_the_limit_is_FACTORY_MAX_ROUNDS(self):
 		self.pr("factory:review", "builder:opus")

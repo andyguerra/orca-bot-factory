@@ -15,8 +15,9 @@ import threading
 import time
 import urllib.parse
 from pathlib import Path
+from unittest import mock
 
-from factory import github
+from factory import github, notify
 from factorytest import TempRepo
 
 TOKEN = "test-token"
@@ -280,6 +281,10 @@ class Rig:
 		self.repo = TempRepo()
 		self.repo.append_config(CONFIG + extra_config)
 		self.ctx = self.repo.ctx()
+		# The owner's needs-human alerts, as (number, reason), in place of a real toast on the machine running the tests.
+		self.alerts: list[tuple[str, str]] = []
+		self._alerting = mock.patch.object(notify, "needs_human", lambda number, reason: self.alerts.append((number, reason)))
+		self._alerting.start()
 		self.reset()
 
 	def reset(self, **fake) -> None:
@@ -287,6 +292,7 @@ class Rig:
 		self.settings = github.Settings.from_config(self.ctx.cfg)
 		self.tracker, self.forge = github.pair(self.settings, self.gh.transport, lambda: self.gh.token)
 		self.ctx.runs.write_text("", encoding="utf-8")
+		self.alerts.clear()
 		for f in self.ctx.state_dir.glob("*.lock"):
 			f.unlink()
 
@@ -302,4 +308,5 @@ class Rig:
 		return self.ctx.state_dir / f"claim-{lane}.lock"
 
 	def close(self) -> None:
+		self._alerting.stop()
 		self.repo.close()
