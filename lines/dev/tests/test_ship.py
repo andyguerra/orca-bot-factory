@@ -242,6 +242,7 @@ class GateAndMergeTest(ShipCase):
 		self.assertIn("factory:needs-human", self.labels())
 		self.assertFalse(self.merged())
 		self.assertEqual([("pr#7", "blocked:gate-not-green")], self.results())
+		self.assertEqual([("7", "the gate is not green on PR #7's HEAD, so it was not merged")], self.rig.alerts)
 
 	def test_a_gate_that_is_green_on_another_commit_does_not_count(self):
 		self.pr(A, comments=[mark("qa", "pass", A)], gate=False)
@@ -253,6 +254,7 @@ class GateAndMergeTest(ShipCase):
 		self.assertEqual("PR=7 BLOCKED merge (conflict?)", self.only())
 		self.assertIn("factory:needs-human", self.labels())
 		self.assertEqual([("pr#7", "blocked:merge")], self.results())
+		self.assertEqual([("7", "PR #7 could not be merged (conflict?)")], self.rig.alerts)
 
 	def test_only_approved_PRs_are_looked_at_oldest_first(self):
 		self.pr(A, comments=[mark("qa", "pass", A)], number=9)

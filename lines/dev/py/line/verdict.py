@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from factory import runlog
+from factory import notify, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import ChangeId, Forge, ItemId, Refused, Tracker, Unverified, verdicts_in
@@ -73,6 +73,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 
 	forge.comment(ChangeId(pr), f"<!-- factory:{station}:{result} sha={change.head_sha} -->\n### {station} · {result}\n\n{text}")
 	logged = result
+	alert = ""  # the reason for the owner's alert when the PR moves to needs-human
 	if result == "pass":
 		nxt = NEXT_STAGE.get(station, "approved")
 		_stage(tracker, forge, pr, item, nxt, nxt)
@@ -80,6 +81,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		if rounds > ctx.cfg.int("FACTORY_MAX_ROUNDS", 2):
 			_stage(tracker, forge, pr, item, "needs-human", "needs-human")
 			logged = "stuck"
+			alert = f"{station} sent PR #{pr} back {rounds} times, past the round limit"
 		else:
 			_stage(tracker, forge, pr, item, "rework", "building")
 			# Sonnet gets one round to fix its own work; a second send-back moves it to Opus. (Before 30/11 it moved on the first:
@@ -91,6 +93,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 					pass
 	else:  # needs-human, noship, needs-mouse
 		_stage(tracker, forge, pr, item, "needs-human", "needs-human")
+		alert = f"{station} gave {result} on PR #{pr}"
 		if result == "needs-mouse":
 			forge.set_flags(ChangeId(pr), add=["qa:needs-mouse"])
 	if station == "qa":  # a QA verdict ends the QA run: release the mouse if that run still holds it for this PR
@@ -99,6 +102,8 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		except Die:
 			pass
 	runlog.append(ctx, station, f"pr#{pr}", logged, str(before))
+	if alert:
+		notify.needs_human(item or pr, alert)
 	return logged, rounds
 
 
