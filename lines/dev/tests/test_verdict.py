@@ -34,7 +34,7 @@ class VerdictCase(unittest.TestCase):
 		self.rig.reset()
 		self.gh = self.rig.gh
 		self.report = self.rig.repo.tmp / "report.md"
-		self.report.write_text("What I found.\n\n- one\n- two\n\n", encoding="utf-8", newline="\n")
+		self.report.write_text("What I found.\n\n- one\n- two\n\nNeeds: a correctness review → by hand\n\n", encoding="utf-8", newline="\n")
 
 	def pr(self, *labels: str, body: str = "Closes #12", n: int = 7) -> str:
 		"""PR 7 for issue 12, at the given labels; returns its HEAD."""
@@ -153,15 +153,17 @@ class MarkTest(VerdictCase):
 
 	def test_the_comment_is_mark_heading_then_the_report_without_its_trailing_newlines(self):
 		self.give("qa", "pass")
-		self.assertEqual(f"<!-- factory:qa:pass sha={self.head} -->\n### qa · pass\n\nWhat I found.\n\n- one\n- two", self.gh.comments(7)[0])
+		self.assertEqual(f"<!-- factory:qa:pass sha={self.head} -->\n### qa · pass\n\nWhat I found.\n\n- one\n- two\n\nNeeds: a correctness review → by hand", self.gh.comments(7)[0])
 
 	def test_no_report_file_says_so(self):
-		self.give("qa", "pass", report=False)
-		self.assertTrue(self.gh.comments(7)[0].endswith("### qa · pass\n\n(no report)"))
+		self.gh.items[7]["labels"] = ["factory:design"]
+		self.give("design", "pass", report=False)
+		self.assertTrue(self.gh.comments(7)[0].endswith("### design · pass\n\n(no report)"))
 
 	def test_a_report_file_that_is_missing_says_so_too(self):
+		self.gh.items[7]["labels"] = ["factory:design"]
 		self.report.unlink()
-		self.give("qa", "pass")
+		self.give("design", "pass")
 		self.assertTrue(self.gh.comments(7)[0].endswith("\n\n(no report)"))
 
 	def test_a_verdict_that_does_not_exist_writes_nothing(self):
@@ -179,6 +181,51 @@ class MarkTest(VerdictCase):
 		self.assertEqual((0, "PR=7 STATION=qa VERDICT=pass ROUNDS=0\n"), self.give("qa", "pass"))
 		(line,) = self.results("pass")
 		self.assertEqual(("qa", "pr#7", 0, "ship"), (line["station"], line["ref"], line["rounds"], line["place"]))
+
+
+class NeedsLineTest(VerdictCase):
+	"""A review or QA report says what each need of the role file's steps was done with, or no verdict is written (#26)."""
+
+	def without_needs(self, text: str = "What I found.\n") -> None:
+		self.report.write_text(text, encoding="utf-8", newline="\n")
+
+	def test_a_review_or_QA_report_without_the_line_writes_nothing(self):
+		for station in ("review", "qa"):
+			for result in ("pass", "changes"):
+				with self.subTest(station=station, result=result):
+					self.rig.reset()
+					self.pr(f"factory:{station}")
+					self.without_needs()
+					self.assertEqual(1, self.give(station, result)[0])
+					self.assertEqual("the report has no `Needs: <need> → <skill or \"by hand\">` line: add one, with one entry per "
+						"need your role file's steps name. Nothing written.", self.why)
+					self.assertEqual([], self.gh.called("POST"))
+					self.assertEqual(f"factory:{station}", self.labels(7))
+
+	def test_no_report_file_or_a_missing_one_has_no_line_either(self):
+		self.pr("factory:review")
+		self.assertEqual(1, self.give("review", "pass", report=False)[0])
+		self.report.unlink()
+		self.assertEqual(1, self.give("review", "pass")[0])
+		self.assertEqual([], self.gh.comments(7))
+
+	def test_the_word_alone_or_a_line_inside_a_sentence_is_not_the_line(self):
+		self.pr("factory:qa")
+		for text in ("Needs:\n", "Needs: a review\n", "The Needs: a → b line is missing.\n"):
+			with self.subTest(text):
+				self.without_needs(text)
+				self.assertEqual(1, self.give("qa", "pass")[0])
+
+	def test_a_report_with_the_line_is_accepted_and_kept_whole(self):
+		self.pr("factory:review")
+		self.without_needs("Fine.\n\nNeeds: a correctness review → code-review · what else it could break → by hand\n")
+		self.assertEqual(0, self.give("review", "pass")[0], self.why)
+		self.assertTrue(self.gh.comments(7)[0].endswith("Needs: a correctness review → code-review · what else it could break → by hand"))
+
+	def test_a_design_verdict_needs_no_line(self):
+		self.pr("factory:design")
+		self.without_needs()
+		self.assertEqual(0, self.give("design", "pass")[0], self.why)
 
 
 class StageMovesTest(VerdictCase):
@@ -264,7 +311,7 @@ class RoundsTest(VerdictCase):
 		self.pr("factory:review", "builder:opus")
 		self.earlier_changes(2)
 		three = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_MAX_ROUNDS": "3"}, {}))
-		self.assertEqual(("changes", 3), verdict.verdict(three, self.rig.tracker, self.rig.forge, "7", "review", "changes"))
+		self.assertEqual(("changes", 3), verdict.verdict(three, self.rig.tracker, self.rig.forge, "7", "review", "changes", str(self.report)))
 
 	def test_a_pass_reports_the_rounds_so_far(self):
 		self.pr("factory:qa")
