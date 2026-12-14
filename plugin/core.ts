@@ -41,22 +41,45 @@ const read = (f: string) => {
 
 const childEnv = (extra: Record<string, string> = {}) => ({ ...process.env, ...(MAC_PATH && { PATH: MAC_PATH }), ...extra })
 
-/** On Windows a .cmd runs only through cmd.exe, so it goes there as one quoted line (no Windows path holds a double quote). */
-function launch(cmd: string, args: string[]): [string, string[], { shell?: boolean }] {
-  if (WIN && /\.(cmd|bat)$/i.test(cmd)) return [[cmd, ...args].map((a) => `"${a}"`).join(' '), [], { shell: true }]
-  return [cmd, args, {}]
+/** On Windows a .cmd runs only through cmd.exe, so it goes there as one quoted line. cmd.exe still expands % and reads ^
+ *  and " inside quotes, so a word holding one is refused: nothing from a path reaches that shell unchecked. */
+export function launch(cmd: string, args: string[], win = WIN): [string, string[], { shell?: boolean }] {
+  if (!win || !/\.(cmd|bat)$/i.test(cmd)) return [cmd, args, {}]
+  const bad = [cmd, ...args].find((a) => /[%"^]/.test(a))
+  if (bad !== undefined) throw new Error(`cmd.exe cannot be given ${bad} safely (it holds %, " or ^): rename the folder`)
+  return [[cmd, ...args].map((a) => `"${a}"`).join(' '), [], { shell: true }]
 }
 
-/** Runs a short command; never throws. */
-export function run(cmd: string, args: string[], cwd?: string, timeoutMs = 15_000): Promise<{ code: number; out: string }> {
-  const [c, a, o] = launch(cmd, args)
+/** Runs a short command; never throws. `out` is stdout and stderr together, `stdout` alone. */
+export function run(cmd: string, args: string[], cwd?: string, timeoutMs = 15_000, extraEnv: Record<string, string> = {}): Promise<{ code: number; out: string; stdout: string }> {
+  let launched: ReturnType<typeof launch>
+  try {
+    launched = launch(cmd, args)
+  } catch (e) {
+    return Promise.resolve({ code: 127, out: (e as Error).message, stdout: '' })
+  }
+  const [c, a, o] = launched
   return new Promise((resolve) => {
-    execFile(c, a, { ...o, cwd, timeout: timeoutMs, env: childEnv(), maxBuffer: 4 << 20 }, (err, stdout, stderr) => {
+    execFile(c, a, { ...o, cwd, timeout: timeoutMs, env: childEnv(extraEnv), maxBuffer: 4 << 20 }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? ((err as { code: number }).code) : 127) : 0
-      resolve({ code, out: (String(stdout) + String(stderr)).trim() })
+      resolve({ code, out: (String(stdout) + String(stderr)).trim(), stdout: String(stdout) })
     })
   })
 }
+
+/** `factory <args>` of the repository's installed factory/ (factory.cmd on Windows): [program, args, cwd]. */
+function factoryCommand(repo: string, ...args: string[]): [string, string[], string] {
+  return WIN ? [path.join(repo, 'factory', 'bin', 'factory.cmd'), args, repo] : ['bash', [path.join(repo, 'factory', 'bin', 'factory'), ...args], repo]
+}
+
+/** The panel's only way into engine state (docs/adr/0001-plugin-engine-contract.md). */
+function factory(env: Env, repo: string, ...args: string[]) {
+  const [cmd, a, cwd] = factoryCommand(repo, ...args)
+  return run(cmd, a, cwd, 60_000, { ORCA: env.orca })
+}
+
+/** An engine older than this panel answers a command it lacks with its general usage (exit 2). */
+const older = (r: { code: number; out: string }) => r.code === 2 && r.out.includes('usage: factory <command>')
 
 // ---------- the repository ----------
 
@@ -165,30 +188,20 @@ export function readFactoryFile(repo: string, name: Editable): string | null {
   return read(path.join(repo, 'factory', name))
 }
 
-/** Problems with a station table: each row has 10 tab-separated columns and a known precheck. */
-export function stationProblems(text: string, repo?: string): string[] {
-  const out: string[] = []
-  const keys = new Set<string>()
-  text.split('\n').forEach((l, i) => {
-    if (!l.trim() || l.startsWith('#')) return
-    const c = l.split('\t')
-    if (c.length !== 10) return void out.push(`line ${i + 1}: ${c.length} columns, needs 10 separated by tabs`)
-    if (keys.has(c[0])) out.push(`line ${i + 1}: key ${c[0]} is used twice`)
-    keys.add(c[0])
-    if (c[5].trim().split(/\s+/).length !== 5) out.push(`line ${i + 1}: schedule "${c[5]}" needs 5 cron fields`)
-    if (repo && c[7] !== '-' && !fs.existsSync(path.join(repo, 'factory', 'bin', c[7].split(' ')[0])))
-      out.push(`line ${i + 1}: precheck ${c[7]} is not in factory/bin`)
-  })
-  return out
-}
-
-export function writeFactoryFile(repo: string, name: Editable, text: string): { ok: boolean; problems: string[] } {
+/** Writes the whole file at once; a station table only after `factory stations check` accepts it. */
+export async function writeFactoryFile(env: Env, repo: string, name: Editable, text: string): Promise<{ ok: boolean; problems: string[] }> {
   if (!EDITABLE.includes(name)) return { ok: false, problems: ['not an editable file'] }
-  const problems = name === 'stations.tsv' ? stationProblems(text, repo) : []
-  if (problems.length) return { ok: false, problems }
   const f = path.join(repo, 'factory', name)
   if (!fs.existsSync(f)) return { ok: false, problems: ['install the factory first'] }
   fs.writeFileSync(f + '.tmp', text.endsWith('\n') ? text : text + '\n')
+  if (name === 'stations.tsv') {
+    const r = await factory(env, repo, 'stations', 'check', f + '.tmp')
+    if (r.code) {
+      fs.rmSync(f + '.tmp', { force: true })
+      if (older(r)) return { ok: false, problems: ['factory/ is older than this panel and cannot check the table: update factory/ first'] }
+      return { ok: false, problems: r.code === 1 && r.stdout.trim() ? r.stdout.trim().split('\n') : [r.out || `factory stations check failed (${r.code})`] }
+    }
+  }
   fs.renameSync(f + '.tmp', f)
   return { ok: true, problems: [] }
 }
@@ -230,15 +243,11 @@ export function orcaBots(env: Env): Map<string, string> {
   return out
 }
 
-export function botStates(env: Env, repo?: string): BotState[] {
+/** `stations` is the repository's station table as `factory status` reports it. */
+export function botStates(env: Env, stations: { key: string; bot: string }[] = []): BotState[] {
   const have = orcaBots(env)
-  const table = repo ? readFactoryFile(repo, 'stations.tsv') ?? '' : ''
   const byBot = new Map<string, string[]>()
-  for (const l of table.split('\n')) {
-    if (!l.trim() || l.startsWith('#')) continue
-    const c = l.split('\t')
-    if (c.length > 1) byBot.set(c[1].toLowerCase(), [...(byBot.get(c[1].toLowerCase()) ?? []), c[0]])
-  }
+  for (const s of stations) byBot.set(s.bot.toLowerCase(), [...(byBot.get(s.bot.toLowerCase()) ?? []), s.key])
   return team(env).map((b) => {
     const home = have.get(b.name.toLowerCase()) ?? null
     const mine = read(path.join(env.src, 'bots', b.folder, 'SOUL.md'))
@@ -261,10 +270,12 @@ export function botPrompt(env: Env, names?: string[]): string {
   ].join('\n')
 }
 
-/** Copies the factory soul over each existing bot's SOUL.md (the old one kept once as SOUL.orig.md). */
-export function applySouls(env: Env): { applied: string[]; skipped: string[] } {
+/** Copies the factory soul over each existing bot's SOUL.md. Every text it replaces stays in a backup of its own
+ *  (SOUL.orig.md, SOUL.orig-2.md, ...), never overwritten; `kept` lists where each replaced text is. */
+export function applySouls(env: Env): { applied: string[]; skipped: string[]; kept: string[] } {
   const applied: string[] = []
   const skipped: string[] = []
+  const kept: string[] = []
   for (const b of botStates(env)) {
     if (!b.home) {
       skipped.push(b.name)
@@ -272,51 +283,52 @@ export function applySouls(env: Env): { applied: string[]; skipped: string[] } {
     }
     if (b.soul === 'factory') continue
     const target = path.join(b.home, 'SOUL.md')
-    const keep = path.join(b.home, 'SOUL.orig.md')
-    if (fs.existsSync(target) && !fs.existsSync(keep)) fs.copyFileSync(target, keep)
+    const old = read(target)
+    if (old !== null) {
+      const backups = fs.readdirSync(b.home).filter((f) => /^SOUL\.orig(-\d+)?\.md$/.test(f)).map((f) => path.join(b.home!, f))
+      let keep = backups.find((f) => read(f) === old)
+      if (!keep) {
+        keep = path.join(b.home, 'SOUL.orig.md')
+        for (let n = 2; fs.existsSync(keep); n++) keep = path.join(b.home, `SOUL.orig-${n}.md`)
+        fs.writeFileSync(keep, old, { flag: 'wx' })
+      }
+      kept.push(keep)
+    }
     fs.copyFileSync(path.join(env.src, 'bots', b.folder, 'SOUL.md'), target)
     applied.push(b.name)
   }
-  return { applied, skipped }
+  return { applied, skipped, kept }
 }
 
 // ---------- live ----------
 
-export type Live = { automation: string | null; enabled: boolean; paused: boolean; lastTick: string | null }
-
-export async function stateDir(repo: string): Promise<string | null> {
-  const r = await run('git', ['-C', repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'])
-  return r.code ? null : path.join(r.out, 'factory')
-}
+export type Automation = { name: string; id: string; enabled: boolean }
+/** The scheduler as `factory status --json` (schema 1) reports it, or why it could not be read. `scheduler` is
+ *  FACTORY_SCHEDULER: 'stations' (one automation per station), else the default single scheduler, the only one that pauses.
+ *  The plugin never names that default: its name is engine state (the guard in core.test.ts). */
+export type Live =
+  | { ok: true; scheduler: string; automations: Automation[] | null; paused: boolean; lastTick: string | null; stations: { key: string; bot: string }[] }
+  | { ok: false; problem: string }
 
 export async function live(env: Env, repo: string): Promise<Live> {
-  const st = await stateDir(repo)
-  const name = `${path.basename(repo)} · Nhịp`
-  const out: Live = { automation: null, enabled: false, paused: false, lastTick: null }
-  const r = await run(env.orca, ['automations', 'list', '--json'])
+  const r = await factory(env, repo, 'status', '--json')
+  if (older(r))
+    return { ok: false, problem: `factory/ is older than this panel: ${fs.existsSync(path.join(repo, 'factory', '.factory-version')) ? 'run Install to update it' : 'update factory/ by hand'}.` }
+  if (r.code) return { ok: false, problem: r.out || `factory status failed (${r.code})` }
+  let s: { schema?: unknown; scheduler: string; automations: Automation[] | null; paused: boolean; last_tick: number | null; stations: { key: string; bot: string }[] }
   try {
-    const list = JSON.parse(r.out).result?.automations ?? JSON.parse(r.out).result ?? []
-    const a = (Array.isArray(list) ? list : []).find((x: { name?: string }) => x.name === name)
-    if (a) ((out.automation = a.id), (out.enabled = a.enabled !== false))
+    s = JSON.parse(r.stdout)
   } catch {
-    /* Orca not reachable */
+    return { ok: false, problem: `factory status printed no JSON: ${r.out.slice(0, 300)}` }
   }
-  if (st) {
-    out.paused = fs.existsSync(path.join(st, 'nhip', 'paused'))
-    const t = read(path.join(st, 'nhip', 'last'))?.trim() || ''
-    // tick.sh writes epoch seconds; show a readable UTC time.
-    out.lastTick = /^\d{9,}$/.test(t) ? new Date(Number(t) * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : t || null
-  }
-  return out
+  if (s.schema !== 1) return { ok: false, problem: 'factory/ is newer than this panel: update the plugin.' }
+  const lastTick = s.last_tick === null ? null : new Date(s.last_tick * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+  return { ok: true, scheduler: s.scheduler, automations: s.automations, paused: s.paused, lastTick, stations: s.stations }
 }
 
-export async function setPaused(repo: string, paused: boolean): Promise<void> {
-  const st = await stateDir(repo)
-  if (!st) throw Object.assign(new Error('not a git repository'), { code: 'invalid_params' })
-  const f = path.join(st, 'nhip', 'paused')
-  fs.mkdirSync(path.dirname(f), { recursive: true })
-  if (paused) fs.writeFileSync(f, new Date().toISOString() + ' paused from the Bot Factory panel\n')
-  else fs.rmSync(f, { force: true })
+export async function setPaused(env: Env, repo: string, paused: boolean): Promise<void> {
+  const r = await factory(env, repo, paused ? 'pause' : 'resume')
+  if (r.code) throw Object.assign(new Error(r.out || `factory ${paused ? 'pause' : 'resume'} failed`), { code: 'invalid_params' })
 }
 
 // ---------- long commands, streamed ----------
@@ -345,17 +357,15 @@ export function findBash(): string {
 
 /** The command a job runs: [program, args, cwd]. Factory steps go through `factory <command>` (factory.cmd on Windows). */
 export function jobCommand(env: Env, kind: JobKind, repo: string, line = 'dev'): [string, string[], string] {
-  const factory = (...args: string[]): [string, string[], string] =>
-    WIN ? [path.join(repo, 'factory', 'bin', 'factory.cmd'), args, repo] : ['bash', [path.join(repo, 'factory', 'bin', 'factory'), ...args], repo]
   switch (kind) {
     case 'install':
       return [findBash(), [path.join(env.src, 'install.sh'), '--line', line, repo], repo]
     case 'tests':
-      return factory('test')
+      return factoryCommand(repo, 'test')
     case 'github':
       return [findBash(), [path.join(repo, 'factory', 'bin', 'setup-github.sh')], repo]
     case 'golive':
-      return factory('setup-bots')
+      return factoryCommand(repo, 'setup-bots')
   }
 }
 

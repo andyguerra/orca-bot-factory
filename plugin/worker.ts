@@ -1,6 +1,8 @@
 // The Bot Factory worker: answers the panel by running this repository's own install script, the
 // factory's scripts and the orca CLI on this machine (see plugin/core.ts). It sends nothing anywhere
 // itself; the scripts it starts talk to GitHub through gh, as they do when you run them by hand.
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import {
   applySouls, botPrompt, botStates, checks, defaultEnv, EDITABLE, lines, live, readFactoryFile, repoInfo,
@@ -37,12 +39,15 @@ export function activateWith(orca: OrcaWorkerApi, env: Env): void {
   })
 
   orca.panels.handle('overview.get', async ({ repo }) => {
-    const info = repo ? await repoInfo(repo) : null
+    // `factory status` takes seconds, so it runs alongside repoInfo's git calls; its answer counts only for an installed repo.
+    const installed = Boolean(repo) && path.isAbsolute(repo) && fs.existsSync(path.join(repo, 'factory', 'bin'))
+    const [info, lv] = await Promise.all([repo ? repoInfo(repo) : null, installed ? live(env, repo) : null])
+    const state = info?.installed ? lv : null
     return {
       repo: info,
       lines: lines(env),
-      bots: botStates(env, info?.installed ? repo : undefined),
-      live: info?.installed ? await live(env, repo) : null,
+      bots: botStates(env, state?.ok ? state.stations : []),
+      live: state,
       jobs: [...jobs.values()].filter((j) => j.repo === repo).slice(-6)
     }
   })
@@ -57,7 +62,7 @@ export function activateWith(orca: OrcaWorkerApi, env: Env): void {
   orca.panels.handle('file.save', async ({ repo, name, text }) => {
     await repoArg(repo)
     if (typeof text !== 'string' || text.length > 200_000) throw bad('text is too long')
-    return writeFactoryFile(repo, fileArg(name), text)
+    return writeFactoryFile(env, repo, fileArg(name), text)
   })
 
   orca.panels.handle('job.start', async ({ repo, kind, line }) => {
@@ -81,7 +86,7 @@ export function activateWith(orca: OrcaWorkerApi, env: Env): void {
 
   orca.panels.handle('live.pause', async ({ repo, paused }) => {
     await repoArg(repo)
-    await setPaused(repo, Boolean(paused))
+    await setPaused(env, repo, Boolean(paused))
     return live(env, repo)
   })
 }

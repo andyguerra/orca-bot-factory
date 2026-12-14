@@ -16,7 +16,7 @@ test('walks the steps for an installed, unpushed repo', async () => {
         repo: repo ? { path: repo, ok: true, name: 'app', slug: 'acme/app', base: 'main', installed: { engine: 'abc', line: 'dev', managed: true }, missing: ['AGENTS.md'], uncommitted: true, notPushed: true } : null,
         lines: ['dev'],
         bots,
-        live: repo ? { automation: null, enabled: false, paused: false, lastTick: null } : null,
+        live: repo ? { ok: true as const, scheduler: 'default', automations: [], paused: false, lastTick: null, stations: [] } : null,
         jobs: []
       }),
       'file.get': () => ({ text: 'FACTORY_TZ="UTC"\n' }),

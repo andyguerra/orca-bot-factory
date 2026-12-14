@@ -28,7 +28,7 @@ export default defineCheck({
     requests: {
       'repos.list': () => ({ repos: [{ name: 'app', path: repo.path }] }),
       'checks.get': () => ({ checks }),
-      'overview.get': () => ({ repo, lines: ['dev'], bots, live: { automation: null, enabled: false, paused: false, lastTick: null }, jobs: [] }),
+      'overview.get': () => ({ repo, lines: ['dev'], bots, live: { ok: true, scheduler: 'default', automations: [], paused: false, lastTick: null, stations: [] }, jobs: [] }),
       'file.get': () => ({ text: 'FACTORY_REPO="you/app"\nFACTORY_TZ="Asia/Ho_Chi_Minh"\nFACTORY_CHAT_LANGUAGE="English"\n' })
     }
   }

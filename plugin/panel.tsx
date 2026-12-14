@@ -236,7 +236,7 @@ function Bots() {
       <Row gap="sm">
         <Button size="sm" icon="file-text" disabled={!noSoul.length} onPress={async () => {
           const r = await call(() => plugin.request('bots.applySouls'))
-          if (r) set(souls, r.applied.length ? `Wrote the factory soul for ${r.applied.join(', ')} (old ones kept as SOUL.orig.md).` : 'Nothing to change.')
+          if (r) set(souls, r.applied.length ? `Wrote the factory soul for ${r.applied.join(', ')}.${r.kept.length ? ` The old text is kept in ${r.kept.join(', ')}.` : ''}` : 'Nothing to change.')
           await refresh()
         }}>Apply souls</Button>
         <Button size="sm" variant="ghost" icon="refresh" onPress={refresh}>I created them</Button>
@@ -265,34 +265,39 @@ function GoLive() {
   const v = read(view)
   const info = v?.repo
   const lv = v?.live
+  const st = lv?.ok ? lv : null
+  const autos = st?.automations ?? null
   const installed = Boolean(info?.installed)
   const needPush = Boolean(info?.uncommitted || info?.notPushed)
-  const on = Boolean(lv?.automation && lv.enabled)
+  const on = Boolean(autos?.length && autos.every((a) => a.enabled))
+  const pausable = Boolean(st && st.scheduler !== 'stations')
+  const paused = pausable && st!.paused
   return (
-    <Step n={6} title="Go live" state={!installed ? 'blocked' : on && !lv?.paused ? 'done' : needPush ? 'warn' : 'todo'}>
+    <Step n={6} title="Go live" state={!installed ? 'blocked' : on && !paused ? 'done' : needPush || (lv && !lv.ok) ? 'warn' : 'todo'}>
       {installed && needPush ? (
         <Stack gap="xs">
           <Text size="sm">Station runs work from origin/{info?.base ?? 'main'}, so commit and push factory/ first:</Text>
           <CodeView code={`git -C ${info?.path} add factory\ngit -C ${info?.path} commit -m "Add the bot factory"\ngit -C ${info?.path} push`} language="shell" label="Commit and push" />
         </Stack>
       ) : null}
-      {lv ? (
+      {lv && !lv.ok ? <Callout tone="warning" title="Cannot read the scheduler">{lv.problem}</Callout> : null}
+      {st ? (
         <KeyValue items={[
-          { label: 'Scheduler', value: lv.automation ? (lv.enabled ? 'on' : 'turned off in Orca') : 'not created', tone: on ? 'success' : 'neutral' },
-          { label: 'Paused', value: lv.paused ? 'yes' : 'no', tone: lv.paused ? 'warning' : 'neutral' },
-          { label: 'Last tick', value: lv.lastTick ?? '-' }
+          { label: 'Scheduler', value: autos === null ? 'Orca did not answer' : !autos.length ? 'not created' : on ? 'on' : 'turned off in Orca', tone: on ? 'success' : 'neutral' },
+          ...(autos?.length ? [{ label: 'Automations', value: autos.map((a) => a.name).join(', ') }] : []),
+          ...(pausable ? [{ label: 'Paused', value: st.paused ? 'yes' : 'no', tone: st.paused ? ('warning' as const) : ('neutral' as const) }, { label: 'Last tick', value: st.lastTick ?? '-' }] : [])
         ]} />
       ) : null}
       <Row gap="sm">
-        <Button icon="rocket" disabled={!installed || needPush || read(busy)} onPress={() => start('golive')}>{lv?.automation ? 'Set up again' : 'Go live'}</Button>
-        {lv?.automation ? (
-          <Button variant="outline" icon={lv.paused ? 'play' : 'pause'} onPress={async () => {
-            const r = await call(() => plugin.request('live.pause', { repo: read(repo), paused: !lv.paused }))
+        <Button icon="rocket" disabled={!installed || needPush || read(busy)} onPress={() => start('golive')}>{autos?.length ? 'Set up again' : 'Go live'}</Button>
+        {st && pausable && autos?.length ? (
+          <Button variant="outline" icon={st.paused ? 'play' : 'pause'} onPress={async () => {
+            const r = await call(() => plugin.request('live.pause', { repo: read(repo), paused: !st.paused }))
             if (r && read(view)) set(view, { ...read(view)!, live: r })
-          }}>{lv.paused ? 'Resume' : 'Pause'}</Button>
+          }}>{st.paused ? 'Resume' : 'Pause'}</Button>
         ) : null}
       </Row>
-      <Text muted size="xs">Creates one Orca automation, "{info?.name ?? 'repo'} · Nhịp", on Laurie, every 5 minutes. It starts each station's run when there is work, and costs no tokens when there is none.</Text>
+      <Text muted size="xs">Creates the scheduler in Orca: by default one automation on Laurie that runs every 5 minutes. It starts each station's run when there is work, and costs no tokens when there is none.</Text>
       <JobOut kind="golive" />
     </Step>
   )
