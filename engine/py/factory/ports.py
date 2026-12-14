@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, IntEnum
 from typing import Iterable, NewType, Protocol
 
 ItemId = NewType("ItemId", str)
@@ -29,6 +29,14 @@ class Refused(Exception):
 	"""A write that did not happen (network, permissions, a refusal). The item or change is as it was, or in an unknown state."""
 
 
+class Priority(IntEnum):
+	"""Where an item waits in the queue; the lower value goes first. Each tracker maps its own form to it (GitHub: the labels
+	`priority:high` and `priority:low`); an item that says nothing is NORMAL."""
+	HIGH = 0
+	NORMAL = 1
+	LOW = 2
+
+
 @dataclass(frozen=True)
 class Item:
 	id: ItemId
@@ -39,7 +47,8 @@ class Item:
 	trusted: bool              # written by the owner (the adapter decides how to tell)
 	open: bool
 	url: str
-	created_at: str            # ISO 8601 UTC; items of several trackers are ordered by it
+	created_at: str            # ISO 8601 UTC
+	priority: Priority
 
 
 @dataclass(frozen=True)
@@ -87,6 +96,12 @@ class MergeResult(str, Enum):
 	REFUSED = "refused"        # conflict, branch protection, or any other refusal
 
 
+def queue_key(item: Item) -> tuple:
+	"""The order builders take items in, for every tracker: high priority first, then oldest created, then the id (a number
+	by its value, a key such as "ABC-7" as text). The one place that owns it; `sorted(items, key=queue_key)`."""
+	return (item.priority, item.created_at, len(item.id), item.id)
+
+
 def verdicts_in(comments: Iterable[Comment]) -> list[Verdict]:
 	"""Verdicts in comment order. Only a comment that opens with the mark counts; a mark quoted inside another comment does not."""
 	out = []
@@ -119,7 +134,7 @@ def dependencies_in(body: str, own: str = "") -> list[str]:
 
 class Tracker(Protocol):
 	def get(self, id: ItemId) -> Item: ...                      # consistent read; raises Unverified
-	# Open items at that stage (None: any) carrying every flag, oldest created first (ties: id); a consistent read, never a lagging search.
+	# Open items at that stage (None: any) carrying every flag, in `queue_key` order (priority, oldest created, id); a consistent read, never a lagging search.
 	def query(self, stage: str | None = None, flags: Iterable[str] = (), trusted_only: bool = True) -> list[Item]: ...
 	def set_stage(self, id: ItemId, stage: str) -> None: ...    # idempotent; drops every other stage
 	def set_flags(self, id: ItemId, add: Iterable[str] = (), remove: Iterable[str] = ()) -> None: ...

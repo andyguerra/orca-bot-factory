@@ -11,7 +11,7 @@ from unittest import mock
 from factory import github, trackers
 from factory.config import Config
 from factory.errors import Die
-from factory.ports import CheckState, MergeResult, Refused, Unverified, item_in
+from factory.ports import CheckState, MergeResult, Priority, Refused, Unverified, item_in
 from fakegithub import Rig
 
 SHA = "a" * 40
@@ -83,6 +83,21 @@ class QueryTest(GitHubCase):
 		self.assertEqual("2026-01-01T00:00:00Z", self.tracker.get("2").created_at)
 		for n, at in ((11, "2026-03-01T00:00:00Z"), (12, "2026-01-01T00:00:00Z")):
 			self.gh.add_pr(number=n, labels=["factory:review"])
+			self.gh.items[n]["created_at"] = at
+		self.assertEqual(["12", "11"], [c.id for c in self.forge.query("review")])
+
+	def test_the_priority_labels_order_the_queue_and_no_label_is_normal(self):
+		"""query order: high, then normal, then low; oldest first within each; both labels count as high"""
+		for n, labels in ((1, ["priority:low"]), (2, []), (3, ["priority:high"]), (4, ["priority:low", "priority:high"]), (5, [])):
+			self.gh.add_issue(number=n, labels=["factory:ready", *labels])
+		got = self.tracker.query("ready")
+		self.assertEqual(["3", "4", "2", "5", "1"], [i.id for i in got])
+		self.assertEqual([Priority.HIGH, Priority.HIGH, Priority.NORMAL, Priority.NORMAL, Priority.LOW], [i.priority for i in got])
+		self.assertEqual(Priority.HIGH, self.tracker.get("4").priority)
+
+	def test_pull_requests_keep_their_oldest_first_order_whatever_their_labels(self):
+		for n, at in ((11, "2026-03-01T00:00:00Z"), (12, "2026-01-01T00:00:00Z")):
+			self.gh.add_pr(number=n, labels=["factory:review", "priority:high" if n == 11 else "priority:low"])
 			self.gh.items[n]["created_at"] = at
 		self.assertEqual(["12", "11"], [c.id for c in self.forge.query("review")])
 

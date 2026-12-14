@@ -30,7 +30,7 @@ def building(tracker: Tracker, lane: str) -> list[Item]:
 
 
 def ready(tracker: Tracker, lane: str) -> list[Item]:
-	"""The owner's issues ready for this lane, oldest first. A stranger's issue never reaches a builder."""
+	"""The owner's issues ready for this lane in queue order: high priority first, then oldest. A stranger's issue never reaches a builder."""
 	return tracker.query("ready", [f"builder:{lane}"], trusted_only=True)
 
 

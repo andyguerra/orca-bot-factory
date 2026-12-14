@@ -20,10 +20,11 @@ from typing import Any, Callable, Iterable, Iterator, Mapping
 from .config import Config
 from .errors import Die
 from .ports import (CheckState, ChangeId, Change, Comment, ITEM_MARK, Item, ItemId, MergeResult, Refused, Unverified,
-	dependencies_in, item_in)
+	Priority, dependencies_in, item_in, queue_key)
 
 API = "https://api.github.com"
 STAGE_PREFIX = "factory:"
+PRIORITY_LABELS = {"priority:high": Priority.HIGH, "priority:low": Priority.LOW}  # no label: NORMAL; both: the higher
 DEFAULT_STAGES = "idea ready building review approved needs-human"  # what the engine assumes when config.sh names none
 
 Transport = Callable[[str, str, Mapping[str, str], "bytes | None"], "tuple[int, Mapping[str, str], bytes]"]
@@ -252,7 +253,8 @@ class GitHubTracker(_Repo):
 	def _item(self, i: dict) -> Item:
 		stages, flags = self._split(i)
 		return Item(ItemId(str(i["number"])), i["title"], i.get("body") or "", stages, flags,
-			i["user"]["login"].lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"])
+			i["user"]["login"].lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
+			min((p for label, p in PRIORITY_LABELS.items() if label in flags), default=Priority.NORMAL))
 
 	@reads
 	def get(self, id) -> Item:
@@ -263,7 +265,7 @@ class GitHubTracker(_Repo):
 		labels = ([STAGE_PREFIX + stage] if stage else []) + list(flags)
 		q = "state=open&per_page=100" + (f"&labels={','.join(_label(n) for n in labels)}" if labels else "")
 		items = [self._item(i) for i in self.c.all(f"{self.base}/issues?{q}") if "pull_request" not in i]
-		return sorted((i for i in items if i.trusted or not trusted_only), key=lambda i: (i.created_at, int(i.id)))
+		return sorted((i for i in items if i.trusted or not trusted_only), key=queue_key)
 
 	@writes
 	def set_stage(self, id, stage: str) -> None:
@@ -310,7 +312,7 @@ class GitHubTracker(_Repo):
 
 	@reads
 	def thread(self, name: str) -> ItemId | None:
-		"""The saved issue (FACTORY_<NAME>_ISSUE) while it is open, else the oldest open issue labeled factory:<name>."""
+		"""The saved issue (FACTORY_<NAME>_ISSUE) while it is open, else the first open issue (in queue order) labeled factory:<name>."""
 		saved = self.s.threads.get(name, "")
 		if saved:
 			r = self.c.call("GET", f"{self.base}/issues/{saved}")
