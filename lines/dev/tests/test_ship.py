@@ -69,6 +69,7 @@ class ShipCase(unittest.TestCase):
 
 	def pr(self, head: str, *labels: str, comments=(), number: int = 7, body: str = NAMED, gate: bool = True, **kw) -> int:
 		"""An approved PR for item 3 whose HEAD is `head`, with these comments, and the gate green on that HEAD."""
+		kw.setdefault("branch", "factory/3-work")
 		n = self.gh.add_pr(number=number, labels=["factory:approved", *labels], sha=head, body=body, **kw)
 		for c in comments:
 			self.gh.add_comment(n, c)
@@ -299,6 +300,24 @@ class ItemMarkTest(ShipCase):
 				self.assertEqual([("pr#7", "blocked:no-item-mark")], self.results())
 				self.assertEqual([("7", "PR has no factory:item mark; the item would be orphaned. "
 					"Send it to rework: open-pr writes the description again")], self.rig.alerts)
+
+	def test_a_mark_that_is_not_the_branchs_item_merges_nothing_goes_to_needs_human_and_alerts_once(self):
+		"""#89: a hand-edited body that lost its own mark but quotes item 13's would close 13."""
+		self.gh.add_issue(number=13, labels=["factory:building"])
+		self.pr(A, comments=[mark("qa", "pass", A)], body="Closes #3\n\n<!-- factory:item=13 -->")
+		self.assertEqual("PR=7 BLOCKED item mark is not the branch's item", self.only())
+		self.assertEqual([], self.ship())
+		self.assertFalse(self.merged())
+		self.assertEqual({"factory:needs-human"}, self.labels())
+		self.assertEqual(("open", "open"), (self.gh.items[3]["state"], self.gh.items[13]["state"]))
+		self.assertEqual([("pr#7", "blocked:item-mismatch")], self.results())
+		self.assertEqual([("7", "PR's item mark names 13 but its branch factory/3-work names 3; not merged, so the wrong item is not closed")],
+			self.rig.alerts)
+
+	def test_a_branch_that_names_no_item_merges_nothing(self):
+		self.pr(A, comments=[mark("qa", "pass", A)], branch="feature/x")
+		self.assertEqual("PR=7 BLOCKED item mark is not the branch's item", self.only())
+		self.assertFalse(self.merged())
 
 	def test_a_mark_the_summary_quotes_is_not_the_item_that_closes(self):
 		"""#40 review: the summary for item 3 quotes the mark of 13; the merge closes 3 and leaves 13 alone."""
