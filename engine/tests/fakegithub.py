@@ -161,6 +161,9 @@ class FakeGitHub:
 			return self._list(self._pulls(q), query, path)
 		if r == ["pulls"] and method == "POST":
 			return self._open_pr(body)
+		if r == ["issues"] and method == "POST":
+			n = self.add_issue(body["title"], body.get("labels", ()), body.get("body", ""), self.actor)
+			return 201, {}, self._issue(self.items[n])
 		if len(r) >= 2 and r[0] in ("issues", "pulls"):
 			it = self.items[int(r[1])]
 			if r[0] == "pulls" and not it["pr"]:

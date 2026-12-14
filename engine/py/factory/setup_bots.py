@@ -8,6 +8,7 @@ Stations, schedules, models and prechecks live in factory/stations.tsv. Safe to 
 """
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from pathlib import Path
@@ -77,9 +78,39 @@ def owned_names(mode: str, project: str, table: list[stations.Station]) -> list[
 	return [nhip_name(project)] if mode == "nhip" else [n for st in table for n in station_names(project, st)]
 
 
+def pstack_hook_off(bots: Path, names: set[str], say: Callable[[str], None]) -> None:
+	"""Set PSTACK_SESSION_HOOK=off in the .claude/settings.json of each named bot's home, keeping its other keys (#47).
+	Orca starts a local bot's session in its home (stablyai/orca src/main/runtime/session-tabs/chat/
+	structured-session-create-support.ts, `hostLaunchDirectory`), so Claude Code reads that file there, and pstack's
+	hooks/session-start.sh exits on the variable; the owner's own sessions keep the hook. A home is found by the name in its
+	bot.json (the folder name may differ); a bot with no home on this computer is skipped."""
+	for card in sorted(bots.glob("*/bot.json")):
+		try:
+			name = json.loads(card.read_text(encoding="utf-8")).get("name")
+		except (OSError, ValueError, AttributeError):
+			continue
+		if name not in names:
+			continue
+		path = card.parent / ".claude" / "settings.json"
+		try:
+			settings = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+		except (OSError, ValueError) as e:
+			raise SetupError(f"cannot read {path} ({e}): fix it, then rerun setup-bots") from e
+		env = settings.get("env", {}) if isinstance(settings, dict) else None
+		if not isinstance(env, dict):
+			raise SetupError(f"{path}: expected a JSON object with an \"env\" object; fix it, then rerun setup-bots")
+		if env.get("PSTACK_SESSION_HOOK") == "off":
+			continue
+		settings["env"] = {**env, "PSTACK_SESSION_HOOK": "off"}
+		path.parent.mkdir(exist_ok=True)
+		path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+		say(f"pstack hook off for {name}")
+
+
 def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str], None] = print,
-		slot: Path | None = None) -> None:
-	"""Set up the Nhịp automation, or the older one-automation-per-station schedule. `seed` is Tick.seed."""
+		slot: Path | None = None, bots: Path | None = None) -> None:
+	"""Set up the Nhịp automation, or the older one-automation-per-station schedule. `seed` is Tick.seed. Either way,
+	turn pstack's session hook off for the station table's bots (homes under `bots`, default ~/.orca/bots)."""
 	cfg = ctx.cfg
 	mode = scheduler(cfg)
 	M = stations.native_main(cfg.get("FACTORY_MAIN_CHECKOUT"))
@@ -92,6 +123,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 	# The machine-wide gate (~/.orca/bin/slot.sh): spaces out run starts, blocks when the machine is overloaded.
 	# Stations mode: an intraday job that misses its time is skipped (grace 10 minutes); daily/weekly jobs catch up and wait their turn (--wait).
 	slot = slot or Path.home() / ".orca" / "bin" / "slot.sh"
+	pstack_hook_off(bots or Path.home() / ".orca" / "bots", {st.bot for st in table} | {"Laurie"}, say)
 
 	def rm_auto(name: str) -> None:
 		id_ = find_id(existing, name)
