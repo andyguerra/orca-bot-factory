@@ -75,14 +75,14 @@ class QueryTest(GitHubCase):
 		self.assertEqual(["1", "2"], [i.id for i in self.tracker.query("ready", trusted_only=False)])
 
 	def test_lists_are_oldest_created_first_with_the_id_breaking_ties(self):
-		"""query order: oldest created first (ties: id), for items and changes"""
+		"""query order: oldest created first (ties: id), for items and changes; a change's priority label changes nothing"""
 		for n, at in ((1, "2026-03-01T00:00:00Z"), (2, "2026-01-01T00:00:00Z"), (3, "2026-02-01T00:00:00Z"), (4, "2026-02-01T00:00:00Z")):
 			self.gh.add_issue(number=n, labels=["factory:ready"])
 			self.gh.items[n]["created_at"] = at
 		self.assertEqual(["2", "3", "4", "1"], [i.id for i in self.tracker.query("ready")])
 		self.assertEqual("2026-01-01T00:00:00Z", self.tracker.get("2").created_at)
 		for n, at in ((11, "2026-03-01T00:00:00Z"), (12, "2026-01-01T00:00:00Z")):
-			self.gh.add_pr(number=n, labels=["factory:review"])
+			self.gh.add_pr(number=n, labels=["factory:review", "priority:high" if n == 11 else "priority:low"])
 			self.gh.items[n]["created_at"] = at
 		self.assertEqual(["12", "11"], [c.id for c in self.forge.query("review")])
 
@@ -95,11 +95,10 @@ class QueryTest(GitHubCase):
 		self.assertEqual([Priority.HIGH, Priority.HIGH, Priority.NORMAL, Priority.NORMAL, Priority.LOW], [i.priority for i in got])
 		self.assertEqual(Priority.HIGH, self.tracker.get("4").priority)
 
-	def test_pull_requests_keep_their_oldest_first_order_whatever_their_labels(self):
-		for n, at in ((11, "2026-03-01T00:00:00Z"), (12, "2026-01-01T00:00:00Z")):
-			self.gh.add_pr(number=n, labels=["factory:review", "priority:high" if n == 11 else "priority:low"])
-			self.gh.items[n]["created_at"] = at
-		self.assertEqual(["12", "11"], [c.id for c in self.forge.query("review")])
+	def test_the_priority_labels_count_in_any_case(self):
+		self.gh.add_issue(number=1, labels=["factory:ready"])
+		self.gh.add_issue(number=2, labels=["factory:ready", "Priority:High"])
+		self.assertEqual(["2", "1"], [i.id for i in self.tracker.query("ready")])
 
 	def test_the_owner_login_is_matched_ignoring_case(self):
 		self.gh.add_issue(number=1, labels=["factory:ready"], author="ACME")
@@ -451,6 +450,11 @@ class DependenciesAndThreadsTest(GitHubCase):
 		s = dataclasses.replace(self.rig.settings, threads={"digest": "99"})
 		tracker, _ = github.pair(s, self.gh.transport, lambda: self.gh.token)
 		self.assertEqual("4", tracker.thread("digest"))
+
+	def test_a_thread_falls_back_to_the_oldest_issue_whatever_its_priority(self):
+		self.gh.add_issue(number=4, labels=["factory:digest"])
+		self.gh.add_issue(number=7, labels=["factory:digest", "priority:high"])
+		self.assertEqual("4", self.tracker.thread("digest"))
 
 	def test_a_thread_that_cannot_be_read_is_unverified(self):
 		s = dataclasses.replace(self.rig.settings, threads={"digest": "2"})

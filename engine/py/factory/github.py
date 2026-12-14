@@ -24,7 +24,7 @@ from .ports import (CheckState, ChangeId, Change, Comment, ITEM_MARK, Item, Item
 
 API = "https://api.github.com"
 STAGE_PREFIX = "factory:"
-PRIORITY_LABELS = {"priority:high": Priority.HIGH, "priority:low": Priority.LOW}  # no label: NORMAL; both: the higher
+PRIORITY_LABELS = {"priority:high": Priority.HIGH, "priority:low": Priority.LOW}  # no label: NORMAL; both: the higher; any case
 DEFAULT_STAGES = "idea ready building review approved needs-human"  # what the engine assumes when config.sh names none
 
 Transport = Callable[[str, str, Mapping[str, str], "bytes | None"], "tuple[int, Mapping[str, str], bytes]"]
@@ -254,7 +254,7 @@ class GitHubTracker(_Repo):
 		stages, flags = self._split(i)
 		return Item(ItemId(str(i["number"])), i["title"], i.get("body") or "", stages, flags,
 			i["user"]["login"].lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
-			min((p for label, p in PRIORITY_LABELS.items() if label in flags), default=Priority.NORMAL))
+			min((PRIORITY_LABELS[f.lower()] for f in flags if f.lower() in PRIORITY_LABELS), default=Priority.NORMAL))
 
 	@reads
 	def get(self, id) -> Item:
@@ -312,7 +312,8 @@ class GitHubTracker(_Repo):
 
 	@reads
 	def thread(self, name: str) -> ItemId | None:
-		"""The saved issue (FACTORY_<NAME>_ISSUE) while it is open, else the first open issue (in queue order) labeled factory:<name>."""
+		"""The saved issue (FACTORY_<NAME>_ISSUE) while it is open, else the oldest open issue labeled factory:<name>
+		(priority means nothing for a thread, so it is ignored here)."""
 		saved = self.s.threads.get(name, "")
 		if saved:
 			r = self.c.call("GET", f"{self.base}/issues/{saved}")
@@ -321,7 +322,7 @@ class GitHubTracker(_Repo):
 			if r.status not in (200, 404):
 				raise ApiError(f"GET issue {saved}: HTTP {r.status} {_reason(r)}", r.status)
 		found = self.query(flags=[f"{STAGE_PREFIX}{name}"], trusted_only=False)
-		return found[0].id if found else None
+		return min(found, key=lambda i: (i.created_at, len(i.id), i.id)).id if found else None
 
 
 _STATUS = {"success": CheckState.SUCCESS, "failure": CheckState.FAILURE, "error": CheckState.FAILURE, "pending": CheckState.PENDING}

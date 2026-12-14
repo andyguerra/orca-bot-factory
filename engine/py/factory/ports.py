@@ -47,7 +47,7 @@ class Item:
 	trusted: bool              # written by the owner (the adapter decides how to tell)
 	open: bool
 	url: str
-	created_at: str            # ISO 8601 UTC
+	created_at: str            # exactly "YYYY-MM-DDTHH:MM:SSZ" (UTC): queue_key compares it as text across trackers, so an adapter normalizes
 	priority: Priority
 
 
@@ -97,8 +97,9 @@ class MergeResult(str, Enum):
 
 
 def queue_key(item: Item) -> tuple:
-	"""The order builders take items in, for every tracker: high priority first, then oldest created, then the id (a number
-	by its value, a key such as "ABC-7" as text). The one place that owns it; `sorted(items, key=queue_key)`."""
+	"""The order builders take items in, for every tracker: priority (high, normal, low), then oldest created, then the id,
+	shorter first and then as text (so numbers go by value and "ABC-9" before "ABC-10"). The one place that owns it;
+	`sorted(items, key=queue_key)`."""
 	return (item.priority, item.created_at, len(item.id), item.id)
 
 
@@ -134,7 +135,7 @@ def dependencies_in(body: str, own: str = "") -> list[str]:
 
 class Tracker(Protocol):
 	def get(self, id: ItemId) -> Item: ...                      # consistent read; raises Unverified
-	# Open items at that stage (None: any) carrying every flag, in `queue_key` order (priority, oldest created, id); a consistent read, never a lagging search.
+	# Open items at that stage (None: any) carrying every flag, in `queue_key` order; a consistent read, never a lagging search.
 	def query(self, stage: str | None = None, flags: Iterable[str] = (), trusted_only: bool = True) -> list[Item]: ...
 	def set_stage(self, id: ItemId, stage: str) -> None: ...    # idempotent; drops every other stage
 	def set_flags(self, id: ItemId, add: Iterable[str] = (), remove: Iterable[str] = ()) -> None: ...

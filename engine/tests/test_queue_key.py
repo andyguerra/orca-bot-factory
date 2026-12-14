@@ -1,4 +1,5 @@
-"""queue_key: the order of items that come from several trackers (a composite tracker sorts its merged lists by it)."""
+"""queue_key: the one order for tracker items, with ids of both shapes (GitHub numbers and Jira-style keys), so a future
+composite tracker can sort its merged lists by it."""
 from __future__ import annotations
 
 import unittest
@@ -6,8 +7,8 @@ import unittest
 from factory.ports import Item, ItemId, Priority, queue_key
 
 
-def item(id: str, created_at: str, priority: Priority = Priority.NORMAL) -> Item:
-	return Item(ItemId(id), "t", "", frozenset({"ready"}), frozenset(), True, True, "", created_at, priority)
+def item(item_id: str, created_at: str, priority: Priority = Priority.NORMAL) -> Item:
+	return Item(ItemId(item_id), "t", "", frozenset({"ready"}), frozenset(), True, True, "", created_at, priority)
 
 
 class QueueKeyTest(unittest.TestCase):
