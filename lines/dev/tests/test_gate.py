@@ -66,6 +66,7 @@ def all_gate_logs() -> str:
 class LeakMixin:
 	"""One planted secret, the gate run once. Subclasses plant it (`plant`) and may name a scanner (`gitleaks`)."""
 	name = ""
+	marker = MARKER  # the planted value no output may hold
 
 	@classmethod
 	def plant(cls):
@@ -93,11 +94,11 @@ class LeakMixin:
 
 	def test_no_marker_in_stdout_stderr(self):
 		"""no marker in stdout/stderr"""
-		self.assertNotIn(MARKER, self.out + self.why)
+		self.assertNotIn(self.marker, self.out + self.why)
 
 	def test_no_marker_in_the_log(self):
 		"""no marker in the log"""
-		self.assertNotIn(MARKER, all_gate_logs())
+		self.assertNotIn(self.marker, all_gate_logs())
 
 	def test_remote_untouched(self):
 		"""remote untouched"""
@@ -180,6 +181,7 @@ REAL_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
 class RealGitleaksMerge(LeakMixin, unittest.TestCase):
 	"""Real gitleaks must see a secret only a merge commit adds, also when a later commit removes it (#45)."""
 	name = "gitleaks/merge-removed"
+	marker = REAL_KEY
 
 	@classmethod
 	def gitleaks(cls):
@@ -194,6 +196,27 @@ class RealGitleaksMerge(LeakMixin, unittest.TestCase):
 		RIG.commit("evil3.txt", f'aws_key = "{REAL_KEY}"\n', "merge3")
 		RIG.git("rm", "-q", "evil3.txt")
 		RIG.git("commit", "-q", "-m", "remove")
+
+
+@unittest.skipUnless(REAL_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksSecret(LeakMixin, unittest.TestCase):
+	"""Real gitleaks: the log of a found secret names its rule, file and commit, never the value."""
+	name = "gitleaks/real-secret"
+	marker = REAL_KEY
+
+	@classmethod
+	def gitleaks(cls):
+		return REAL_GITLEAKS
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", f'aws_key = "{REAL_KEY}"\n', "leak")
+
+	def test_the_log_names_the_rule_file_and_commit(self):
+		log = all_gate_logs()
+		for key in ("RuleID:", "File:", "Commit:"):
+			self.assertRegex(log, rf"(?m)^{key}\s+\S")
+		self.assertIn("leak.txt", log)
 
 
 class FallbackLargeDiff(LeakMixin, unittest.TestCase):
