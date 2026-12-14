@@ -11,7 +11,8 @@ import re
 from factory import host, notify, runlog
 from factory.context import Context
 from factory.errors import Usage
-from factory.ports import Change, CheckState, Comment, Forge, MergeResult, Tracker, Unverified, verdicts_in
+from factory.ports import (ITEM_MARK, Change, CheckState, Comment, Forge, MergeResult, Refused, Tracker, Unverified,
+	verdicts_in)
 
 SHA = re.compile(r"[0-9a-f]{40}")
 MAX_CARRY_STEPS = 20
@@ -73,9 +74,14 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 	"""Decide one approved change. Returns its line of output: `PR=<id> MERGED`, or `PR=<id> BLOCKED <why>`."""
 	base = ctx.cfg.get("FACTORY_BASE")
 	change = forge.get(id)
+	ref = f"pr#{id}"
+	if not ITEM_MARK.search(change.body):  # #40: after the merge nothing would move or close the item
+		forge.set_stage(id, "needs-human")
+		runlog.append(ctx, "shipper", ref, "blocked:no-item-mark")
+		notify.needs_human(id, "PR has no factory:item mark; the item would be orphaned")
+		return f"PR={id} BLOCKED no item mark"
 	sha = change.head_sha
 	approved = approved_sha(change, forge.comments(id))
-	ref = f"pr#{id}"
 	if approved != sha and carried(ctx, forge, change, approved, sha):
 		forge.comment(id, f"HEAD {_twelve(sha)} is the approved commit {_twelve(approved)} plus clean merges of `{base}` only "
 			"(merged by git, no hand edits): the approval stands; only the gate must be green on this HEAD.")
@@ -97,6 +103,7 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 	result = forge.merge(id, sha)  # only the commit that passed the gate: if the HEAD moved, the base stays as it was
 	if result == MergeResult.MERGED:
 		runlog.append(ctx, "shipper", ref, "merged")
+		_close(ctx, tracker, change)
 		return f"PR={id} MERGED"
 	if result == MergeResult.HEAD_MOVED:
 		_to_review(tracker, forge, change)
@@ -112,6 +119,15 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 	runlog.append(ctx, "shipper", ref, "blocked:merge")
 	notify.needs_human(change.item or id, f"PR #{id} could not be merged (conflict?)")
 	return f"PR={id} BLOCKED merge (conflict?)"
+
+
+def _close(ctx: Context, tracker: Tracker, change: Change) -> None:
+	"""Close the merged change's item: GitHub does it only through `Closes #N`, and a tracker like Jira never does."""
+	try:
+		tracker.close(change.item)
+	except (Refused, Unverified) as e:
+		runlog.append(ctx, "shipper", f"pr#{change.id}", "item-not-closed", "0", str(e))
+		notify.needs_human(change.item, f"PR #{change.id} merged, but its item {change.item} could not be closed: {e}")
 
 
 def _to_review(tracker: Tracker, forge: Forge, change: Change) -> None:

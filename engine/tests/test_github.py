@@ -293,6 +293,18 @@ class ItemMarkTest(GitHubCase):
 		body = self.forge.get(made).body
 		self.assertEqual((1, 1), (body.count("Closes #5"), body.count("factory:item=5")))
 
+	def test_update_body_names_the_item_as_open_does(self):
+		n = self.gh.add_pr(body="Closes #5\n\nold\n\n<!-- factory:item=5 -->")
+		self.forge.update_body(str(n), "new", "5")
+		self.assertEqual("Closes #5\n\nnew\n\n<!-- factory:item=5 -->", self.forge.get(str(n)).body)
+
+	def test_close_closes_an_open_item_once(self):
+		n = self.gh.add_issue()
+		self.tracker.close(str(n))
+		self.tracker.close(str(n))
+		self.assertFalse(self.tracker.get(str(n)).open)
+		self.assertEqual(1, len(self.gh.called("PATCH", f"issues/{n}")))
+
 
 class CheckTest(GitHubCase):
 	def test_the_newest_status_of_the_gate_context_wins(self):

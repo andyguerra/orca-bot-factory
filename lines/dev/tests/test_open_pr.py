@@ -95,6 +95,25 @@ class OpenPrTest(unittest.TestCase):
 		self.assertEqual([], self.gh.called("POST", "pulls"))
 		self.assertEqual(1, sum(it["pr"] for it in self.gh.items.values()))
 
+	def body(self, lane: str = "sonnet") -> str:
+		return (f"Closes #7\n\nAdds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\n\n---\nBuilder·{lane} · gate "
+			f"`factory/checks` green on {self.sha[:12]}\n\n<!-- factory:item=7 -->")
+
+	def test_a_rework_rewrites_the_body_from_the_summary_and_names_the_item_again(self):
+		"""#40: a body edited by hand lost `Closes #N` and the mark, and the item was orphaned on merge."""
+		self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework", "builder:sonnet"],
+			body="Round 1 summary, edited by hand")
+		self.open()
+		self.assertEqual(self.body(), self.gh.items[8]["body"])
+
+	def test_after_an_escalation_the_body_is_the_builders_summary_not_the_escalation_note(self):
+		"""#40: escalate opens the PR with its note; the Reviewer read that note as the PR's description."""
+		self.rig.forge.open("factory/7-add-thing", "main", "Add the thing",
+			"Builder Sonnet did not finish (gate failed twice: x); Opus continues on this branch.", "7", ["builder:opus"])
+		self.gh.items[7]["labels"] = ["factory:building", "builder:opus", "size:S"]
+		self.open()
+		self.assertEqual(self.body("opus"), self.gh.items[8]["body"])
+
 	def test_no_green_status_no_PR(self):
 		for state in (None, "pending", "failure"):
 			with self.subTest(state=state):
