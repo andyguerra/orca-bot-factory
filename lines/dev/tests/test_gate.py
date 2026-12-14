@@ -174,6 +174,27 @@ class GitleaksError(LeakMixin, unittest.TestCase):
 		self.assertIn("scanner error: gitleaks exited 2", self.out)
 
 
+class GitleaksLogOptsRefused(LeakMixin, unittest.TestCase):
+	"""A gitleaks that finds nothing proves nothing when git refuses the log options it was given (#65)."""
+	name = "gitleaks/log-opts-refused"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+		cls.patch = mock.patch.object(gate, "GITLEAKS_LOG_OPTS", ("--no-such-log-option",))
+		cls.patch.start()
+		cls.addClassCleanup(cls.patch.stop)
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
+
+	def test_it_is_a_scanner_error(self):
+		self.assertIn("GATE=fail:scanner (not pushed)", self.out)
+		self.assertIn("scanner error: git does not accept the log options", self.out)
+
+
 REAL_GITLEAKS = shutil.which("gitleaks")
 # Built in pieces so this file holds no key-shaped literal.
 REAL_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
