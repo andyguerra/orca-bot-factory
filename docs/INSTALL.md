@@ -3,9 +3,8 @@
 This guide puts the bot team to work on your own GitHub repository. It takes about an hour, most of
 it spent adapting the playbook to your project.
 
-The factory is a working example, not a framework: it was built to ship Puff, a macOS desktop
-companion. The scripts are general. The playbook, role notes and a few scripts name Puff's own tools,
-and step 6 lists what to change.
+The factory is a working example, not a framework. The scripts are general; step 6 lists the few
+parts each project fills in.
 
 ## What you need
 
@@ -120,16 +119,15 @@ A chain may be a single model.
 
 ## 6. Adapt it to your project
 
-These parts are written for Puff. Change them to fit your repo:
+These parts are specific to each project. Fill them in for your repo:
 
 - **`tools/dev/verify.sh`**: `factory/bin/factory gate` runs this script on every PR, instead of CI. Create
   it in your repo so that it builds, tests and exits non-zero on failure.
 - **`FACTORY_RUN_APP`** and **`FACTORY_RELEASE`** in `factory/config.sh`: the commands that start your app for QA
   and install a release. Leave `FACTORY_RELEASE` empty, or remove the `release` row from `stations.tsv`, if you do
   not install releases on the factory's machine.
-- **`factory/PLAYBOOK.md`** and **`factory/roles/`**: the process and each role's project notes.
-  Replace Puff's specifics (the `GOALS.md` path, the architecture list, design-system links) with
-  yours.
+- **The comments in `factory/config.sh`**: each setting says what it is for; set the ones that apply.
+- **`factory/roles/`**: each role's project notes. Some are empty slots for your project to fill in.
 - **Files the playbook expects in your repo:** an `AGENTS.md` at the root (bots read it first), an
   issue template at `.github/ISSUE_TEMPLATE/factory.md`, and your product goals in
   `docs/product/GOALS.md`.

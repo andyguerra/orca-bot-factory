@@ -38,11 +38,12 @@ class ReaderMayLeave:
 # The brief and the repo's text are UTF-8 with LF line endings; a Windows console would print them in its code page.
 for stream in (sys.stdout, sys.stderr):
 	stream.reconfigure(encoding="utf-8", errors="replace", newline="\n")
-sys.stdout = ReaderMayLeave(sys.stdout)
+out = ReaderMayLeave(sys.stdout)
+sys.stdout = out
 
 code = main(sys.argv[1:])
-sys.stdout.flush()
+out.flush()
 # Python flushes the real stdout again at exit; point it at nothing so a reader that left gives no exit-time error.
-if sys.stdout._gone:
+if out._gone:
 	os.dup2(os.open(os.devnull, os.O_WRONLY), sys.__stdout__.fileno())
 sys.exit(code)

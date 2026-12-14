@@ -106,7 +106,7 @@ class PostingTest(DigestCase):
 		self.digest_thread()
 		_, text = self.run_digest()
 		self.assertEqual(f"## 📋 Digest {self.today()}\n\n**Shipped**\n\n**Waiting on the owner**\n\n**In the pipeline**\n"
-			"- ready: 0\n- building: 0\n- review: 0\n- qa: 0\n- approved: 0\n\n**Run 24h qua**\n", text)
+			"- ready: 0\n- building: 0\n- review: 0\n- qa: 0\n- approved: 0\n\n**Runs in the last 24 hours**\n", text)
 
 	def test_arguments_are_a_usage_error(self):
 		with self.assertRaises(Usage):
@@ -153,7 +153,7 @@ class ContentTest(DigestCase):
 - qa: 0
 - approved: 0
 
-**Run 24h qua**
+**Runs in the last 24 hours**
 - 1 qa pass
 - 2 shipper merged
 """, text)

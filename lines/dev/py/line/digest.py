@@ -29,7 +29,7 @@ def build(ctx: Context, tracker: Tracker, forge: Forge, since: str, today: str) 
 	out += [f"- 🏛 #{i.id} {i.title} (architecture to be closed)" for i in waiting("arch")]
 	out += ["", "**In the pipeline**"]
 	out += [f"- {stage}: {len(waiting(stage))}" for stage in PIPELINE]
-	out += ["", "**Run 24h qua**"]
+	out += ["", "**Runs in the last 24 hours**"]
 	runs = Counter(f"{r.get('station')} {r.get('result')}" for r in runlog.read(ctx) if str(r.get("time", "")) >= since)
 	out += [f"- {runs[k]} {k}" for k in sorted(runs)]
 	return "\n".join(out) + "\n"
