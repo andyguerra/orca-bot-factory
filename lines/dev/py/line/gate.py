@@ -41,8 +41,10 @@ def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list
 		return 2, [*lines, f"scanner error: could not fetch origin/{base}"]
 	span = f"origin/{base}..HEAD"
 	if gitleaks:
+		# Without --diff-merges, git log -p prints no diff for a merge, so gitleaks would never see what only a merge adds
+		# (checked with gitleaks 8.30.1, #45).
 		try:
-			r = subprocess.run([gitleaks, "git", f"--log-opts={span}", "--redact", "--no-banner", "."], cwd=repo,
+			r = subprocess.run([gitleaks, "git", f"--log-opts=--diff-merges=first-parent {span}", "--redact", "--no-banner", "."], cwd=repo,
 				capture_output=True, text=True, encoding="utf-8", errors="replace")
 		except OSError as e:
 			return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__})"]
@@ -52,18 +54,22 @@ def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list
 			facts = [x for x in (r.stdout + r.stderr).splitlines() if re.match(r"(RuleID|File|Commit):", x)]
 			return 1, [*lines, "secret found (value masked):", *facts]
 		return 2, [*lines, f"scanner error: gitleaks exited {r.returncode}"]
-	# Every commit (also a secret removed in a later commit) plus the combined diff with the base. A merge is diffed
-	# against its first parent only: that is what it brings to the branch, so a secret only a merge adds is caught, while
-	# against the other parent it would replay what the base already holds (an upstream merge, #36). Read as bytes: a line
-	# with a non-UTF-8 byte must not be dropped. Output options are pinned so the user's git config cannot hide a line:
-	# --text prints a binary file's lines (else only "Binary files differ"), --no-color keeps a colour escape from
-	# hiding the leading "+", --no-ext-diff stops an external diff driver from changing what is printed.
+	# Every commit (also a secret removed in a later commit) plus the combined diff with the base. A merge is shown as a
+	# remerge diff (git 2.36+): what it changes against the automatic merge of its parents, so a secret only a merge adds
+	# or a conflict fixed by hand is caught, while what either parent already holds is not replayed (an upstream merge,
+	# #36; main merged into the branch, #42). Read as bytes: a line with a non-UTF-8 byte must not be dropped. Output
+	# options are pinned so the user's git config cannot hide a line: --text prints a binary file's lines (else only
+	# "Binary files differ"), --no-color keeps a colour escape from hiding the leading "+", --no-ext-diff stops an
+	# external diff driver from changing what is printed. git prints no remerge diff for a merge of three or more
+	# parents, so those are also diffed against their first parent; one that merges the base in replays the base's
+	# matches and fails closed.
 	opts = ("--text", "--no-color", "--no-ext-diff")
-	history = _git_bytes(repo, "log", "-p", *opts, "--diff-merges=first-parent", "--format=commit %h", span)
+	history = _git_bytes(repo, "log", "-p", *opts, "--diff-merges=remerge", "--format=commit %h", span)
+	octopus = _git_bytes(repo, "log", "-p", *opts, "--min-parents=3", "--diff-merges=first-parent", "--format=commit %h", span)
 	combined = _git_bytes(repo, "diff", *opts, f"origin/{base}...HEAD")
-	if history.returncode != 0 or combined.returncode != 0:
-		return 2, [*lines, "scanner error: git log/diff failed"]
-	if SECRET.search(history.stdout) or SECRET.search(combined.stdout):
+	if any(r.returncode != 0 for r in (history, octopus, combined)):
+		return 2, [*lines, "scanner error: git log/diff failed (the scan needs git 2.36 or newer)"]
+	if any(SECRET.search(r.stdout) for r in (history, octopus, combined)):
 		return 1, [*lines, "secret found (pattern match; content not recorded)"]
 	return 0, lines
 
