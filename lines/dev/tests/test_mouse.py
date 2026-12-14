@@ -32,15 +32,19 @@ class MouseCase(unittest.TestCase):
 	def pr(self, n: int, *labels: str) -> None:
 		self.gh.add_pr(number=n, labels=list(labels))
 
+	def run_mouse(self, *args: str) -> tuple[int, str]:
+		"""(exit code, Die message) of `factory mouse ...`, printing to the current stdout; a Die is exit 1."""
+		try:
+			return mouse.run(self.rig.ctx, self.rig.tracker, self.rig.forge, list(args)), ""
+		except Die as e:
+			return 1, str(e)
+
 	def mouse(self, *args: str):
 		"""(exit code, stdout, stderr message) of `factory mouse ...`; a Die is exit 1 with its message."""
 		out = io.StringIO()
-		try:
-			with contextlib.redirect_stdout(out):
-				rc = mouse.run(self.rig.ctx, self.rig.tracker, self.rig.forge, list(args))
-			return rc, out.getvalue(), ""
-		except Die as e:
-			return 1, out.getvalue(), str(e)
+		with contextlib.redirect_stdout(out):
+			rc, err = self.run_mouse(*args)
+		return rc, out.getvalue(), err
 
 	def claim(self, n: int) -> int:
 		return self.mouse("claim", str(n))[0]
@@ -73,16 +77,26 @@ class LockTest(MouseCase):
 
 	def overlapping(self, n: int) -> list[int]:
 		codes: list[int] = []
+		errors: list[Exception] = []
 		start = threading.Barrier(4)
 
 		def one():
 			start.wait()
-			codes.append(self.claim(n))
+			try:
+				codes.append(self.run_mouse("claim", str(n))[0])
+			except Exception as e:
+				errors.append(e)
 		threads = [threading.Thread(target=one) for _ in range(4)]
-		for t in threads:
-			t.start()
-		for t in threads:
-			t.join()
+		# One redirect for all four threads: redirect_stdout swaps the process-wide sys.stdout, so threads that each
+		# redirect and finish out of order leave a StringIO behind.
+		with contextlib.redirect_stdout(io.StringIO()):
+			for t in threads:
+				t.start()
+			for t in threads:
+				t.join(60)
+		self.assertEqual([], errors)
+		self.assertFalse(any(t.is_alive() for t in threads), "a claim is still running after 60 s")
+		self.assertEqual(4, len(codes))
 		return codes
 
 	def test_four_overlapping_QA_runs_exactly_one_gets_the_mouse(self):
