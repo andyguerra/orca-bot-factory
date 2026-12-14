@@ -190,7 +190,7 @@ Read every change on origin/main since `$STATE/security-last-sha` (first time: 7
 
 Files growing too large, duplication, areas nobody touches, module boundary violations, old dependencies, canonical docs that drifted from the code. Each problem worth doing becomes a `factory:idea` issue, plus `needs:arch` when needed. Post a summary to the digest issue.
 
-## Improver · Laurie · `improver` (daily at 20:00 when `factory has-improve` reports work, and Friday 17:00)
+## Improver · Laurie · `improver` (daily at 20:00 when `factory has-improve` reports work, and Friday 17:00 when `factory has-orca-news` reports news)
 
 Every Improver proposal triggers a full round of build, review and QA, so the Improver collects a whole day's incidents into **one** run and proposes only changes the numbers show are worth making.
 
@@ -200,6 +200,12 @@ Every Improver proposal triggers a full round of build, review and QA, so the Im
 4. **The owner must be asked** (stage `needs-human`, no self-merge; Monica puts it in the Needs-you batch): removing or adding an approval gate, widening a bot's permissions, raising `FACTORY_MAX_ROUNDS` or WIP, turning off the secret scan, changing merge or release rules, adding a bot.
 5. Feedback handled: reply in a comment, remove the `factory:feedback` label. At the end of every run that passed the precheck (even with nothing to change) run `factory improver-mark`: it writes `$STATE/improver-last` = when the run started.
 6. Watch the next 5 runs of the kind of work that was changed; if they are worse, revert the change.
+
+**Weekly watch (the Friday run, `improve-week`).** Only in the factory's own repo (`engine/` and `install.sh` at its top); elsewhere skip it. Orca keeps adding what the factory built by hand, so the factory should shrink. `factory has-orca-news` starts the run only when there is a new Orca desktop release or new upstream commits. Its limits replace step 3's "one change":
+1. **Orca.** Read the desktop releases newer than `$STATE/orca-last-version` (no file: the last 4 weeks): `gh release list -R stablyai/orca`, then `gh release view <tag> -R stablyai/orca`; `v*` tags only, never `android-v*`. For each new feature, check whether the factory already does that job (`engine/`, `lines/dev/bin`, RUN.md, this PLAYBOOK), or whether it fixes an Orca gap we work around (the list in `factory/roles/improver.md`). Before relying on how it works, confirm it in Orca's docs (AGENTS.md, the Orca rule).
+2. File at most **2** Orca issues a week, each a **deletion**: "Replace <our code> with <Orca feature>", naming what goes away (files, about how many lines) and what the Orca feature covers and doesn't. Relaxing a workaround once Orca fixes its gap counts as a deletion. Never propose a layer on top of Orca.
+3. **Upstream.** `git fetch -q upstream`. If `upstream/main` has commits `origin/main` lacks, let H be its short sha; when an issue titled "Merge upstream H" exists (open or closed), skip. Otherwise read `git log origin/main..upstream/main` and the diff, do a trial merge in a scratch worktree (`git worktree add <tmp> origin/main`, `git -C <tmp> merge --no-commit upstream/main`, list the conflicts, `merge --abort`, `git worktree remove <tmp>`), and file at most **1** issue "Merge upstream H": what changed in plain words, the conflicts, the implications (Windows port, the self-install, souls, Orca) and a recommendation. Never merge, push or edit files.
+4. Every issue is `factory:idea` + `from:improver`, handed to Monica as in step 3. Then write the marks: the newest desktop tag read into `$STATE/orca-last-version`, `git rev-parse upstream/main` into `$STATE/upstream-last-sha`. When nothing qualified, file nothing and write one line in the run's report.
 
 ## Dev ↔ Marketing · Jared · `jared` (9:00 and 17:00 when `factory has-liaison` reports news; weekly summary Monday 9:00)
 
