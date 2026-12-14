@@ -176,13 +176,19 @@ REAL_GITLEAKS = shutil.which("gitleaks")
 REAL_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
 
 
-@unittest.skipUnless(REAL_GITLEAKS, "real gitleaks is not on PATH")
+# CI sets this: a missing gitleaks there is a broken install, so the real-gitleaks tests fail instead of skipping.
+REQUIRE_GITLEAKS = bool(os.environ.get("FACTORY_REQUIRE_GITLEAKS"))
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
 class RealGitleaksMerge(LeakMixin, unittest.TestCase):
 	"""Real gitleaks must see a secret only a merge commit adds, also when a later commit removes it (#45)."""
 	name = "gitleaks/merge-removed"
 
 	@classmethod
 	def gitleaks(cls):
+		if not REAL_GITLEAKS:
+			raise AssertionError("FACTORY_REQUIRE_GITLEAKS is set but gitleaks is not on PATH")
 		return REAL_GITLEAKS
 
 	@classmethod
