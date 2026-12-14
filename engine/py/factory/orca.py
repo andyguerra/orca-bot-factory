@@ -209,7 +209,8 @@ class Orca:
 
 	def add_item(self, title: str, description: str, link: str) -> str | None:
 		"""A new item of the calling bot, linking `link`; its number. `add` takes only planned or in-progress, so a Needs
-		you item needs a `set_item` after it. The answer's `result.item.number` (src/cli/bots/bot-items-format.ts)."""
+		you item needs a `set_item` after it. The number is the answer's `result.item.number` (`botItemJsonView` in
+		src/cli/bots/bot-items.ts)."""
 		d = self._item_call("bot", "item", "add", "--title", title, "--description-file", "-", "--link", link, input=description)
 		try:
 			return str(d["result"]["item"]["number"])
@@ -220,8 +221,8 @@ class Orca:
 		return self._item_call("bot", "item", "set", number, "--status", status, "--comment-file", "-", input=comment) is not None
 
 	def close_item(self, number: str, reason: str) -> bool:
-		"""`done --force`: an item linking a PR that is still open is refused without it (src/main/bots/bot-item-close-guard.ts),
-		and leaving needs-human does not close the PR."""
+		"""`done --force`: without it, an item linking a PR that is still open is refused (`orca bot item done --help`), and
+		leaving needs-human does not close the PR."""
 		return self._item_call("bot", "item", "done", number, "--force", "--reason-file", "-", input=reason) is not None
 
 	def ask_bot(self, bot: str, number: str, subject: str, body: str) -> bool:
@@ -259,7 +260,9 @@ def raise_needs_you(orca: Orca, link: str, title: str, reason: str) -> None:
 def close_needs_you(orca: Orca, link: str, where: str) -> None:
 	"""Take the flag down when the work at `link` leaves needs-human. The bot that raised it is usually not the one moving the
 	work on (Monica answers what Gilfoyle raised), and Orca lets only an item's own bot close it: so every bot's factory
-	items for `link` are looked up, the caller's own are closed, and any other bot is asked to close its own."""
+	items for `link` are looked up, the caller's own are closed, and any other bot is asked to close its own. Item numbers
+	are one series per computer (src/main/bots/bot-item-numbers.ts), so a number read from another bot's list names that
+	item and no other."""
 	reason = f"Left needs-human: moved to {where}."
 	for bot in orca.bots() or []:
 		for item in orca.items(link, bot) or []:
