@@ -39,8 +39,8 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Pa
 	body = f"{summary}\n\n---\nBuilder·{lane} · gate `{context}` green on {sha[:12]}"
 	found = forge.find_open(branch)
 	if found:  # a rework, or a PR escalate opened: the description is the summary of this round
-		if found.item and found.item != item.id:
-			raise Die(f"PR #{found.id} on {branch} is for item {found.item}, not {item.id}")
+		if not branch.startswith(f"factory/{item.id}-"):  # claim names the branch; the body may be the damage to repair
+			raise Die(f"PR #{found.id} on {branch} is not on item {item.id}'s branch (factory/{item.id}-…)")
 		pr = found.id
 		forge.update_body(pr, body, item.id)
 	else:

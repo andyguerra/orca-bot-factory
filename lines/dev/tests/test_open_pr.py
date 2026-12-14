@@ -114,6 +114,17 @@ class OpenPrTest(unittest.TestCase):
 		self.open()
 		self.assertEqual(self.body("opus"), self.gh.items[8]["body"])
 
+	def test_a_damaged_body_that_names_another_item_is_still_rewritten(self):
+		"""#40 review round 2: the description is what open-pr repairs, so it cannot decide whose PR this is."""
+		for damaged in ("Round 1 summary, edited by hand. Also fixes #12 along the way.",
+				"Closes #7\n\nSame failure as #13, whose body lost `<!-- factory:item=13 -->`.",
+				"Closes #7\n\nSame failure as before: `<!-- factory:item=N -->`."):
+			with self.subTest(body=damaged):
+				self.gh.items.pop(8, None)
+				self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework", "builder:sonnet"], body=damaged)
+				self.open()
+				self.assertEqual(self.body(), self.gh.items[8]["body"])
+
 	def test_the_branch_PR_of_another_item_is_not_rewritten(self):
 		"""#40 review: open-pr 9 on item 7's branch would turn PR #8 into `Closes #9`."""
 		self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework"], body="x\n\n<!-- factory:item=7 -->")
