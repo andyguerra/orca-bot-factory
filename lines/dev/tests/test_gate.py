@@ -236,6 +236,33 @@ class FallbackMergeOfOlderHistory(unittest.TestCase):
 		self.assertTrue(RIG.remote_has("factory/test-upstream"))
 
 
+class FallbackMergeOfBase(unittest.TestCase):
+	"""Main gained a pattern match after the branch forked and the branch merges it in (#42): the merge brings nothing
+	of its own, so the gate passes."""
+
+	@classmethod
+	def setUpClass(cls):
+		RIG.reset()
+		cls.main = RIG.git("rev-parse", "main").strip()
+		RIG.fresh_branch("factory/test-base", pushed=True)
+		RIG.commit("mine.txt", "mine\n", "branch work")
+		RIG.git("checkout", "-q", "-f", "main")
+		RIG.commit("fixture.txt", LEAK, "main gains a pattern match")
+		RIG.git("push", "-q", "origin", "main")
+		RIG.git("checkout", "-q", "factory/test-base")
+		RIG.git("merge", "-q", "--no-ff", "-m", "merge main", "origin/main")
+		cls.rc, cls.out, cls.why = run_gate()
+
+	@classmethod
+	def tearDownClass(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "main", cls.main)
+		RIG.git("push", "-q", "-f", "origin", "main")
+
+	def test_gate_passes_and_pushes(self):
+		self.assertEqual((0, ""), (self.rc, self.why), self.out)
+		self.assertTrue(RIG.remote_has("factory/test-base"))
+
+
 class FallbackRemovedLater(LeakMixin, unittest.TestCase):
 	"""The marker added in one commit and removed in the next: every commit is scanned, not only the final diff."""
 	name = "fallback/removed later"
