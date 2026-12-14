@@ -208,9 +208,27 @@ class FallbackMergeThenRemoved(LeakMixin, unittest.TestCase):
 		RIG.git("commit", "-q", "-m", "remove")
 
 
+class FallbackOctopusMergeThenRemoved(LeakMixin, unittest.TestCase):
+	"""The marker added in a merge of two side branches at once and removed in a later commit (git prints no remerge
+	diff for a merge with three or more parents)."""
+	name = "fallback/octopus-removed"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "side3", "main")
+		RIG.commit("side3.txt", "side3\n", "side3")
+		RIG.git("checkout", "-q", "-f", "-B", "side4", "main")
+		RIG.commit("side4.txt", "side4\n", "side4")
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.git("merge", "-q", "--no-ff", "--no-commit", "side3", "side4")
+		RIG.commit("evil3.txt", LEAK, "octopus")
+		RIG.git("rm", "-q", "evil3.txt")
+		RIG.git("commit", "-q", "-m", "remove")
+
+
 class FallbackMergeOfOlderHistory(unittest.TestCase):
-	"""A merge of a history that forked before main gained a pattern match (an upstream merge, #36): the merge is diffed
-	against its first parent only, so main's own match is not replayed and the gate passes."""
+	"""A merge of a history that forked before main gained a pattern match (an upstream merge, #36): the merge is shown
+	as a remerge diff, so main's own match is not replayed and the gate passes."""
 
 	@classmethod
 	def setUpClass(cls):
