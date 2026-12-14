@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from factory import host, runlog
+from factory import host, notify, runlog
 from factory.context import Context
 from factory.errors import Usage
 from factory.ports import Change, CheckState, Comment, Forge, MergeResult, Tracker, Unverified, verdicts_in
@@ -92,6 +92,7 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 	if forge.check(sha) != CheckState.SUCCESS:
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:gate-not-green")
+		notify.needs_human(change.item or id, f"the gate is not green on PR #{id}'s HEAD, so it was not merged")
 		return f"PR={id} BLOCKED gate"
 	result = forge.merge(id, sha)  # only the commit that passed the gate: if the HEAD moved, the base stays as it was
 	if result == MergeResult.MERGED:
@@ -109,6 +110,7 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 		return f"PR={id} BLOCKED head changed"
 	forge.set_stage(id, "needs-human")
 	runlog.append(ctx, "shipper", ref, "blocked:merge")
+	notify.needs_human(change.item or id, f"PR #{id} could not be merged (conflict?)")
 	return f"PR={id} BLOCKED merge (conflict?)"
 
 

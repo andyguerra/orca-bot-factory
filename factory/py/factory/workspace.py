@@ -1,9 +1,10 @@
 """`factory start <station> [<key>:<at>]`: the one command a station run opens with.
 
-Bots run from their home (~/.orca/bots/<name>), not inside the repo. `start` makes a clean worktree from origin/<base branch>
-for this run and prints `WORKTREE=<path>`, then the brief (brief.py). Everything else it says goes to stderr, so a
-caller that captures stdout gets only those. <key>:<at> is the value of the prompt's "Lease: ..." line when the scheduler
-dispatched the run; `start` marks that lease started.
+Bots run from their home (~/.orca/bots/<name>), not inside the repo. `start` makes a clean Orca workspace from
+origin/<base branch> for this run (`orca worktree create`, so it shows under the bot in Orca's sidebar) and prints
+`WORKTREE=<path>`, then the brief (brief.py). An Orca error stops the run: the factory always runs under Orca.
+Everything else it says goes to stderr, so a caller that captures stdout gets only those. <key>:<at> is the value of the
+prompt's "Lease: ..." line when the scheduler dispatched the run; `start` marks that lease started.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from typing import TextIO
 from . import brief, cleanup, host, lease
 from .context import Context
 from .errors import Die
+from .orca import Orca
 
 _STATION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -70,8 +72,8 @@ def _share_build_folder(ctx: Context, main: Path, station: str, worktree: Path, 
 
 
 def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO | None = None,
-		err: TextIO | None = None, now: datetime | None = None) -> Path:
-	"""Make this run's worktree, write WORKTREE=<path> and the brief to `out`, and return the path."""
+		err: TextIO | None = None, now: datetime | None = None, orca: Orca | None = None) -> Path:
+	"""Make this run's workspace, write WORKTREE=<path> and the brief to `out`, and return the path."""
 	out, err = out or sys.stdout, err or sys.stderr
 	if not _STATION.match(station):
 		raise Die(f"invalid station: {station}")
@@ -79,6 +81,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 	if not main or not base:
 		raise Die("FACTORY_MAIN_CHECKOUT and FACTORY_BASE must be set in factory/config.sh")
 	main = Path(host.native_path(main))
+	orca = orca or Orca()
 
 	if token:
 		try:
@@ -89,7 +92,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 	# Clean old worktrees before the fetch (a full disk breaks the fetch too). A failed cleanup warns and goes on: it must
 	# not fail the run, so any error stops here, not only the one it reports through its exit code.
 	try:
-		cleanup_failed = cleanup.run(ctx, [], out=err, err=err) != 0
+		cleanup_failed = cleanup.run(ctx, [], out=err, err=err, orca=orca) != 0
 		why = "a worktree could not be removed"
 	except Exception as e:
 		cleanup_failed, why = True, f"{type(e).__name__}: {e}"
@@ -98,9 +101,11 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 		ctx.log_error(f"factory start: cleanup failed ({why})")
 
 	host.git(main, "fetch", "-q", "origin", check=True)
-	worktree = cleanup.worktrees_dir(main) / f"bot-{station}-{(now or datetime.now()):%Y%m%dT%H%M%S}"
-	added = host.git(main, "worktree", "add", "-q", "--detach", str(worktree), f"origin/{base}", check=True)
-	err.write(added.stdout + added.stderr)
+	path, why = orca.create_worktree(repo=main.as_posix(), base=f"origin/{base}",
+		name=f"bot-{station}-{(now or datetime.now()):%Y%m%dT%H%M%S}", comment=f"{station} run")
+	if not path:
+		raise Die(f"orca worktree create failed: {why}")
+	worktree = Path(host.native_path(path))
 	_share_build_folder(ctx, main, station, worktree, err)
 
 	out.write(f"WORKTREE={worktree.as_posix()}\n")

@@ -1,5 +1,6 @@
-"""A run's workspace and cleanup: `factory start` makes the worktree and prints WORKTREE=<path> then the brief,
-`factory cleanup` removes finished worktrees, and neither ever deletes what a link inside a worktree points at.
+"""A run's workspace and cleanup: `factory start` makes the workspace through Orca (a fake here) and prints WORKTREE=<path>
+then the brief, `factory cleanup` removes finished worktrees, and neither ever deletes what a link inside a worktree
+points at.
 
 Each scenario class builds its repo once in setUpClass and runs the command once, with one check per test method. Process
 spawns are slow on Windows, so everything runs in-process except the CLI tests at the end.
@@ -15,10 +16,12 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from factory import brief, cleanup, host, lease, workspace
+from factory import brief, cleanup, host, lease, runlog, workspace
 from factory.config import Config
 from factory.errors import Die
 from factorytest import TempRepo
+from fake_orca import make_worktree
+from fakes import FakeOrca
 
 RUN_MD = "# Run\nOne command. Nhịp dispatches it.\n"
 RUN_LINE_MD = "# Line\nline notes\n"
@@ -170,11 +173,12 @@ class SweepTest(ScenarioTest):
 	def setUpClass(cls):
 		r = cls.build()
 		cls.dirs = {n: add_worktree(r, n) for n in ("oldclean", "olddirty", "oldunpushed", "young", "current")}
+		cls.dirs["orcamade"] = make_worktree(str(r.root), "main", "bot-orcamade")
 		(cls.dirs["olddirty"] / "f.txt").write_text("x\n", encoding="utf-8")
 		r.git("commit", "-q", "--allow-empty", "-m", "local", cwd=cls.dirs["oldunpushed"])
-		for n in ("oldclean", "olddirty", "oldunpushed", "current"):
+		for n in ("oldclean", "olddirty", "oldunpushed", "current", "orcamade"):
 			age(cls.dirs[n])
-		cls.rc = cleanup.run(r.ctx(), [], here=cls.dirs["current"], out=io.StringIO(), err=io.StringIO())
+		cls.rc = cleanup.run(r.ctx(), [], here=cls.dirs["current"], out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
 
 	def test_finishes(self):
 		"""finishes"""
@@ -183,6 +187,10 @@ class SweepTest(ScenarioTest):
 	def test_old_clean_pushed_is_removed(self):
 		"""old+clean+pushed: removed"""
 		self.assertEqual("gone", self.swept(self.dirs["oldclean"]))
+
+	def test_old_in_orcas_workspace_folder_is_removed(self):
+		"""Orca makes a run's workspace in its own folder, not in <main>-wt."""
+		self.assertEqual("gone", self.swept(self.dirs["orcamade"]))
 
 	def test_old_dirty_is_kept(self):
 		"""old+dirty: kept"""
@@ -206,10 +214,10 @@ class SweepTest(ScenarioTest):
 		d = add_worktree(r, "sixhours")
 		age(d, 6)
 		r.append_config('FACTORY_WT_MAX_AGE_HOURS="12"\n')
-		cleanup.run(r.ctx(), [], here=self.dirs["current"], out=io.StringIO(), err=io.StringIO())
+		cleanup.run(r.ctx(), [], here=self.dirs["current"], out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
 		self.assertEqual("kept", self.swept(d))
 		r.append_config('FACTORY_WT_MAX_AGE_HOURS="5"\n')
-		cleanup.run(r.ctx(), [], here=self.dirs["current"], out=io.StringIO(), err=io.StringIO())
+		cleanup.run(r.ctx(), [], here=self.dirs["current"], out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
 		self.assertEqual("gone", self.swept(d))
 
 
@@ -220,18 +228,23 @@ class EndOfRunTest(ScenarioTest):
 	def setUpClass(cls):
 		r = cls.build()
 		cls.done, cls.dirty = add_worktree(r, "donenow"), add_worktree(r, "donedirty")
+		cls.orca_made = make_worktree(str(r.root), "main", "bot-orcamade")
 		for d in (cls.done, cls.dirty):
 			fill(d / "target")
 		(cls.dirty / "f.txt").write_text("x\n", encoding="utf-8")
-		cls.rc = cleanup.run(r.ctx(), [str(cls.done), str(cls.dirty), str(r.tmp)], here=r.tmp, out=io.StringIO(), err=io.StringIO())
+		cls.orca = FakeOrca()
+		cls.rc = cleanup.run(r.ctx(), [str(cls.done), str(cls.dirty), str(cls.orca_made), str(r.tmp)], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=cls.orca)
 
 	def test_finishes(self):
 		"""end of run: finishes"""
 		self.assertEqual(0, self.rc)
 
-	def test_clean_and_pushed_is_removed_even_when_young(self):
+	def test_clean_and_pushed_is_removed_through_orca_even_when_young(self):
 		"""end of run: clean+pushed (young): removed"""
 		self.assertEqual("gone", self.swept(self.done))
+		self.assertEqual([self.done.as_posix(), self.orca_made.as_posix()], self.orca.removed_worktrees,
+			"Orca removed them, and nothing else")
+		self.assertEqual("gone", self.swept(self.orca_made), "in Orca's own workspace folder too")
 
 	def test_dirty_is_kept(self):
 		"""end of run: dirty: kept"""
@@ -250,9 +263,97 @@ class EndOfRunTest(ScenarioTest):
 		"""A bot-* path counts only for the worktree folder itself; a folder inside one is skipped, not removed."""
 		d = add_worktree(self.r, "inner")
 		err = io.StringIO()
-		cleanup.run(self.r.ctx(), [str(d / "factory")], here=self.r.tmp, out=io.StringIO(), err=err)
+		cleanup.run(self.r.ctx(), [str(d / "factory")], here=self.r.tmp, out=io.StringIO(), err=err, orca=FakeOrca())
 		self.assertIn("not a bot-* worktree", err.getvalue())
 		self.assertTrue((d / "factory").is_dir())
+
+
+class WorkersTest(ScenarioTest):
+	"""The run's workers: the workspaces Orca lists under the run's workspace (and under theirs) go with it, each kept when
+	it is dirty."""
+
+	@classmethod
+	def setUpClass(cls):
+		r = cls.build()
+		cls.run_ws = add_worktree(r, "run")
+		workers = r.tmp / "orca" / "workspaces"  # where Orca puts a worker's workspace, outside the bot-* folder
+		cls.worker, cls.dirty_worker, cls.grandchild = (workers / n for n in ("worker", "dirtyworker", "grandchild"))
+		for d in (cls.worker, cls.dirty_worker, cls.grandchild):
+			r.git("worktree", "add", "-q", "--detach", str(d), "main")
+		(cls.dirty_worker / "f.txt").write_text("x\n", encoding="utf-8")
+		cls.dirty_build = fill(cls.dirty_worker / "target")
+		cls.orca = FakeOrca()
+		cls.orca.children = {cls.run_ws.as_posix(): [FakeOrca.id_of(cls.worker), FakeOrca.id_of(cls.dirty_worker)],
+			cls.worker.as_posix(): [FakeOrca.id_of(cls.grandchild)]}
+		cls.rc = cleanup.run(r.ctx(), [str(cls.run_ws)], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=cls.orca)
+
+	def test_finishes(self):
+		self.assertEqual(0, self.rc)
+
+	def test_the_run_and_its_clean_workers_are_removed_workers_first(self):
+		self.assertEqual([self.grandchild.as_posix(), self.worker.as_posix(), self.run_ws.as_posix()], self.orca.removed_worktrees)
+
+	def test_a_dirty_worker_is_kept(self):
+		self.assertEqual("kept", self.swept(self.dirty_worker))
+		self.assertTrue((self.dirty_worker / "f.txt").is_file())
+		self.assertTrue(self.dirty_build.is_file(), "a kept worker keeps its build folder: its agent may still be building")
+
+
+class UnfinishedWorkersTest(ScenarioTest):
+	"""A run that is not over keeps its workers: a worker's clean workspace is not proof that its agent finished, and
+	Orca's rm would close a live agent rather than refuse."""
+
+	@classmethod
+	def setUpClass(cls):
+		r = cls.build()
+		cls.dirty_run, cls.run_ws = add_worktree(r, "dirtyrun"), add_worktree(r, "run")
+		(cls.dirty_run / "f.txt").write_text("x\n", encoding="utf-8")
+		workers = r.tmp / "orca" / "workspaces"
+		cls.fresh, cls.live, cls.idle = (workers / n for n in ("fresh", "live", "idle"))
+		for d in (cls.fresh, cls.live, cls.idle):
+			r.git("worktree", "add", "-q", "--detach", str(d), "main")
+		cls.live_build = fill(cls.live / "target")
+		cls.orca = FakeOrca()
+		cls.orca.children = {cls.dirty_run.as_posix(): [FakeOrca.id_of(cls.fresh)],
+			cls.run_ws.as_posix(): [FakeOrca.id_of(cls.idle), FakeOrca.id_of(cls.live)]}
+		cls.orca.agent_states = {cls.live.as_posix(): ["done", "working"], cls.idle.as_posix(): ["done"]}
+		cls.rc = cleanup.run(r.ctx(), [str(cls.dirty_run), str(cls.run_ws)], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=cls.orca)
+
+	def test_a_kept_run_keeps_its_clean_worker(self):
+		self.assertEqual(("kept", "kept"), (self.swept(self.dirty_run), self.swept(self.fresh)))
+		self.assertNotIn(("agents", self.fresh.as_posix()), self.orca.events, "a kept run's workers are not looked at")
+
+	def test_a_worker_whose_agent_is_working_keeps_itself_and_its_run(self):
+		self.assertEqual(("kept", "kept"), (self.swept(self.live), self.swept(self.run_ws)))
+
+	def test_a_working_worker_keeps_its_build_folder(self):
+		self.assertTrue(self.live_build.is_file())
+
+	def test_a_finished_worker_still_goes(self):
+		self.assertEqual([self.idle.as_posix()], self.orca.removed_worktrees)
+
+	def test_an_unfinished_worker_is_not_a_failed_cleanup(self):
+		self.assertEqual(0, self.rc)
+		self.assertFalse((self.r.ctx().logs / "errors.log").exists())
+
+
+class OrcaRefusesRemovalTest(ScenarioTest):
+	"""Orca refuses to remove a finished run's workspace: it stays, the reason goes to errors.log, the exit code says so."""
+
+	@classmethod
+	def setUpClass(cls):
+		r = cls.build()
+		cls.done = add_worktree(r, "done")
+		orca = FakeOrca()
+		orca.fail_rm = "cannot remove a locked working tree"  # git's refusal, which Orca keeps even with --force
+		cls.rc = cleanup.run(r.ctx(), [str(cls.done)], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=orca)
+
+	def test_exits_non_zero_and_keeps_it(self):
+		self.assertEqual((1, "kept"), (self.rc, self.swept(self.done)))
+
+	def test_errors_log_has_orcas_reason(self):
+		log = (self.r.ctx().logs / "errors.log").read_text(encoding="utf-8")
+		self.assertIn(f"could not remove {self.done.as_posix()}: cannot remove a locked working tree", log)
 
 
 class LockedWorktreeTest(ScenarioTest):
@@ -265,7 +366,7 @@ class LockedWorktreeTest(ScenarioTest):
 		r.git("worktree", "lock", str(cls.locked))
 		age(cls.locked)
 		cls.err = io.StringIO()
-		cls.rc = cleanup.run(r.ctx(), [], here=r.tmp, out=io.StringIO(), err=cls.err)
+		cls.rc = cleanup.run(r.ctx(), [], here=r.tmp, out=io.StringIO(), err=cls.err, orca=FakeOrca())
 
 	def test_exits_non_zero(self):
 		"""locked: non-zero exit"""
@@ -283,7 +384,7 @@ class LockedWorktreeTest(ScenarioTest):
 
 
 class StartTest(ScenarioTest):
-	"""`factory start` while an old locked worktree makes the sweep fail, then end-of-run cleanup, then the size cap.
+	"""`factory start` while an old locked worktree makes the sweep fail, then a second start over the size cap.
 	setUpClass runs that sequence and records what each step left, because a later step changes it."""
 
 	@classmethod
@@ -294,26 +395,31 @@ class StartTest(ScenarioTest):
 		age(cls.locked)
 		lease.write(r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
 		cls.shared = r.wt / ".targets" / "test"
-		cls.out, cls.err = io.StringIO(), io.StringIO()
-		cls.first = workspace.start(r.ctx(), "test", "qa:1000", out=cls.out, err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0))
+		cls.out, cls.err, cls.orca = io.StringIO(), io.StringIO(), FakeOrca()
+		cls.first = workspace.start(r.ctx(), "test", "qa:1000", out=cls.out, err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
+			orca=cls.orca)
 		cls.first_has_run_md = (cls.first / "factory" / "RUN.md").is_file()
 		cls.first_target_is_shared = os.path.samefile(cls.first / "target", cls.shared)
 		cls.first_target_is_link = host.is_link(cls.first / "target")
 		cls.first_status = r.git("status", "--porcelain", cwd=cls.first)
 		cls.first_brief = brief.build(cls.first / "factory", "test")
-		# End of run, with the lock gone: the worktree goes, the shared build stays.
+		# With the lock gone and over the cap, a new run wipes the shared build (no cargo holds its lock).
 		r.git("worktree", "unlock", str(cls.locked))
 		fill(cls.shared)
-		cls.finish_rc = cleanup.run(r.ctx(), [str(cls.first)], here=r.tmp, out=io.StringIO(), err=io.StringIO())
-		cls.big_kept_by_finish = (cls.shared / "big").is_file()
-		# Over the cap, a new run wipes the shared build (no cargo holds its lock).
 		r.append_config("FACTORY_TARGET_MAX_GB=0\n")
-		cls.second = workspace.start(r.ctx(), "test", None, out=io.StringIO(), err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 1))
+		cls.second = workspace.start(r.ctx(), "test", None, out=io.StringIO(), err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 1),
+			orca=cls.orca)
 
-	def test_finishes_and_names_the_worktree_after_the_station_and_the_time(self):
+	def test_asks_orca_for_a_workspace_named_after_the_station_and_the_time(self):
 		"""workspace: finishes"""
-		self.assertEqual(cleanup.worktrees_dir(self.r.root), self.first.parent)
+		self.assertEqual({"repo": self.r.root.as_posix(), "base": "origin/main", "name": "bot-test-20261209T100000",
+			"comment": "test run"}, self.orca.worktrees[0])
 		self.assertEqual("bot-test-20261209T100000", self.first.name)
+
+	def test_run_log_lines_written_in_the_workspace_name_it(self):
+		"""workspace: run log lines carry ws"""
+		ctx = replace(self.r.ctx(), repo_root=self.first, factory_dir=self.first / "factory")
+		self.assertEqual("bot-test-20261209T100000", runlog.append(ctx, "test", "pr#1", "pass").get("ws"))
 
 	def test_creates_the_worktree_from_the_base_branch(self):
 		"""workspace: created"""
@@ -333,15 +439,6 @@ class StartTest(ScenarioTest):
 	def test_the_target_link_does_not_dirty_the_worktree(self):
 		"""workspace: the target symlink does not dirty the worktree"""
 		self.assertEqual("", self.first_status)
-
-	def test_end_of_run_cleanup_removes_the_worktree(self):
-		"""workspace: end-of-run cleanup removes the worktree"""
-		self.assertEqual(0, self.finish_rc)
-		self.assertEqual("gone", self.swept(self.first))
-
-	def test_end_of_run_cleanup_keeps_the_shared_build(self):
-		"""workspace: end-of-run cleanup keeps the shared build"""
-		self.assertTrue(self.big_kept_by_finish)
 
 	def test_a_shared_build_over_the_cap_is_wiped(self):
 		"""workspace: shared build over the cap is wiped"""
@@ -370,10 +467,12 @@ class LeaseStartTest(ScenarioTest):
 		r = cls.build(shared_target="")
 		lease.write(r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
 		cls.err = io.StringIO()
-		workspace.start(r.ctx(), "qa", "qa:123", out=io.StringIO(), err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0))
+		workspace.start(r.ctx(), "qa", "qa:123", out=io.StringIO(), err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
+			orca=FakeOrca())
 		cls.after_foreign = lease.read(r.ctx().state_dir, "qa")
 		cls.bad_err = io.StringIO()
-		cls.bad_worktree = workspace.start(r.ctx(), "qa", "qa", out=io.StringIO(), err=cls.bad_err, now=datetime(2026, 12, 9, 10, 0, 1))
+		cls.bad_worktree = workspace.start(r.ctx(), "qa", "qa", out=io.StringIO(), err=cls.bad_err, now=datetime(2026, 12, 9, 10, 0, 1),
+			orca=FakeOrca())
 
 	def test_a_foreign_at_leaves_the_lease_untouched(self):
 		self.assertNotIn("started", self.after_foreign)
@@ -386,6 +485,28 @@ class LeaseStartTest(ScenarioTest):
 	def test_without_a_shared_target_setting_no_link_is_made(self):
 		self.assertFalse(os.path.lexists(self.bad_worktree / "target"))
 		self.assertFalse((self.r.wt / ".targets").exists())
+
+
+class OrcaRefusesTest(ScenarioTest):
+	"""Orca's error stops the run with its message, before anything is printed; there is no git fallback."""
+
+	@classmethod
+	def setUpClass(cls):
+		r = cls.build()
+		orca, cls.out = FakeOrca(), io.StringIO()
+		orca.fail_worktree = "repo_not_found"
+		try:
+			workspace.start(r.ctx(), "qa", out=cls.out, err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 0), orca=orca)
+			cls.died = ""
+		except Die as e:
+			cls.died = str(e)
+
+	def test_the_run_stops_with_orcas_message(self):
+		self.assertEqual("orca worktree create failed: repo_not_found", self.died)
+
+	def test_nothing_is_printed_and_no_worktree_is_made(self):
+		self.assertEqual("", self.out.getvalue())
+		self.assertEqual(1, len(self.r.git("worktree", "list").splitlines()))
 
 
 class SharedBuildLockTest(ScenarioTest):
@@ -403,10 +524,12 @@ class SharedBuildLockTest(ScenarioTest):
 		cls.err_held = io.StringIO()
 		with host.lock(cargo_lock) as got:
 			assert got
-			cls.held = workspace.start(r.ctx(), "qa", out=io.StringIO(), err=cls.err_held, now=datetime(2026, 12, 9, 10, 0, 0))
+			cls.held = workspace.start(r.ctx(), "qa", out=io.StringIO(), err=cls.err_held, now=datetime(2026, 12, 9, 10, 0, 0),
+				orca=FakeOrca())
 			cls.kept_while_held = (cls.shared / "debug" / "big").exists()
 		cls.err_free = io.StringIO()
-		cls.free = workspace.start(r.ctx(), "qa", out=io.StringIO(), err=cls.err_free, now=datetime(2026, 12, 9, 10, 0, 1))
+		cls.free = workspace.start(r.ctx(), "qa", out=io.StringIO(), err=cls.err_free, now=datetime(2026, 12, 9, 10, 0, 1),
+			orca=FakeOrca())
 
 	def test_a_build_holding_its_lock_keeps_the_shared_folder(self):
 		self.assertTrue(self.kept_while_held)
@@ -476,8 +599,8 @@ class LinkSafetyTest(ScenarioTest):
 		(cls.dirty / "f.txt").write_text("x\n", encoding="utf-8")
 		age(cls.old)
 		cls.statuses = [r.git("status", "--porcelain", cwd=d) for d in (cls.done, cls.old)]
-		cls.rc_sweep = cleanup.run(r.ctx(), [], here=r.tmp, out=io.StringIO(), err=io.StringIO())
-		cls.rc_end = cleanup.run(r.ctx(), [str(cls.done), str(cls.dirty)], here=r.tmp, out=io.StringIO(), err=io.StringIO())
+		cls.rc_sweep = cleanup.run(r.ctx(), [], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
+		cls.rc_end = cleanup.run(r.ctx(), [str(cls.done), str(cls.dirty)], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
 
 	def test_the_links_do_not_dirty_the_worktrees(self):
 		self.assertEqual(["", ""], self.statuses)
@@ -533,15 +656,11 @@ class CommandLineTest(unittest.TestCase):
 			self.assertTrue(first.startswith("WORKTREE="), first)
 			worktree = Path(first[len("WORKTREE="):])
 			self.assertTrue(worktree.is_absolute() and (worktree / "factory" / "RUN.md").is_file())
-			self.assertEqual(r.wt, worktree.parent)
+			self.assertEqual(r.tmp / "orca" / "workspaces" / "repo", worktree.parent)  # where fake_orca.py puts it
 			self.assertEqual(brief.build(worktree / "factory", "qa"), rest)
 			self.assertIn("Nhịp", rest)
 			self.assertNotIn("=====", done.stderr.decode("utf-8", "replace"))
 			self.assertIn("started", lease.read(r.ctx().state_dir, "qa"))
-			# RUN.md step 5, from outside the worktree.
-			end = r.run_factory("cleanup", str(worktree), cwd=r.tmp)
-			self.assertEqual(0, end.returncode, end.stderr.decode("utf-8", "replace"))
-			self.assertFalse(worktree.exists())
 
 	def test_start_without_a_station_is_a_usage_error(self):
 		with TempRepo() as r:

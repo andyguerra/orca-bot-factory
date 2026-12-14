@@ -38,4 +38,5 @@ out="$(cd "$repo" && "$repo/factory/bin/run-app.sh" qa-8 2>&1)"; check "K2 exits
 case "$out" in *"FACTORY_RUN_APP is empty"*) ok=yes ;; *) ok=no ;; esac; check "K2 says what to set" yes "$ok"
 check "K2 starts nothing" "" "$(grep '^PWD=' <<<"$out")"
 
-[ "$fails" -eq 0 ] && echo "PASS" || { echo "$fails failed"; exit 1; }
+[ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
+echo "PASS"
