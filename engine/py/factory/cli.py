@@ -25,7 +25,7 @@ USAGE = """usage: factory <command> [arguments]
   cleanup [<worktree>...]                           remove finished bot-* worktrees (none given: sweep the old ones)
   config-set <KEY> <value>                          set a value in factory/config.sh
   has-improve                                       exit 0 when the Improver has feedback or an incident to look at (its precheck)
-  has-orca-news                                     exit 0 when Orca has a new desktop release or upstream new commits (the weekly Improver's precheck)
+  has-orca-news                                     exit 0 when Orca has a new desktop release or new upstream commits (the weekly Improver's precheck)
   improver-mark [begin]                             begin: record the Improver run's start; without it: make that the mark has-improve reads
   label [pr] <id> +label -label ...                 add and remove labels on an item (pr: on a change); stage changes go through stage
   lane <chain> <model> [precheck command...]        run the precheck when it is this model's turn along the chain (exit 1: not its turn)
