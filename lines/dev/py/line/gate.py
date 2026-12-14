@@ -55,9 +55,12 @@ def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list
 	# Every commit (also a secret removed in a later commit) plus the combined diff with the base. A merge is diffed
 	# against its first parent only: that is what it brings to the branch, so a secret only a merge adds is caught, while
 	# against the other parent it would replay what the base already holds (an upstream merge, #36). Read as bytes: a line
-	# with a non-UTF-8 byte must not be dropped.
-	history = _git_bytes(repo, "log", "-p", "--diff-merges=first-parent", "--format=commit %h", span)
-	combined = _git_bytes(repo, "diff", f"origin/{base}...HEAD")
+	# with a non-UTF-8 byte must not be dropped. Output options are pinned so the user's git config cannot hide a line:
+	# --text prints a binary file's lines (else only "Binary files differ"), --no-color keeps a colour escape from
+	# hiding the leading "+", --no-ext-diff stops an external diff driver from changing what is printed.
+	opts = ("--text", "--no-color", "--no-ext-diff")
+	history = _git_bytes(repo, "log", "-p", *opts, "--diff-merges=first-parent", "--format=commit %h", span)
+	combined = _git_bytes(repo, "diff", *opts, f"origin/{base}...HEAD")
 	if history.returncode != 0 or combined.returncode != 0:
 		return 2, [*lines, "scanner error: git log/diff failed"]
 	if SECRET.search(history.stdout) or SECRET.search(combined.stdout):
