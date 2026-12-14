@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 2,
+  "id": "bot-factory",
+  "name": "Bot Factory",
+  "version": "0.1.0",
+  "description": "Set up a team of Orca bots that builds, reviews, tests and ships from GitHub issues: install the factory into a repository, edit its stations, bring the nine bots up and start the scheduler, step by step from one panel.",
+  "license": "MIT",
+  "repository": "https://github.com/ngoclinh93qt/orca-bot-factory",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "plugin/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "bot-factory",
+        "title": "Bot Factory",
+        "icon": "bot",
+        "entry": "plugin/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "workspace:read" }
+  ]
+}

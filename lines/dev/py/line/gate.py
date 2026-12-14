@@ -65,11 +65,12 @@ def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list
 	# #36; main merged into the branch, #42). Read as bytes: a line with a non-UTF-8 byte must not be dropped. Output
 	# options are pinned so the user's git config cannot hide a line: --text prints a binary file's lines (else only
 	# "Binary files differ"), --no-color keeps a colour escape from hiding the leading "+", --no-ext-diff stops an
-	# external diff driver from changing what is printed. git prints no remerge diff for a merge of three or more
-	# parents, so those are also diffed against their first parent; one that merges the base in replays the base's
-	# matches and fails closed.
-	opts = ("--text", "--no-color", "--no-ext-diff")
-	history = _git_bytes(repo, "log", "-p", *opts, "--diff-merges=remerge", "--format=commit %h", span)
+	# external diff driver from changing what is printed, --no-textconv prints the file, not a textconv driver's
+	# conversion of it, and --root prints a root commit's diff even with log.showRoot=false (an unrelated history merged
+	# in). git prints no remerge diff for a merge of three or more parents, so those are also diffed against their first
+	# parent; one that merges the base in replays the base's matches and fails closed.
+	opts = ("--text", "--no-color", "--no-ext-diff", "--no-textconv")
+	history = _git_bytes(repo, "log", "-p", *opts, "--root", "--diff-merges=remerge", "--format=commit %h", span)
 	octopus = _git_bytes(repo, "log", "-p", *opts, "--min-parents=3", "--diff-merges=first-parent", "--format=commit %h", span)
 	combined = _git_bytes(repo, "diff", *opts, f"origin/{base}...HEAD")
 	if any(r.returncode != 0 for r in (history, octopus, combined)):

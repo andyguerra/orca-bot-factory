@@ -170,6 +170,65 @@ class ClaimTest(ClaimCase):
 				claim.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [lane])
 
 
+class PriorityClaimTest(ClaimCase):
+	"""The owner reorders the queue with a label: high first, then normal (no label), then low, oldest first within each."""
+
+	def ready_with(self, n: int, *labels: str) -> None:
+		self.gh.add_issue(number=n, labels=["factory:ready", "builder:sonnet", *labels])
+
+	def taken(self) -> list[str]:
+		"""the issues successive claims take, until the lane has none (each claim is finished before the next)"""
+		got = []
+		while True:
+			try:
+				got.append(self.issue_printed(self.claim_cmd()[1]))
+			except Die:
+				return got
+			self.gh.items[int(got[-1])]["labels"] = ["factory:review"]
+
+	def test_a_newer_high_priority_issue_is_taken_before_an_older_normal_one(self):
+		self.ready_with(3)
+		self.ready_with(5, "priority:high")
+		self.assertEqual("5", self.issue_printed(self.claim_cmd()[1]))
+
+	def test_low_comes_after_normal_and_each_is_oldest_first(self):
+		self.ready_with(1, "priority:low")
+		self.ready_with(2)
+		self.ready_with(3, "priority:high")
+		self.ready_with(4, "priority:low")
+		self.ready_with(5)
+		self.ready_with(6, "priority:high")
+		self.assertEqual(["3", "6", "2", "5", "1", "4"], self.taken())
+
+	def test_an_issue_with_no_priority_label_is_normal(self):
+		self.ready_with(3, "size:S")
+		self.ready_with(4, "priority:low")
+		self.ready_with(5, "ui")
+		self.assertEqual(["3", "5", "4"], self.taken())
+
+	def test_both_labels_count_as_high(self):
+		self.ready_with(3)
+		self.ready_with(4, "priority:low", "priority:high")
+		self.assertEqual("4", self.issue_printed(self.claim_cmd()[1]))
+
+	def test_a_high_priority_issue_that_waits_for_a_dependency_does_not_hold_the_queue(self):
+		self.gh.add_issue(number=2, labels=["factory:building", "builder:opus"])
+		self.ready_with(5, "priority:high")
+		self.gh.items[5]["body"] = blocked(2)
+		self.ready_with(6)
+		self.assertEqual("6", self.issue_printed(self.claim_cmd()[1]))
+
+	def test_work_sent_back_still_comes_before_a_high_priority_issue(self):
+		self.ready_with(5, "priority:high")
+		self.gh.add_pr(number=8, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old", body="Closes #2")
+		self.assertEqual("rework", self.claim_cmd()[1].splitlines()[0].split("=")[1])
+
+	def test_priority_does_not_let_a_stranger_issue_in(self):
+		self.gh.add_issue(number=3, labels=["factory:ready", "builder:sonnet", "priority:high"], author="stranger")
+		self.ready_with(4)
+		self.assertEqual("4", self.issue_printed(self.claim_cmd()[1]))
+
+
 class ParallelClaimTest(ClaimCase):
 	"""Two runs of the same lane at once must not both see 'room left'."""
 
