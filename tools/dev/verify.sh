@@ -8,5 +8,7 @@ fail=0
 if git ls-files -z -- '*.sh' engine/bin/factory install.sh test.sh ':(exclude)factory/*' | xargs -0 shellcheck; then echo "ok   shellcheck"
 else echo "FAIL shellcheck"; fail=1; fi
 bash test.sh || fail=1
-"${ORCA:-orca}" plugin test . || { echo "FAIL plugin tests (orca plugin test)"; fail=1; }
+if [ -n "${CI:-}" ] && ! command -v "${ORCA:-orca}" >/dev/null; then echo "skip plugin tests: no Orca CLI on this CI runner"
+elif "${ORCA:-orca}" plugin test .; then echo "ok   plugin tests"
+else echo "FAIL plugin tests (orca plugin test)"; fail=1; fi
 exit "$fail"
