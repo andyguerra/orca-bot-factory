@@ -281,10 +281,15 @@ class Rig:
 		self.repo = TempRepo()
 		self.repo.append_config(CONFIG + extra_config)
 		self.ctx = self.repo.ctx()
-		# The owner's needs-human alerts, as (number, reason), in place of a real toast on the machine running the tests.
+		# The owner's needs-human alerts, as (number, reason), in place of a real toast on the machine running the tests; the
+		# Needs you flags each raised, as (link, title), and took down, as (link, stage), in place of items on a real bot's card.
 		self.alerts: list[tuple[str, str]] = []
-		self._alerting = mock.patch.object(notify, "needs_human", lambda number, reason: self.alerts.append((number, reason)))
+		self.flags: list[tuple[str, str]] = []
+		self.lowered: list[tuple[str, str]] = []
+		self._alerting = mock.patch.object(notify, "needs_human", self._alert)
 		self._alerting.start()
+		self._lowering = mock.patch.object(notify, "left_needs_human", lambda link, stage: self.lowered.append((link, stage)))
+		self._lowering.start()
 		self.reset()
 
 	def reset(self, **fake) -> None:
@@ -293,8 +298,15 @@ class Rig:
 		self.tracker, self.forge = github.pair(self.settings, self.gh.transport, lambda: self.gh.token)
 		self.ctx.runs.write_text("", encoding="utf-8")
 		self.alerts.clear()
+		self.flags.clear()
+		self.lowered.clear()
 		for f in self.ctx.state_dir.glob("*.lock"):
 			f.unlink()
+
+	def _alert(self, number: str, reason: str, runner=None, *, link: str = "", title: str = "", orca=None) -> None:
+		self.alerts.append((number, reason))
+		if link:
+			self.flags.append((link, title))
 
 	def use_settings(self, **changes) -> None:
 		"""Rebuild the adapters over the same fake with some of their settings changed (the standing threads, for one)."""
@@ -309,4 +321,5 @@ class Rig:
 
 	def close(self) -> None:
 		self._alerting.stop()
+		self._lowering.stop()
 		self.repo.close()

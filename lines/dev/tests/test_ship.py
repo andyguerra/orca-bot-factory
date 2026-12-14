@@ -255,6 +255,7 @@ class GateAndMergeTest(ShipCase):
 		self.assertIn("factory:needs-human", self.labels())
 		self.assertEqual([("pr#7", "blocked:merge")], self.results())
 		self.assertEqual([("7", "PR #7 could not be merged (conflict?)")], self.rig.alerts)
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/pull/7"], [link for link, _ in self.rig.flags])
 
 	def test_only_approved_PRs_are_looked_at_oldest_first(self):
 		self.pr(A, comments=[mark("qa", "pass", A)], number=9)
