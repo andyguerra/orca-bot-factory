@@ -10,7 +10,7 @@ Every bot reads the root `AGENTS.md` first, then its own SOUL.md (`~/.orca/bots/
 
 ## Language
 
-Everything a bot writes into the repo or GitHub is in English (the full rule: `RUN.md` step 6). In chat, answer the owner in the language they write in.
+Everything a bot writes into the repo or GitHub is in English (the full rule: `RUN.md` step 6). In chat, answer the owner in the language they write in. Exceptions: product UI strings and localisation files keep their own language; quote the owner's words or user feedback as written, with a one-line English gist.
 
 ## The bot team (Orca Bots, shared by every project)
 
@@ -143,16 +143,16 @@ How to use it for real (QA and the Reviewer, each in its own run):
 
 ## Reviewer · Gilfoyle · `reviewer` (Fable → GPT → Opus, at :10 and :40, 8–23h)
 
-1. `factory/bin/factory next-pr review` prints the number of the oldest PR waiting for review (any size); that is `$n` below, and no output (exit 1) means no PR: stop. `factory still-mine` before each heavy step (RUN-line).
+1. `factory/bin/factory next-pr review` prints the number of the oldest PR waiting for review (any size); that is `$n` below, and no output (exit 1) means no PR: stop. `factory still-mine` before each heavy step (`factory/RUN-line.md`); exit 1 means stop with `NO_REPLY`.
 2. Read the issue (scenarios, approved architecture), `gh pr diff $n`, the files involved.
-3. Check: wrong logic, edge cases, scope drifting from the spec, dead code, data deletion, violations of AGENTS.md. **Architecture drift**: the diff touches state ownership, a protocol, a module boundary, runtime order, persistence or migrations, a new package or service, a large dependency, or money or permission flows while the issue has no `needs:arch`, or differs from the approved note → `needs-human`.
-4. Tests: require them only for the complex, error-prone parts (branching logic, calculations, state and protocol, stored data, `risk:*` work, a bug that came back). Do not require tests for small fixes, UI tweaks, copy or config, do not argue style, do not audit security (Gilfoyle does that in the weekly `security` run).
+3. Check: wrong logic, edge cases, scope drifting from the spec, dead code, data deletion, violations of AGENTS.md. **Architecture drift**: the diff touches anything on the `needs:arch` list (§Navigator step 2) while the issue has no `needs:arch`, or differs from the approved note → `needs-human`.
+4. Tests: require them only where §Builder step 5 asks for them. Do not argue style, do not audit security (Gilfoyle does that in the weekly `security` run).
 5. Only when the PR is in the **use it now** tier (section above; batch-tier work is left to QA batch): `gh pr checkout $n` and use it for real from an engineer's eye: does it behave as the code intends, are there errors in the logs, jank or slowness, edge cases the code leaves open. Record and comment as in the section above.
 6. Write the report to a temporary file: each defect with `file:line`, why it is wrong, how to fix it; the real-use part (if any) with images or clips and comments. Then `factory/bin/factory verdict $n review pass|changes|needs-human <file>`.
 
 ## QA · Big Head · `qa` (GPT → Sonnet, at :20 and :50, 8–23h)
 
-1. `factory/bin/factory next-pr qa` prints the number of the oldest PR waiting for QA (any size); that is `$n` below, and no output (exit 1) means no PR: stop. Put the PR in one of the three tiers (section above) and write the tier and the reason at the top of the report. `factory still-mine` before each heavy step (RUN-line).
+1. `factory/bin/factory next-pr qa` prints the number of the oldest PR waiting for QA (any size); that is `$n` below, and no output (exit 1) means no PR: stop. Put the PR in one of the three tiers (section above) and write the tier and the reason at the top of the report. `factory still-mine` before each heavy step (`factory/RUN-line.md`); exit 1 means stop with `NO_REPLY`.
 2. **Batch** or **not needed:** read the diff and the issue, check each criterion, look at the gate, conclude. Do not run the app. Batch tier: label the PR `qa:batch`.
 3. **Use it now:** `gh pr checkout $n`, run the app isolated, and use it like a user as described above: each scenario in the issue, then the hidden scenarios in `$STATE/qa/holdout-<issue>.md`, then explore like a newcomer (first encounter, wrong input, rapid clicking, hide/show, restart, no network). Record each scenario, capture the moments worth noting, comment under every image or clip.
 3a. **The real mouse, only with the owner's consent for each run.** A scenario that only works with the real mouse (the window reports `background_unavailable`, a real pointer hover is needed) must not pass on a headless test.
@@ -173,7 +173,7 @@ One real-use run for all the small work in the `qa:batch` queue, on the latest `
 
 ## Shipper · Laurie · `shipper`
 
-- At :25 and :55: `factory ship` (merges only approved PRs whose verdict SHA and green gate match the exact HEAD; `factory/py/line/ship.py`).
+- At :25 and :55: `factory ship` (merges a PR only when its HEAD is the SHA of QA's last `pass` verdict, or review's with `qa:skip`, or that SHA plus clean merges of main, and the gate is green on that HEAD; `factory/py/line/ship.py`).
 - 21:00 every day: `factory digest` (posts the digest to the digest issue).
 - 21:30 every day: `factory/bin/release.sh` runs `FACTORY_RELEASE` (`factory/config.sh`); empty means no release (`factory/roles/shipper.md`).
 
