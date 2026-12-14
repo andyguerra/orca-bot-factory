@@ -14,3 +14,4 @@ qa	Big Head	QA	opus:opus	high	20,50 8-23 * * *	10	factory next-pr qa	qa	-
 ship	Laurie	Ship	opus:opus	low	25,55 8-23 * * *	10	factory next-pr approved	shipper	only run factory ship and report
 medic	Laurie	Medic	opus:opus	medium	5 8-23 * * *	10	factory has-medic	medic	-
 improve	Laurie	Improve	opus:opus	high	0 20 * * *	720	factory has-improve	improver	-
+digest	Laurie	Digest	sonnet:sonnet	low	0 21 * * *	720	-	shipper	only run factory digest and report
