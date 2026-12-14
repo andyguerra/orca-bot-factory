@@ -73,6 +73,7 @@ Monica **does not code**: no edits to code, config or docs, no workers that edit
    - `ui` if the user sees a difference.
    - `needs:design` for new UI or a significant UI change.
    - `needs:arch` if it touches any of: state ownership, a protocol, a module boundary, runtime order, persistence or DB migration, a new package or service, a large dependency, money or permission flows.
+   - `priority:high` or `priority:low` to move a `ready` issue ahead of or behind the rest of the queue: builders take high first, then normal (no label), then low, oldest first within each. The owner can set it too, at any time. A high issue that depends on another open issue waits for it, so label that dependency `priority:high` too.
    - `risk:*` if it touches money, auth, user data or infrastructure.
    - `builder:opus` for `size:M` or `ui`; otherwise `builder:sonnet`.
    - When issues have an order: write one line `**Depends on: #N, #M (merge first).**` in the issue, with only the dependency numbers on it; `factory claim` skips the issue while any of them is open.
