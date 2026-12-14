@@ -6,6 +6,7 @@ Only masked facts are written (rule name, file, commit); never the matching line
 """
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -34,6 +35,11 @@ def _git_bytes(repo: Path, *args: str) -> subprocess.CompletedProcess:
 	return subprocess.run(["git", "-C", str(repo), *args], capture_output=True)
 
 
+def _plain(text: str) -> str:
+	"""A committed path may hold control characters; they must not break a log line."""
+	return re.sub(r"[\x00-\x1f\x7f]", "?", text)
+
+
 def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list[str]]:
 	"""(0 clean | 1 secret found | 2 scanner error, the lines to log). The lines never hold a matched value."""
 	lines = ["== secret scan (before push)"]
@@ -44,15 +50,22 @@ def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list
 		# Without --diff-merges, git log -p prints no diff for a merge, so gitleaks would never see what only a merge adds
 		# (checked with gitleaks 8.30.1, #45).
 		try:
-			r = subprocess.run([gitleaks, "git", f"--log-opts=--diff-merges=first-parent {span}", "--redact", "--verbose", "--no-banner", "."], cwd=repo,
+			r = subprocess.run([gitleaks, "git", f"--log-opts=--diff-merges=first-parent {span}", "--redact", "--report-format", "json", "--report-path", "-", "--no-banner", "."], cwd=repo,
 				capture_output=True, text=True, encoding="utf-8", errors="replace")
 		except OSError as e:
 			return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__})"]
 		if r.returncode == 0:
 			return 0, lines
 		if r.returncode == 1:
-			# --verbose is what makes gitleaks print these lines; every other line it prints is dropped.
-			facts = [x for x in (r.stdout + r.stderr).splitlines() if re.match(r"(RuleID|File|Commit):", x)]
+			# Rule, file and commit come from the JSON report on stdout (stderr is never read), not from gitleaks' verbose text:
+			# that text reprints committed lines, so a committed line could pose as a label. The report's own Match field is never logged.
+			try:
+				found = sorted({(f["RuleID"], f["File"], f["Commit"]) for f in json.loads(r.stdout)})
+			except (ValueError, KeyError, TypeError):
+				found = []
+			if not found:
+				return 2, [*lines, "scanner error: gitleaks printed no readable report"]
+			facts = [x for rule, file, commit in found for x in (f"RuleID:      {_plain(str(rule))}", f"File:        {_plain(str(file))}", f"Commit:      {_plain(str(commit))}")]
 			return 1, [*lines, "secret found (value masked):", *facts]
 		return 2, [*lines, f"scanner error: gitleaks exited {r.returncode}"]
 	# Every commit (also a secret removed in a later commit) plus the combined diff with the base. A merge is shown as a

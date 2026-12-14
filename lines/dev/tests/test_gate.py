@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -15,7 +16,7 @@ from unittest import mock
 from factory import host
 from factory.errors import Die, Usage
 from factory.ports import CheckState
-from line import gate
+from line import gate, worktree
 from linerig import BuilderRig
 
 MARKER = "sk-" + "Q" * 24
@@ -32,16 +33,20 @@ def tearDownModule():
 	RIG.close()
 
 
-def fake_gitleaks(folder, code: int, out=(), err=()) -> str:
-	"""A gitleaks that prints these lines and exits with `code`; works as a .cmd on Windows and a shell script elsewhere."""
+def fake_gitleaks(folder, code: int, report="", err=()) -> str:
+	"""A gitleaks that exits with `code` and prints `err` on stderr; `report` goes to stdout only when it is asked for a JSON report
+	(--report-format json), as real gitleaks does. Works as a .cmd on Windows and a shell script elsewhere."""
 	folder.mkdir(exist_ok=True)
+	(folder / "report.json").write_text(report, encoding="utf-8", newline="")
 	if host.WINDOWS:
 		path = folder / "gitleaks.cmd"
-		lines = ["@echo off", *[f"echo {x}" for x in out], *[f"echo {x} 1>&2" for x in err], f"exit /b {code}"]
+		lines = ["@echo off", *[f"echo {x} 1>&2" for x in err],
+			'echo %* | findstr /c:"--report-format json" >nul && type "%~dp0report.json"', f"exit /b {code}"]
 		path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8", newline="")
 	else:
 		path = folder / "gitleaks"
-		lines = ["#!/bin/sh", *[f"echo '{x}'" for x in out], *[f"echo '{x}' >&2" for x in err], f"exit {code}"]
+		lines = ["#!/bin/sh", *[f"echo '{x}' >&2" for x in err],
+			'case "$*" in *"--report-format json"*) cat "$(dirname "$0")/report.json";; esac', f"exit {code}"]
 		path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 		path.chmod(0o755)
 	return str(path)
@@ -146,14 +151,32 @@ class GitleaksSecret(LeakMixin, unittest.TestCase):
 
 	@classmethod
 	def gitleaks(cls):
-		return fake_gitleaks(RIG.repo.tmp / "fakebin", 1, out=["RuleID:      generic", "File:        leak.txt", f"Line: {LEAK.strip()}"])
+		# Match holds the planted value unmasked, as real gitleaks' report does; the decoy on stderr must not be read.
+		report = json.dumps([{"RuleID": "generic", "File": "leak.txt", "Commit": "abc1234", "Match": LEAK.strip()}] * 2)
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 1, report, err=["File: decoy.txt"])
 
-	def test_only_the_masked_facts_are_kept(self):
+	def test_only_the_masked_facts_are_kept_once_per_finding(self):
 		log = all_gate_logs()
-		self.assertIn("secret found (value masked):", log)
-		self.assertIn("RuleID:", log)
-		self.assertIn("File:        leak.txt", log)
-		self.assertNotIn("Line:", log)
+		self.assertIn("secret found (value masked):\nRuleID:      generic\nFile:        leak.txt\nCommit:      abc1234\n", log)
+		self.assertEqual(1, self.out.count("RuleID:"))
+		self.assertNotIn("Match", log)
+		self.assertNotIn("decoy", self.out)
+
+
+class GitleaksNoReport(LeakMixin, unittest.TestCase):
+	name = "gitleaks/no-report"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 1, "not json")
+
+	def test_exit_1_without_a_readable_report_is_a_scanner_error(self):
+		self.assertIn("GATE=fail:scanner (not pushed)", self.out)
+		self.assertIn("scanner error: gitleaks printed no readable report", self.out)
 
 
 class GitleaksError(LeakMixin, unittest.TestCase):
@@ -200,7 +223,8 @@ class RealGitleaksMerge(LeakMixin, unittest.TestCase):
 
 @unittest.skipUnless(REAL_GITLEAKS, "real gitleaks is not on PATH")
 class RealGitleaksSecret(LeakMixin, unittest.TestCase):
-	"""Real gitleaks: the log of a found secret names its rule, file and commit, never the value."""
+	"""Real gitleaks: the log of a found secret names its rule, file and commit, never the value, even when a committed line
+	copies gitleaks' own label format and sits in the same match as the key."""
 	name = "gitleaks/real-secret"
 	marker = REAL_KEY
 
@@ -210,13 +234,15 @@ class RealGitleaksSecret(LeakMixin, unittest.TestCase):
 
 	@classmethod
 	def plant(cls):
-		RIG.commit("leak.txt", f'aws_key = "{REAL_KEY}"\n', "leak")
+		# The curl-auth-header rule matches all three lines; line 2 starts at column 0 like a gitleaks label.
+		token = "Zx9qT4mKp7" + "LwB2vN8rJd5hYc3G"
+		RIG.commit("a.sh", f'curl https://example.test/api \\\nFile: aws_key={REAL_KEY} \\\n  -H "Authorization: Bearer {token}"\n', "leak")
 
-	def test_the_log_names_the_rule_file_and_commit(self):
-		log = all_gate_logs()
-		for key in ("RuleID:", "File:", "Commit:"):
-			self.assertRegex(log, rf"(?m)^{key}\s+\S")
-		self.assertIn("leak.txt", log)
+	def test_the_run_names_the_rule_file_and_commit(self):
+		sha = worktree.head(RIG.root)[:7]
+		self.assertRegex(self.out, r"(?m)^RuleID:\s+\S+")
+		self.assertRegex(self.out, r"(?m)^File:\s+a\.sh$")
+		self.assertRegex(self.out, rf"(?m)^Commit:\s+{sha}")
 
 
 class FallbackLargeDiff(LeakMixin, unittest.TestCase):
