@@ -13,7 +13,7 @@ Every `factory` command and station step, and how to check it. `verify.sh <step>
 |---|---|
 | `start` | `verify.sh install start`: a real Orca workspace and the brief |
 | `cleanup` | `verify.sh install start cleanup`: gone from disk and Orca |
-| `config-set` | `verify.sh install` sets four keys and reads one back |
+| `config-set` | `verify.sh install` sets five keys and reads one back |
 | `stations check` | `verify.sh install` on the shipped `stations.tsv` |
 | `has-work`, `claim`, `next-pr`, `still-mine`, `stage` | `verify.sh install station`, over the fake GitHub |
 | `notify` | `verify.sh install notify`: watch for the toast |
@@ -25,10 +25,16 @@ Every `factory` command and station step, and how to check it. `verify.sh <step>
 
 ## Station steps
 
-| Station | Steps (PLAYBOOK) | Checked by |
+Every station (`stations.tsv`) starts with `factory start` and ends with `factory cleanup` and `lease done`; `start` and `cleanup` are checked by `verify.sh`. Between them:
+
+| Station (stations.tsv) | Commands it runs | Checked by |
 |---|---|---|
-| builder | start → claim → gate → open-pr → cleanup → lease done | start, claim, cleanup: `verify.sh`; gate, open-pr: tests |
-| reviewer, qa | start → next-pr → still-mine → verdict → cleanup | next-pr, still-mine: `verify.sh station`; verdict: tests |
-| shipper | ship | tests |
-| medic, improver, jared | their `has-*` precheck, then their own commands | tests |
-| scheduler (Nhịp) | tick → lane → the station's automation | tests |
+| build-opus, build-sonnet | has-work → claim → gate → open-pr (escalate) | has-work, claim: `verify.sh station`; the rest: tests |
+| review, qa | next-pr → still-mine → verdict (qa: mouse) | next-pr, still-mine: `verify.sh station`; verdict, mouse: tests |
+| qa-batch | has-qa-batch → verdict | tests |
+| ship, digest, release | ship; digest; `factory/bin/release.sh` | tests (`release-test.sh`, `digest-test.sh`) |
+| medic | has-medic → ship | tests |
+| improve, improve-week | has-improve → improver-mark | tests |
+| liaison, liaison-week | has-liaison → liaison-feed → liaison-post | tests |
+| security, compass, health | none between start and cleanup (they read the code and file issues) | `verify.sh start cleanup` |
+| the scheduler (Nhịp) | tick → lane → the station's precheck | tests |

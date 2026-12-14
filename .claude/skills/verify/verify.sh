@@ -3,6 +3,7 @@
 # where that is safe and a fake GitHub for everything that writes to GitHub.
 #   .claude/skills/verify/verify.sh [--dry-run] [step...]
 # Steps, in order (default: install start cleanup station item): install start cleanup station item notify
+# Every step but item needs this checkout's install, so install runs first whenever one of them is named.
 #   install  fresh install.sh into the scratch repo, config-set, stations check, commit and push to its own bare origin
 #   start    factory start verify: a real Orca workspace of the scratch repo (registered once in Orca, hidden)
 #   cleanup  factory cleanup <that workspace>: gone from disk and from Orca
@@ -10,6 +11,7 @@
 #   item     orca bot item add + cancel on a throwaway item (only inside a bot's chat; skipped elsewhere)
 #   notify   factory notify: a real toast with sound, so only when asked for
 # --dry-run prints what the Orca and toast steps would do, and does them not. Evidence: $FACTORY_VERIFY_HOME/runs/<id>/.
+# One run at a time per FACTORY_VERIFY_HOME: a second run waits for none, it fails at once.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 src="$(cd "$here/../../.." && pwd -P)"    # the checkout under test
@@ -31,6 +33,12 @@ for a in "$@"; do
 	esac
 done
 [ ${#steps[@]} -gt 0 ] || steps=(install start cleanup station item)
+case " ${steps[*]} " in *" install "*) ;; *" start "* | *" cleanup "* | *" station "* | *" notify "*) steps=(install "${steps[@]}") ;; esac
+mkdir -p "$home/runs"
+if ! mkdir "$home/lock" 2>/dev/null; then
+	echo "FAIL verify: another run holds $home/lock"; echo "     next: wait for it to finish; if no verify run is going, remove that folder"; exit 1
+fi
+trap 'rmdir "$home/lock"' EXIT
 mkdir -p "$out"
 failed=(); step=""
 
@@ -62,9 +70,10 @@ step_install() {
 	fi
 	# A workspace a failed run left behind would hold factory/ files open on Windows; remove it before wiping.
 	local wt
-	while read -r wt; do
-		[ "$wt" = "$scratch" ] || "$orca" worktree rm --worktree "path:$wt" --force --json >/dev/null 2>&1 || rm -rf "$wt"
-	done < <(git -C "$scratch" worktree list --porcelain | sed -n 's/^worktree //p')
+	while read -r wt; do  # git lists the main worktree first: tail skips it
+		if [ "$dry" = 1 ]; then fail "a failed run left the workspace $wt" "run verify.sh without --dry-run, which removes it"; return; fi
+		"$orca" worktree rm --worktree "path:$wt" --force --json >/dev/null 2>&1 || rm -rf "$wt"
+	done < <(git -C "$scratch" worktree list --porcelain | sed -n 's/^worktree //p' | tail -n +2)
 	git -C "$scratch" worktree prune; rm -rf "$scratch/.git/factory"   # the last run's state: leases, locks, logs
 	{ git -C "$scratch" rm -rfq --ignore-unmatch . >/dev/null && git -C "$scratch" clean -ffdxq; } ||
 		{ fail "could not empty the scratch repo $scratch" "close what holds files open there, or delete $home and run again"; return; }
@@ -91,7 +100,6 @@ step_install() {
 }
 
 step_start() {
-	[ -x "$scratch/factory/bin/factory" ] || { fail "no install in $scratch" "run the install step first: verify.sh install start"; return; }
 	if [ "$dry" = 1 ]; then
 		would "register $scratch in Orca once (orca repo add, repo hide), then factory start verify"; return
 	fi
@@ -104,8 +112,8 @@ step_start() {
 	factory start verify >"$out/start.brief"
 	local rc=$? wt
 	wt="$(sed -n '1s/^WORKTREE=//p' "$out/start.brief")"
-	[ "$rc" = 0 ] && [ -n "$wt" ] ||
-		{ fail "factory start exited $rc without a WORKTREE= line: $(tail -1 "$out/start.err")" "read $out/start.log; the error names what Orca or git refused"; return; }
+	[ "$rc" = 0 ] || { fail "factory start exited $rc: $(tail -1 "$out/start.err")" "read $out/start.log; the error names what Orca or git refused"; return; }
+	[ -n "$wt" ] || { fail "factory start printed no WORKTREE= line first (see $out/start.brief)" "read engine/py/factory/workspace.py start()"; return; }
 	echo "$wt" >"$out/worktree"
 	[ -d "$wt/factory" ] || { fail "factory start printed WORKTREE=$wt but no workspace with factory/ is there" "read engine/py/factory/workspace.py start()"; return; }
 	"$orca" worktree show --worktree "path:$wt" --json >>"$out/start.log" 2>&1 ||
@@ -128,7 +136,6 @@ step_cleanup() {
 }
 
 step_station() {
-	[ -d "$scratch/factory/tests" ] || { fail "no install in $scratch" "run the install step first: verify.sh install station"; return; }
 	log python "$here/station.py" "$scratch/factory" ||
 		{ fail "$(grep '^FAIL' "$out/station.out" | head -1)" "read $out/station.log; it shows each command's output over the fake GitHub"; return; }
 	echo "ok   station ($(grep -c '^ok' "$out/station.out") commands over a fake GitHub)"
@@ -151,7 +158,6 @@ step_item() {
 }
 
 step_notify() {
-	[ -x "$scratch/factory/bin/factory" ] || { fail "no install in $scratch" "run the install step first: verify.sh install notify"; return; }
 	if [ "$dry" = 1 ]; then would "factory notify: a toast titled 'Factory verify'"; return; fi
 	factory notify "Factory verify" "verify.sh notify step: this toast is expected" >/dev/null ||
 		{ fail "factory notify exited non-zero, which it never should (see $out/notify.log)" "read engine/py/factory/notify.py"; return; }
@@ -159,6 +165,10 @@ step_notify() {
 }
 
 t0=$SECONDS
-for step in "${steps[@]}"; do "step_$step" || true; done
+for step in install start cleanup station item notify; do  # always in this order, whatever order they were named in
+	case " ${steps[*]} " in *" $step "*) ;; *) continue ;; esac
+	"step_$step" && continue
+	if [ "$step" = install ]; then echo "verify: install failed, so no later step ran: they would test an older install"; break; fi
+done
 echo "verify: ${#steps[@]} steps in $((SECONDS - t0))s; evidence in $out"
 if [ ${#failed[@]} -gt 0 ]; then echo "verify: ${#failed[@]} failed: ${failed[*]}"; exit 1; fi
