@@ -4,7 +4,7 @@
 
 A bot team that builds a real product on its own: a pipeline of [Orca](https://orca.dev) bots that picks up GitHub issues, builds them, reviews, tests, and ships, with the owner only deciding design and architecture.
 
-It runs a small macOS desktop-companion app (Puff). The dev line's playbook, stations and role notes come from that project, so read them and adapt them.
+The scripts are general. A project fills in `tools/dev/verify.sh`, the settings in `factory/config.sh` (`FACTORY_RUN_APP`, `FACTORY_RELEASE`) and its role notes in `factory/roles/` ([INSTALL.md](docs/INSTALL.md) step 6).
 
 ## Watch it run
 
@@ -45,7 +45,7 @@ Run `install.sh` again to update: scripts and tests are replaced, your `config.s
 kept (`--force` replaces everything except `config.sh`).
 
 Needs macOS (or Windows, see [docs/INSTALL.md](docs/INSTALL.md)), Orca with Claude Code (Codex optional), `gh`, `jq` and a script that builds and tests
-your project. **The step-by-step guide, including what to adapt from Puff to your project, is in
+your project. **The step-by-step guide, including what each project fills in, is in
 [docs/INSTALL.md](docs/INSTALL.md).** To let your agent do it, copy `skill/orca-bot-factory` into its skills
 folder (for Claude Code, `~/.claude/skills/`).
 

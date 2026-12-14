@@ -64,11 +64,13 @@ class TempRepo:
 	def fake_orca_env(self, env: dict | None = None) -> dict:
 		"""`env` (default: this process's) with ORCA set to fake_orca.py, so the launcher never reaches the owner's Orca."""
 		script = Path(__file__).with_name("fake_orca.py")
+		# In its own folder: a file named `orca` beside the fake's `orca/workspaces/` would block that folder (POSIX).
+		(self.tmp / "bin").mkdir(exist_ok=True)
 		if host.WINDOWS:
-			wrapper = self.tmp / "orca.cmd"
+			wrapper = self.tmp / "bin" / "orca.cmd"
 			wrapper.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
 		else:
-			wrapper = self.tmp / "orca"
+			wrapper = self.tmp / "bin" / "orca"
 			wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
 			wrapper.chmod(0o755)
 		return {**(os.environ if env is None else env), "ORCA": str(wrapper)}

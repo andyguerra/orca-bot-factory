@@ -256,6 +256,29 @@ class FallbackOddByte(LeakMixin, unittest.TestCase):
 		RIG.commit("bin.txt", b"\xff" + LEAK.encode(), "bin")
 
 
+class FallbackBinaryFile(LeakMixin, unittest.TestCase):
+	"""The marker in a file git treats as binary (a NUL byte first; plain git prints only "Binary files differ")."""
+	name = "fallback/binary file"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("blob.bin", b"x\0y\n" + LEAK.encode(), "blob")
+
+
+class FallbackForcedColour(LeakMixin, unittest.TestCase):
+	"""color.ui=always in the repo config (every added line would start with an escape, not a plus)."""
+	name = "fallback/forced colour"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "color.ui", "always")
+		RIG.commit("c.txt", LEAK, "c")
+
+	@classmethod
+	def tearDownClass(cls):
+		RIG.git("config", "--unset", "color.ui")
+
+
 class FallbackOtherPatterns(unittest.TestCase):
 	"""The other shapes the fallback scan stops: an AWS key id, a private key block, a quoted api_key."""
 
