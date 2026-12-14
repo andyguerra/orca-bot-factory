@@ -13,18 +13,19 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from factory import runlog
+from factory import notify, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import ChangeId, Forge, ItemId, Refused, Tracker, Unverified, verdicts_in
 
-from . import escalate, mouse
+from . import escalate, mouse, needs
 from . import lane as lanes
 
 RESULTS = ("pass", "changes", "needs-human", "noship", "needs-mouse")
 STAGED = ("review", "qa", "design")  # the stations whose verdict is valid only while the PR is at their stage
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 NEXT_STAGE = {"review": "qa"}  # after a pass; any other station goes to approved
+NEEDS_LINE = ("review", "qa")  # the stations whose report must say what each need of their steps was done with (#26)
 
 
 def _report(path: str) -> str:
@@ -49,6 +50,9 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		raise Die(f"invalid verdict: {result}")
 	if result == "needs-mouse" and station != "qa":
 		raise Die("only QA may give needs-mouse")
+	text = _report(report)
+	if station in NEEDS_LINE:
+		needs.require(text, "the report")
 	try:
 		change = forge.get(ChangeId(pr))
 		earlier = verdicts_in(forge.comments(ChangeId(pr)))
@@ -63,11 +67,13 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 			"No verdict written; stopping this run.")
 	if not FULL_SHA.fullmatch(change.head_sha):
 		raise Die(f"could not read the HEAD of PR #{pr} ('{change.head_sha}'): no verdict written, run again later.")
-	rounds = sum(v.result == "changes" for v in earlier) + (result == "changes")
+	before = sum(v.result == "changes" for v in earlier)  # the run log's `rounds`: send-backs before this verdict
+	rounds = before + (result == "changes")
 	item = change.item
 
-	forge.comment(ChangeId(pr), f"<!-- factory:{station}:{result} sha={change.head_sha} -->\n### {station} · {result}\n\n{_report(report)}")
+	forge.comment(ChangeId(pr), f"<!-- factory:{station}:{result} sha={change.head_sha} -->\n### {station} · {result}\n\n{text}")
 	logged = result
+	alert = ""  # the reason for the owner's alert when the PR moves to needs-human
 	if result == "pass":
 		nxt = NEXT_STAGE.get(station, "approved")
 		_stage(tracker, forge, pr, item, nxt, nxt)
@@ -75,6 +81,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		if rounds > ctx.cfg.int("FACTORY_MAX_ROUNDS", 2):
 			_stage(tracker, forge, pr, item, "needs-human", "needs-human")
 			logged = "stuck"
+			alert = f"{station} sent PR #{pr} back {rounds} times, past the round limit"
 		else:
 			_stage(tracker, forge, pr, item, "rework", "building")
 			# Sonnet gets one round to fix its own work; a second send-back moves it to Opus. (Before 30/11 it moved on the first:
@@ -86,6 +93,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 					pass
 	else:  # needs-human, noship, needs-mouse
 		_stage(tracker, forge, pr, item, "needs-human", "needs-human")
+		alert = f"{station} gave {result} on PR #{pr}"
 		if result == "needs-mouse":
 			forge.set_flags(ChangeId(pr), add=["qa:needs-mouse"])
 	if station == "qa":  # a QA verdict ends the QA run: release the mouse if that run still holds it for this PR
@@ -93,7 +101,9 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 			mouse.release(ctx, pr)
 		except Die:
 			pass
-	runlog.append(ctx, station, f"pr#{pr}", logged, str(rounds))
+	runlog.append(ctx, station, f"pr#{pr}", logged, str(before))
+	if alert:
+		notify.needs_human(item or pr, alert)
 	return logged, rounds
 
 

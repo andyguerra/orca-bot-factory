@@ -37,10 +37,10 @@ if [ "$force" != 1 ] && [ -f "$f/stations.tsv" ]; then
 fi
 
 mkdir -p "$f/bin" "$f/tests"
-rm -f "$f"/bin/*.sh "$f"/tests/*.sh "$f"/tests/*.py   # code: a script this version no longer ships must not linger
+rm -f "$f"/bin/*.sh "$f"/bin/*.ps1 "$f"/tests/*.sh "$f"/tests/*.py   # code: a script this version no longer ships must not linger
 
 # 1. Code: engine first, then the line (a line may replace an engine script on purpose).
-cp "$here"/engine/bin/*.sh "$here/engine/bin/factory" "$here/engine/bin/factory.cmd" "$f/bin/"
+cp "$here"/engine/bin/*.sh "$here"/engine/bin/*.ps1 "$here/engine/bin/factory" "$here/engine/bin/factory.cmd" "$f/bin/"
 rm -rf "$f/py" && cp -R "$here/engine/py" "$f/py"
 [ ! -d "$src/py" ] || cp -R "$src"/py/. "$f/py/"   # the line's Python commands: factory/py/line/
 find "$f/py" -name __pycache__ -prune -exec rm -rf {} +

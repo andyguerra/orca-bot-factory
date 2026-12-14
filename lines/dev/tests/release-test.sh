@@ -17,6 +17,7 @@ git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t commit 
 cp -R "$src" "$repo/factory"
 printf 'FACTORY_BASE="main"\nFACTORY_MAIN_CHECKOUT="%s"\n' "$repo" >>"$repo/factory/config.sh"
 # The project's release command records where it ran and which commit it got.
+# shellcheck disable=SC2016 # the release command expands $(pwd -P) and $FACTORY_RELEASE_SHA when it runs, not here
 printf 'FACTORY_RELEASE='"'"'echo "$(pwd -P) $FACTORY_RELEASE_SHA" >"%s/installed"'"'"'\n' "$tmp" >>"$repo/factory/config.sh"
 state="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/factory"
 runs="$state/runs.jsonl"
@@ -53,4 +54,5 @@ check "K3 records the release" "$sha" "$(cat "$state/last-release")"
 check "K3 logs installed" installed "$(jq -r --arg s "$sha" 'select(.station=="release" and .ref==$s)|.result' "$runs")"
 check "K3 removes the worktree" no "$([ -d "$state/release-wt" ] && echo yes || echo no)"
 
-[ "$fails" -eq 0 ] && echo "PASS" || { echo "$fails failed"; exit 1; }
+[ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
+echo "PASS"

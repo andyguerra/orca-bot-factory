@@ -2,7 +2,7 @@
 
 Character and craft principles are in the bot's SOUL.md (`~/.orca/bots/`), shared by every project. This file holds only what is specific to Puff.
 
-- Merge: `factory ship`. Release: `factory/bin/release.sh` (qualifies in staging before replacing `/Applications/Puff.app` on the team's machine, per AGENTS.md; it does not reach users). Digest: `factory digest`, posted to the pinned issue.
+- Merge: `factory ship`. Release: `factory/bin/release.sh` (qualifies in staging before replacing `/Applications/Puff.app` on the team's machine, per AGENTS.md; it does not reach users). Digest: `factory digest`, posted to the pinned issue. Merge and release only with these, never a generic shipping or PR-watching workflow.
 
 ## Release criteria
 

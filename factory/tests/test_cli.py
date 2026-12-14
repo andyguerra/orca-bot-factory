@@ -88,7 +88,8 @@ class ReaderLeavesEarlyTest(unittest.TestCase):
 		with TempRepo() as r:
 			r.publish()
 			launcher = r.factory / "bin" / ("factory.cmd" if host.WINDOWS else "factory")
-			p = subprocess.Popen([str(launcher), "start", "review"], cwd=r.tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+			p = subprocess.Popen([str(launcher), "start", "review"], cwd=r.tmp, env=r.fake_orca_env(), stdout=subprocess.PIPE,
+				stderr=subprocess.PIPE)
 			first = p.stdout.readline()
 			p.stdout.close()
 			err = p.stderr.read()

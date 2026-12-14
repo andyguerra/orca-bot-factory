@@ -1,6 +1,7 @@
 """open-pr <item>: opens the PR (or sends an existing PR back to review). Requires a green gate on HEAD.
 
-The builder writes a reader summary to <state folder>/summary-<item>.md before calling it. Prints PR=<id>.
+The builder writes a reader summary to <state folder>/summary-<item>.md before calling it, with its `Needs:` line (needs.py).
+Prints PR=<id>.
 """
 from __future__ import annotations
 
@@ -12,16 +13,17 @@ from factory.errors import Die, Usage
 from factory.ports import CheckState, Forge, ItemId, Tracker
 
 from . import lane as lanes
-from . import worktree
-
-NO_SUMMARY = "(the Builder wrote no summary)"
+from . import needs, worktree
 
 
 def _summary(ctx: Context, item: str) -> str:
+	path = ctx.state_dir / f"summary-{item}.md"
 	try:
-		return (ctx.state_dir / f"summary-{item}.md").read_text(encoding="utf-8", errors="replace").rstrip("\n")
+		text = path.read_text(encoding="utf-8", errors="replace").rstrip("\n")
 	except OSError:
-		return NO_SUMMARY
+		text = ""
+	needs.require(text, str(path))
+	return text
 
 
 def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Path) -> str:
@@ -32,12 +34,13 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Pa
 	branch = worktree.branch(repo)
 	item = tracker.get(ItemId(item_id))
 	lane = lanes.lane_of(item.flags)
+	summary = _summary(ctx, item.id)
 	found = forge.find_open(branch)
 	if found:
 		pr = found.id
 	else:
 		context = ctx.cfg.get("FACTORY_STATUS_CONTEXT") or "factory/checks"
-		body = f"{_summary(ctx, item.id)}\n\n---\nBuilder·{lane} · gate `{context}` green on {sha[:12]}"
+		body = f"{summary}\n\n---\nBuilder·{lane} · gate `{context}` green on {sha[:12]}"
 		pr = forge.open(branch, worktree.base(ctx), item.title, body, item.id, [f"builder:{lane}"])
 	size = lanes.size_of(item.flags)
 	if size:
