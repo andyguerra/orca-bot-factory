@@ -77,12 +77,18 @@ class LockTest(MouseCase):
 
 		def one():
 			start.wait()
-			codes.append(self.claim(n))
+			try:
+				codes.append(mouse.run(self.rig.ctx, self.rig.tracker, self.rig.forge, ["claim", str(n)]))
+			except Die:
+				codes.append(1)
 		threads = [threading.Thread(target=one) for _ in range(4)]
-		for t in threads:
-			t.start()
-		for t in threads:
-			t.join()
+		# One redirect for all four threads: redirect_stdout swaps the process-wide sys.stdout, so threads that each
+		# redirect and finish out of order leave a StringIO behind, and `factory test` then crashes at exit.
+		with contextlib.redirect_stdout(io.StringIO()):
+			for t in threads:
+				t.start()
+			for t in threads:
+				t.join()
 		return codes
 
 	def test_four_overlapping_QA_runs_exactly_one_gets_the_mouse(self):
