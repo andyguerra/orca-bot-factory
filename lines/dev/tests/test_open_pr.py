@@ -114,6 +114,15 @@ class OpenPrTest(unittest.TestCase):
 		self.open()
 		self.assertEqual(self.body("opus"), self.gh.items[8]["body"])
 
+	def test_the_branch_PR_of_another_item_is_not_rewritten(self):
+		"""#40 review: open-pr 9 on item 7's branch would turn PR #8 into `Closes #9`."""
+		self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework"], body="x\n\n<!-- factory:item=7 -->")
+		self.gh.add_issue(number=9, labels=["factory:building", "builder:sonnet"])
+		(self.rig.ctx.state_dir / "summary-9.md").write_text(SUMMARY, encoding="utf-8", newline="\n")
+		with self.assertRaises(Die):
+			self.open("9")
+		self.assertEqual("x\n\n<!-- factory:item=7 -->", self.gh.items[8]["body"])
+
 	def test_no_green_status_no_PR(self):
 		for state in (None, "pending", "failure"):
 			with self.subTest(state=state):

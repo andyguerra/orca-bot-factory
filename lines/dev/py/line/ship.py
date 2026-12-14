@@ -78,7 +78,8 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 	if not ITEM_MARK.search(change.body):  # #40: after the merge nothing would move or close the item
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:no-item-mark")
-		notify.needs_human(id, "PR has no factory:item mark; the item would be orphaned")
+		notify.needs_human(id, "PR has no factory:item mark; the item would be orphaned. "
+			"Send it to rework: open-pr writes the description again")
 		return f"PR={id} BLOCKED no item mark"
 	sha = change.head_sha
 	approved = approved_sha(change, forge.comments(id))
@@ -98,7 +99,7 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 	if forge.check(sha) != CheckState.SUCCESS:
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:gate-not-green")
-		notify.needs_human(change.item or id, f"the gate is not green on PR #{id}'s HEAD, so it was not merged")
+		notify.needs_human(change.item, f"the gate is not green on PR #{id}'s HEAD, so it was not merged")
 		return f"PR={id} BLOCKED gate"
 	result = forge.merge(id, sha)  # only the commit that passed the gate: if the HEAD moved, the base stays as it was
 	if result == MergeResult.MERGED:
@@ -117,7 +118,7 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 		return f"PR={id} BLOCKED head changed"
 	forge.set_stage(id, "needs-human")
 	runlog.append(ctx, "shipper", ref, "blocked:merge")
-	notify.needs_human(change.item or id, f"PR #{id} could not be merged (conflict?)")
+	notify.needs_human(change.item, f"PR #{id} could not be merged (conflict?)")
 	return f"PR={id} BLOCKED merge (conflict?)"
 
 
@@ -126,14 +127,13 @@ def _close(ctx: Context, tracker: Tracker, change: Change) -> None:
 	try:
 		tracker.close(change.item)
 	except (Refused, Unverified) as e:
-		runlog.append(ctx, "shipper", f"pr#{change.id}", "item-not-closed", "0", str(e))
+		runlog.append(ctx, "shipper", f"issue#{change.item}", "item-not-closed", "0", str(e))  # the PR is done; its item waits
 		notify.needs_human(change.item, f"PR #{change.id} merged, but its item {change.item} could not be closed: {e}")
 
 
 def _to_review(tracker: Tracker, forge: Forge, change: Change) -> None:
 	forge.set_stage(change.id, "review")
-	if change.item:
-		tracker.set_stage(change.item, "review")
+	tracker.set_stage(change.item, "review")
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:

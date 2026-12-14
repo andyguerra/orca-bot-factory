@@ -437,10 +437,12 @@ class GitHubForge(_Repo):
 
 
 def _naming(body: str, item: ItemId) -> str:
-	"""The body names the item twice: the mark, which `item_in` reads, and `Closes #N`, which closes the issue on merge."""
+	"""The body names the item twice: the mark, which `item_in` reads, and `Closes #N`, which closes the issue on merge.
+	A mark the summary quotes does not count: the body's last mark is always this item's."""
 	if str(item).isdigit() and not re.search(rf"\bcloses\s+#{item}\b", body, re.IGNORECASE):
 		body = f"Closes #{item}\n\n{body}"
-	if not ITEM_MARK.search(body):
+	marks = ITEM_MARK.findall(body)
+	if not marks or marks[-1] != str(item):
 		body = f"{body}\n\n<!-- factory:item={item} -->"
 	return body
 

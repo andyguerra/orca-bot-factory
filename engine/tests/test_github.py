@@ -298,6 +298,17 @@ class ItemMarkTest(GitHubCase):
 		self.forge.update_body(str(n), "new", "5")
 		self.assertEqual("Closes #5\n\nnew\n\n<!-- factory:item=5 -->", self.forge.get(str(n)).body)
 
+	def test_a_mark_the_summary_quotes_does_not_name_the_item(self):
+		"""#40 review: the summary for #5 quotes another item's mark; open and update_body still name #5."""
+		for quoted in ("13", "N"):
+			with self.subTest(quoted=quoted):
+				summary = f"Same failure as #13, whose body lost `<!-- factory:item={quoted} -->`.\n\nNeeds: x → by hand"
+				made = self.forge.open(f"b{quoted}", "main", "T", summary, "5", [])
+				self.assertEqual("5", self.forge.get(made).item)
+				n = self.gh.add_pr(body="Closes #5\n\nold\n\n<!-- factory:item=5 -->")
+				self.forge.update_body(str(n), summary, "5")
+				self.assertEqual("5", self.forge.get(str(n)).item)
+
 	def test_close_closes_an_open_item_once(self):
 		n = self.gh.add_issue()
 		self.tracker.close(str(n))

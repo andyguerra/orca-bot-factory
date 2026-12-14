@@ -127,13 +127,14 @@ class Tracker(Protocol):
 	def comment(self, id: ItemId, markdown: str) -> None: ...
 	def create(self, title: str, body: str, stage: Stage, flags: Iterable[str]) -> ItemId: ...
 	def open_dependencies(self, id: ItemId) -> list[ItemId]: ...    # raises Unverified when unreadable
-	def close(self, id: ItemId, note: str) -> None: ...
+	def close(self, id: ItemId) -> None: ...                         # done; nothing when already closed
 	def thread(self, name: str) -> ItemId: ...                      # digest, liaison, compass
 
 class Forge(Protocol):
 	def get(self, id: ChangeId) -> Change: ...
 	def query(self, stage: Stage, flags: Iterable[str] = ()) -> list[ChangeId]: ...
 	def open(self, branch: str, title: str, body: str, item: ItemId, flags: Iterable[str]) -> ChangeId: ...
+	def update_body(self, id: ChangeId, body: str, item: ItemId) -> None: ...  # names the item as `open` does
 	def set_stage(self, id: ChangeId, stage: Stage) -> None: ...
 	def set_flags(self, id: ChangeId, add=(), remove=()) -> None: ...
 	def take_flag(self, id: ChangeId, flag: str) -> bool: ...
@@ -149,11 +150,11 @@ The station logic, such as claim, verdict, ship, and escalate, becomes plain fun
 ### Decisions inside the model
 
 - **Stage stays a label in every tracker.** GitHub uses `factory:ready`. Jira uses a label with a configurable prefix, `factory-ready` by default, because Jira labels allow no spaces and the colon has not been tested. The label is the source of truth, so the factory works with any Jira workflow and needs no Jira admin. Jira status becomes an optional board mirror, the same job `project_sync` does for the GitHub Project today. The mirror maps a stage to a status name and moves the item by transition name at run time, never by a saved transition id. A stage with no mapped status leaves the board alone.
-- **The pull request finds its item through a hidden marker,** `<!-- factory:item=ABC-123 -->`, in the PR body. The GitHub tracker adds `Closes #N`, and the Jira tracker puts the key in the PR title so Jira's development panel links it. This removes the GraphQL `closingIssuesReferences` call in the shell helper that finds a pull request's issue, which works only when issues and pull requests live in the same GitHub repository.
+- **The pull request finds its item through a hidden marker,** `<!-- factory:item=ABC-123 -->`, in the PR body. The last marker in the body counts, and `open` and `update_body` always end the body with the item's own, so a summary that quotes another item's marker cannot stand in for it. The GitHub tracker adds `Closes #N`, and the Jira tracker puts the key in the PR title so Jira's development panel links it. This removes the GraphQL `closingIssuesReferences` call in the shell helper that finds a pull request's issue, which works only when issues and pull requests live in the same GitHub repository.
 - **Dependencies keep the body convention.** The line `Depends on: #12, ABC-7` works in every tracker, and the parser accepts both id shapes. A tracker may also read native links, such as Jira "is blocked by". An unreadable dependency still raises `Unverified` and never counts as closed.
 - **Trust stays in the adapter.** GitHub checks the author. Jira checks the reporter's account id against `FACTORY_OWNER_JIRA`. Jira projects often have many reporters, so this rule matters more there than on GitHub.
 - **`take_flag` is the mouse rule.** The GitHub version is the current label DELETE that fails with 404 when the label is already gone. Jira has no conditional label delete. The Jira version must remove the label and then read the issue history to confirm that this run removed it. Until that exists, keep `qa:mouse-ok` on the forge side, where it lives today anyway.
-- **Closing an item on merge is explicit.** GitHub closes the issue through `Closes #N`, so `close` does nothing there. Jira needs `ship` to call `close`, which transitions to the mapped done status.
+- **Closing an item on merge is explicit.** `ship` calls `close` after every merge. On GitHub `Closes #N` usually closed the issue already, so `close` does nothing then; it still closes an issue whose `Closes #N` line was lost (#40). On Jira `close` transitions to the mapped done status.
 - **One item, one repository.** A factory install serves one repository, and one item produces one pull request in it. A GitHub issue already lives in its repository. A Jira project often spans several repositories, so each install reads only its own items through a JQL filter in config, such as `component = app` or `labels = repo-app`. When work touches two repositories, the Navigator splits it into one item per repository and links them with a `Depends on:` line. The bots stay shared across repositories, as they are today.
 - **Several trackers at once.** One install may read items from more than one tracker, for example Jira for product work and GitHub issues for the threads the bots open themselves (digest, ideas, feedback). `FACTORY_TRACKERS="jira github"` lists them; the first one is where new items and standing threads go unless a thread names its own. A composite tracker sends each call on an id to the tracker that owns it (`123` and `ABC-123` cannot be confused), merges `query` results, and orders them by creation time, because "lowest id first" means nothing across trackers. Each tracker keeps its own trust rule. Station code never assumes one tracker and never reads an id as a number. The forge stays one per install (GitHub).
 - **Item ids are opaque strings.** Branch names become `factory/ABC-123-<slug>`. The run log writes `issue#ABC-123`. That breaks the current wording of `bot-run-log-v1.schema.json`, which says `issue#<n>`, and probably the [Bot Metrics](https://github.com/ngoclinh93qt/orca-bot-metrics) parser. Agree on a v1.1 with the Bot Metrics author before Jira lands.

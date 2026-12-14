@@ -264,7 +264,7 @@ class GateAndMergeTest(ShipCase):
 		self.gh.fail("PATCH", "issues/3")
 		self.assertEqual("PR=7 MERGED", self.only())
 		self.assertTrue(self.merged())
-		self.assertEqual([("pr#7", "merged"), ("pr#7", "item-not-closed")], self.results())
+		self.assertEqual([("pr#7", "merged"), ("issue#3", "item-not-closed")], self.results())
 		self.assertEqual([("3", "PR #7 merged, but its item 3 could not be closed")], [(n, r.split(":")[0]) for n, r in self.rig.alerts])
 
 	def test_only_approved_PRs_are_looked_at_oldest_first(self):
@@ -297,7 +297,16 @@ class ItemMarkTest(ShipCase):
 				self.assertEqual({"factory:needs-human"}, self.labels())
 				self.assertEqual("open", self.gh.items[3]["state"])
 				self.assertEqual([("pr#7", "blocked:no-item-mark")], self.results())
-				self.assertEqual([("7", "PR has no factory:item mark; the item would be orphaned")], self.rig.alerts)
+				self.assertEqual([("7", "PR has no factory:item mark; the item would be orphaned. "
+					"Send it to rework: open-pr writes the description again")], self.rig.alerts)
+
+	def test_a_mark_the_summary_quotes_is_not_the_item_that_closes(self):
+		"""#40 review: the summary for item 3 quotes the mark of 13; the merge closes 3 and leaves 13 alone."""
+		self.gh.add_issue(number=13, labels=["factory:building"])
+		self.pr(A, comments=[mark("qa", "pass", A)],
+			body="Closes #3\n\nSame failure as #13, whose body lost `<!-- factory:item=13 -->`.\n\n<!-- factory:item=3 -->")
+		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual(("closed", "open"), (self.gh.items[3]["state"], self.gh.items[13]["state"]))
 
 
 class CarriedTest(ShipCase):

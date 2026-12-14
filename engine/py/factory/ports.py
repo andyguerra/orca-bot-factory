@@ -98,10 +98,11 @@ def verdicts_in(comments: Iterable[Comment]) -> list[Verdict]:
 
 
 def item_in(body: str) -> ItemId | None:
-	"""The item a change's body names: the factory's mark, else the first `Closes #N` (older changes have only that)."""
-	m = ITEM_MARK.search(body)
-	if m:
-		return ItemId(m.group(1))
+	"""The item a change's body names: the factory's mark, else the first `Closes #N` (older changes have only that).
+	The last mark counts: the factory writes it at the end, and the summary above it may quote another one."""
+	marks = ITEM_MARK.findall(body)
+	if marks:
+		return ItemId(marks[-1])
 	m = CLOSES.search(body)
 	return ItemId(m.group(1)) if m else None
 
