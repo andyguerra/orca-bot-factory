@@ -57,9 +57,11 @@ def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list
 	# against the other parent it would replay what the base already holds (an upstream merge, #36). Read as bytes: a line
 	# with a non-UTF-8 byte must not be dropped. Output options are pinned so the user's git config cannot hide a line:
 	# --text prints a binary file's lines (else only "Binary files differ"), --no-color keeps a colour escape from
-	# hiding the leading "+", --no-ext-diff stops an external diff driver from changing what is printed.
-	opts = ("--text", "--no-color", "--no-ext-diff")
-	history = _git_bytes(repo, "log", "-p", *opts, "--diff-merges=first-parent", "--format=commit %h", span)
+	# hiding the leading "+", --no-ext-diff stops an external diff driver from changing what is printed, --no-textconv
+	# prints the file, not a textconv driver's conversion of it, and --root prints a root commit's diff even with
+	# log.showRoot=false (an unrelated history merged in).
+	opts = ("--text", "--no-color", "--no-ext-diff", "--no-textconv")
+	history = _git_bytes(repo, "log", "-p", *opts, "--root", "--diff-merges=first-parent", "--format=commit %h", span)
 	combined = _git_bytes(repo, "diff", *opts, f"origin/{base}...HEAD")
 	if history.returncode != 0 or combined.returncode != 0:
 		return 2, [*lines, "scanner error: git log/diff failed"]
