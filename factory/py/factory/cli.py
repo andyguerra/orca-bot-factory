@@ -13,7 +13,7 @@ import traceback
 import unittest
 from pathlib import Path
 
-from . import cleanup, context, has_improve, host, improver_mark, label, lease, limits, runlog, setup_bots, stage, tick, workspace
+from . import cleanup, context, has_improve, host, improver_mark, label, lease, limits, notify, runlog, setup_bots, stage, tick, workspace
 from .config import Config
 from .errors import Die, Usage
 from .orca import Orca
@@ -30,6 +30,7 @@ USAGE = """usage: factory <command> [arguments]
   lease start|done <key>:<at>                       mark this run's lease started, or release it
   limited codex|fable                               exit 0 when that model is out of limit
   log-run <station> <ref> <result> [rounds] [note]   append one line to the run log
+  notify "<title>" "<text>"                         a desktop alert with sound for the owner (never fails the caller)
   setup-bots                                        create or update the Orca automation that runs the scheduler (FACTORY_SCHEDULER)
   stage issue|pr <id> <stage> [reason]              move an item or a change to a stage; the reason is commented and logged
   start <station> [<key>:<at>]                      make this run's worktree; print WORKTREE=<path> and the brief
@@ -196,7 +197,7 @@ def _test(args: list[str]) -> int:
 
 COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "has-improve": _ported(has_improve),
 	"improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
-	"log-run": _log_run, "setup-bots": _setup_bots, "stage": _ported(stage), "start": _start, "test": _test, "tick": _tick}
+	"log-run": _log_run, "notify": notify.run, "setup-bots": _setup_bots, "stage": _ported(stage), "start": _start, "test": _test, "tick": _tick}
 
 
 def main(argv: list[str]) -> int:
