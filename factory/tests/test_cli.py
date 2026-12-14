@@ -119,6 +119,21 @@ class TestRunTest(unittest.TestCase):
 		self.assertEqual(1, code)
 		self.assertEqual("factory test: 2 failed: test_tailprobe.T.test_wrong, test_tailprobe.T.test_broken", last)
 
+	def test_a_test_that_leaves_stdout_replaced_fails_the_run(self):
+		import sys
+		import tempfile
+		from pathlib import Path
+		with tempfile.TemporaryDirectory() as d:
+			Path(d, "test_leak.py").write_text(
+				"import io, sys, unittest\nclass T(unittest.TestCase):\n\tdef test_ok(self): sys.stdout = io.StringIO()\n",
+				encoding="utf-8")
+			out = io.StringIO()
+			before = sys.stdout
+			code = cli.run_tests(Path(d), "test_leak.py", out)
+		self.assertIs(before, sys.stdout)
+		self.assertEqual(1, code)
+		self.assertEqual("factory test: 1 failed: a test left sys.stdout replaced", out.getvalue().rstrip("\n").splitlines()[-1])
+
 	def test_a_green_run_adds_no_line(self):
 		import tempfile
 		from pathlib import Path

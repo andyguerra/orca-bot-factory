@@ -183,12 +183,16 @@ def _improver_mark(args: list[str]) -> int:
 def run_tests(tests: Path, pattern: str, stream=None) -> int:
 	"""Runs the tests; the last line names every failed one, so a caller keeping only the tail still knows which (#16)."""
 	stream = stream or sys.stderr
+	stdout = sys.stdout
 	suite = unittest.defaultTestLoader.discover(str(tests), pattern=pattern, top_level_dir=str(tests))
 	result = unittest.TextTestRunner(stream=stream, verbosity=2).run(suite)
 	failed = [t.id() for t, _ in result.failures + result.errors]
+	if sys.stdout is not stdout:  # a redirect left behind, as #55's racing threads did, would swallow later output
+		sys.stdout = stdout
+		failed.append("a test left sys.stdout replaced")
 	if failed:
 		print(f"factory test: {len(failed)} failed: {', '.join(failed)}", file=stream)
-	return 0 if result.wasSuccessful() and result.testsRun > 0 else 1
+	return 0 if not failed and result.wasSuccessful() and result.testsRun > 0 else 1
 
 
 def _test(args: list[str]) -> int:
