@@ -66,6 +66,7 @@ def all_gate_logs() -> str:
 class LeakMixin:
 	"""One planted secret, the gate run once. Subclasses plant it (`plant`) and may name a scanner (`gitleaks`)."""
 	name = ""
+	reason = "secret"  # the word after GATE=fail: the gate must give
 
 	@classmethod
 	def plant(cls):
@@ -89,7 +90,7 @@ class LeakMixin:
 	def test_gate_fails(self):
 		"""gate fails"""
 		self.assertEqual(1, self.rc, self.why)
-		self.assertIn("GATE=fail:", self.out)
+		self.assertIn(f"GATE=fail:{self.reason} (not pushed)", self.out)
 
 	def test_no_marker_in_stdout_stderr(self):
 		"""no marker in stdout/stderr"""
@@ -121,6 +122,7 @@ class FallbackSecret(LeakMixin, unittest.TestCase):
 
 class FallbackError(LeakMixin, unittest.TestCase):
 	name = "fallback/error"
+	reason = "scanner"
 
 	@classmethod
 	def plant(cls):
@@ -156,6 +158,7 @@ class GitleaksSecret(LeakMixin, unittest.TestCase):
 
 
 class GitleaksError(LeakMixin, unittest.TestCase):
+	reason = "scanner"
 	name = "gitleaks/error"
 
 	@classmethod
@@ -348,6 +351,74 @@ class FallbackForcedColour(LeakMixin, unittest.TestCase):
 	@classmethod
 	def tearDownClass(cls):
 		RIG.git("config", "--unset", "color.ui")
+
+
+class FallbackTextconv(LeakMixin, unittest.TestCase):
+	"""A textconv driver (prints nothing) on *.dat; the marker is added and removed, so only the history scan can see it."""
+	name = "fallback/textconv"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "diff.hide.textconv", "true")
+		RIG.commit(".gitattributes", "*.dat diff=hide\n", "attributes")
+		RIG.commit("k.dat", LEAK, "k")
+		RIG.git("rm", "-q", "k.dat")
+		RIG.git("commit", "-q", "-m", "remove it")
+
+	@classmethod
+	def tearDownClass(cls):
+		RIG.git("config", "--unset", "diff.hide.textconv")
+
+
+class FallbackExternalDiff(LeakMixin, unittest.TestCase):
+	"""diff.external prints nothing: `git diff` would use it, so the marker (kept in the final diff) must still be seen."""
+	name = "fallback/external diff"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "diff.external", "true")
+		RIG.commit("e.txt", LEAK, "e")
+
+	@classmethod
+	def tearDownClass(cls):
+		RIG.git("config", "--unset", "diff.external")
+
+
+class FallbackRootCommit(LeakMixin, unittest.TestCase):
+	"""log.showRoot=false and the marker added in an unrelated root commit, removed in its next one, the history merged in."""
+	name = "fallback/root commit"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "log.showRoot", "false")
+		RIG.git("checkout", "-q", "-f", "--orphan", "unrelated")
+		RIG.git("rm", "-rf", "-q", ".")
+		RIG.commit("root.txt", LEAK, "root")
+		RIG.git("rm", "-q", "root.txt")
+		RIG.git("commit", "-q", "-m", "remove it")
+		RIG.git("checkout", "-q", "-f", "factory/test")
+		RIG.git("merge", "-q", "--no-ff", "--allow-unrelated-histories", "-m", "merge unrelated", "unrelated")
+
+	@classmethod
+	def tearDownClass(cls):
+		RIG.git("config", "--unset", "log.showRoot")
+
+
+class FallbackOptionsOnBothCommands(unittest.TestCase):
+	"""Each git command of the scan (both logs and the diff) gets every pinned option: one that keeps them hides nothing from the other."""
+
+	def test_log_and_diff_both_pass_the_options(self):
+		RIG.reset()
+		RIG.fresh_branch("factory/test", pushed=True)
+		seen = []
+		real = gate._git_bytes
+		with mock.patch.object(gate, "_git_bytes", side_effect=lambda repo, *a: (seen.append(a), real(repo, *a))[1]):
+			gate.scan_secrets(RIG.root, "main", None)
+		self.assertEqual(["log", "log", "diff"], [a[0] for a in seen])
+		for a in seen:
+			for opt in ("--text", "--no-color", "--no-ext-diff", "--no-textconv"):
+				self.assertIn(opt, a)
+		self.assertIn("--root", seen[0])
 
 
 class FallbackOtherPatterns(unittest.TestCase):
