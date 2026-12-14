@@ -35,6 +35,7 @@ class PostTest(unittest.TestCase):
 		self.gh = self.rig.gh
 		self.gh.add_issue(number=7, title="Split the store", labels=["factory:arch"])
 		self.file = self.rig.ctx.state_dir / "record.md"
+		self.addCleanup(self.file.unlink, missing_ok=True)
 
 	def post(self, *args: str) -> str:
 		out = io.StringIO()
@@ -62,9 +63,6 @@ class PostTest(unittest.TestCase):
 		for station, args in RECORDS:
 			for text in ("Root cause: …\n", "Root cause: …\nNeeds: a retrospective\n"):
 				with self.subTest(station=station, text=text):
-					self.rig.reset()
-					self.gh = self.rig.gh
-					self.gh.add_issue(number=7, title="Split the store", labels=["factory:arch"])
 					self.write(text)
 					with self.assertRaises(Die) as e:
 						self.post(*args)
@@ -73,14 +71,13 @@ class PostTest(unittest.TestCase):
 					self.assertEqual([], self.gh.comments(7))
 
 	def test_a_missing_file_is_refused(self):
-		self.file.unlink(missing_ok=True)
 		with self.assertRaises(Die) as e:
 			self.post("7", "{file}")
 		self.assertIn(f"cannot read {self.file}", str(e.exception))
 		self.assertEqual([], self.gh.comments(7))
 
 	def test_usage(self):
-		for args in ([], ["7"], ["new", "{file}"], ["new", "{file}", ""], ["7", "{file}", "extra"], ["new", "{file}"]):
+		for args in ([], ["7"], ["new", "{file}"], ["new", "{file}", ""], ["7", "{file}", "extra"]):
 			with self.subTest(args=args), self.assertRaises(Usage):
 				self.post(*args)
 
