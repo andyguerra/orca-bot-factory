@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import {
-  applySouls, botPrompt, botStates, jobCommand, launch, live, readFactoryFile, repoInfo, setPaused, startJob, writeFactoryFile,
+  applySouls, botPrompt, botStates, jobCommand, launch, live, parseStatus, readFactoryFile, repoInfo, setPaused, startJob, writeFactoryFile,
   type Env, type Job
 } from './core'
 import { git, makeMachine, SRC } from './fixture'
@@ -85,6 +85,15 @@ test('checks and saves the station table through the engine', async () => {
     const edited = table.replace(/^(build-opus\t[^\t]*\t[^\t]*\t[^\t]*\t[^\t]*\t)[^\t]*/m, '$10 9 * * *')
     assert.deepEqual(await writeFactoryFile(env, repo, 'stations.tsv', edited), { ok: true, problems: [] })
     assert.ok(readFactoryFile(repo, 'stations.tsv')!.includes('0 9 * * *'))
+    // Saves that overlap (a double click, or an edit saved while the last save is checked) never share a temp file.
+    const both = await Promise.all([writeFactoryFile(env, repo, 'stations.tsv', table), writeFactoryFile(env, repo, 'stations.tsv', table)])
+    assert.deepEqual(both, [{ ok: true, problems: [] }, { ok: true, problems: [] }])
+    assert.equal(readFactoryFile(repo, 'stations.tsv'), table)
+    const [good, bad] = await Promise.all([writeFactoryFile(env, repo, 'stations.tsv', edited), writeFactoryFile(env, repo, 'stations.tsv', broken)])
+    assert.deepEqual([good.ok, bad.ok], [true, false])
+    assert.match(bad.problems.join('\n'), /a station row needs at least 6 TAB-separated columns/)
+    assert.equal(readFactoryFile(repo, 'stations.tsv'), edited)
+    assert.deepEqual(fs.readdirSync(path.join(repo, 'factory')).filter((f) => f.startsWith('stations.tsv.tmp')), [])
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
@@ -123,6 +132,17 @@ test('finds the team in Orca, prompts for the missing bots and writes their soul
     fs.writeFileSync(path.join(d, 'SOUL.md'), 'Builds things.\n')
     assert.deepEqual(applySouls(env).kept, [path.join(d, 'SOUL.orig.md')])
     assert.deepEqual(fs.readdirSync(d).filter((f) => f.startsWith('SOUL.orig')).sort(), ['SOUL.orig-2.md', 'SOUL.orig.md'])
+    // A soul that is not UTF-8 ("caña" saved as Windows-1252) is backed up byte for byte.
+    const cp1252 = Buffer.from([0x63, 0x61, 0xf1, 0x61, 0x0a])
+    fs.writeFileSync(path.join(d, 'SOUL.md'), cp1252)
+    assert.deepEqual(applySouls(env).kept, [path.join(d, 'SOUL.orig-3.md')])
+    assert.ok(fs.readFileSync(path.join(d, 'SOUL.orig-3.md')).equals(cp1252))
+    // A SOUL.md that cannot be read is left alone, with no backup.
+    fs.rmSync(path.join(d, 'SOUL.md'))
+    fs.mkdirSync(path.join(d, 'SOUL.md'))
+    const r = applySouls(env)
+    assert.deepEqual([r.applied, r.kept, r.unreadable], [[], [], ['Dinesh']])
+    assert.ok(fs.statSync(path.join(d, 'SOUL.md')).isDirectory())
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
@@ -133,6 +153,27 @@ test('refuses to hand cmd.exe a word it would expand', () => {
   for (const [cmd, args] of [['C:\\100%\\factory.cmd', []], ['C:\\f\\factory.cmd', ['C:\\a^b']], ['C:\\f\\factory.cmd', ['say "hi"']]] as const)
     assert.throws(() => launch(cmd, [...args], true), /rename the folder/)
   assert.deepEqual(launch('git', ['%x%'], true), ['git', ['%x%'], {}])
+})
+
+// A `factory status --json` answer of schema 1, written here and never produced by this commit's engine: a repository that
+// committed a factory/ of schema 1 keeps that engine, so the panel must keep reading this exact text (ADR 0001).
+const STATUS_V1 = `{"schema": 1, "line": "dev", "scheduler": "nhip", "automations": [{"name": "app \\u00b7 Nh\\u1ecbp", "id": "a1", "enabled": true}],
+  "paused": true, "last_tick": 1797267600, "stations": [{"key": "build-opus", "bot": "Dinesh"}, {"key": "qa", "bot": "Big Head"}]}`
+
+test('reads a schema 1 status answer pinned in this file', () => {
+  const stations = [{ key: 'build-opus', bot: 'Dinesh' }, { key: 'qa', bot: 'Big Head' }]
+  assert.deepEqual(parseStatus(STATUS_V1), {
+    ok: true, scheduler: 'nhip', automations: [{ name: 'app · Nhịp', id: 'a1', enabled: true }], paused: true, lastTick: '2026-12-14 17:00 UTC', stations
+  })
+  const v1 = JSON.parse(STATUS_V1)
+  assert.deepEqual(parseStatus(JSON.stringify({ ...v1, automations: null, last_tick: null, added: 'later' })), {
+    ok: true, scheduler: 'nhip', automations: null, paused: true, lastTick: null, stations
+  })
+  assert.deepEqual(parseStatus(JSON.stringify({ ...v1, schema: 2 })), { ok: false, problem: 'factory/ is newer than this panel: update the plugin.' })
+  for (const wrong of ['null', '[]', JSON.stringify({ ...v1, last_tick: 1e17 }), JSON.stringify({ ...v1, last_tick: 'soon' }),
+    JSON.stringify({ ...v1, stations: [{ key: 'qa' }] }), JSON.stringify({ ...v1, automations: [{ name: 'x' }] }), JSON.stringify({ ...v1, paused: 'no' })])
+    assert.match((parseStatus(wrong) as { problem: string }).problem, /^factory status printed an answer this panel cannot read: /, wrong)
+  assert.match((parseStatus('Traceback') as { problem: string }).problem, /^factory status printed no JSON: Traceback/)
 })
 
 test('the plugin reaches engine state only through factory commands (ADR 0001)', () => {

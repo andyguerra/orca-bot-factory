@@ -21,6 +21,7 @@ const prompt = atom('')
 const souls = atom('')
 const error = atom('')
 const busy = atom(false)
+const saving = atom(false)
 
 async function call<T>(f: () => Promise<T>): Promise<T | null> {
   set(error, '')
@@ -65,7 +66,9 @@ async function start(kind: JobKind): Promise<void> {
 }
 
 async function save(): Promise<void> {
+  set(saving, true)
   const r = await call(() => plugin.request('file.save', { repo: read(repo), name: read(tab), text: read(text) ?? '' }))
+  set(saving, false)
   if (!r) return
   set(problems, r.problems)
   if (r.ok) (set(dirty, false), set(saved, `Saved ${read(tab)}.`))
@@ -183,7 +186,7 @@ function Configure() {
           <Textarea label={`${read(tab)} contents`} labelHidden rows={14} value={t ?? ''} onChange={(x) => (set(text, x), set(dirty, true), set(saved, ''))} />
           {read(problems).length ? <Callout tone="danger" title="Not saved">{read(problems).join('\n')}</Callout> : null}
           <Row gap="sm">
-            <Button size="sm" icon="check" disabled={!read(dirty)} onPress={save}>Save</Button>
+            <Button size="sm" icon="check" disabled={!read(dirty) || read(saving)} onPress={save}>Save</Button>
             <Button size="sm" variant="outline" icon="play" disabled={read(busy) || read(dirty)} onPress={() => start('tests')}>Run tests</Button>
             {read(saved) ? <Text tone="success" size="sm">{read(saved)}</Text> : null}
           </Row>
@@ -236,7 +239,7 @@ function Bots() {
       <Row gap="sm">
         <Button size="sm" icon="file-text" disabled={!noSoul.length} onPress={async () => {
           const r = await call(() => plugin.request('bots.applySouls'))
-          if (r) set(souls, r.applied.length ? `Wrote the factory soul for ${r.applied.join(', ')}.${r.kept.length ? ` The old text is kept in ${r.kept.join(', ')}.` : ''}` : 'Nothing to change.')
+          if (r) set(souls, (r.applied.length ? `Wrote the factory soul for ${r.applied.join(', ')}.${r.kept.length ? ` The old text is kept in ${r.kept.join(', ')}.` : ''}` : 'Nothing to change.') + (r.unreadable.length ? ` Could not read the SOUL.md of ${r.unreadable.join(', ')}, so it was left as it was.` : ''))
           await refresh()
         }}>Apply souls</Button>
         <Button size="sm" variant="ghost" icon="refresh" onPress={refresh}>I created them</Button>

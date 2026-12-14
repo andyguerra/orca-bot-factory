@@ -3,6 +3,7 @@
 // Commands run the factory's own scripts (install.sh, setup-github.sh, `factory <command>`) and the orca CLI; nothing here
 // talks to the network itself. Tests point `Env` at a made-up home and a fake orca.
 import { execFile, execFileSync, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -193,16 +194,18 @@ export async function writeFactoryFile(env: Env, repo: string, name: Editable, t
   if (!EDITABLE.includes(name)) return { ok: false, problems: ['not an editable file'] }
   const f = path.join(repo, 'factory', name)
   if (!fs.existsSync(f)) return { ok: false, problems: ['install the factory first'] }
-  fs.writeFileSync(f + '.tmp', text.endsWith('\n') ? text : text + '\n')
+  // A temp file of its own for each save, so saves that overlap never check or install each other's text.
+  const tmp = `${f}.tmp-${randomUUID()}`
+  fs.writeFileSync(tmp, text.endsWith('\n') ? text : text + '\n')
   if (name === 'stations.tsv') {
-    const r = await factory(env, repo, 'stations', 'check', f + '.tmp')
+    const r = await factory(env, repo, 'stations', 'check', tmp)
     if (r.code) {
-      fs.rmSync(f + '.tmp', { force: true })
+      fs.rmSync(tmp, { force: true })
       if (older(r)) return { ok: false, problems: ['factory/ is older than this panel and cannot check the table: update factory/ first'] }
       return { ok: false, problems: r.code === 1 && r.stdout.trim() ? r.stdout.trim().split('\n') : [r.out || `factory stations check failed (${r.code})`] }
     }
   }
-  fs.renameSync(f + '.tmp', f)
+  fs.renameSync(tmp, f)
   return { ok: true, problems: [] }
 }
 
@@ -271,11 +274,13 @@ export function botPrompt(env: Env, names?: string[]): string {
 }
 
 /** Copies the factory soul over each existing bot's SOUL.md. Every text it replaces stays in a backup of its own
- *  (SOUL.orig.md, SOUL.orig-2.md, ...), never overwritten; `kept` lists where each replaced text is. */
-export function applySouls(env: Env): { applied: string[]; skipped: string[]; kept: string[] } {
+ *  (SOUL.orig.md, SOUL.orig-2.md, ...), copied byte for byte and never overwritten; `kept` lists where each replaced
+ *  text is. A SOUL.md that exists but cannot be read is left alone and named in `unreadable`. */
+export function applySouls(env: Env): { applied: string[]; skipped: string[]; kept: string[]; unreadable: string[] } {
   const applied: string[] = []
   const skipped: string[] = []
   const kept: string[] = []
+  const unreadable: string[] = []
   for (const b of botStates(env)) {
     if (!b.home) {
       skipped.push(b.name)
@@ -283,21 +288,33 @@ export function applySouls(env: Env): { applied: string[]; skipped: string[]; ke
     }
     if (b.soul === 'factory') continue
     const target = path.join(b.home, 'SOUL.md')
-    const old = read(target)
-    if (old !== null) {
+    if (fs.existsSync(target)) {
+      let old: Buffer
+      try {
+        old = fs.readFileSync(target)
+      } catch {
+        unreadable.push(b.name)
+        continue
+      }
       const backups = fs.readdirSync(b.home).filter((f) => /^SOUL\.orig(-\d+)?\.md$/.test(f)).map((f) => path.join(b.home!, f))
-      let keep = backups.find((f) => read(f) === old)
+      let keep = backups.find((f) => {
+        try {
+          return fs.readFileSync(f).equals(old)
+        } catch {
+          return false
+        }
+      })
       if (!keep) {
         keep = path.join(b.home, 'SOUL.orig.md')
         for (let n = 2; fs.existsSync(keep); n++) keep = path.join(b.home, `SOUL.orig-${n}.md`)
-        fs.writeFileSync(keep, old, { flag: 'wx' })
+        fs.copyFileSync(target, keep, fs.constants.COPYFILE_EXCL)
       }
       kept.push(keep)
     }
     fs.copyFileSync(path.join(env.src, 'bots', b.folder, 'SOUL.md'), target)
     applied.push(b.name)
   }
-  return { applied, skipped, kept }
+  return { applied, skipped, kept, unreadable }
 }
 
 // ---------- live ----------
@@ -315,15 +332,40 @@ export async function live(env: Env, repo: string): Promise<Live> {
   if (older(r))
     return { ok: false, problem: `factory/ is older than this panel: ${fs.existsSync(path.join(repo, 'factory', '.factory-version')) ? 'run Install to update it' : 'update factory/ by hand'}.` }
   if (r.code) return { ok: false, problem: r.out || `factory status failed (${r.code})` }
-  let s: { schema?: unknown; scheduler: string; automations: Automation[] | null; paused: boolean; last_tick: number | null; stations: { key: string; bot: string }[] }
+  return parseStatus(r.stdout)
+}
+
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
+/** `x` as a list of objects with these fields of these types, keeping only those fields; null for any other shape. */
+const rows = (x: unknown, fields: Record<string, 'string' | 'boolean'>): Record<string, unknown>[] | null =>
+  Array.isArray(x) && x.every((i) => isObj(i) && Object.entries(fields).every(([k, t]) => typeof i[k] === t))
+    ? x.map((i) => Object.fromEntries(Object.keys(fields).map((k) => [k, i[k]])))
+    : null
+
+/** Reads what `factory status --json` printed (schema 1: factory/spec/factory-status-v1.schema.json). Fields it does
+ *  not know are ignored, since schema 1 allows additive changes; any other shape is a problem, never a throw. */
+export function parseStatus(text: string): Live {
+  let s: unknown
   try {
-    s = JSON.parse(r.stdout)
+    s = JSON.parse(text)
   } catch {
-    return { ok: false, problem: `factory status printed no JSON: ${r.out.slice(0, 300)}` }
+    return { ok: false, problem: `factory status printed no JSON: ${text.slice(0, 300)}` }
   }
-  if (s.schema !== 1) return { ok: false, problem: 'factory/ is newer than this panel: update the plugin.' }
-  const lastTick = s.last_tick === null ? null : new Date(s.last_tick * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
-  return { ok: true, scheduler: s.scheduler, automations: s.automations, paused: s.paused, lastTick, stations: s.stations }
+  if (isObj(s) && typeof s.schema === 'number' && s.schema > 1) return { ok: false, problem: 'factory/ is newer than this panel: update the plugin.' }
+  const bad: Live = { ok: false, problem: `factory status printed an answer this panel cannot read: ${text.slice(0, 300)}` }
+  if (!isObj(s) || s.schema !== 1 || typeof s.scheduler !== 'string' || typeof s.paused !== 'boolean') return bad
+  const automations = s.automations === null ? null : rows(s.automations, { name: 'string', id: 'string', enabled: 'boolean' })
+  const stations = rows(s.stations, { key: 'string', bot: 'string' })
+  const tick = s.last_tick === null ? null : Number.isInteger(s.last_tick) ? new Date((s.last_tick as number) * 1000) : undefined
+  if ((s.automations !== null && !automations) || !stations || tick === undefined || (tick && isNaN(tick.getTime()))) return bad
+  return {
+    ok: true,
+    scheduler: s.scheduler,
+    automations: automations as Automation[] | null,
+    paused: s.paused,
+    lastTick: tick && tick.toISOString().slice(0, 16).replace('T', ' ') + ' UTC',
+    stations: stations as { key: string; bot: string }[]
+  }
 }
 
 export async function setPaused(env: Env, repo: string, paused: boolean): Promise<void> {

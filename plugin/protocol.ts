@@ -22,7 +22,7 @@ declare module 'orca' {
     /** Starts install.sh, `factory test`, setup-github.sh or `factory setup-bots`; progress comes as `job.changed`. */
     'job.start': { input: { repo: string; kind: JobKind; line?: string }; output: Job }
     'bots.prompt': { output: { prompt: string } }
-    'bots.applySouls': { output: { applied: string[]; skipped: string[]; kept: string[] } }
+    'bots.applySouls': { output: { applied: string[]; skipped: string[]; kept: string[]; unreadable: string[] } }
     'live.pause': { input: { repo: string; paused: boolean }; output: Live }
   }
   interface PluginPanelEvents {

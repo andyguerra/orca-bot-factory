@@ -189,8 +189,7 @@ class StationsCheckTest(unittest.TestCase):
 			return status.check_stations(f, cli.FACTORY_DIR / "bin", cli._find)
 
 	def test_accepts_the_shipped_table(self):
-		shipped = cli.FACTORY_DIR / "tests" / "shipped-stations.tsv"
-		self.assertEqual([], self.check((shipped if shipped.is_file() else cli.FACTORY_DIR / "stations.tsv").read_text(encoding="utf-8")))
+		self.assertEqual([], self.check((cli.FACTORY_DIR / "tests" / "shipped-stations.tsv").read_text(encoding="utf-8")))
 		self.assertEqual([], self.check(TABLE))
 
 	def test_names_each_bad_line(self):
