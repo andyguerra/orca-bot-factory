@@ -177,16 +177,14 @@ class GitleaksError(LeakMixin, unittest.TestCase):
 class GitleaksLogOptsRefused(LeakMixin, unittest.TestCase):
 	"""A gitleaks that finds nothing proves nothing when git refuses the log options it was given (#65)."""
 	name = "gitleaks/log-opts-refused"
+	reason = "scanner"
 
 	@classmethod
 	def plant(cls):
 		RIG.commit("leak.txt", LEAK, "leak")
 		cls.patch = mock.patch.object(gate, "GITLEAKS_LOG_OPTS", ("--no-such-log-option",))
 		cls.patch.start()
-
-	@classmethod
-	def tearDownClass(cls):
-		cls.patch.stop()
+		cls.addClassCleanup(cls.patch.stop)
 
 	@classmethod
 	def gitleaks(cls):
