@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import shutil
 import subprocess
 import unittest
 from unittest import mock
@@ -168,6 +169,31 @@ class GitleaksError(LeakMixin, unittest.TestCase):
 	def test_it_is_a_scanner_error(self):
 		self.assertIn("GATE=fail:scanner (not pushed)", self.out)
 		self.assertIn("scanner error: gitleaks exited 2", self.out)
+
+
+REAL_GITLEAKS = shutil.which("gitleaks")
+# Built in pieces so this file holds no key-shaped literal.
+REAL_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
+
+
+@unittest.skipUnless(REAL_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksMerge(LeakMixin, unittest.TestCase):
+	"""Real gitleaks must see a secret only a merge commit adds, also when a later commit removes it (#45)."""
+	name = "gitleaks/merge-removed"
+
+	@classmethod
+	def gitleaks(cls):
+		return REAL_GITLEAKS
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "side3", "main")
+		RIG.commit("side3.txt", "side3\n", "side3")
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.git("merge", "-q", "--no-ff", "--no-commit", "side3")
+		RIG.commit("evil3.txt", f'aws_key = "{REAL_KEY}"\n', "merge3")
+		RIG.git("rm", "-q", "evil3.txt")
+		RIG.git("commit", "-q", "-m", "remove")
 
 
 class FallbackLargeDiff(LeakMixin, unittest.TestCase):

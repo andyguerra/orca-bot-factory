@@ -41,8 +41,10 @@ def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list
 		return 2, [*lines, f"scanner error: could not fetch origin/{base}"]
 	span = f"origin/{base}..HEAD"
 	if gitleaks:
+		# Without --diff-merges, git log -p prints no diff for a merge, so gitleaks would never see what only a merge adds
+		# (checked with gitleaks 8.30.1, #45).
 		try:
-			r = subprocess.run([gitleaks, "git", f"--log-opts={span}", "--redact", "--no-banner", "."], cwd=repo,
+			r = subprocess.run([gitleaks, "git", f"--log-opts=--diff-merges=first-parent {span}", "--redact", "--no-banner", "."], cwd=repo,
 				capture_output=True, text=True, encoding="utf-8", errors="replace")
 		except OSError as e:
 			return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__})"]
