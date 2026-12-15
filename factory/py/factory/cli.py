@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -13,7 +14,7 @@ import traceback
 import unittest
 from pathlib import Path
 
-from . import cleanup, context, has_improve, host, improver_mark, label, lease, limits, notify, runlog, setup_bots, stage, tick, workspace
+from . import cleanup, context, has_improve, host, improver_mark, label, lease, limits, notify, runlog, setup_bots, stage, status, tick, workspace
 from .config import Config
 from .errors import Die, Usage
 from .orca import Orca
@@ -31,9 +32,13 @@ USAGE = """usage: factory <command> [arguments]
   limited codex|fable                               exit 0 when that model is out of limit
   log-run <station> <ref> <result> [rounds] [note]   append one line to the run log
   notify "<title>" "<text>"                         a desktop alert with sound for the owner (never fails the caller)
+  pause                                             pause the Nhịp scheduler (nhip mode only); resume undoes it
+  resume                                            resume the Nhịp scheduler after pause
   setup-bots                                        create or update the Orca automation that runs the scheduler (FACTORY_SCHEDULER)
   stage issue|pr <id> <stage> [reason]              move an item or a change to a stage; the reason is commented and logged
   start <station> [<key>:<at>]                      make this run's worktree; print WORKTREE=<path> and the brief
+  stations check <file>                             check a station table: exit 1 with one "line N: problem" per line
+  status --json                                     the line, scheduler, its automations, pause, last tick and stations as JSON
   test                                              run the factory's Python tests
   tick [--seed]                                     one scheduler tick: exit 1 normal, 0 alarm; --seed only records the current slots"""
 
@@ -153,6 +158,34 @@ def _setup_bots(args: list[str]) -> int:
 	return 0
 
 
+def _status(args: list[str]) -> int:
+	if args != ["--json"]:
+		raise Usage("status --json")
+	print(json.dumps(status.status(context.load(FACTORY_DIR), Orca())))
+	return 0
+
+
+def _pause(resume: bool):
+	def command(args: list[str]) -> int:
+		if args:
+			raise Usage("resume" if resume else "pause")
+		(status.resume if resume else status.pause)(context.load(FACTORY_DIR))
+		return 0
+	return command
+
+
+def _stations(args: list[str]) -> int:
+	if len(args) != 2 or args[0] != "check":
+		raise Usage("stations check <file>")
+	try:
+		problems = status.check_stations(Path(args[1]), FACTORY_DIR / "bin", _find)
+	except OSError as e:
+		raise Die(f"cannot read {args[1]}: {e.strerror}") from e
+	for p in problems:
+		print(p)
+	return 1 if problems else 0
+
+
 def _start(args: list[str]) -> int:
 	"""RUN.md step 1: the run's worktree and everything the station must read."""
 	if not 1 <= len(args) <= 2:
@@ -201,7 +234,8 @@ def _test(args: list[str]) -> int:
 
 COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "has-improve": _ported(has_improve),
 	"improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
-	"log-run": _log_run, "notify": notify.run, "setup-bots": _setup_bots, "stage": _ported(stage), "start": _start, "test": _test, "tick": _tick}
+	"log-run": _log_run, "notify": notify.run, "pause": _pause(False), "resume": _pause(True), "setup-bots": _setup_bots,
+	"stage": _ported(stage), "start": _start, "stations": _stations, "status": _status, "test": _test, "tick": _tick}
 
 
 def main(argv: list[str]) -> int:

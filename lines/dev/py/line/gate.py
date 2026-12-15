@@ -6,6 +6,8 @@ Only masked facts are written (rule name, file, commit); never the matching line
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -24,7 +26,8 @@ VERIFY = "tools/dev/verify.sh"
 KEEP_FAIL_LOGS = 20
 GITLEAKS_LOG_OPTS = ("--diff-merges=first-parent",)  # git 2.31 or newer
 # The scan runs with the factory's own settings (GHSA-6mwg-55mf-873w): gitleaks' default rules, not the checkout's
-# .gitleaks.toml, and neither inline allow comments nor a .gitleaksignore file, which the branch under scan controls.
+# .gitleaks.toml, and neither inline allow comments nor a .gitleaksignore file, which the branch under scan controls
+# (the last by scanning the git directory from a folder of the factory's, see scan_secrets).
 GITLEAKS_CONFIG = "[extend]\nuseDefault = true\n"
 # The fallback scan, for a machine without gitleaks: an added line that looks like a key, a token or a private key block.
 SECRET = re.compile(rb"^\+.*((api[_-]?key|secret|token|password)[\"' ]*[:=] *[\"'][A-Za-z0-9_\-]{16,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY)",
@@ -39,6 +42,11 @@ def _git_bytes(repo: Path, *args: str) -> subprocess.CompletedProcess:
 	return subprocess.run(["git", "-C", str(repo), *args], capture_output=True)
 
 
+def _plain(text: str) -> str:
+	"""A committed path may hold control characters or line separators (U+2028 and the like); they must not break a log line."""
+	return "".join(ch if ch.isprintable() else "?" for ch in text)
+
+
 def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list[str]]:
 	"""(0 clean | 1 secret found | 2 scanner error, the lines to log). The lines never hold a matched value."""
 	lines = ["== secret scan (before push)"]
@@ -48,23 +56,37 @@ def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list
 	if gitleaks:
 		# Without --diff-merges, git log -p prints no diff for a merge, so gitleaks would never see what only a merge adds
 		# (checked with gitleaks 8.30.1, #45). Gitleaks' own result says nothing if git refused these options, so the same
-		# options are first tried on git itself: a refusal is a scanner error, never a pass (#65).
+		# options are first tried on git itself: a refusal is a scanner error, never a pass (#65). `--report-path -` writes the
+		# JSON report to stdout (checked with gitleaks 8.30.1, #66).
 		log_opts = [*GITLEAKS_LOG_OPTS, span]
 		if _git_bytes(repo, "log", "-n", "1", "--format=", *log_opts).returncode != 0:
 			return 2, [*lines, "scanner error: git does not accept the log options for gitleaks (needs git 2.31 or newer)"]
 		try:
+			gitdir = _git_bytes(repo, "rev-parse", "--absolute-git-dir")
+			if gitdir.returncode != 0:
+				return 2, [*lines, "scanner error: could not find the git directory"]
 			with tempfile.TemporaryDirectory(prefix="factory-gitleaks-") as own:
 				config = Path(own) / "gitleaks.toml"
 				config.write_text(GITLEAKS_CONFIG, encoding="utf-8")
-				r = subprocess.run([gitleaks, "git", f"--log-opts={' '.join(log_opts)}", f"--config={config}",
-					"--ignore-gitleaks-allow", f"--gitleaks-ignore-path={own}", "--redact", "--no-banner", "."], cwd=repo,
+				# The source is the git directory and the working folder is the factory's: gitleaks always reads <source>/.gitleaksignore,
+				# so a source inside the checkout would read the branch's file (checked with gitleaks 8.30.1, GHSA-6mwg-55mf-873w).
+				r = subprocess.run([gitleaks, "git", f"--log-opts={' '.join(log_opts)}", f"--config={config}", "--ignore-gitleaks-allow",
+					"--redact", "--report-format", "json", "--report-path", "-", "--no-banner", os.fsdecode(gitdir.stdout).strip()], cwd=own,
 					capture_output=True, text=True, encoding="utf-8", errors="replace")
 		except OSError as e:
 			return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__})"]
 		if r.returncode == 0:
 			return 0, lines
 		if r.returncode == 1:
-			facts = [x for x in (r.stdout + r.stderr).splitlines() if re.match(r"(RuleID|File|Commit):", x)]
+			# Rule, file and commit come from the JSON report on stdout (stderr is never read), not from gitleaks' verbose text:
+			# that text reprints committed lines, so a committed line could pose as a label. The report's own Match field is never logged.
+			try:
+				found = sorted({(f["RuleID"], f["File"], f["Commit"]) for f in json.loads(r.stdout)})
+			except (ValueError, KeyError, TypeError):
+				found = []
+			if not found:
+				return 2, [*lines, "scanner error: gitleaks printed no readable report"]
+			facts = [x for rule, file, commit in found for x in (f"RuleID:      {_plain(str(rule))}", f"File:        {_plain(str(file))}", f"Commit:      {_plain(str(commit))}")]
 			return 1, [*lines, "secret found (value masked):", *facts]
 		return 2, [*lines, f"scanner error: gitleaks exited {r.returncode}"]
 	# Every commit (also a secret removed in a later commit) plus the combined diff with the base. A merge is shown as a

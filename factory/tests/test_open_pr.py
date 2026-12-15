@@ -95,6 +95,45 @@ class OpenPrTest(unittest.TestCase):
 		self.assertEqual([], self.gh.called("POST", "pulls"))
 		self.assertEqual(1, sum(it["pr"] for it in self.gh.items.values()))
 
+	def body(self, lane: str = "sonnet") -> str:
+		return (f"Closes #7\n\nAdds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\n\n---\nBuilder·{lane} · gate "
+			f"`factory/checks` green on {self.sha[:12]}\n\n<!-- factory:item=7 -->")
+
+	def test_a_rework_rewrites_the_body_from_the_summary_and_names_the_item_again(self):
+		"""#40: a body edited by hand lost `Closes #N` and the mark, and the item was orphaned on merge."""
+		self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework", "builder:sonnet"],
+			body="Round 1 summary, edited by hand")
+		self.open()
+		self.assertEqual(self.body(), self.gh.items[8]["body"])
+
+	def test_after_an_escalation_the_body_is_the_builders_summary_not_the_escalation_note(self):
+		"""#40: escalate opens the PR with its note; the Reviewer read that note as the PR's description."""
+		self.rig.forge.open("factory/7-add-thing", "main", "Add the thing",
+			"Builder Sonnet did not finish (gate failed twice: x); Opus continues on this branch.", "7", ["builder:opus"])
+		self.gh.items[7]["labels"] = ["factory:building", "builder:opus", "size:S"]
+		self.open()
+		self.assertEqual(self.body("opus"), self.gh.items[8]["body"])
+
+	def test_a_damaged_body_that_names_another_item_is_still_rewritten(self):
+		"""#40 review round 2: the description is what open-pr repairs, so it cannot decide whose PR this is."""
+		for damaged in ("Round 1 summary, edited by hand. Also fixes #12 along the way.",
+				"Closes #7\n\nSame failure as #13, whose body lost `<!-- factory:item=13 -->`.",
+				"Closes #7\n\nSame failure as before: `<!-- factory:item=N -->`."):
+			with self.subTest(body=damaged):
+				self.gh.items.pop(8, None)
+				self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework", "builder:sonnet"], body=damaged)
+				self.open()
+				self.assertEqual(self.body(), self.gh.items[8]["body"])
+
+	def test_the_branch_PR_of_another_item_is_not_rewritten(self):
+		"""#40 review: open-pr 9 on item 7's branch would turn PR #8 into `Closes #9`."""
+		self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework"], body="x\n\n<!-- factory:item=7 -->")
+		self.gh.add_issue(number=9, labels=["factory:building", "builder:sonnet"])
+		(self.rig.ctx.state_dir / "summary-9.md").write_text(SUMMARY, encoding="utf-8", newline="\n")
+		with self.assertRaises(Die):
+			self.open("9")
+		self.assertEqual("x\n\n<!-- factory:item=7 -->", self.gh.items[8]["body"])
+
 	def test_no_green_status_no_PR(self):
 		for state in (None, "pending", "failure"):
 			with self.subTest(state=state):
