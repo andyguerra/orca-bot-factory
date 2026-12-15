@@ -227,6 +227,29 @@ class GitleaksLogOptsRefused(LeakMixin, unittest.TestCase):
 		self.assertIn("scanner error: git does not accept the log options", self.out)
 
 
+class GitleaksGitDirRefused(LeakMixin, unittest.TestCase):
+	"""The log options are tried on git in the folder gitleaks is given: git may accept the checkout and refuse that folder."""
+	name = "gitleaks/git-dir-refused"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+		# Git's own test switch: every folder counts as another user's, so git only runs in those safe.directory lists.
+		config = RIG.repo.tmp / "safe.gitconfig"
+		config.write_text("[safe]\n" + "".join(f"\tdirectory = {x.resolve().as_posix()}\n" for x in (RIG.root, RIG.remote)), encoding="utf-8")
+		patch = mock.patch.dict(os.environ, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_GLOBAL": str(config)})
+		patch.start()
+		cls.addClassCleanup(patch.stop)
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
+
+	def test_it_is_the_log_options_check_that_fails(self):
+		self.assertIn("scanner error: git does not accept the log options", self.out)
+
+
 REAL_GITLEAKS = shutil.which("gitleaks")
 # Built in pieces so this file holds no key-shaped literal.
 REAL_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
@@ -257,7 +280,6 @@ class RealGitleaksMerge(LeakMixin, unittest.TestCase):
 		RIG.commit("evil3.txt", f'aws_key = "{REAL_KEY}"\n', "merge3")
 		RIG.git("rm", "-q", "evil3.txt")
 		RIG.git("commit", "-q", "-m", "remove")
-
 
 
 class RealGitleaksOwn(LeakMixin):
@@ -303,7 +325,9 @@ class RealGitleaksUntrackedIgnoreFile(RealGitleaksOwn, unittest.TestCase):
 	@classmethod
 	def plant(cls):
 		sha = RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
-		(RIG.root / ".gitleaksignore").write_text(f"{sha}:d.txt:aws-access-token:1\n", encoding="utf-8")
+		ignore = RIG.root / ".gitleaksignore"
+		cls.addClassCleanup(ignore.unlink)  # untracked: the next case's `git add -A` would commit it
+		ignore.write_text(f"{sha}:d.txt:aws-access-token:1\n", encoding="utf-8")
 
 
 @unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
@@ -315,6 +339,19 @@ class RealGitleaksCleanBranch(unittest.TestCase):
 		RIG.fresh_branch("factory/test")
 		RIG.commit("e.txt", "nothing secret here\n", "e")
 		self.assertEqual(0, gate.scan_secrets(RIG.root, "main", REAL_GITLEAKS)[0])
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksLinkedWorktree(unittest.TestCase):
+	def test_a_bot_run_s_linked_worktree_is_scanned(self):
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		sha = RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		RIG.commit(".gitleaksignore", f"{sha}:d.txt:aws-access-token:1\n", "ignore")
+		linked = RIG.repo.tmp / "linked"
+		RIG.git("worktree", "add", "-q", "--detach", str(linked), "factory/test")
+		self.addCleanup(RIG.git, "worktree", "remove", "--force", str(linked))
+		self.assertEqual(1, gate.scan_secrets(linked, "main", RealGitleaksMerge.gitleaks())[0])
 
 
 @unittest.skipUnless(REAL_GITLEAKS, "real gitleaks is not on PATH")
