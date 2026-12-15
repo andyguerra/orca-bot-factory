@@ -16,7 +16,7 @@
 
 Preconditions: Orca is running; `install` ran in the same invocation.
 
-- **Start.** Run `bash .claude/skills/verify/verify.sh install start cleanup`. `ok start (Orca workspace <path>)`: the folder has `factory/` and `orca worktree show --worktree path:<path>` knows it.
+- **Start.** Run `bash .claude/skills/verify/verify.sh install start cleanup`. `ok start (Orca workspace <path>)`: the folder has `factory/` and `orca worktree show --worktree path:<path>` has the comment `verify run` that `factory start` gives `orca worktree create` (Orca shows any git worktree of a registered project, so being known is not enough).
 - **Cleanup.** Same run. `ok cleanup (workspace gone from disk and Orca)`.
 - **Proof.** `runs/<id>/start.brief` is what a station would read; `runs/<id>/start.log` holds Orca's answer for the workspace.
 

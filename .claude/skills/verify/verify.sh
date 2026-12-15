@@ -17,7 +17,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 src="$(cd "$here/../../.." && pwd -P)"    # the checkout under test
 native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
 home="$(native "${FACTORY_VERIFY_HOME:-${TMPDIR:-/tmp}/factory-verify}")"
-scratch="$home/scratch"                   # one fixed path: Orca has no command to forget a project, so it is registered once
+scratch="$home/scratch"                   # Orca has no command to forget a project: each FACTORY_VERIFY_HOME registers one more
 out="$home/runs/$(date +%Y%m%dT%H%M%S)"
 orca="${ORCA:-orca}"
 # Nothing here may write to GitHub as the owner: every token is a dummy, and the install's FACTORY_REPO names no real repo.
@@ -118,8 +118,11 @@ step_start() {
 	[ -n "$wt" ] || { fail "factory start printed no WORKTREE= line first (see $out/start.brief)" "read engine/py/factory/workspace.py start()"; return; }
 	echo "$wt" >"$out/worktree"
 	[ -d "$wt/factory" ] || { fail "factory start printed WORKTREE=$wt but no workspace with factory/ is there" "read engine/py/factory/workspace.py start()"; return; }
-	"$orca" worktree show --worktree "path:$wt" --json >>"$out/start.log" 2>&1 ||
-		{ fail "Orca does not know the workspace $wt that factory start made" "run $orca worktree show --worktree path:$wt; the workspace must come from orca worktree create"; return; }
+	# Orca shows any git worktree of a registered project, so knowing it is no proof Orca made it. Only orca worktree create
+	# records the comment workspace.py start() passes ("<station> run"); a plain git worktree has an empty one.
+	"$orca" worktree show --worktree "path:$wt" --json >"$out/start.show" 2>&1; cat "$out/start.show" >>"$out/start.log"
+	grep -q '"comment": *"verify run"' "$out/start.show" ||
+		{ fail "Orca's record of $wt lacks the comment \"verify run\" that factory start gives orca worktree create (see $out/start.show)" "the workspace must come from orca worktree create; read engine/py/factory/workspace.py start()"; return; }
 	grep -q '^===== factory/RUN.md' "$out/start.brief" ||
 		{ fail "factory start printed no brief after WORKTREE= (see $out/start.brief)" "read engine/py/factory/brief.py"; return; }
 	echo "ok   start (Orca workspace $wt)"
@@ -128,7 +131,12 @@ step_start() {
 step_cleanup() {
 	if [ "$dry" = 1 ]; then would "factory cleanup <the workspace start made>"; return; fi
 	local wt; wt="$(cat "$out/worktree" 2>/dev/null)"
-	[ -n "$wt" ] || { fail "no workspace from the start step in this run" "run: verify.sh install start cleanup"; return; }
+	if [ -z "$wt" ]; then
+		case " ${failed[*]} " in
+		*" start "*) fail "no workspace to remove: the start step failed" "fix the start failure above first" ;;
+		*) fail "no workspace from the start step in this run" "run: verify.sh start cleanup" ;;
+		esac; return
+	fi
 	(cd "$home" && factory cleanup "$wt") >/dev/null ||
 		{ fail "factory cleanup $wt failed (see $out/cleanup.log)" "the log names why the workspace was kept"; return; }
 	[ ! -e "$wt" ] || { fail "factory cleanup left $wt on disk" "read engine/py/factory/cleanup.py _remove_worktree"; return; }
@@ -139,7 +147,7 @@ step_cleanup() {
 
 step_station() {
 	log python "$here/station.py" "$scratch/factory" ||
-		{ local rc=$? why; why="$(grep '^FAIL' "$out/station.out" | head -1)"; why="${why:-station.py exited $rc: $(tail -1 "$out/station.err")}"
+		{ local rc=$? why; why="$(sed -n 's/^FAIL //p' "$out/station.out" | head -1)"; why="${why:-station.py exited $rc: $(tail -1 "$out/station.err")}"
 		  fail "$why" "read $out/station.log; it shows each command's output over the fake GitHub"; return; }
 	echo "ok   station ($(grep -c '^ok' "$out/station.out") commands over a fake GitHub)"
 }

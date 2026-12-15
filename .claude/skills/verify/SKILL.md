@@ -20,7 +20,7 @@ bash .claude/skills/verify/verify.sh install notify  # notify shows a real toast
 
 Steps always run in the order below, and nothing runs after a failed `install`: a later step would test an older install. One run at a time: a second one fails at once on `$FACTORY_VERIFY_HOME/lock`. Each step prints `ok <step> (...)`, `skip <step> (why)` or `FAIL <step>: <what>` plus a `next:` line saying what to do. The last line names every failed step; exit 1 when any failed. On Windows run it from Git Bash. From PowerShell use Git's bash, `& "$env:ProgramFiles\Git\bin\bash.exe" .claude/skills/verify/verify.sh`: a bare `bash` there is WSL's.
 
-It works in `$FACTORY_VERIFY_HOME` (default `$TMPDIR/factory-verify`): `scratch/` is the repo the line is installed into, with its own bare `origin` in `scratch.git/`. The path is fixed because Orca has no command to forget a project: the first `start` registers `scratch/` in Orca and hides it (`orca repo add`, `orca repo hide`). It stays registered and hidden after that; that is expected.
+It works in `$FACTORY_VERIFY_HOME` (default `$TMPDIR/factory-verify`): `scratch/` is the repo the line is installed into, with its own bare `origin` in `scratch.git/`. Orca has no command to forget a project: the first `start` registers `scratch/` in Orca and hides it (`orca repo add`, `orca repo hide`), and it stays registered and hidden after that. Each new `FACTORY_VERIFY_HOME` registers one more, so keep the default unless you need a separate one.
 
 ## Doctor
 
@@ -37,7 +37,7 @@ Orca must be running for `start`, `cleanup` and `item`. `item` only works inside
 `verify.sh` runs the steps in this order. The feature map (`features/README.md`) says which step checks which command, and how to check the commands it does not run.
 
 - **install**: empties `scratch/` (removing workspaces a failed run left; under `--dry-run` it fails on one instead), runs `install.sh --line dev`, checks the launchers and the usage text, sets `FACTORY_REPO=factory-verify/no-such-repo`, `FACTORY_MAIN_CHECKOUT=<scratch>` and `FACTORY_SHARED_TARGET=` with `factory config-set`, runs `factory stations check`, commits and pushes.
-- **start**: `factory start verify` in the scratch install. Passes only when it prints `WORKTREE=<path>`, the folder has `factory/`, `orca worktree show` knows it, and the brief follows.
+- **start**: `factory start verify` in the scratch install. Passes only when it prints `WORKTREE=<path>`, the folder has `factory/`, Orca's record of it (`orca worktree show`) has the comment `verify run` that `factory start` gives `orca worktree create`, and the brief follows. Orca shows any git worktree of a registered project, so being known is not enough.
 - **cleanup**: `factory cleanup <that path>` from outside it. Passes only when the folder is gone and Orca no longer lists it.
 - **station**: `station.py` runs the installed copy's `factory.cli.main` with the tracker and forge served by the install's `tests/fakegithub.py`: `has-work opus`, `claim opus`, `next-pr review`, `still-mine`, `stage pr <n> rework`, `still-mine` again. It checks exit codes, output and the labels left on the fake.
 - **item**: `orca bot item add` a throwaway item, then `orca bot item cancel` it.
@@ -55,6 +55,6 @@ The `cleanup` step removes the workspace `start` made. A run that stopped betwee
 
 ## Proving a change breaks it
 
-`verify.sh install start` against a checkout whose `factory start` prints a path without making the workspace fails with `FAIL start: ...` and the reason; one that makes a plain git worktree instead of an Orca workspace fails with `FAIL start: Orca does not know the workspace ...`.
+`verify.sh install start` against a checkout whose `factory start` prints a path without making the workspace fails with `FAIL start: ...` and the reason; one that makes a plain git worktree instead of an Orca workspace fails with `FAIL start: Orca's record of ... lacks the comment "verify run" ...`.
 
 Keep the map honest as the factory changes: `/maintain-verification-skill`.
