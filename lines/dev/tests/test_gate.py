@@ -226,6 +226,55 @@ class RealGitleaksMerge(LeakMixin, unittest.TestCase):
 		RIG.git("commit", "-q", "-m", "remove")
 
 
+
+class RealGitleaksOwn(LeakMixin):
+	"""The gitleaks scan runs with the factory's own settings, not the branch's (GHSA-6mwg-55mf-873w)."""
+
+	@classmethod
+	def gitleaks(cls):
+		if not REAL_GITLEAKS:
+			raise AssertionError("FACTORY_REQUIRE_GITLEAKS is set but gitleaks is not on PATH")
+		return REAL_GITLEAKS
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksInlineAllow(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/inline allow"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("b.txt", f'aws_key = "{REAL_KEY}" # gitleaks:allow\n', "b")
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksBranchConfig(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/branch config"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit(".gitleaks.toml", "[allowlist]\npaths = ['c.txt']\n", "config")
+		RIG.commit("c.txt", f'aws_key = "{REAL_KEY}"\n', "c")
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksBranchIgnoreFile(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/branch ignore file"
+
+	@classmethod
+	def plant(cls):
+		sha = RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		RIG.commit(".gitleaksignore", f"{sha}:d.txt:aws-access-token:1\n", "ignore")
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksCleanBranch(unittest.TestCase):
+	def test_a_clean_branch_is_clean(self):
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		RIG.commit("e.txt", "nothing secret here\n", "e")
+		self.assertEqual(0, gate.scan_secrets(RIG.root, "main", REAL_GITLEAKS)[0])
+
+
 class FallbackLargeDiff(LeakMixin, unittest.TestCase):
 	"""The marker on the first line, then over 64 KB of added lines (grep -q in a pipe once missed it through SIGPIPE)."""
 	name = "fallback/large diff"

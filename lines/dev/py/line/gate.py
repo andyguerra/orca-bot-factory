@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -22,6 +23,9 @@ from . import worktree
 VERIFY = "tools/dev/verify.sh"
 KEEP_FAIL_LOGS = 20
 GITLEAKS_LOG_OPTS = ("--diff-merges=first-parent",)  # git 2.31 or newer
+# The scan runs with the factory's own settings (GHSA-6mwg-55mf-873w): gitleaks' default rules, not the checkout's
+# .gitleaks.toml, and neither inline allow comments nor a .gitleaksignore file, which the branch under scan controls.
+GITLEAKS_CONFIG = "[extend]\nuseDefault = true\n"
 # The fallback scan, for a machine without gitleaks: an added line that looks like a key, a token or a private key block.
 SECRET = re.compile(rb"^\+.*((api[_-]?key|secret|token|password)[\"' ]*[:=] *[\"'][A-Za-z0-9_\-]{16,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY)",
 	re.IGNORECASE | re.MULTILINE)
@@ -49,8 +53,12 @@ def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list
 		if _git_bytes(repo, "log", "-n", "1", "--format=", *log_opts).returncode != 0:
 			return 2, [*lines, "scanner error: git does not accept the log options for gitleaks (needs git 2.31 or newer)"]
 		try:
-			r = subprocess.run([gitleaks, "git", f"--log-opts={' '.join(log_opts)}", "--redact", "--no-banner", "."], cwd=repo,
-				capture_output=True, text=True, encoding="utf-8", errors="replace")
+			with tempfile.TemporaryDirectory(prefix="factory-gitleaks-") as own:
+				config = Path(own) / "gitleaks.toml"
+				config.write_text(GITLEAKS_CONFIG, encoding="utf-8")
+				r = subprocess.run([gitleaks, "git", f"--log-opts={' '.join(log_opts)}", f"--config={config}",
+					"--ignore-gitleaks-allow", f"--gitleaks-ignore-path={own}", "--redact", "--no-banner", "."], cwd=repo,
+					capture_output=True, text=True, encoding="utf-8", errors="replace")
 		except OSError as e:
 			return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__})"]
 		if r.returncode == 0:
