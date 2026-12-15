@@ -71,11 +71,8 @@ def _workspace(ctx: Context, lane: str, id: str, claim: dict) -> Path | None:
 	GitError when git cannot list the worktrees."""
 	host.git(ctx.repo_root, "worktree", "list", check=True)  # bot_worktrees reads a failure as "none"
 	for d in cleanup.bot_worktrees(ctx.repo_root):  # git lists every worktree of the repo from any one of them
-		if d.name == claim.get("ws"):
+		if d.name == claim.get("ws") or (d.name.startswith(f"bot-builder-{lane}-") and _on_branch(d, id)):
 			return d
-		if d.name.startswith(f"bot-builder-{lane}-"):
-			if _on_branch(d, id):
-				return d
 	return None
 
 

@@ -247,21 +247,20 @@ class DispatchTest(TickCase):
 class ChatIdleTest(unittest.TestCase):
 	"""Orca.chat_idle_since over the answers Orca 1.4.309 gives (times in milliseconds)."""
 
-	def idle(self, state: str | None, *, truncated: bool = False, code: int = 0) -> float | None:
-		agents = [{"orcaSessionId": "other", "state": "working", "updatedAt": 9000}]
-		if state:
-			agents.append({"orcaSessionId": "c1", "state": state, "updatedAt": 7000})
-		answers = {"agent": {"result": {"agents": agents, "truncated": truncated}},
-			"bot": {"result": {"chats": [{"id": "c1", "lastActivityAt": 5000, "closed": False}]}}}
+	def idle(self, state: str | None, *, chat: str = "c1", code: int = 0) -> float | None:
+		answers = {"agent": {"orcaSessionId": "c1", "kind": "chat", "entries": [], **({"state": state} if state else {})},
+			"bot": {"chats": [{"id": "c0", "lastActivityAt": 9000}, {"id": chat, "lastActivityAt": 5000}]}}
 		orca = Orca("orca")
-		orca.run = lambda *a, **kw: subprocess.CompletedProcess(a, code, json.dumps(answers[a[0]]), "")
+		orca.run = lambda *a, **kw: subprocess.CompletedProcess(a, code, json.dumps({"result": answers[a[0]]}), "")
 		return orca.chat_idle_since("Dinesh", "c1")
 
-	def test_a_chat_is_idle_only_when_orca_clearly_says_so(self):
+	def test_a_chat_is_idle_only_when_no_turn_of_it_runs(self):
 		self.assertEqual([None, None, None], [self.idle(s) for s in ("working", "blocked", "waiting")])
-		self.assertEqual(7.0, self.idle("done"))
-		self.assertEqual(5.0, self.idle(None), "a chat Orca put away has only its last activity")
-		self.assertIsNone(self.idle(None, truncated=True))
+		self.assertEqual(5.0, self.idle("done"))
+		self.assertEqual(5.0, self.idle(None), "its process died in the middle of a turn")
+
+	def test_an_unknown_chat_or_a_failed_read_is_no_answer(self):
+		self.assertIsNone(self.idle("done", chat="c2"))
 		self.assertIsNone(self.idle("done", code=1))
 
 

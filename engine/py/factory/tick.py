@@ -260,7 +260,7 @@ class Tick:
 		(skipped_*/dispatch_failed, e.g. bot paused): release with `lease-skipped`. (c) the run has not started after 15
 		minutes: not fired (still listed, lastRunAt empty: remove it) or no longer listed; fired but not marked started is
 		kept until the TTL. (d) the run's model is out of limit (that run died of the limit; the next model takes it this
-		tick). (e) a started run whose own chat (the lease's `session`) has finished its turn and stayed quiet for
+		tick). (e) a started run whose own chat (the lease's `session`) has no turn running and stayed quiet for
 		CHAT_QUIET has died or was closed without releasing its lease: release with `lease-ended`. The automation is no sign
 		of it: Orca calls a run `completed` when its turn ends (src/main/bots/bot-run-results.ts in github.com/stablyai/orca)
 		and then removes it (removeFinishedWait in src/main/automations/automation-due-runs.ts), while a run waiting on a

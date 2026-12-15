@@ -2,8 +2,9 @@
 
 The scheduler writes it when it dispatches a run: {"at", "slot", "automation_id", "model"}. `at` is the dispatch time in
 epoch seconds and is unique per run, so a token "<key>:<at>" names one run's lease. The run marks it started when its
-workspace is made, with the Orca session it runs in (`session`), and releases it when it finishes. A token whose <at> differs from the file's belongs to an older run
-that was already released (past its TTL, or its model ran out of limit), so it changes nothing.
+workspace is made, with the Orca session it runs in (`session`), and releases it when it finishes. A token whose <at>
+differs from the file's belongs to an older run that was already released (past its TTL, or its model ran out of
+limit), so it changes nothing.
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from pathlib import Path
 from . import host
 
 # Orca sets it for every command a chat's agent runs (src/main/runtime/agent-session/environment/structured-session-child-env.ts
-# in github.com/stablyai/orca); `orca agent list` and `orca bot chats` name the chat by the same id.
+# in github.com/stablyai/orca); `orca agent read` and `orca bot chats` name the chat by the same id.
 SESSION_ENV = "ORCA_AGENT_SESSION_ID"
 _KEY = re.compile(r"^[a-z0-9-]+$")
 
@@ -69,7 +70,8 @@ def _mine(state_dir: Path, tok: Token) -> dict | None:
 
 
 def start(state_dir: Path, tok: Token, now: datetime | None = None, session: str = "") -> bool:
-	"""Mark the run started, in Orca session `session`, so the scheduler knows it began. False when the lease is gone or another run's."""
+	"""Mark the run started, in Orca session `session`, so the scheduler knows it began. False when the lease is gone or
+	another run's."""
 	d = _mine(state_dir, tok)
 	if d is None:
 		return False

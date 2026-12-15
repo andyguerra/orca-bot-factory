@@ -120,20 +120,22 @@ class Orca:
 			return None
 
 	def chat_idle_since(self, bot: str, session: str) -> float | None:
-		"""When `bot`'s chat `session` was last active (epoch seconds), once its turn is over; None while it works or waits on
-		a person, and when Orca does not answer or does not know the chat. `orca agent list` has the state of the chats Orca
-		keeps open; `orca bot chats --all` also has the last activity of the ones it put away (src/main/bots/bot-recent-chats.ts
-		in github.com/stablyai/orca)."""
+		"""When `bot`'s chat `session` was last active (epoch seconds), or None while its turn runs and when Orca does not
+		answer or know the chat. `orca agent read` gives the state of the chat's latest turn, also for a chat `agent list` no
+		longer shows: `working` while it runs, `done` after it, and none when the agent's process died in the middle of it
+		(agentReadPage in src/main/native-chat/agent-session-wire/host/structured-agent-session-conversation-reads.ts in
+		github.com/stablyai/orca). The last activity is the end of the chat's last turn, else its creation
+		(botChatLastActivityAt in src/main/bots/bot-finished-chat-close.ts)."""
 		try:
-			ps = [self.run(*a, "--json", timeout=CHAT_TIMEOUT) for a in (("agent", "list"), ("bot", "chats", "--bot", bot, "--all"))]
+			ps = [self.run(*a, "--json", timeout=CHAT_TIMEOUT) for a in (
+				("agent", "read", f"orca_session_id:{session}", "--limit", "1"), ("bot", "chats", "--bot", bot, "--all"))]
 			if any(p.returncode != 0 for p in ps):
 				return None
-			listed, chats = (self._json(p)["result"] for p in ps)
-			open_ = [a for a in listed["agents"] if a.get("orcaSessionId") == session]
-			if any(a["state"] != "done" for a in open_) or (listed.get("truncated") and not open_):
+			turn, chats = (self._json(p)["result"] for p in ps)
+			if turn["orcaSessionId"] != session or turn.get("state", "done") != "done":
 				return None
-			return max([c["lastActivityAt"] for c in chats["chats"] if c["id"] == session] + [a["updatedAt"] for a in open_]) / 1000
-		except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+			return next((c["lastActivityAt"] / 1000 for c in chats["chats"] if c["id"] == session), None)
+		except (OSError, subprocess.SubprocessError, KeyError, TypeError):
 			return None
 
 	def remove_worktree(self, selector: str) -> str:
