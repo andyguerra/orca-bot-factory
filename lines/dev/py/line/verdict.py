@@ -60,7 +60,10 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		raise Die(f"could not read PR #{pr}: {e}. No verdict written, run again later.") from e
 	# A run that hung (Codex out of limit, resumed by Orca later) may wake up after the other lane finished the PR;
 	# then it must not change the stage.
-	if station in STAGED and station not in change.stages:
+	# QA holding the mouse for a PR that waits at needs-human (`qa:needs-mouse`) gives that PR its verdict as if it were at qa.
+	lent = (station == "qa" and "needs-human" in change.stages and "qa:needs-mouse" in change.flags
+		and mouse.holds(ctx, pr))
+	if station in STAGED and station not in change.stages and not lent:
 		have = ",".join(sorted(change.stages))
 		runlog.append(ctx, station, f"pr#{pr}", "stale", "", f"PR is at '{have}', no longer {station}")
 		raise Die(f"PR #{pr} is at '{have or 'no stage'}', no longer {station}: another run already finished it. "
@@ -96,6 +99,10 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		alert = f"{station} gave {result} on PR #{pr}"
 		if result == "needs-mouse":
 			forge.set_flags(ChangeId(pr), add=["qa:needs-mouse"])
+	if lent and result != "needs-mouse":
+		forge.set_flags(ChangeId(pr), remove=["qa:needs-mouse"])
+		if not alert:  # the PR left needs-human: take its Needs you flag down (#41)
+			notify.left_needs_human(notify.work_of(tracker, change)[0], "rework" if result == "changes" else "approved")
 	if station == "qa":  # a QA verdict ends the QA run: release the mouse if that run still holds it for this PR
 		try:
 			mouse.release(ctx, pr)
