@@ -44,6 +44,39 @@ class DigestCase(unittest.TestCase):
 		return NOW.astimezone().strftime("%Y-%m-%d")
 
 
+class ApproveSweepTest(DigestCase):
+	"""#125: after posting, the digest takes down the Approve items whose proposal was decided."""
+
+	def decided(self) -> str | None:
+		(decided,) = self.rig.sweeps
+		return decided
+
+	def setUp(self):
+		super().setUp()
+		self.digest_thread()
+		self.gh.add_issue(number=20, labels=["factory:ready"])
+		self.gh.add_issue(number=21, labels=["factory:idea"])
+		self.gh.add_issue(number=22, labels=["factory:idea"], state="closed")
+		self.link = lambda n: f"https://github.com/{self.rig.settings.repo}/issues/{n}"
+		self.run_digest()
+
+	def test_an_issue_that_moved_on_or_closed_is_decided_and_one_at_idea_is_not(self):
+		decided = self.decided()
+		self.assertEqual("Decided: the issue moved to ready.", decided(self.link(20)))
+		self.assertEqual("Decided: the issue was closed.", decided(self.link(22)))
+		self.assertIsNone(decided(self.link(21)))
+
+	def test_an_issue_that_cannot_be_read_is_not_decided_and_the_reason_is_logged(self):
+		err = io.StringIO()
+		with contextlib.redirect_stderr(err):
+			self.assertIsNone(self.decided()(self.link(99)))
+		self.assertIn("Approve item", err.getvalue())
+		self.assertIn("stays", err.getvalue())
+
+	def test_the_digest_is_posted_before_the_sweep(self):
+		self.assertEqual(1, len(self.gh.comments(151)))
+
+
 class PostingTest(DigestCase):
 	def test_K1_exits_0(self):
 		"""K1 exits 0"""

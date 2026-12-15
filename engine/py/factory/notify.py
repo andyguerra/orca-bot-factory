@@ -66,6 +66,16 @@ def left_needs_human(link: str, stage: str, orca=None) -> None:
 	orcas.close_needs_you(orca or orcas.Orca(), link, stage)
 
 
+def left_idea(link: str, stage: str, orca=None) -> None:
+	"""The proposal at `link` moved out of idea to `stage`: take its Approve item down (#125)."""
+	orcas.close_approvals(orca or orcas.Orca(), link, f"Decided: the issue moved to {stage}.")
+
+
+def sweep_approvals(decided, orca=None) -> None:
+	"""Take down the Approve items whose proposal `decided(link)` says was decided, on GitHub or anywhere."""
+	orcas.sweep_approvals(orca or orcas.Orca(), decided)
+
+
 def work_of(tracker: Tracker, change: Change) -> tuple[str, str]:
 	"""The link and title a change's flag is keyed on: its item's, when it has one, so a move of the issue and a verdict
 	on its PR find the same flag; else the change's own."""
