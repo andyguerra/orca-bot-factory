@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from . import host
 
@@ -39,24 +40,57 @@ def _dash(s: str) -> str:
 	return "" if s in ("", "-") else s
 
 
+def _rows(path: Path):
+	"""(line number, text) of each station row: blank lines and # comments skipped."""
+	for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+		if line.strip() and not line.startswith("#"):
+			yield n, line
+
+
+def _station(line: str) -> Station:
+	"""One row; ValueError says what is wrong with it."""
+	f = line.split("\t")
+	if len(f) < 6:
+		raise ValueError(f"a station row needs at least 6 TAB-separated columns: {line!r}")
+	f += [""] * (10 - len(f))
+	chain = tuple(Link(*p.split(":", 1)) if ":" in p else Link(p, p) for p in f[3].split(",") if p)
+	if not chain:
+		raise ValueError(f"station {f[0]} has an empty model chain")
+	try:
+		grace = int(f[6])
+	except ValueError:
+		raise ValueError(f"station {f[0]} grace is not a number: {f[6]!r}") from None
+	return Station(f[0], f[1], f[2], chain, f[4], f[5], grace, tuple(_dash(f[7]).split()), f[8], _dash(f[9]))
+
+
 def load(path: Path) -> list[Station]:
 	"""The table's stations in file order. A row that cannot be read raises ValueError naming the line."""
 	out = []
-	for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-		if not line.strip() or line.startswith("#"):
-			continue
-		f = line.split("\t")
-		if len(f) < 6:
-			raise ValueError(f"{path.name}:{n}: a station row needs at least 6 TAB-separated columns: {line!r}")
-		f += [""] * (10 - len(f))
-		chain = tuple(Link(*p.split(":", 1)) if ":" in p else Link(p, p) for p in f[3].split(",") if p)
-		if not chain:
-			raise ValueError(f"{path.name}:{n}: station {f[0]} has an empty model chain")
+	for n, line in _rows(path):
 		try:
-			grace = int(f[6])
-		except ValueError:
-			raise ValueError(f"{path.name}:{n}: station {f[0]} grace is not a number: {f[6]!r}") from None
-		out.append(Station(f[0], f[1], f[2], chain, f[4], f[5], grace, tuple(_dash(f[7]).split()), f[8], _dash(f[9])))
+			out.append(_station(line))
+		except ValueError as e:
+			raise ValueError(f"{path.name}:{n}: {e}") from None
+	return out
+
+
+def check(path: Path, known_precheck: Callable[[tuple[str, ...]], bool]) -> list[str]:
+	"""Every problem of the table, one `line N: problem` each; [] when the scheduler and setup-bots can use it."""
+	out: list[str] = []
+	keys: set[str] = set()
+	for n, line in _rows(path):
+		try:
+			st = _station(line)
+		except ValueError as e:
+			out.append(f"line {n}: {e}")
+			continue
+		if st.key in keys:
+			out.append(f"line {n}: key {st.key} is used twice")
+		keys.add(st.key)
+		if not _cron_ok(st.cron):
+			out.append(f"line {n}: station {st.key} schedule {st.cron!r} is not a 5-field cron expression")
+		if st.precheck and not known_precheck(st.precheck):
+			out.append(f"line {n}: station {st.key} precheck {' '.join(st.precheck)!r} is neither a script in factory/bin nor a factory command")
 	return out
 
 
@@ -73,6 +107,17 @@ def _field(s: str, lo: int, hi: int) -> set[int]:
 			b = hi if step else a
 		out.update(range(a, b + 1, int(step or 1)))
 	return out
+
+
+_CRON = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
+
+
+def _cron_ok(cron: str) -> bool:
+	c = cron.split()
+	try:
+		return len(c) == 5 and all(set() < _field(f, lo, hi) <= set(range(lo, hi + 1)) for f, (lo, hi) in zip(c, _CRON))
+	except ValueError:
+		return False
 
 
 def latest_slot(cron: str, now: int, tz: datetime.tzinfo) -> int | None:

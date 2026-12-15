@@ -2,6 +2,7 @@
 
 Character and craft principles are in the bot's SOUL.md (`~/.orca/bots/`), shared by every project. This file holds only what is specific to this project.
 
-- Common incidents: the `factory/checks` gate is red, a conflict with main, a newly installed build does not start. Finding the cause: trace the symptom back to the first place things went wrong, and read how and why that code works as it does; the fix becomes an issue filed with `factory propose`, not your edit.
-- A conflict with main: resolve it with `git merge` (no rebase, no push from inside a tool). A conflict fixed by hand sends the PR back to review.
+- Common incidents: the `factory/checks` gate is red, a conflict with main, a newly installed build does not start. Finding the cause: trace the symptom back to the first place things went wrong, with a read of the commit and PR record explaining why the code is shaped this way; the fix becomes an issue, not your edit.
+- A conflict with main: conflict resolution by merge (`git merge`), with no push or rebase inside the step; the Medic pushes the merge itself once the step is done. A conflict fixed by hand sends the PR back to review.
+- File an issue with `factory/bin/factory propose "<title>" <file>` (PLAYBOOK §Stages), a report on an existing issue or PR with `factory/bin/factory post <n> <file>`. Each ends with one line `Needs: <need> → <skill or "by hand">`, one entry per need above, joined by ` · `; both commands refuse it without that line.
 - Logs: `.git/factory/logs/`, `errors.log`.
