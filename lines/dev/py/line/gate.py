@@ -31,9 +31,15 @@ GITLEAKS_LOG_OPTS = (*DIFF_OPTS, "--root", "--diff-merges=first-parent")  # git 
 # .gitleaks.toml, and neither inline allow comments nor a .gitleaksignore file, which the branch under scan controls
 # (the last by scanning the git directory from a folder of the factory's, see _scan_with_gitleaks).
 GITLEAKS_CONFIG = "[extend]\nuseDefault = true\n"
-# For the second scan, which gives gitleaks the added lines without their paths: the generic rule matches ordinary checksums
-# in lock files (checked with gitleaks 8.30.1 on public go.sum files), so only the rules for a known kind of key run there.
-GITLEAKS_LINES_CONFIG = GITLEAKS_CONFIG + 'disabledRules = ["generic-api-key"]\n'
+# For the second scan, which gives gitleaks the added lines without their paths: the generic rule also matches two public values
+# of ordinary files, a go.sum checksum and a key fingerprint in Gradle's verification-metadata.xml (checked with gitleaks 8.30.1).
+GITLEAKS_LINES_CONFIG = GITLEAKS_CONFIG + """
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+regexTarget = "match"
+regexes = [''' v[0-9][0-9A-Za-z.+-]* h1:[0-9A-Za-z+/]{43}=\\s*$''', '''^trusted-key id="[0-9A-F]{40}"$''']
+"""
 # Gitleaks judges from the first chunk it reads (100,000 bytes in 8.30.1) whether its input is binary; blank lines fill that chunk.
 GITLEAKS_LEAD = 100_000
 # The fallback scan, for a machine without gitleaks: an added line that looks like a key, a token or a private key block.

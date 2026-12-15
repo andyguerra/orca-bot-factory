@@ -349,7 +349,8 @@ class RealGitleaksEveryPath(RealGitleaksOwn, unittest.TestCase):
 
 	@classmethod
 	def plant(cls):
-		cls.commits = {p: RIG.commit(p, f'first line\naws_key = "{REAL_KEY}"\n', p) for p in cls.paths}
+		generic = "api_token = " + "Zx9qT4mKp7LwB2vN8rJd5hYc3G"
+		cls.commits = {p: RIG.commit(p, f'first line\naws_key = "{REAL_KEY}"\n{generic}\n', p) for p in cls.paths}
 		# Git lists the newest commit first: a file that gives the scanned lines the start of a tar archive (its mark at byte 257,
 		# after a blank line), then enough lines for gitleaks to read the rest in several chunks.
 		RIG.commit("a.bin", b"a" * 256 + b"ustar\0\n" + b"line\n" * 50_000, "a")
@@ -359,6 +360,7 @@ class RealGitleaksEveryPath(RealGitleaksOwn, unittest.TestCase):
 		for path, commit in self.commits.items():
 			with self.subTest(path):
 				self.assertIn(f"RuleID:      aws-access-token\nFile:        {path}\nCommit:      {commit}\n", log)
+				self.assertIn(f"RuleID:      generic-api-key\nFile:        {path}\nCommit:      {commit}\n", log)
 
 
 @unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
@@ -433,6 +435,7 @@ class RealGitleaksCleanBranch(unittest.TestCase):
 		RIG.fresh_branch("factory/test")
 		# A public module's checksum, which the generic rule matches; in pieces so that it does not match here.
 		RIG.commit("go.sum", "golang.org/x/oauth2 v0.37.0 h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n", "sums")
+		RIG.commit("gradle/verification-metadata.xml", '<trusted-key id="' + '0057FBD7F284A1C1B4F1E891EE6E41E5483F557D" group="org.example"/>\n', "keys")
 		RIG.commit("package-lock.json", json.dumps({"packages": {"node_modules/js-tokens": {"version": "4.0.0",
 			"resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz", "integrity": "sha512-" + "RdJUflcE3cUzKiMqQgsCu06" * 3 + "=="}}}, indent=2), "lock")
 		RIG.commit("x.png", b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 40, "image")
