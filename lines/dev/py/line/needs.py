@@ -1,6 +1,6 @@
 """The `Needs:` line that a builder's PR summary and a reviewer's or QA's verdict report must carry (#26): what each need
-the role file's steps name was done with. A list the run only reads gets skipped, so `open-pr` and `verdict` refuse
-text without the line."""
+the role file's steps name was done with. A list the run only reads gets skipped, so `open-pr`, `verdict` and `post`
+refuse text without the line."""
 from __future__ import annotations
 
 import re
