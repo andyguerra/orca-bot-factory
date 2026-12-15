@@ -3,11 +3,14 @@ remote (real git, with local bare repos as origin and upstream)."""
 from __future__ import annotations
 
 import json
+import socket
 import subprocess
+import threading
+import time
 import unittest
 from datetime import datetime, timezone
 
-from factory import github, has_orca_news
+from factory import github, has_orca_news, host
 from factory.errors import Usage
 from factorytest import TempRepo
 
@@ -37,6 +40,8 @@ class Case(unittest.TestCase):
 	def setUp(self):
 		self.repo = TempRepo()
 		self.ctx = self.repo.ctx()
+		(self.ctx.repo_root / "engine").mkdir()  # the factory's own repo: the only one the watch is for
+		(self.ctx.repo_root / "install.sh").touch()
 
 	def tearDown(self):
 		self.repo.close()
@@ -87,6 +92,16 @@ class OrcaReleasesTest(Case):
 		with self.assertRaises(github.ApiError):
 			self.news(status=502)
 
+	def test_a_mark_that_is_not_a_version_raises(self):
+		for text in ("1.4.310", "v1.4.310 (2026-12-14)"):
+			self.mark("orca-last-version", text)
+			with self.assertRaises(ValueError):
+				self.news(release("v1.4.310"))
+
+	def test_another_project_always_runs_the_weekly_review(self):
+		(self.ctx.repo_root / "install.sh").unlink()
+		self.assertEqual(0, self.news(status=502))
+
 	def test_arguments_are_refused(self):
 		with self.assertRaises(Usage):
 			has_orca_news.run(self.ctx, FakeReleases([]).client(), ["x"], NOW)
@@ -112,6 +127,7 @@ class UpstreamTest(Case):
 		self.repo.git("commit", "-q", "--allow-empty", "-m", "upstream work")
 		sha = self.repo.git("rev-parse", "HEAD").strip()
 		self.repo.git("push", "-q", "upstream", "side:main")
+		self.repo.git("update-ref", "-d", "refs/remotes/upstream/main")  # only the precheck's fetch brings it back
 		self.repo.git("switch", "-q", "main")
 		return sha
 
@@ -140,6 +156,52 @@ class UpstreamTest(Case):
 		self.upstream_commit()
 		self.repo.git("push", "-q", "origin", "side:main")
 		self.assertEqual(1, self.quiet())
+
+	def test_a_missing_origin_base_raises_never_reports_news(self):
+		self.add_upstream()
+		self.upstream_commit()
+		self.repo.git("update-ref", "-d", "refs/remotes/origin/main")
+		with self.assertRaises(host.GitError):
+			self.quiet()
+
+	def test_a_stalled_upstream_times_out_on_time(self):
+		"""A remote that accepts and never answers: the fetch must stop at its timeout, not when the remote lets go (#88)."""
+		server = socket.socket()
+		server.bind(("127.0.0.1", 0))
+		server.listen()
+		held, stop = [], threading.Event()
+
+		def hold() -> None:
+			server.settimeout(0.2)
+			deadline = time.monotonic() + 20  # then let go, so a regression fails slowly instead of hanging
+			while not stop.is_set() and time.monotonic() < deadline:
+				try:
+					held.append(server.accept()[0])
+				except OSError:
+					pass
+			for c in held:
+				c.close()
+			server.close()
+
+		thread = threading.Thread(target=hold, daemon=True)
+		thread.start()
+		self.repo.git("remote", "add", "upstream", f"http://127.0.0.1:{server.getsockname()[1]}/x.git")
+		timeout, has_orca_news.FETCH_TIMEOUT = has_orca_news.FETCH_TIMEOUT, 2
+		try:
+			start = time.monotonic()
+			with self.assertRaises(subprocess.TimeoutExpired):
+				self.quiet()
+			self.assertLess(time.monotonic() - start, 8)
+		finally:
+			has_orca_news.FETCH_TIMEOUT = timeout
+			stop.set()
+			thread.join()
+			for _ in range(50):  # git's orphaned https helper keeps the repo open until it sees the socket close
+				try:
+					self.repo.close()
+					break
+				except PermissionError:
+					time.sleep(0.1)
 
 
 if __name__ == "__main__":
