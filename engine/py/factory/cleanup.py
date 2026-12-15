@@ -178,6 +178,7 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 		is the owner's. Another run's bot-* workspace and anything Orca lists under a workspace stay: they go with their
 		own run or parent."""
 		listed = {r["id"] for r in rows if r.get("id")}
+		children = {c for r in rows for c in r.get("childWorktreeIds") or []}
 		on_disk = set(_git_worktrees(main))
 		m = re.match(r"bot-(.+)-[0-9]{8}T[0-9]{6}$", run_ws.name)  # workspace.py names a run's workspace bot-<station>-<time>
 		station = m[1] if m else "cleanup"
@@ -185,7 +186,7 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 			owner = r.get("botOwner") or {}
 			d = _resolved(str(r.get("path") or ""))
 			if (owner.get("botId") != bot_id or owner.get("how") != "created" or r.get("isMainWorktree")
-					or r.get("parentWorktreeId") in listed or d is None or d not in on_disk or d.name.startswith("bot-")
+					or r.get("parentWorktreeId") in listed or r.get("id") in children or d is None or d not in on_disk or d.name.startswith("bot-")
 					or here == d or d in here.parents):
 				continue
 			base = str(r.get("baseRef") or f"origin/{ctx.cfg.get('FACTORY_BASE') or 'main'}")

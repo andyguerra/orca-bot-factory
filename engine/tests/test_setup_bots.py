@@ -227,17 +227,17 @@ class GuardHookTest(SetupCase):
 	def test_installs_the_guard_on_shell_calls(self):
 		path = self.home()
 		self.run_setup(self.ctx())
-		self.assertEqual([{"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": f'"{self.B}/factory" guard'}]}],
+		self.assertEqual([{"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": setup_bots.guard_command(self.B)}]}],
 			self.pre_tool_use(path))
 		self.assertIn("workspace guard on for Big Head", self.said)
 
 	def test_keeps_other_hooks_and_replaces_an_older_guard_where_it_stands(self):
 		other = {"matcher": "Edit", "hooks": [{"type": "command", "command": "lint"}]}
-		old = {"matcher": "Bash", "hooks": [{"type": "command", "command": '"/old/factory/bin/factory" guard'}]}
+		old = {"matcher": "Bash", "hooks": [{"type": "command", "command": setup_bots.guard_command("/old/factory/bin")}]}
 		path = self.home({"hooks": {"PreToolUse": [old, other], "Stop": [other]}})
 		self.run_setup(self.ctx())
 		got = json.loads(path.read_text(encoding="utf-8"))["hooks"]
-		self.assertEqual([f'"{self.B}/factory" guard', "lint"], [g["hooks"][0]["command"] for g in got["PreToolUse"]])
+		self.assertEqual([setup_bots.guard_command(self.B), "lint"], [g["hooks"][0]["command"] for g in got["PreToolUse"]])
 		self.assertEqual([other], got["Stop"])
 
 

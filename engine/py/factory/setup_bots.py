@@ -14,7 +14,7 @@ import shlex
 from pathlib import Path
 from typing import Callable
 
-from . import host, stations
+from . import guard, host, stations
 from .context import Context
 from .orca import Orca, find_id, walk
 
@@ -81,15 +81,19 @@ def owned_names(mode: str, project: str, table: list[stations.Station]) -> list[
 	return [nhip_name(project)] if mode == "nhip" else [n for st in table for n in station_names(project, st)]
 
 
+GUARD = '/factory" guard; '  # what marks a PreToolUse hook command as the factory's guard
+
+
 def guard_command(bin_dir: str) -> str:
 	"""The workspace guard's PreToolUse hook command (#86). Claude Code runs a hook command in Git's bash on Windows too
-	(pstack's SessionStart hook is a .sh file), so the sh launcher serves every system."""
-	return f'"{bin_dir}/factory" guard'
+	(pstack's SessionStart hook is a .sh file), so the sh launcher serves every system. Only the guard's own refusal
+	becomes the blocking exit code 2; a missing launcher or a crash allows the call (guard.py)."""
+	return f'"{bin_dir}{GUARD}[ $? -eq {guard.REFUSED} ] && exit 2; exit 0'
 
 
 def _is_guard(group) -> bool:
 	"""A PreToolUse group of the factory's guard, from this install or another path."""
-	return isinstance(group, dict) and any(isinstance(h, dict) and str(h.get("command", "")).endswith('/factory" guard')
+	return isinstance(group, dict) and any(isinstance(h, dict) and GUARD in str(h.get("command", ""))
 		for h in group.get("hooks") or [])
 
 
@@ -107,7 +111,8 @@ def bot_settings(bots: Path, names: set[str], guard: str, say: Callable[[str], N
 	install the workspace guard hook (#86). Orca starts a local bot's session in its home (stablyai/orca
 	src/main/runtime/session-tabs/chat/structured-session-create-support.ts, `hostLaunchDirectory`), so Claude Code reads
 	that file there, and pstack's hooks/session-start.sh exits on the variable; the owner's own sessions keep the hook. Orca
-	writes only .claude/skills in a home (src/main/bots/bot-skill-projects.ts), so the file stays as written. A home is
+	writes only .claude/skills in a home (src/main/bots/bot-skill-projects.ts, from a source search, not yet seen live), so
+	the file should stay as written. A home is
 	found by the name in its bot.json (the folder name may differ); a bot with no home on this computer is skipped."""
 	for card in sorted(bots.glob("*/bot.json")):
 		try:
