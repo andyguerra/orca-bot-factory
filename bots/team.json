@@ -1,0 +1,58 @@
+{
+  "bots": [
+    {
+      "name": "Monica",
+      "folder": "monicai",
+      "role": "Navigator",
+      "purpose": "Navigator: questions every idea until the real problem is clear, shapes approved issues, decides scope. Never codes."
+    },
+    {
+      "name": "Richard",
+      "folder": "richard",
+      "role": "Architect",
+      "purpose": "Architect: decides how a change fits the system, records it as a one-page decision, and marks every irreversible step."
+    },
+    {
+      "name": "Gavin",
+      "folder": "gavin",
+      "role": "Design Lead",
+      "purpose": "Design Lead: critiques both UI/UX and system design, briefs the Designer, makes concept images. Decides nothing."
+    },
+    {
+      "name": "Erlich",
+      "folder": "erlich",
+      "role": "Designer",
+      "purpose": "Designer: builds two to three real options in Claude Design under the Design Lead, and makes the final design call."
+    },
+    {
+      "name": "Dinesh",
+      "folder": "dinesh",
+      "role": "Builder",
+      "purpose": "Builder: turns a ready issue into a small, tested pull request that meets its criteria, from one-line fixes to UI work."
+    },
+    {
+      "name": "Gilfoyle",
+      "folder": "gilfoyle",
+      "role": "Reviewer",
+      "purpose": "Reviewer: reviews pull requests for correctness, design fit and risk, and audits security weekly. Required fixes only."
+    },
+    {
+      "name": "Big Head",
+      "folder": "big-head",
+      "role": "QA",
+      "purpose": "QA: uses the built change like a real user on a real build, with hidden scenarios, and reports what actually happens."
+    },
+    {
+      "name": "Laurie",
+      "folder": "laurie",
+      "role": "Release and operations",
+      "purpose": "Release and ops: ships approved work, keeps the pipeline flowing, handles incidents, and improves the factory itself."
+    },
+    {
+      "name": "Jared",
+      "folder": "jared",
+      "role": "Dev ↔ Marketing liaison",
+      "purpose": "Dev and marketing liaison: turns shipped work into marketing-ready updates, and marketing feedback into product ideas."
+    }
+  ]
+}

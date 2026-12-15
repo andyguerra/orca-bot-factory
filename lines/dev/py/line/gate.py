@@ -22,6 +22,7 @@ from . import worktree
 
 VERIFY = "tools/dev/verify.sh"
 KEEP_FAIL_LOGS = 20
+GITLEAKS_LOG_OPTS = ("--diff-merges=first-parent",)  # git 2.31 or newer
 # The fallback scan, for a machine without gitleaks: an added line that looks like a key, a token or a private key block.
 SECRET = re.compile(rb"^\+.*((api[_-]?key|secret|token|password)[\"' ]*[:=] *[\"'][A-Za-z0-9_\-]{16,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY)",
 	re.IGNORECASE | re.MULTILINE)
@@ -48,9 +49,17 @@ def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list
 	span = f"origin/{base}..HEAD"
 	if gitleaks:
 		# Without --diff-merges, git log -p prints no diff for a merge, so gitleaks would never see what only a merge adds
-		# (checked with gitleaks 8.30.1, #45).
+		# (checked with gitleaks 8.30.1, #45). Gitleaks' own result says nothing if git refused these options, so the same
+		# options are first tried on git itself: a refusal is a scanner error, never a pass (#65).
+		log_opts = [*GITLEAKS_LOG_OPTS, span]
+		if _git_bytes(repo, "log", "-n", "1", "--format=", *log_opts).returncode != 0:
+			return 2, [*lines, "scanner error: git does not accept the log options for gitleaks (needs git 2.31 or newer)"]
 		try:
+<<<<<<< ours
 			r = subprocess.run([gitleaks, "git", f"--log-opts=--diff-merges=first-parent {span}", "--redact", "--report-format", "json", "--report-path", "-", "--no-banner", "."], cwd=repo,
+=======
+			r = subprocess.run([gitleaks, "git", f"--log-opts={' '.join(log_opts)}", "--redact", "--no-banner", "."], cwd=repo,
+>>>>>>> theirs
 				capture_output=True, text=True, encoding="utf-8", errors="replace")
 		except OSError as e:
 			return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__})"]
@@ -74,11 +83,12 @@ def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list
 	# #36; main merged into the branch, #42). Read as bytes: a line with a non-UTF-8 byte must not be dropped. Output
 	# options are pinned so the user's git config cannot hide a line: --text prints a binary file's lines (else only
 	# "Binary files differ"), --no-color keeps a colour escape from hiding the leading "+", --no-ext-diff stops an
-	# external diff driver from changing what is printed. git prints no remerge diff for a merge of three or more
-	# parents, so those are also diffed against their first parent; one that merges the base in replays the base's
-	# matches and fails closed.
-	opts = ("--text", "--no-color", "--no-ext-diff")
-	history = _git_bytes(repo, "log", "-p", *opts, "--diff-merges=remerge", "--format=commit %h", span)
+	# external diff driver from changing what is printed, --no-textconv prints the file, not a textconv driver's
+	# conversion of it, and --root prints a root commit's diff even with log.showRoot=false (an unrelated history merged
+	# in). git prints no remerge diff for a merge of three or more parents, so those are also diffed against their first
+	# parent; one that merges the base in replays the base's matches and fails closed.
+	opts = ("--text", "--no-color", "--no-ext-diff", "--no-textconv")
+	history = _git_bytes(repo, "log", "-p", *opts, "--root", "--diff-merges=remerge", "--format=commit %h", span)
 	octopus = _git_bytes(repo, "log", "-p", *opts, "--min-parents=3", "--diff-merges=first-parent", "--format=commit %h", span)
 	combined = _git_bytes(repo, "diff", *opts, f"origin/{base}...HEAD")
 	if any(r.returncode != 0 for r in (history, octopus, combined)):
