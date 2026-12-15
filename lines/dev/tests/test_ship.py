@@ -253,6 +253,7 @@ class GateAndMergeTest(ShipCase):
 		self.assertIn("factory:needs-human", self.labels())
 		self.assertEqual([("pr#7", "blocked:merge")], self.results())
 		self.assertEqual([("3", "PR #7 could not be merged (conflict?)")], self.rig.alerts)
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/3"], [link for link, _ in self.rig.flags])  # keyed on the item: ship needs one since #74
 
 	def test_a_merge_closes_the_item_the_forge_left_open(self):
 		"""#40: GitHub closes the item only through `Closes #N`, which a hand-edited body can lose; a Jira-like tracker has no such keyword."""

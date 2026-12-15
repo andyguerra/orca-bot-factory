@@ -20,10 +20,11 @@ from typing import Any, Callable, Iterable, Iterator, Mapping
 from .config import Config
 from .errors import Die
 from .ports import (CheckState, ChangeId, Change, Comment, ITEM_MARK, Item, ItemId, MergeResult, Refused, Unverified,
-	dependencies_in, item_in)
+	Priority, dependencies_in, item_in, queue_key)
 
 API = "https://api.github.com"
 STAGE_PREFIX = "factory:"
+PRIORITY_LABELS = {"priority:high": Priority.HIGH, "priority:low": Priority.LOW}  # no label: NORMAL; both: the higher; any case
 DEFAULT_STAGES = "idea ready building review approved needs-human"  # what the engine assumes when config.sh names none
 
 Transport = Callable[[str, str, Mapping[str, str], "bytes | None"], "tuple[int, Mapping[str, str], bytes]"]
@@ -252,7 +253,8 @@ class GitHubTracker(_Repo):
 	def _item(self, i: dict) -> Item:
 		stages, flags = self._split(i)
 		return Item(ItemId(str(i["number"])), i["title"], i.get("body") or "", stages, flags,
-			i["user"]["login"].lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"])
+			i["user"]["login"].lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
+			min((PRIORITY_LABELS[f.lower()] for f in flags if f.lower() in PRIORITY_LABELS), default=Priority.NORMAL))
 
 	@reads
 	def get(self, id) -> Item:
@@ -263,7 +265,7 @@ class GitHubTracker(_Repo):
 		labels = ([STAGE_PREFIX + stage] if stage else []) + list(flags)
 		q = "state=open&per_page=100" + (f"&labels={','.join(_label(n) for n in labels)}" if labels else "")
 		items = [self._item(i) for i in self.c.all(f"{self.base}/issues?{q}") if "pull_request" not in i]
-		return sorted((i for i in items if i.trusted or not trusted_only), key=lambda i: (i.created_at, int(i.id)))
+		return sorted((i for i in items if i.trusted or not trusted_only), key=queue_key)
 
 	@writes
 	def set_stage(self, id, stage: str) -> None:
@@ -290,6 +292,12 @@ class GitHubTracker(_Repo):
 	def assign_owner(self, id) -> None:
 		self.c.json("POST", f"{self.base}/issues/{id}/assignees", {"assignees": [self.s.owner]})
 
+	@writes
+	def close(self, id) -> None:
+		"""Close the issue as completed, unless it is closed already (a merge with `Closes #N` closes it first)."""
+		if self.c.json("GET", f"{self.base}/issues/{id}")["state"] == "open":
+			self.c.json("PATCH", f"{self.base}/issues/{id}", {"state": "closed", "state_reason": "completed"})
+
 	@reads
 	def open_dependencies(self, id) -> list[ItemId]:
 		try:
@@ -310,7 +318,8 @@ class GitHubTracker(_Repo):
 
 	@reads
 	def thread(self, name: str) -> ItemId | None:
-		"""The saved issue (FACTORY_<NAME>_ISSUE) while it is open, else the oldest open issue labeled factory:<name>."""
+		"""The saved issue (FACTORY_<NAME>_ISSUE) while it is open, else the oldest open issue labeled factory:<name>
+		(priority means nothing for a thread, so it is ignored here)."""
 		saved = self.s.threads.get(name, "")
 		if saved:
 			r = self.c.call("GET", f"{self.base}/issues/{saved}")
@@ -319,7 +328,7 @@ class GitHubTracker(_Repo):
 			if r.status not in (200, 404):
 				raise ApiError(f"GET issue {saved}: HTTP {r.status} {_reason(r)}", r.status)
 		found = self.query(flags=[f"{STAGE_PREFIX}{name}"], trusted_only=False)
-		return found[0].id if found else None
+		return min(found, key=lambda i: (i.created_at, len(i.id), i.id)).id if found else None
 
 
 _STATUS = {"success": CheckState.SUCCESS, "failure": CheckState.FAILURE, "error": CheckState.FAILURE, "pending": CheckState.PENDING}
@@ -373,14 +382,13 @@ class GitHubForge(_Repo):
 
 	@writes
 	def open(self, branch: str, base: str, title: str, body: str, item: ItemId, flags: Iterable[str]) -> ChangeId:
-		"""The body names the item twice: the mark, which `item_in` reads, and `Closes #N`, which closes the issue on merge."""
-		if str(item).isdigit() and not re.search(rf"\bcloses\s+#{item}\b", body, re.IGNORECASE):
-			body = f"Closes #{item}\n\n{body}"
-		if not ITEM_MARK.search(body):
-			body = f"{body}\n\n<!-- factory:item={item} -->"
-		made = self.c.json("POST", f"{self.base}/pulls", {"title": title, "head": branch, "base": base, "body": body})
+		made = self.c.json("POST", f"{self.base}/pulls", {"title": title, "head": branch, "base": base, "body": _naming(body, item)})
 		self._add(str(made["number"]), flags)
 		return ChangeId(str(made["number"]))
+
+	@writes
+	def update_body(self, id, body: str, item: ItemId) -> None:
+		self.c.json("PATCH", f"{self.base}/pulls/{id}", {"body": _naming(body, item)})
 
 	@writes
 	def set_stage(self, id, stage: str) -> None:
@@ -429,6 +437,17 @@ class GitHubForge(_Repo):
 
 	def fetch_ref(self, id) -> str:
 		return f"pull/{id}/head"
+
+
+def _naming(body: str, item: ItemId) -> str:
+	"""The body names the item twice: the mark, which `item_in` reads, and `Closes #N`, which closes the issue on merge.
+	A mark the summary quotes does not count: the body's last mark is always this item's."""
+	if str(item).isdigit() and not re.search(rf"\bcloses\s+#{item}\b", body, re.IGNORECASE):
+		body = f"Closes #{item}\n\n{body}"
+	marks = ITEM_MARK.findall(body)
+	if not marks or marks[-1] != str(item):
+		body = f"{body}\n\n<!-- factory:item={item} -->"
+	return body
 
 
 def pair(settings: Settings, transport: Transport = urllib_transport, token: Callable[[], str] = default_token):
