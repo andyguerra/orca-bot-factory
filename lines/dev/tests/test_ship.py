@@ -312,7 +312,7 @@ class ItemMarkTest(ShipCase):
 		self.assertEqual({"factory:needs-human"}, self.labels())
 		self.assertEqual(("open", "open"), (self.gh.items[3]["state"], self.gh.items[13]["state"]))
 		self.assertEqual([("pr#7", "blocked:item-mismatch")], self.results())
-		self.assertEqual([("7", "PR's item mark names 13 but its branch factory/3-work names 3; not merged, so the wrong item is not closed")],
+		self.assertEqual([("7", "PR's item mark names 13 but its branch factory/3-work names 3; not merged, so the wrong item is not closed. Send it to rework: open-pr writes the description again")],
 			self.rig.alerts)
 
 	def test_a_branch_that_names_no_item_merges_nothing(self):
