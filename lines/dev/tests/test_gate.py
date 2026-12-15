@@ -236,8 +236,9 @@ class GitleaksGitDirRefused(LeakMixin, unittest.TestCase):
 	def plant(cls):
 		RIG.commit("leak.txt", LEAK, "leak")
 		# Git's own test switch: every folder counts as another user's, so git only runs in those safe.directory lists.
+		# The empty entry first clears the machine's own list (GitHub's Linux runners allow every folder).
 		config = RIG.repo.tmp / "safe.gitconfig"
-		config.write_text("[safe]\n" + "".join(f"\tdirectory = {x.resolve().as_posix()}\n" for x in (RIG.root, RIG.remote)), encoding="utf-8")
+		config.write_text("[safe]\n\tdirectory =\n" + "".join(f"\tdirectory = {x.resolve().as_posix()}\n" for x in (RIG.root, RIG.remote)), encoding="utf-8")
 		patch = mock.patch.dict(os.environ, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_GLOBAL": str(config)})
 		patch.start()
 		cls.addClassCleanup(patch.stop)
