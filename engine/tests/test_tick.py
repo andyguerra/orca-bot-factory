@@ -299,9 +299,10 @@ class LeaseTest(TickCase):
 		r.table("bs|Dinesh|Build|opus:opus|high|15,45 * * * *|10|pre-yes.sh|builder-sonnet|-")
 		r.setslot("bs", "2026-12-15 16:15")
 		self.started("bs", "2026-12-15 16:15")
-		for now, idle in (("16:25", None), ("16:30", "16:26"), ("16:34", "16:26"), ("16:40", None), ("16:46", "16:43")):
+		for now, idle in (("16:25", None), ("16:30", "16:26"), ("16:34", "16:26"), ("16:40", None), ("17:05", "16:43")):
 			r.orca.idle_since = {("Dinesh", "chat-1"): at(f"2026-12-15 {idle}")} if idle else {}
 			r.tick(f"2026-12-15 {now}")
+		self.assertIn(("chat", "Dinesh", "chat-1"), r.orca.events)
 		self.assertEqual(([], 0), (r.runs("lease-ended"), r.creates()))
 		self.assertTrue(r.has_lease("bs"))
 

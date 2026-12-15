@@ -92,7 +92,7 @@ def _last_move(ctx: Context, claim: dict, ws: Path | None) -> datetime | None:
 	commit = host.git(ws, "log", "-1", "--format=%ct").stdout.strip()
 	if commit.isdigit():
 		times.append(datetime.fromtimestamp(int(commit), timezone.utc))
-	for name in host.git(ws, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", check=True).stdout.split("\0"):
+	for name in host.git(ws, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", check=True).stdout.split("\0")[:-1]:
 		try:
 			times.append(datetime.fromtimestamp((ws / name[3:]).stat().st_mtime, timezone.utc))
 		except OSError:  # deleted files leave no time

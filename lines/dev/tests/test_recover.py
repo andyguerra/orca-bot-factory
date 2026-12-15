@@ -97,6 +97,14 @@ class RecoverTest(unittest.TestCase):
 		self.assertEqual("", recover.gone(self.ctx, "opus", "7", datetime.now(timezone.utc) + timedelta(minutes=30)))
 		self.assertIn("its workspace bot-builder-opus-1", recover.gone(self.ctx, "opus", "7", datetime.now(timezone.utc) + timedelta(hours=1)))
 
+	def test_the_clean_workspace_folder_itself_is_no_sign_of_life(self):
+		"""`factory cleanup` touches the folder of a workspace it keeps."""
+		ws = self.rig.repo.tmp / "bot-builder-opus-1"
+		self.rig.git("worktree", "add", "-q", "-b", BRANCH, ws.as_posix(), "main")
+		later = self.claimed + timedelta(hours=1)
+		os.utime(ws, (later.timestamp(), later.timestamp()))
+		self.assertIn("its workspace bot-builder-opus-1", recover.gone(self.ctx, "opus", "7", later + timedelta(minutes=30)))
+
 	def test_a_pushed_branch_that_passed_the_gate_gets_its_PR_instead(self):
 		"""The second case of #56: Orca closed the chat after the gate passed, before open-pr ran."""
 		sha = self.push_work()
