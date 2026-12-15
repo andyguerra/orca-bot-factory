@@ -16,7 +16,7 @@ NEEDS = "Needs: find mistake classes that repeat in send-backs → by hand\n"
 RECORDS = (
 	("medic", ["7", "{file}"]),
 	("architect", ["7", "{file}"]),
-	("navigator", ["new", "{file}", "Show the queue", "factory:ready", "builder:sonnet", "size:S"]),
+	("navigator", ["new", "{file}", "Show the queue", "builder:sonnet", "size:S"]),
 )
 
 
@@ -47,11 +47,27 @@ class PostTest(unittest.TestCase):
 
 	def test_new_files_the_record_as_an_issue_with_its_labels(self):
 		self.write(f"Root cause: …\n\n{NEEDS}")
-		self.assertEqual("ISSUE=8\n", self.post("new", "{file}", "Show the queue", "factory:ready", "size:S"))
+		self.assertEqual("ISSUE=8\n", self.post("new", "{file}", "Show the queue", "size:S"))
 		issue = self.gh.items[8]
 		self.assertEqual(("Show the queue", f"Root cause: …\n\n{NEEDS}".rstrip("\n"), "open"),
 			(issue["title"], issue["body"], issue["state"]))
-		self.assertEqual({"factory:ready", "size:S"}, self.gh.labels(8))
+		self.assertEqual({"factory:idea", "size:S"}, self.gh.labels(8))
+
+	def test_any_other_stage_label_is_refused_and_nothing_is_filed(self):
+		self.write(f"Root cause: …\n\n{NEEDS}")
+		for stage in ("factory:ready", "factory:design", "factory:needs-human"):
+			with self.subTest(stage=stage), self.assertRaises(Die) as e:
+				self.post("new", "{file}", "Show the queue", "size:S", stage)
+			self.assertIn(f"files at factory:idea only, not {stage}", str(e.exception))
+			self.assertIn("factory stage issue", str(e.exception))
+			self.assertEqual([7], list(self.gh.items))
+
+	def test_labels_that_are_not_stages_file_as_before(self):
+		self.write(f"Root cause: …\n\n{NEEDS}")
+		self.post("new", "{file}", "Show the queue", "factory:idea", "from:improver", "needs:arch")
+		self.post("new", "{file}", "Compass", "factory:compass")
+		self.assertEqual({"factory:idea", "from:improver", "needs:arch"}, self.gh.labels(8))
+		self.assertEqual({"factory:idea", "factory:compass"}, self.gh.labels(9))
 
 	def test_an_item_gets_the_record_as_a_comment(self):
 		self.write(f"## Approved architecture\n\nOne store per window.\n\n{NEEDS}")
