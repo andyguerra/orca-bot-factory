@@ -290,7 +290,7 @@ class StageMovesTest(VerdictCase):
 			self.assertEqual([("12", f"qa gave {result} on PR #7")], self.rig.alerts)
 
 	def test_a_PR_without_an_item_alerts_with_its_own_number(self):
-		self.pr("factory:review", body="no closing line here")
+		self.pr("factory:review", body="no closing line here", branch="hotfix-thing")
 		self.give("review", "needs-human")
 		self.assertEqual([("7", "review gave needs-human on PR #7")], self.rig.alerts)
 
@@ -309,7 +309,7 @@ class StageMovesTest(VerdictCase):
 		self.assertEqual("changes", line["outcome"])  # the run log's own table words it so (runlog.py), as before
 
 	def test_a_PR_without_an_item_moves_alone(self):
-		self.pr("factory:review", body="no closing line here")
+		self.pr("factory:review", body="no closing line here", branch="hotfix-thing")
 		self.assertEqual(0, self.give("review", "pass")[0])
 		self.assertEqual("builder:sonnet,factory:building", self.labels(12))
 		self.assertIn("factory:qa", self.gh.labels(7))

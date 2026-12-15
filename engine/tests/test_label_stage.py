@@ -134,7 +134,7 @@ class StageTest(LabelStageCase):
 	def test_needs_human_flags_the_work_on_the_bots_card(self):
 		"""#41: the Needs you flag, keyed on the issue, so its PR's moves find the same one"""
 		n = self.gh.add_issue(title="Pick a plan", labels=["factory:building"])
-		p = self.gh.add_pr(labels=["factory:review"], body=f"<!-- factory:item={n} -->")
+		p = self.gh.add_pr(labels=["factory:review"], body=f"<!-- factory:item={n} -->", branch=f"factory/{n}-work")
 		self.stage("issue", str(n), "needs-human", "why")
 		self.stage("pr", str(p), "needs-human", "why")
 		link = f"https://github.com/{self.rig.settings.repo}/issues/{n}"
