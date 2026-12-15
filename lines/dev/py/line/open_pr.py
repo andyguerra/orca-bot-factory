@@ -1,4 +1,4 @@
-"""open-pr <item>: opens the PR (or sends an existing PR back to review). Requires a green gate on HEAD.
+"""open-pr <item>: opens the PR (or sends an existing PR back to review, its description rewritten). Requires a green gate on HEAD.
 
 The builder writes a reader summary to <state folder>/summary-<item>.md before calling it, with its `Needs:` line (needs.py).
 Prints PR=<id>.
@@ -35,12 +35,15 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Pa
 	item = tracker.get(ItemId(item_id))
 	lane = lanes.lane_of(item.flags)
 	summary = _summary(ctx, item.id)
+	context = ctx.cfg.get("FACTORY_STATUS_CONTEXT") or "factory/checks"
+	body = f"{summary}\n\n---\nBuilder·{lane} · gate `{context}` green on {sha[:12]}"
 	found = forge.find_open(branch)
-	if found:
+	if found:  # a rework, or a PR escalate opened: the description is the summary of this round
+		if not branch.startswith(f"factory/{item.id}-"):  # claim names the branch; the body may be the damage to repair
+			raise Die(f"PR #{found.id} on {branch} is not on item {item.id}'s branch (factory/{item.id}-…)")
 		pr = found.id
+		forge.update_body(pr, body, item.id)
 	else:
-		context = ctx.cfg.get("FACTORY_STATUS_CONTEXT") or "factory/checks"
-		body = f"{summary}\n\n---\nBuilder·{lane} · gate `{context}` green on {sha[:12]}"
 		pr = forge.open(branch, worktree.base(ctx), item.title, body, item.id, [f"builder:{lane}"])
 	size = lanes.size_of(item.flags)
 	if size:
