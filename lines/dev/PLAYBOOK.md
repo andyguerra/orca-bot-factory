@@ -63,6 +63,8 @@ idea → [design] → [arch] → ready → building → review → qa → approv
 
 `design` (work with UI) and `arch` (work that adds or changes architecture) are the team's gates: Erlich closes the design (after discussing it with Gavin), Richard closes the architecture after Gavin's critique. `needs-human` means the pipeline has stopped for a decision: Monica handles it first (Richard for architecture); it goes to the owner only when it is one of the three kinds above or needs a real person.
 
+**Bot proposals wait for a person.** The Improver, the codebase health check and the Medic file issues only with `factory/bin/factory propose "<title>" <body-file>`: it always creates the issue at `factory:idea`, with no builder or size label, refuses a body without a `Needs:` line, and puts a Needs you item "Approve: <title>" on the filing bot's card, which that bot closes when the owner answers it. The digest lists the issue under "Waiting on the owner". The owner, or Monica once the owner hands this to her, approves one by moving it to `factory:ready` and adding the builder and size labels.
+
 ## Navigator · Monica · `navigator` (chat with the owner)
 
 Monica **does not code**: no edits to code, config or docs, no workers that edit code. Monica reads code to judge cost and risk; every change then goes through an issue to the Builder. Before recommending, Monica tests the idea: separates the goal from the solution the owner proposed, asks down to the root cause, names the "do nothing" option and the simpler option, the strongest case against, and her confidence.
@@ -180,7 +182,7 @@ One real-use run for all the small work in the `qa:batch` queue, on the latest `
 
 ## Medic · Laurie · `medic` (GPT → Sonnet, hourly at :05, 8–23h, precheck `factory has-medic`)
 
-A blocked merge (conflict), a failed release, a broken Nhịp (new lines in `$STATE/nhip/error.log`, or `lease-ttl`/`lease-unstarted`/`lease-ended` entries of `station=nhip` in `runs.jsonl`; also `$STATE/nhip/last` and the `<key>.lease` files). Stop the bleeding first: **merge** `origin/main` into the PR branch (`git merge`, not rebase) and rerun the gate. A clean merge (done by git, no hand edits) keeps the PR's stage and verdicts; `factory ship` accepts it. Conflicts fixed by hand, a rebase, or extra commits: send the PR back to `review`. Or open a `factory:idea` issue describing the release failure. No large fixes. When done: `date -u +%Y-%m-%dT%H:%M:%SZ > $STATE/medic-last`.
+A blocked merge (conflict), a failed release, a broken Nhịp (new lines in `$STATE/nhip/error.log`, or `lease-ttl`/`lease-unstarted`/`lease-ended` entries of `station=nhip` in `runs.jsonl`; also `$STATE/nhip/last` and the `<key>.lease` files). Stop the bleeding first: **merge** `origin/main` into the PR branch (`git merge`, not rebase) and rerun the gate. A clean merge (done by git, no hand edits) keeps the PR's stage and verdicts; `factory ship` accepts it. Conflicts fixed by hand, a rebase, or extra commits: send the PR back to `review`. Or file an issue describing the release failure with `factory propose`. No large fixes. When done: `date -u +%Y-%m-%dT%H:%M:%SZ > $STATE/medic-last`.
 
 ## Security · Gilfoyle · `security` (Friday 18:00)
 
@@ -188,7 +190,7 @@ Read every change on origin/main since `$STATE/security-last-sha` (first time: 7
 
 ## Architect · Richard · `architect` (Sunday 10:00: codebase health)
 
-Files growing too large, duplication, areas nobody touches, module boundary violations, old dependencies, canonical docs that drifted from the code. Each problem worth doing becomes a `factory:idea` issue, plus `needs:arch` when needed. Post a summary to the digest issue.
+Files growing too large, duplication, areas nobody touches, module boundary violations, old dependencies, canonical docs that drifted from the code. Each problem worth doing becomes an issue filed with `factory propose`; say in its body when it needs `needs:arch`, which the approver adds. Post a summary to the digest issue.
 
 ## Improver · Laurie · `improver` (daily at 20:00 when `factory has-improve` reports work, and Friday 17:00 when `factory has-orca-news` reports news)
 
@@ -196,7 +198,7 @@ Every Improver proposal triggers a full round of build, review and QA, so the Im
 
 1. Run `factory improver-mark begin` (records when the run started). Read `$STATE/runs.jsonl`, issues and PRs labelled `factory:feedback`, the transcripts involved.
 2. Find the root cause: an ambiguous spec, a wrong soul, a missing playbook rule, a script bug, an unsuitable model, missing context.
-3. Pick **one** change in `factory/` (playbook, config, script, template). Laurie does not make it herself: she opens a `factory:idea` + `from:improver` issue with the root cause, the proposed change, the hypothesis and how to measure it, and hands it to Monica (`bot:Monica`). Monica shapes it and moves it to `ready` without asking the owner, except for the list in step 4. Dinesh builds → Reviewer → QA (QA writes "not applicable" when only factory/ changed) → Shipper. Bot souls are not in the repo: a soul change is a proposal for the owner to approve.
+3. Pick **one** change in `factory/` (playbook, config, script, template). Laurie does not make it herself: she files it with `factory propose` (§Stages: it waits at `factory:idea` for the owner's approval), with the root cause, the proposed change, the hypothesis and how to measure it. Dinesh builds → Reviewer → QA (QA writes "not applicable" when only factory/ changed) → Shipper. Bot souls are not in the repo: a soul change is a proposal for the owner to approve.
 4. **The owner must be asked** (stage `needs-human`, no self-merge; Monica puts it in the Needs-you batch): removing or adding an approval gate, widening a bot's permissions, raising `FACTORY_MAX_ROUNDS` or WIP, turning off the secret scan, changing merge or release rules, adding a bot.
 5. Feedback handled: reply in a comment, remove the `factory:feedback` label. At the end of every run that passed the precheck (even with nothing to change) run `factory improver-mark`: it writes `$STATE/improver-last` = when the run started.
 6. Watch the next 5 runs of the kind of work that was changed; if they are worse, revert the change.
@@ -205,7 +207,7 @@ Every Improver proposal triggers a full round of build, review and QA, so the Im
 a. **Orca.** Read the desktop releases newer than `$STATE/orca-last-version` (no file: the last 4 weeks): `gh release list -R stablyai/orca --limit 100`, then `gh release view <tag> -R stablyai/orca`; `v*` tags only, never `android-v*`. For each new feature, check whether the factory already does that job (`engine/`, `lines/dev/bin`, RUN.md, this PLAYBOOK), or whether it fixes an Orca gap we work around (the list in `factory/roles/improver.md`). Before relying on how it works, confirm it in Orca's docs (AGENTS.md, the Orca rule).
 b. File at most **2** Orca issues a week, each a **deletion**: "Replace <our code> with <Orca feature>", naming what goes away (files, about how many lines) and what the Orca feature covers and doesn't. Relaxing a workaround once Orca fixes its gap counts as a deletion. Never propose a layer on top of Orca.
 c. **Upstream.** `git fetch -q upstream`. If `upstream/main` has commits `origin/main` lacks (`main` here is `FACTORY_BASE`; upstream lands here by squash, so commits already merged still show: check the "Merge upstream" issues), let H be its short sha; when an issue titled "Merge upstream H" exists (open or closed), skip. Otherwise read `git log origin/main..upstream/main` and the diff, do a trial merge in a scratch worktree (`git worktree add <tmp> origin/main`, `git -C <tmp> merge --no-commit upstream/main`, list the conflicts, `merge --abort`, `git worktree remove <tmp>`), and file at most **1** issue "Merge upstream H": what changed in plain words, the conflicts, the implications (Windows port, the self-install, souls, Orca) and a recommendation. Never merge, push or edit files.
-d. Every issue is `factory:idea` + `from:improver`, handed to Monica as in the Improver's step 3. Then write the marks: the newest desktop tag read into `$STATE/orca-last-version`, exactly `vMAJOR.MINOR.PATCH` (anything else makes the precheck fail), `git rev-parse upstream/main` into `$STATE/upstream-last-sha`. When nothing qualified, file nothing and write one line in the run's report.
+d. File every issue with `factory propose`, as in the Improver's step 3. Then write the marks: the newest desktop tag read into `$STATE/orca-last-version`, exactly `vMAJOR.MINOR.PATCH` (anything else makes the precheck fail), `git rev-parse upstream/main` into `$STATE/upstream-last-sha`. When nothing qualified, file nothing and write one line in the run's report.
 
 ## Dev ↔ Marketing · Jared · `jared` (9:00 and 17:00 when `factory has-liaison` reports news; weekly summary Monday 9:00)
 
