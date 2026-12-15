@@ -2,12 +2,12 @@
 
 `has-work` runs this only when its lane's WIP limit is full, so a healthy queue pays nothing for it. The tick skips a
 station's precheck while its lease exists, so this runs once the lease is gone: released by `factory lease done`, by its TTL,
-or by the tick once Orca no longer lists the run (`lease-ended`, tick.py).
+or by the tick once the run's chat is over and quiet (`lease-ended`, tick.py).
 
 Only under the Nhịp scheduler (FACTORY_SCHEDULER=nhip): without leases the quiet time would be the only evidence. The
 builder is gone when all of these hold; anything that cannot be read leaves the issue as it is:
-- the factory claimed it: the run log has a `claimed` line for it from the lane's station (an issue moved to `building` by
-  a person is never touched);
+- the factory claimed it: the run log has a `claimed` line for it from the lane's station, and that claim has not already
+  ended in a PR or a recovery (an issue moved to `building` by a person is never touched);
 - no lease of the lane's stations exists (a station whose run is live holds one; without the Nhịp scheduler there is none);
 - nothing moved for QUIET: not the claim, a run-log line of its workspace, the workspace's HEAD commit or a changed file.
 
@@ -15,7 +15,8 @@ Recovery, under the lane's claim lock: an issue whose branch already has an open
 owns it). When the issue's branch is on origin, its HEAD passed the gate (run log) and `open-pr`'s own checks pass, it
 opens the PR as the builder would have; otherwise the issue goes back to `ready` (its `builder:` and `routed:` flags stay).
 Either way the issue gets its comment first, then the run-log line; the branch on origin is kept; last, the dead workspace
-goes through `factory cleanup`, which keeps one with uncommitted or unpushed work.
+goes through `factory cleanup`, which keeps one with uncommitted or unpushed work. A PR left half-made (opened, but never
+moved to a stage) is finished on the next pass.
 """
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ from factory import cleanup, host, lease, runlog, stations
 from factory.context import Context
 from factory.errors import Die
 from factory.orca import Orca
-from factory.ports import Forge, Item, ItemId, Tracker
+from factory.ports import Forge, Item, ItemId, Refused, Tracker
 
 from . import open_pr
 
@@ -43,11 +44,16 @@ def _when(text: str) -> datetime | None:
 
 
 def _claim(ctx: Context, lane: str, id: str) -> dict | None:
-	"""The run log's newest `claimed` line for the issue from the lane's station, or None."""
+	"""The run log's newest `claimed` line for the issue from the lane's station; None when there is none or that claim is
+	over: the issue was recovered since, or the claim's workspace opened its PR."""
 	found = None
 	for r in runlog.read(ctx):
-		if r.get("station") == f"builder-{lane}" and r.get("ref") == f"issue#{id}" and r.get("result") == "claimed":
-			found = r
+		if r.get("station") != f"builder-{lane}":
+			continue
+		if r.get("ref") == f"issue#{id}" and r.get("result") in ("claimed", "recovered", "recovered-pr"):
+			found = r if r["result"] == "claimed" else None
+		elif found and r.get("result") == "opened" and r.get("ws") and r.get("ws") == found.get("ws"):
+			found = None
 	return found
 
 
@@ -61,14 +67,21 @@ def _lease_held(ctx: Context, lane: str) -> bool:
 
 
 def _workspace(ctx: Context, lane: str, id: str, claim: dict) -> Path | None:
-	"""The dead run's worktree: the one the claim line names, else a bot-builder-<lane>-* on the issue's branch."""
+	"""The dead run's worktree: the one the claim line names, else a bot-builder-<lane>-* on the issue's branch. Raises
+	GitError when git cannot list the worktrees."""
+	host.git(ctx.repo_root, "worktree", "list", check=True)  # bot_worktrees reads a failure as "none"
 	for d in cleanup.bot_worktrees(ctx.repo_root):  # git lists every worktree of the repo from any one of them
 		if d.name == claim.get("ws"):
 			return d
 		if d.name.startswith(f"bot-builder-{lane}-"):
-			if host.git(d, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip().startswith(f"factory/{id}-"):
+			if _on_branch(d, id):
 				return d
 	return None
+
+
+def _on_branch(ws: Path, id: str) -> bool:
+	"""True when the workspace has a `factory/<id>-…` branch checked out."""
+	return host.git(ws, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip().startswith(f"factory/{id}-")
 
 
 def _last_move(ctx: Context, claim: dict, ws: Path | None) -> datetime | None:
@@ -82,9 +95,9 @@ def _last_move(ctx: Context, claim: dict, ws: Path | None) -> datetime | None:
 	commit = host.git(ws, "log", "-1", "--format=%ct").stdout.strip()
 	if commit.isdigit():
 		times.append(datetime.fromtimestamp(int(commit), timezone.utc))
-	for line in host.git(ws, "status", "--porcelain", "--untracked-files=all").stdout.splitlines():
+	for name in host.git(ws, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", check=True).stdout.split("\0"):
 		try:
-			times.append(datetime.fromtimestamp((ws / line[3:].split(" -> ")[-1].strip('"')).stat().st_mtime, timezone.utc))
+			times.append(datetime.fromtimestamp((ws / name[3:]).stat().st_mtime, timezone.utc))
 		except OSError:  # deleted files leave no time
 			pass
 	return max(times)
@@ -105,8 +118,9 @@ def gone(ctx: Context, lane: str, id: str, now: datetime) -> str:
 
 
 def _pushed(ctx: Context, id: str) -> tuple[str, str]:
-	"""(branch, sha) of the issue's only `factory/<id>-*` branch on origin; ("", "") for none or several."""
-	host.git(ctx.repo_root, "fetch", "-q", "origin")
+	"""(branch, sha) of the issue's only `factory/<id>-*` branch on origin; ("", "") for none or several. Raises GitError
+	when origin cannot be read; --prune, or a branch deleted there still counts as pushed."""
+	host.git(ctx.repo_root, "fetch", "-q", "--prune", "origin", check=True)
 	r = host.git(ctx.repo_root, "for-each-ref", "--format=%(refname:strip=3) %(objectname)", f"refs/remotes/origin/factory/{id}-*")
 	refs = [line.split() for line in r.stdout.splitlines() if line.strip()]
 	return (refs[0][0], refs[0][1]) if r.returncode == 0 and len(refs) == 1 else ("", "")
@@ -116,23 +130,25 @@ def _gate_passed(ctx: Context, sha: str) -> bool:
 	return any(r.get("station") == "gate" and r.get("ref") == sha and r.get("result") == "pass" for r in runlog.read(ctx))
 
 
-def _drop_workspace(ctx: Context, orca: Orca, ws: Path, branch: str) -> None:
+def _drop_workspace(ctx: Context, orca: Orca, ws: Path, id: str) -> None:
 	"""Remove the dead workspace through `factory cleanup`, best effort: the issue has already moved. One kept for its
-	unsaved work lets go of the branch (detached HEAD, the files stay), so the next claim can check the branch out."""
+	unsaved work lets go of the issue's branch, pushed or not (detached HEAD, the files stay), so the next claim can check it out."""
 	try:
 		cleanup.run(ctx, [ws.as_posix()], main=ctx.repo_root, out=io.StringIO(), err=io.StringIO(), orca=orca)
-		if ws.exists() and branch and host.git(ws, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == branch:
-			host.git(ws, "switch", "-q", "--detach")
+		if ws.exists() and _on_branch(ws, id):
+			host.git(ws, "switch", "-q", "--detach", check=True)
 	except Exception as e:
 		ctx.log_error(f"factory has-work: could not clean up {ws.as_posix()}: {type(e).__name__}: {e}")
 
 
 def _recover(ctx: Context, tracker: Tracker, forge: Forge, orca: Orca, lane: str, item: Item, why: str) -> bool:
-	"""Open the issue's PR, or send it back to ready. False when an open PR is already on its branch: nothing is done."""
+	"""Open the issue's PR, or send it back to ready. False when an open PR at a stage is already on its branch: nothing is
+	done."""
 	claim = _claim(ctx, lane, item.id) or {}
 	ws = _workspace(ctx, lane, item.id, claim)
 	branch, sha = _pushed(ctx, item.id)
-	if branch and forge.find_open(branch):
+	change = forge.find_open(branch) if branch else None
+	if change and change.stages:
 		return False
 	pr, not_pr = "", ""
 	if not sha:
@@ -143,6 +159,10 @@ def _recover(ctx: Context, tracker: Tracker, forge: Forge, orca: Orca, lane: str
 		try:
 			pr = open_pr.open_pr(ctx, tracker, forge, item.id, branch, sha)
 		except Die as e:
+			not_pr = str(e)
+		except Refused as e:
+			if forge.find_open(branch):  # half-made: the next pass finishes it
+				raise
 			not_pr = str(e)
 	head = f"🩺 Builder·{lane} claimed this at {claim.get('time', '?')} and is gone: {why}."
 	if pr:
@@ -157,7 +177,7 @@ def _recover(ctx: Context, tracker: Tracker, forge: Forge, orca: Orca, lane: str
 	runlog.append(ctx, f"builder-{lane}", f"issue#{item.id}", "recovered-pr" if pr else "recovered", "0",
 		f"PR #{pr}; {why}" if pr else why)
 	if ws:
-		_drop_workspace(ctx, orca, ws, branch)
+		_drop_workspace(ctx, orca, ws, item.id)
 	return True
 
 

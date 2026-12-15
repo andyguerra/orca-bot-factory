@@ -31,6 +31,7 @@ from .orca import Orca, last_run_at
 
 _NO_WAIT = 9999999999  # sorts after any real wait: a station that never waited goes after the ones that did
 _UNREAD = object()
+CHAT_QUIET = 45 * 60  # seconds; longer than the 30 minutes Orca itself waits for a run's background work (bot-run-results.ts)
 
 
 class TickError(Exception):
@@ -259,18 +260,13 @@ class Tick:
 		(skipped_*/dispatch_failed, e.g. bot paused): release with `lease-skipped`. (c) the run has not started after 15
 		minutes: not fired (still listed, lastRunAt empty: remove it) or no longer listed; fired but not marked started is
 		kept until the TTL. (d) the run's model is out of limit (that run died of the limit; the next model takes it this
-		tick). (e) a run started over 15 minutes ago whose automation Orca no longer lists has ended without releasing its
-		lease (the session died or was closed): release with `lease-ended`. Orca deletes a run-once automation when its run
-		finishes (src/shared/automation-once.ts in github.com/stablyai/orca) and lists it as `dispatched` while it runs.
+		tick). (e) a started run whose own chat (the lease's `session`) has finished its turn and stayed quiet for
+		CHAT_QUIET has died or was closed without releasing its lease: release with `lease-ended`. The automation is no sign
+		of it: Orca calls a run `completed` when its turn ends (src/main/bots/bot-run-results.ts in github.com/stablyai/orca)
+		and then removes it (removeFinishedWait in src/main/automations/automation-due-runs.ts), while a run waiting on a
+		background command ends its turn and wakes again. No session in the lease, or no clear answer: kept until the TTL.
 		(a) is `factory lease done`."""
-		listing = _UNREAD  # id -> lastRunAt from automations list, read once; None means the read failed (no release under rules c, e)
-
-		def listed() -> dict[str, str] | None:
-			nonlocal listing
-			if listing is _UNREAD:
-				raw = self.d.orca.automations()
-				listing = last_run_at(raw) if raw is not None else None
-			return listing
+		listing = _UNREAD  # id -> lastRunAt from automations list, read once; None means the read failed (no release under rule c)
 		for f in sorted(self.N.glob("*.lease")):
 			key = f.name[:-len(".lease")]
 			d = lease.read(self.ctx.state_dir, key)
@@ -286,7 +282,10 @@ class Tick:
 			if self.now - at > ttl * 60:
 				why = "ttl"
 			elif not started and self.now - at > 300:
-				if listed() is None:
+				if listing is _UNREAD:
+					raw = self.d.orca.automations()
+					listing = last_run_at(raw) if raw is not None else None
+				if listing is None:
 					pass
 				elif listing.get(id_) not in (None, ""):
 					# Fired but not started: ask Orca what happened to it. If Orca skipped it (the bot or all of Orca paused, could
@@ -303,8 +302,10 @@ class Tick:
 						self.err(f"could not remove run {id_} of {key}")
 			elif lim.get(model):
 				why = "limited"
-			elif started and id_ and self.now - at > 900 and listed() is not None and id_ not in listing:
-				why = "ended"
+			elif started and st and d.get("session") and self.now - at > CHAT_QUIET:
+				idle = self.d.orca.chat_idle_since(st.bot, str(d["session"]))
+				if idle is not None and self.now - idle > CHAT_QUIET:
+					why = "ended"
 			if why:
 				f.unlink(missing_ok=True)
 				self.log(key, f"lease-{why}", f"{model} {id_}" + (f" ({note})" if note else ""))

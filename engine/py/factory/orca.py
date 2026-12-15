@@ -119,6 +119,23 @@ class Orca:
 		except (OSError, KeyError, TypeError):
 			return None
 
+	def chat_idle_since(self, bot: str, session: str) -> float | None:
+		"""When `bot`'s chat `session` was last active (epoch seconds), once its turn is over; None while it works or waits on
+		a person, and when Orca does not answer or does not know the chat. `orca agent list` has the state of the chats Orca
+		keeps open; `orca bot chats --all` also has the last activity of the ones it put away (src/main/bots/bot-recent-chats.ts
+		in github.com/stablyai/orca)."""
+		try:
+			ps = [self.run(*a, "--json", timeout=CHAT_TIMEOUT) for a in (("agent", "list"), ("bot", "chats", "--bot", bot, "--all"))]
+			if any(p.returncode != 0 for p in ps):
+				return None
+			listed, chats = (self._json(p)["result"] for p in ps)
+			open_ = [a for a in listed["agents"] if a.get("orcaSessionId") == session]
+			if any(a["state"] != "done" for a in open_) or (listed.get("truncated") and not open_):
+				return None
+			return max([c["lastActivityAt"] for c in chats["chats"] if c["id"] == session] + [a["updatedAt"] for a in open_]) / 1000
+		except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+			return None
+
 	def remove_worktree(self, selector: str) -> str:
 		"""`orca worktree rm --worktree <selector> --force --json` (docs/site/content/docs/cli/reference.mdx): "" when Orca
 		removed it, else why not. --force as `git worktree remove --force` before it: the caller has already checked the
@@ -231,6 +248,7 @@ class Orca:
 			"--subject", subject, "--body-file", "-", input=body) is not None
 
 
+CHAT_TIMEOUT = 15  # seconds for each read of a chat's state, inside the tick's budget
 ITEM_TIMEOUT = 30  # seconds for one `orca bot ...` call; a hung Orca must not hold up the stage move
 MARK = "Raised by the factory on a move to needs-human; it closes when the work leaves needs-human."
 

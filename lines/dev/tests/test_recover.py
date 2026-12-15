@@ -3,6 +3,7 @@ over the GitHub fake, a real checkout with an origin and the fake Orca."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import unittest
 from unittest import mock
@@ -148,6 +149,65 @@ class RecoverTest(unittest.TestCase):
 		self.assertTrue((ws / "draft.txt").is_file())
 		head = subprocess.run(["git", "-C", str(ws), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout
 		self.assertEqual("HEAD", head.strip())  # the next claim can check the branch out
+
+	def test_a_dead_workspace_that_never_pushed_lets_go_of_the_branch_too(self):
+		ws, other = self.rig.repo.tmp / "bot-builder-opus-1", self.rig.repo.tmp / "next-claim"
+		self.rig.git("worktree", "add", "-q", "-b", BRANCH, ws.as_posix(), "main")
+		(ws / "draft.txt").write_text("half done\n", encoding="utf-8")
+		self.assertEqual(1, self.recover(after=timedelta(days=1)))
+		self.assertTrue((ws / "draft.txt").is_file())
+		self.rig.git("worktree", "add", "-q", "--detach", other.as_posix(), "main")
+		self.addCleanup(self.rig.quietly, "worktree", "remove", "--force", other.as_posix())
+		r = subprocess.run(["git", "-C", str(other), "switch", "-C", BRANCH, "origin/main"], capture_output=True, text=True)
+		self.assertEqual(0, r.returncode, r.stderr)  # PLAYBOOK builder step 2 of the next claim
+
+	def test_a_changed_file_with_a_non_ascii_name_is_a_sign_of_life(self):
+		ws = self.rig.repo.tmp / "bot-builder-opus-1"
+		self.rig.git("worktree", "add", "-q", "-b", BRANCH, ws.as_posix(), "main")
+		draft = ws / "bản nháp.txt"
+		draft.write_text("half done\n", encoding="utf-8")
+		later = self.claimed + timedelta(hours=1)
+		os.utime(draft, (later.timestamp(), later.timestamp()))
+		self.assertEqual("", recover.gone(self.ctx, "opus", "7", later + timedelta(minutes=30)))
+
+	def test_a_claim_that_already_ended_is_not_the_factorys_any_more(self):
+		"""A person moved the issue to building after the factory's claim had opened its PR or been recovered."""
+		for station, ref, result in (("builder-opus", "pr#8", "opened"), ("builder-opus", "issue#7", "recovered")):
+			with self.subTest(result):
+				self.ctx.runs.write_text("", encoding="utf-8")
+				self.log("builder-opus", "issue#7", "claimed", self.claimed, ws="bot-builder-opus-1")
+				self.log(station, ref, result, self.claimed, ws="bot-builder-opus-1")
+				self.assertEqual(0, self.recover())
+
+	def gated_work(self) -> str:
+		sha = self.push_work()
+		self.log("gate", sha, "pass", self.claimed)
+		self.gh.add_status(sha, "success")
+		(self.ctx.state_dir / "summary-7.md").write_text(SUMMARY, encoding="utf-8")
+		return sha
+
+	def test_a_branch_deleted_on_origin_is_not_pushed_work(self):
+		self.gated_work()
+		other = self.rig.repo.tmp / "elsewhere"
+		subprocess.run(["git", "clone", "-q", self.rig.git("remote", "get-url", "origin").strip(), str(other)], check=True)
+		subprocess.run(["git", "-C", str(other), "push", "-q", "origin", "--delete", BRANCH], check=True)
+		self.assertEqual(1, self.recover())
+		self.assertIn("factory:ready", self.gh.labels(7))
+		self.assertNotIn(8, self.gh.items)
+
+	def test_a_PR_github_refuses_falls_back_to_ready(self):
+		self.gated_work()
+		self.gh.fail("POST", "/pulls", 422)
+		self.assertEqual(1, self.recover())
+		self.assertIn("factory:ready", self.gh.labels(7))
+		self.assertIn("could not open the PR", self.gh.comments(7)[-1])
+
+	def test_a_PR_left_without_a_stage_is_finished_on_the_next_pass(self):
+		sha = self.gated_work()
+		self.gh.add_pr(title="Add the thing", labels=["builder:opus"], branch=BRANCH, sha=sha)
+		self.assertEqual(1, self.recover())
+		self.assertIn("factory:review", self.gh.labels(8))
+		self.assertIn("factory:review", self.gh.labels(7))
 
 	def test_has_work_recovers_a_full_lane_and_reports_the_work(self):
 		self.ctx.runs.write_text("", encoding="utf-8")
