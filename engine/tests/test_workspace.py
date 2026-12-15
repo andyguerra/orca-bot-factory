@@ -15,6 +15,7 @@ import unittest
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from factory import brief, cleanup, host, lease, runlog, workspace
 from factory.config import Config
