@@ -385,7 +385,7 @@ class NeedsMouseTest(VerdictCase):
 class MouseLoanVerdictTest(VerdictCase):
 	"""#97: the QA run that holds the mouse for a PR waiting at needs-human gives it its verdict."""
 
-	def lend(self, holder: int = 7, *labels: str) -> None:
+	def lend(self, *labels: str, holder: int = 7) -> None:
 		self.pr("factory:needs-human", "qa:needs-mouse", *labels)
 		mouse.lock_dir(self.rig.ctx).mkdir()
 		(mouse.lock_dir(self.rig.ctx) / "owner").write_text(f"pr#{holder} 2026-01-01T00:00:00Z\n", encoding="utf-8")
@@ -417,6 +417,14 @@ class MouseLoanVerdictTest(VerdictCase):
 		self.assertIn("no longer qa", self.why)
 		self.assertEqual("factory:needs-human,qa:needs-mouse", self.labels(7))
 		self.assertEqual([], self.gh.comments(7))
+
+	def test_after_a_real_claim_the_verdict_passes_and_frees_the_lock(self):
+		"""Step 3a in its order: the owner's mark, `mouse claim`, the verdict (no release in between)."""
+		self.pr("factory:needs-human", "qa:needs-mouse", "qa:mouse-ok")
+		mouse.claim(self.rig.ctx, self.rig.forge, "7")
+		self.assertEqual(0, self.give("qa", "pass")[0])
+		self.assertEqual("factory:approved", self.labels(7))
+		self.assertFalse(mouse.lock_dir(self.rig.ctx).is_dir())
 
 	def test_without_the_mark_it_is_refused_as_stale(self):
 		self.pr("factory:needs-human")

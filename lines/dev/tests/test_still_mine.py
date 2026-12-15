@@ -8,7 +8,7 @@ import unittest
 
 from factory.errors import Die, Usage
 from fakegithub import Rig
-from line import still_mine
+from line import mouse, still_mine
 
 
 class StillMineTest(unittest.TestCase):
@@ -73,6 +73,26 @@ class StillMineTest(unittest.TestCase):
 		self.gh.add_pr(number=7, labels=["factory:qa", "size:S"])
 		rc = self.run_cmd("7", "review", "review")[0]
 		self.assertIn("no longer review", str(rc))
+
+	def test_a_mouse_loan_not_yet_claimed_counts_as_qa(self):
+		self.gh.add_pr(number=7, labels=["factory:needs-human", "qa:needs-mouse", "qa:mouse-ok"])
+		self.assertEqual(0, self.run_cmd("7", "qa", "qa")[0])
+
+	def test_a_mouse_loan_claimed_by_this_run_counts_as_qa(self):
+		self.gh.add_pr(number=7, labels=["factory:needs-human", "qa:needs-mouse", "qa:mouse-ok"])
+		mouse.claim(self.rig.ctx, self.rig.forge, "7")
+		self.assertEqual(0, self.run_cmd("7", "qa", "qa")[0])
+
+	def test_needs_human_without_the_mark_is_stale_for_qa(self):
+		self.gh.add_pr(number=7, labels=["factory:needs-human", "qa:mouse-ok"])
+		self.assertIsInstance(self.run_cmd("7", "qa", "qa")[0], Die)
+
+	def test_a_lock_for_another_PR_is_stale_for_qa(self):
+		self.gh.add_pr(number=7, labels=["factory:needs-human", "qa:needs-mouse"])
+		lock = mouse.lock_dir(self.rig.ctx)
+		lock.mkdir()
+		(lock / "owner").write_text("pr#8 2026-01-01T00:00:00Z\n", encoding="utf-8")
+		self.assertIsInstance(self.run_cmd("7", "qa", "qa")[0], Die)
 
 	def test_K4_no_stage_exits_1(self):
 		"""K4 no stage: exits 1"""

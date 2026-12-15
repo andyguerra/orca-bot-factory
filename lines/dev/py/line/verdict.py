@@ -6,7 +6,8 @@ station: review|qa|design. verdict: pass|changes|needs-human|noship, and needs-m
 
 The verdict is a comment that opens with `<!-- factory:<station>:<verdict> sha=<HEAD> -->`. The mark records the PR's HEAD at
 verdict time, so the Shipper merges only the approved commit. Everything that can fail is read before the first write: a
-verdict is never written without its SHA, for a PR that left the station's stage, or for a verdict that does not exist.
+verdict is never written without its SHA, for a PR that left the station's stage (QA holding the mouse for a PR that waits
+at `needs-human` for it counts as at `qa`), or for a verdict that does not exist.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from factory.errors import Die, Usage
 from factory.ports import ChangeId, Forge, ItemId, Refused, Tracker, Unverified, verdicts_in
 
 from . import escalate, mouse, needs
+from .next_pr import waits_for_mouse
 from . import lane as lanes
 
 RESULTS = ("pass", "changes", "needs-human", "noship", "needs-mouse")
@@ -61,8 +63,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 	# A run that hung (Codex out of limit, resumed by Orca later) may wake up after the other lane finished the PR;
 	# then it must not change the stage.
 	# QA holding the mouse for a PR that waits at needs-human (`qa:needs-mouse`) gives that PR its verdict as if it were at qa.
-	lent = (station == "qa" and "needs-human" in change.stages and "qa:needs-mouse" in change.flags
-		and mouse.holds(ctx, pr))
+	lent = station == "qa" and waits_for_mouse(change) and mouse.holds(ctx, pr)
 	if station in STAGED and station not in change.stages and not lent:
 		have = ",".join(sorted(change.stages))
 		runlog.append(ctx, station, f"pr#{pr}", "stale", "", f"PR is at '{have}', no longer {station}")
