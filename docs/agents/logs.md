@@ -1,7 +1,7 @@
 # Where each log lives, and its clock
 
-`factory where <item>` reads all of these for one item and prints local time with the UTC time beside it. Read a log by
-hand only for what it does not show. `<state>` is `<git common dir>/factory/`, shared by every worktree of the repo
+`factory where <item>` reads the run log, git, GitHub and the runs' Orca chats for one item and prints local time with the
+UTC time beside it. Read a log by hand only for what it does not show. `<state>` is `<git common dir>/factory/`, shared by every worktree of the repo
 (`git rev-parse --git-common-dir`); on this install that is `D:/SPT/orca-bot-factory/.git/factory/`.
 
 | What | Where | Clock |
@@ -9,7 +9,7 @@ hand only for what it does not show. `<state>` is `<git common dir>/factory/`, s
 | Run log: claims, gates, verdicts, stage moves, dispatches | `<state>/runs.jsonl`, one JSON line per event (`engine/spec/bot-run-log-v1.schema.json`); `ws` names the run's worktree, `session` its Orca chat (lines before #76 have none) | UTC, `2026-12-14T14:24:19Z` |
 | Errors the Medic reads | `<state>/logs/errors.log` | UTC, `2026-12-14T15:09:31Z` at the line's start |
 | Gate output | `<state>/logs/gate-<sha12>.log`; a failure is also kept as `gate-<sha12>-fail-<time>.log` | UTC in the failure file's name, `20261214T142419Z` |
-| Scheduler (Nhịp) | `<state>/nhip/last` and `<station>.slot`: epoch seconds; `<station>.lease`: JSON with `at`, `slot` (epoch seconds), `started` (UTC) and the one-off automation's id | UTC (epoch) |
+| Scheduler (Nhịp) | `<state>/nhip/last` and `<station>.slot`: epoch seconds; `<station>.lease`: JSON, its fields in `engine/py/factory/lease.py`; `error.log`: tick errors | UTC (epoch) |
 | Issue and PR labels, comments, checks | GitHub (`gh issue view -R <repo>`, `gh pr view`) | UTC |
 | A run's Orca chat | `orca agent show orca_session_id:<id> --json` (state, title, last reply, `updatedAt`), `orca agent read <id>` | epoch milliseconds (UTC) |
 | A dispatch's automation run | `orca automations runs --id <automation id> --json` (`chatSessionId`); the one-off automation is gone soon after its run | epoch milliseconds (UTC) |

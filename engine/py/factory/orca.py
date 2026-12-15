@@ -135,16 +135,17 @@ class Orca:
 
 	def chat(self, session: str) -> tuple[dict | None, str]:
 		"""What Orca knows of the chat with this Orca session id: ({state, title, said, updated}, "") or (None, why not).
-		`orca agent show` gives the last state Orca knows, the title, the last reply and `updatedAt` (epoch ms) of each
-		place the chat is open in; a chat open nowhere falls back to `orca agent read`, whose `state` is that of the latest
-		turn its history records, never "done" when unknown (docs/site/content/docs/cli/reference.mdx in
-		github.com/stablyai/orca)."""
+		`orca agent show` answers with the `places` the chat is open in, each with its `state`, `title`,
+		`lastAssistantMessage` and `updatedAt` (epoch ms); the place updated last counts. A chat open nowhere falls back to
+		`orca agent read`, whose `state` is that of the latest turn its history records, absent when unknown
+		(AgentShowResult, AgentConversationRow and AgentReadResult in
+		src/shared/agent-conversations/agent-conversation-contracts.ts in github.com/stablyai/orca)."""
 		shown, why = self._result_of("agent", "show", f"orca_session_id:{session}")
 		if shown is None:
 			return None, f"orca agent show: {why}"
 		places = [p for p in shown.get("places") or [] if isinstance(p, dict)]
 		if places:
-			p = places[0]
+			p = max(places, key=lambda p: p.get("updatedAt") or 0)
 			return {"state": str(p.get("state") or "state not given"), "title": str(p.get("title") or ""),
 				"said": str(p.get("lastAssistantMessage") or ""), "updated": p.get("updatedAt")}, ""
 		read, why = self._result_of("agent", "read", f"orca_session_id:{session}", "--limit", "100")
