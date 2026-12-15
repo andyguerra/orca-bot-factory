@@ -15,10 +15,13 @@ import unittest
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from factory import brief, cleanup, host, lease, runlog, workspace
+from factory import orca as orca_mod
 from factory.config import Config
 from factory.errors import Die
+from factory.orca import Orca
 from factorytest import TempRepo
 from fake_orca import make_worktree
 from fakes import FakeOrca
@@ -507,6 +510,34 @@ class OrcaRefusesTest(ScenarioTest):
 	def test_nothing_is_printed_and_no_worktree_is_made(self):
 		self.assertEqual("", self.out.getvalue())
 		self.assertEqual(1, len(self.r.git("worktree", "list").splitlines()))
+
+
+class OrcaHangsTest(ScenarioTest):
+	"""#69: a create that hangs past its timeout stops the run with that message, soon after the timeout, and logs it."""
+
+	@classmethod
+	def setUpClass(cls):
+		r = cls.build()
+		orca = Orca(exe=r.fake_orca_env()["ORCA"])
+		cls.out, began = io.StringIO(), time.monotonic()
+		with mock.patch.dict(os.environ, {"FAKE_ORCA_CREATE_SLEEP": "30"}), mock.patch.object(orca_mod, "CREATE_TIMEOUT", 1):
+			try:
+				workspace.start(r.ctx(), "qa", out=cls.out, err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 0), orca=orca)
+				cls.died = ""
+			except Die as e:
+				cls.died = str(e)
+		cls.took = time.monotonic() - began
+
+	def test_the_run_stops_with_the_timeout(self):
+		self.assertEqual("orca worktree create timed out after 1s", self.died)
+		self.assertEqual("", self.out.getvalue())
+
+	def test_it_stops_soon_after_the_timeout_not_when_orca_finishes(self):
+		self.assertLess(self.took, 15)
+
+	def test_the_timeout_is_logged_for_the_medic(self):
+		log = (self.r.ctx().logs / "errors.log").read_text(encoding="utf-8")
+		self.assertIn("factory start: orca worktree create timed out after 1s", log)
 
 
 class SharedBuildLockTest(ScenarioTest):
