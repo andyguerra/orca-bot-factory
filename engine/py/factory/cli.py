@@ -14,7 +14,7 @@ import traceback
 import unittest
 from pathlib import Path
 
-from . import cleanup, context, has_improve, host, improver_mark, label, lease, limits, notify, runlog, setup_bots, stage, status, tick, workspace
+from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, runlog, setup_bots, stage, status, tick, workspace
 from .config import Config
 from .errors import Die, Usage
 from .orca import Orca
@@ -25,6 +25,7 @@ USAGE = """usage: factory <command> [arguments]
   cleanup [<worktree>...]                           remove finished bot-* worktrees (none given: sweep the old ones)
   config-set <KEY> <value>                          set a value in factory/config.sh
   has-improve                                       exit 0 when the Improver has feedback or an incident to look at (its precheck)
+  has-orca-news                                     exit 0 when Orca has a new desktop release or new upstream commits (the weekly Improver's precheck)
   improver-mark [begin]                             begin: record the Improver run's start; without it: make that the mark has-improve reads
   label [pr] <id> +label -label ...                 add and remove labels on an item (pr: on a change); stage changes go through stage
   lane <chain> <model> [precheck command...]        run the precheck when it is this model's turn along the chain (exit 1: not its turn)
@@ -209,6 +210,11 @@ def _ported(module):
 	return command
 
 
+def _has_orca_news(args: list[str]) -> int:
+	from . import github
+	return has_orca_news.run(context.load(FACTORY_DIR), github.Client(), args)
+
+
 def _improver_mark(args: list[str]) -> int:
 	return improver_mark.run(context.load(FACTORY_DIR), args)
 
@@ -233,7 +239,7 @@ def _test(args: list[str]) -> int:
 
 
 COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "has-improve": _ported(has_improve),
-	"improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
+	"has-orca-news": _has_orca_news, "improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
 	"log-run": _log_run, "notify": notify.run, "pause": _pause(False), "resume": _pause(True), "setup-bots": _setup_bots,
 	"stage": _ported(stage), "start": _start, "stations": _stations, "status": _status, "test": _test, "tick": _tick}
 
