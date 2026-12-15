@@ -168,6 +168,9 @@ class FakeGitHub:
 			rest = r[2:]
 			if not rest and method == "GET":
 				return 200, {}, self._pull(it) if r[0] == "pulls" else self._issue(it)
+			if not rest and method == "PATCH":
+				it.update({k: body[k] for k in ("title", "body", "state") if k in body})
+				return 200, {}, self._pull(it) if r[0] == "pulls" else self._issue(it)
 			if rest == ["labels"] and method == "GET":
 				return 200, {}, [{"name": n} for n in it["labels"]]
 			if rest == ["labels"] and method == "POST":

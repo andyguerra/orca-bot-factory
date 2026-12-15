@@ -62,6 +62,162 @@ class EngineCommandsTest(unittest.TestCase):
 			self.assertIn(name, cli.COMMANDS)
 
 
+TABLE = ("#key\tbot\tname\tchain\teffort\tcron\tgrace\tprecheck\tsection\ttask\n"
+	"qa\tBig Head\tQA\tcodex:gpt-x,opus:opus\thigh\t*/15 * * * *\t10\tfactory lane x y\tqa\t-\n"
+	"digest\tLaurie\tDigest\tsonnet:sonnet\tlow\t0 21 * * *\t720\t-\tshipper\tonly run factory digest\n")
+
+
+def status_problems(d: dict) -> list[str]:
+	"""What in `d` breaks factory/spec/factory-status-v1.schema.json (the standard library has no schema validator)."""
+	import json
+	schema = json.loads((cli.FACTORY_DIR / "spec" / "factory-status-v1.schema.json").read_text(encoding="utf-8"))
+	bad = [f"missing {k}" for k in schema["required"] if k not in d]
+	strs = lambda o, *keys: isinstance(o, dict) and all(isinstance(o.get(k), str) for k in keys)
+	if d.get("schema") != schema["properties"]["schema"]["const"]:
+		bad.append("schema")
+	if d.get("scheduler") not in schema["properties"]["scheduler"]["enum"]:
+		bad.append("scheduler")
+	if not isinstance(d.get("line"), str):
+		bad.append("line")
+	a = d.get("automations")
+	if a is not None and not (isinstance(a, list) and all(strs(x, "name", "id") and isinstance(x.get("enabled"), bool) for x in a)):
+		bad.append("automations")
+	if not isinstance(d.get("paused"), bool):
+		bad.append("paused")
+	t = d.get("last_tick")
+	if t is not None and (not isinstance(t, int) or isinstance(t, bool)):
+		bad.append("last_tick")
+	if not (isinstance(d.get("stations"), list) and all(strs(x, "key", "bot") for x in d["stations"])):
+		bad.append("stations")
+	return bad
+
+
+class StatusCase(unittest.TestCase):
+	"""factory status, pause, resume and stations check: the panel's only way into engine state (ADR 0001)."""
+
+	def setUp(self):
+		from factorytest import TempRepo
+		self.repo = TempRepo()
+		self.addCleanup(self.repo.close)
+		(self.repo.factory / "stations.tsv").write_text(TABLE, encoding="utf-8", newline="\n")
+		self.base = (self.repo.factory / "config.sh").read_text(encoding="utf-8")
+
+	def ctx(self, extra: str = "", main: bool = True):
+		m = f'FACTORY_MAIN_CHECKOUT="{self.repo.tmp.as_posix()}/acme-app"\n' if main else 'FACTORY_MAIN_CHECKOUT=""\n'
+		(self.repo.factory / "config.sh").write_text(self.base + 'FACTORY_REPO="acme/app"\n' + m + extra, encoding="utf-8", newline="\n")
+		return self.repo.ctx()
+
+
+class StatusTest(StatusCase):
+	def test_reports_the_automations_setup_bots_made_in_either_mode(self):
+		from factory import setup_bots, status
+		from fakes import FakeOrca
+		for mode in ("nhip", "stations"):
+			with self.subTest(mode=mode):
+				ctx = self.ctx(f'FACTORY_SCHEDULER="{mode}"\n')
+				orca = FakeOrca()
+				setup_bots.run(ctx, orca, lambda: None, lambda _: None, self.repo.tmp / "no-slot.sh")
+				made = [c["name"] for c in orca.created]
+				orca.listing = {"result": {"automations": [{"id": f"a{i}", "name": n, "enabled": i > 0} for i, n in enumerate(made)]
+					+ [{"id": "z", "name": "other-app · Nhịp", "enabled": True}]}}
+				s = status.status(ctx, orca)
+				self.assertEqual([], status_problems(s))
+				self.assertEqual(mode, s["scheduler"])
+				self.assertEqual(made, [a["name"] for a in s["automations"]])
+				self.assertEqual([False] + [True] * (len(made) - 1), [a["enabled"] for a in s["automations"]])
+				self.assertEqual([{"key": "qa", "bot": "Big Head"}, {"key": "digest", "bot": "Laurie"}], s["stations"])
+
+	def test_automations_are_null_when_orca_does_not_answer_or_the_install_is_fresh(self):
+		from factory import status
+		from fakes import FakeOrca
+
+		class Gone(FakeOrca):
+			def automations(self):
+				raise FileNotFoundError("orca")
+		silent = FakeOrca()
+		silent.listing = None
+		for orca, main in ((silent, True), (Gone(), True), (FakeOrca(), False)):
+			s = status.status(self.ctx(main=main), orca)
+			self.assertEqual(([], None), (status_problems(s), s["automations"]))
+		self.assertEqual(None, status.status(self.ctx(), FakeOrca())["last_tick"])
+		(self.repo.ctx().state_dir / "nhip").mkdir(parents=True, exist_ok=True)
+		(self.repo.ctx().state_dir / "nhip" / "last").write_text("1700000000\n")
+		self.assertEqual(1700000000, status.status(self.ctx(), FakeOrca())["last_tick"])
+
+	def test_the_command_prints_one_json_object_and_exits_0(self):
+		import json
+		self.ctx()
+		p = self.repo.run_factory("status", "--json")  # the fake orca answers automations list with an error
+		self.assertEqual(0, p.returncode, p.stderr)
+		s = json.loads(p.stdout)
+		self.assertEqual(([], None), (status_problems(s), s["automations"]))
+		self.assertEqual(2, self.repo.run_factory("status").returncode)
+
+
+class PauseTest(StatusCase):
+	def test_pause_then_resume(self):
+		from factory import status
+		from fakes import FakeOrca
+		ctx = self.ctx()
+		self.assertEqual(0, self.repo.run_factory("pause").returncode)
+		paused = ctx.state_dir / "nhip" / "paused"
+		first = paused.read_text()
+		self.assertTrue(status.status(ctx, FakeOrca())["paused"])
+		status.pause(ctx)
+		self.assertEqual(first, paused.read_text())  # a second pause keeps the time the 24-hour reminder counts from
+		self.assertEqual(0, self.repo.run_factory("resume").returncode)
+		self.assertFalse(status.status(ctx, FakeOrca())["paused"])
+		status.resume(ctx)
+
+	def test_pause_refuses_in_stations_mode(self):
+		self.ctx('FACTORY_SCHEDULER="stations"\n')
+		for cmd in ("pause", "resume"):
+			p = self.repo.run_factory(cmd)
+			self.assertEqual(1, p.returncode)
+			self.assertIn(b"pause applies to the Nh", p.stderr)
+		self.assertFalse((self.repo.ctx().state_dir / "nhip" / "paused").exists())
+
+
+class StationsCheckTest(unittest.TestCase):
+	def check(self, text: str) -> list[str]:
+		import tempfile
+		from pathlib import Path
+		from factory import status
+		with tempfile.TemporaryDirectory() as d:
+			f = Path(d, "stations.tsv")
+			f.write_text(text, encoding="utf-8", newline="\n")
+			return status.check_stations(f, cli.FACTORY_DIR / "bin", cli._find)
+
+	def test_accepts_the_shipped_table(self):
+		self.assertEqual([], self.check((cli.FACTORY_DIR / "tests" / "shipped-stations.tsv").read_text(encoding="utf-8")))
+		self.assertEqual([], self.check(TABLE))
+
+	def test_names_each_bad_line(self):
+		rows = TABLE.splitlines()
+		bad = "\n".join([rows[0], rows[1].replace("*/15 * * * *", "*/15 * * *"), "short\trow", rows[2].replace("\t-\tshipper", "\tnot-a-script.sh\tshipper"),
+			rows[2].replace("0 21", "61 21"), rows[1].replace("factory lane", "factory no-such-command")]) + "\n"
+		self.assertEqual([
+			"line 2: station qa schedule '*/15 * * *' is not a 5-field cron expression",
+			"line 3: a station row needs at least 6 TAB-separated columns: 'short\\trow'",
+			"line 4: station digest precheck 'not-a-script.sh' is neither a script in factory/bin nor a factory command",
+			"line 5: key digest is used twice",
+			"line 5: station digest schedule '61 21 * * *' is not a 5-field cron expression",
+			"line 6: key qa is used twice",
+			"line 6: station qa precheck 'factory no-such-command x y' is neither a script in factory/bin nor a factory command"], self.check(bad))
+
+	def test_the_command_exits_1_with_the_problems_on_stdout(self):
+		import subprocess
+		import sys
+		import tempfile
+		from pathlib import Path
+		with tempfile.TemporaryDirectory() as d:
+			f = Path(d, "s.tsv")
+			f.write_text("short\trow\n", encoding="utf-8")
+			p = subprocess.run([sys.executable, "-I", str(cli.FACTORY_DIR / "py" / "run.py"), "stations", "check", str(f)],
+				capture_output=True, text=True)
+		self.assertEqual((1, "line 1: a station row needs at least 6 TAB-separated columns: 'short\\trow'\n"), (p.returncode, p.stdout))
+
+
 class InstalledLineTest(unittest.TestCase):
 	def test_the_dev_line_commands_are_found(self):
 		line = cli._line()

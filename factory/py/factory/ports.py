@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, IntEnum
 from typing import Iterable, NewType, Protocol
 
 ItemId = NewType("ItemId", str)
@@ -29,6 +29,14 @@ class Refused(Exception):
 	"""A write that did not happen (network, permissions, a refusal). The item or change is as it was, or in an unknown state."""
 
 
+class Priority(IntEnum):
+	"""Where an item waits in the queue; the lower value goes first. Each tracker maps its own form to it (GitHub: the labels
+	`priority:high` and `priority:low`); an item that says nothing is NORMAL."""
+	HIGH = 0
+	NORMAL = 1
+	LOW = 2
+
+
 @dataclass(frozen=True)
 class Item:
 	id: ItemId
@@ -39,7 +47,8 @@ class Item:
 	trusted: bool              # written by the owner (the adapter decides how to tell)
 	open: bool
 	url: str
-	created_at: str            # ISO 8601 UTC; items of several trackers are ordered by it
+	created_at: str            # exactly "YYYY-MM-DDTHH:MM:SSZ" (UTC): queue_key compares it as text across trackers, so an adapter normalizes
+	priority: Priority
 
 
 @dataclass(frozen=True)
@@ -87,6 +96,13 @@ class MergeResult(str, Enum):
 	REFUSED = "refused"        # conflict, branch protection, or any other refusal
 
 
+def queue_key(item: Item) -> tuple:
+	"""The order builders take items in, for every tracker: priority (high, normal, low), then oldest created, then the id,
+	shorter first and then as text (so numbers go by value and "ABC-9" before "ABC-10"). The one place that owns it;
+	`sorted(items, key=queue_key)`."""
+	return (item.priority, item.created_at, len(item.id), item.id)
+
+
 def verdicts_in(comments: Iterable[Comment]) -> list[Verdict]:
 	"""Verdicts in comment order. Only a comment that opens with the mark counts; a mark quoted inside another comment does not."""
 	out = []
@@ -98,10 +114,11 @@ def verdicts_in(comments: Iterable[Comment]) -> list[Verdict]:
 
 
 def item_in(body: str) -> ItemId | None:
-	"""The item a change's body names: the factory's mark, else the first `Closes #N` (older changes have only that)."""
-	m = ITEM_MARK.search(body)
-	if m:
-		return ItemId(m.group(1))
+	"""The item a change's body names: the factory's mark, else the first `Closes #N` (older changes have only that).
+	The last mark counts: the factory writes it at the end, and the summary above it may quote another one."""
+	marks = ITEM_MARK.findall(body)
+	if marks:
+		return ItemId(marks[-1])
 	m = CLOSES.search(body)
 	return ItemId(m.group(1)) if m else None
 
@@ -119,13 +136,14 @@ def dependencies_in(body: str, own: str = "") -> list[str]:
 
 class Tracker(Protocol):
 	def get(self, id: ItemId) -> Item: ...                      # consistent read; raises Unverified
-	# Open items at that stage (None: any) carrying every flag, oldest created first (ties: id); a consistent read, never a lagging search.
+	# Open items at that stage (None: any) carrying every flag, in `queue_key` order; a consistent read, never a lagging search.
 	def query(self, stage: str | None = None, flags: Iterable[str] = (), trusted_only: bool = True) -> list[Item]: ...
 	def set_stage(self, id: ItemId, stage: str) -> None: ...    # idempotent; drops every other stage
 	def set_flags(self, id: ItemId, add: Iterable[str] = (), remove: Iterable[str] = ()) -> None: ...
 	def comment(self, id: ItemId, markdown: str) -> None: ...
 	def comments(self, id: ItemId, since: str | None = None) -> list[Comment]: ...
 	def assign_owner(self, id: ItemId) -> None: ...
+	def close(self, id: ItemId) -> None: ...                    # its done state; nothing when already closed
 	def open_dependencies(self, id: ItemId) -> list[ItemId]: ...  # raises Unverified when any one cannot be read
 	def thread(self, name: str) -> ItemId | None: ...           # a standing item: "digest", "liaison"
 
@@ -137,6 +155,7 @@ class Forge(Protocol):
 	def merged_since(self, since: str) -> list[Change]: ...
 	def with_flag(self, flag: str) -> list[Change]: ...         # open or merged (not closed unmerged), any age
 	def open(self, branch: str, base: str, title: str, body: str, item: ItemId, flags: Iterable[str]) -> ChangeId: ...
+	def update_body(self, id: ChangeId, body: str, item: ItemId) -> None: ...  # names the item as `open` does
 	def set_stage(self, id: ChangeId, stage: str) -> None: ...
 	def set_flags(self, id: ChangeId, add: Iterable[str] = (), remove: Iterable[str] = ()) -> None: ...
 	def take_flag(self, id: ChangeId, flag: str) -> bool: ...   # remove once; True only for the caller that removed it

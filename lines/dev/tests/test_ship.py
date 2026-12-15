@@ -14,6 +14,7 @@ from fakegithub import Rig
 from line import ship
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
+NAMED = "Closes #3\n\nAdds the thing.\n\n<!-- factory:item=3 -->"  # a body as open-pr writes it, for item 3
 
 
 def mark(station: str, verdict: str, sha: str | None = None) -> str:
@@ -64,9 +65,10 @@ class ShipCase(unittest.TestCase):
 	def setUp(self):
 		self.rig.reset()
 		self.gh = self.rig.gh
+		self.gh.add_issue(number=3, labels=["factory:approved"])
 
-	def pr(self, head: str, *labels: str, comments=(), number: int = 7, body: str = "", gate: bool = True, **kw) -> int:
-		"""An approved PR whose HEAD is `head`, with these comments, and the gate green on that HEAD."""
+	def pr(self, head: str, *labels: str, comments=(), number: int = 7, body: str = NAMED, gate: bool = True, **kw) -> int:
+		"""An approved PR for item 3 whose HEAD is `head`, with these comments, and the gate green on that HEAD."""
 		n = self.gh.add_pr(number=number, labels=["factory:approved", *labels], sha=head, body=body, **kw)
 		for c in comments:
 			self.gh.add_comment(n, c)
@@ -181,14 +183,9 @@ class ApprovedHeadTest(ShipCase):
 		self.assertEqual([("pr#7", "blocked:unapproved-head")], self.results())
 
 	def test_a_new_HEAD_sends_the_PRs_item_back_to_review_too(self):
-		self.gh.add_issue(number=3, labels=["factory:approved"])
-		self.pr(B, comments=[mark("qa", "pass", A)], body="Closes #3")
+		self.pr(B, comments=[mark("qa", "pass", A)])
 		self.ship()
 		self.assertEqual({"factory:review"}, self.labels(3))
-
-	def test_a_PR_whose_item_is_unknown_is_still_sent_back(self):
-		self.pr(B, comments=[mark("qa", "pass", A)], body="no item named here")
-		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 
 
 class DecidingStationTest(ShipCase):
@@ -242,7 +239,7 @@ class GateAndMergeTest(ShipCase):
 		self.assertIn("factory:needs-human", self.labels())
 		self.assertFalse(self.merged())
 		self.assertEqual([("pr#7", "blocked:gate-not-green")], self.results())
-		self.assertEqual([("7", "the gate is not green on PR #7's HEAD, so it was not merged")], self.rig.alerts)
+		self.assertEqual([("3", "the gate is not green on PR #7's HEAD, so it was not merged")], self.rig.alerts)
 
 	def test_a_gate_that_is_green_on_another_commit_does_not_count(self):
 		self.pr(A, comments=[mark("qa", "pass", A)], gate=False)
@@ -254,8 +251,22 @@ class GateAndMergeTest(ShipCase):
 		self.assertEqual("PR=7 BLOCKED merge (conflict?)", self.only())
 		self.assertIn("factory:needs-human", self.labels())
 		self.assertEqual([("pr#7", "blocked:merge")], self.results())
-		self.assertEqual([("7", "PR #7 could not be merged (conflict?)")], self.rig.alerts)
-		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/pull/7"], [link for link, _ in self.rig.flags])
+		self.assertEqual([("3", "PR #7 could not be merged (conflict?)")], self.rig.alerts)
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/3"], [link for link, _ in self.rig.flags])  # keyed on the item: ship needs one since #74
+
+	def test_a_merge_closes_the_item_the_forge_left_open(self):
+		"""#40: GitHub closes the item only through `Closes #N`, which a hand-edited body can lose; a Jira-like tracker has no such keyword."""
+		self.pr(A, comments=[mark("qa", "pass", A)])
+		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual("closed", self.gh.items[3]["state"])
+
+	def test_an_item_that_cannot_be_closed_leaves_the_merge_and_alerts(self):
+		self.pr(A, comments=[mark("qa", "pass", A)])
+		self.gh.fail("PATCH", "issues/3")
+		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertTrue(self.merged())
+		self.assertEqual([("pr#7", "merged"), ("issue#3", "item-not-closed")], self.results())
+		self.assertEqual([("3", "PR #7 merged, but its item 3 could not be closed")], [(n, r.split(":")[0]) for n, r in self.rig.alerts])
 
 	def test_only_approved_PRs_are_looked_at_oldest_first(self):
 		self.pr(A, comments=[mark("qa", "pass", A)], number=9)
@@ -271,6 +282,32 @@ class GateAndMergeTest(ShipCase):
 	def test_arguments_are_a_usage_error(self):
 		with self.assertRaises(Usage):
 			ship.run(self.rig.ctx, self.rig.tracker, self.rig.forge, ["7"])
+
+
+class ItemMarkTest(ShipCase):
+	"""#40: a PR whose body lost the item mark would leave its item open and unmoved after the merge."""
+
+	def test_an_approved_PR_with_no_item_mark_merges_nothing_goes_to_needs_human_and_alerts_once(self):
+		for head in (A, B):  # B: a HEAD nobody approved is refused too, rather than sent through review again
+			with self.subTest(head=head):
+				self.setUp()
+				self.pr(head, comments=[mark("qa", "pass", A)], body="Closes #3")
+				self.assertEqual("PR=7 BLOCKED no item mark", self.only())
+				self.assertEqual([], self.ship())
+				self.assertFalse(self.merged())
+				self.assertEqual({"factory:needs-human"}, self.labels())
+				self.assertEqual("open", self.gh.items[3]["state"])
+				self.assertEqual([("pr#7", "blocked:no-item-mark")], self.results())
+				self.assertEqual([("7", "PR has no factory:item mark; the item would be orphaned. "
+					"Send it to rework: open-pr writes the description again")], self.rig.alerts)
+
+	def test_a_mark_the_summary_quotes_is_not_the_item_that_closes(self):
+		"""#40 review: the summary for item 3 quotes the mark of 13; the merge closes 3 and leaves 13 alone."""
+		self.gh.add_issue(number=13, labels=["factory:building"])
+		self.pr(A, comments=[mark("qa", "pass", A)],
+			body="Closes #3\n\nSame failure as #13, whose body lost `<!-- factory:item=13 -->`.\n\n<!-- factory:item=3 -->")
+		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual(("closed", "open"), (self.gh.items[3]["state"], self.gh.items[13]["state"]))
 
 
 class CarriedTest(ShipCase):
