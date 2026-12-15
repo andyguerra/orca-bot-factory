@@ -1,0 +1,75 @@
+"""propose (the one way the Improver, the codebase health check and the Medic file an issue, #51) over the GitHub fake."""
+from __future__ import annotations
+
+import contextlib
+import io
+import tempfile
+import unittest
+from pathlib import Path
+
+from factory.errors import Die, Usage
+from fakegithub import Rig
+from line import propose
+
+BODY = "## Root cause\nThe lease outlived the run.\n\nNeeds: retrospective → by hand\n"
+
+
+class ProposeTest(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		cls.rig = Rig()
+		cls.tmp = tempfile.TemporaryDirectory()
+
+	@classmethod
+	def tearDownClass(cls):
+		cls.rig.close()
+		cls.tmp.cleanup()
+
+	def setUp(self):
+		self.rig.reset()
+		self.gh = self.rig.gh
+
+	def propose(self, *args: str) -> str:
+		out = io.StringIO()
+		with contextlib.redirect_stdout(out):
+			self.assertEqual(0, propose.run(self.rig.ctx, self.rig.tracker, self.rig.forge, list(args)))
+		return out.getvalue()
+
+	def body_file(self, text: str) -> str:
+		p = Path(self.tmp.name) / "body.md"
+		p.write_text(text, encoding="utf-8")
+		return str(p)
+
+	def test_it_creates_one_issue_at_idea_with_no_builder_or_size_label(self):
+		out = self.propose("Check the lease first", self.body_file(BODY))
+		issues = [it for it in self.gh.items.values() if not it["pr"]]
+		self.assertEqual(1, len(issues))
+		self.assertEqual(["factory:idea"], issues[0]["labels"])
+		self.assertEqual(("Check the lease first", BODY), (issues[0]["title"], issues[0]["body"]))
+		self.assertEqual(f"ISSUE={issues[0]['number']}\n", out)
+
+	def test_the_run_log_records_proposed(self):
+		self.propose("Check the lease first", self.body_file(BODY))
+		n = next(iter(self.gh.items))
+		self.assertEqual([(f"issue#{n}", "proposed", "opened")], [(r["ref"], r["result"], r["outcome"]) for r in self.rig.runs()])
+
+	def test_a_body_without_a_needs_line_is_refused_and_files_nothing(self):
+		with self.assertRaises(Die) as e:
+			self.propose("Check the lease first", self.body_file("## Root cause\nThe lease outlived the run.\n"))
+		self.assertIn("Needs:", str(e.exception))
+		self.assertEqual({}, self.gh.items)
+		self.assertEqual([], self.rig.runs())
+
+	def test_a_missing_body_file_is_refused(self):
+		with self.assertRaises(Die):
+			self.propose("Check the lease first", str(Path(self.tmp.name) / "missing.md"))
+		self.assertEqual({}, self.gh.items)
+
+	def test_wrong_arguments_are_a_usage_error(self):
+		for args in ((), ("Only a title",), ("", self.body_file(BODY)), ("Title", self.body_file(BODY), "factory:ready")):
+			with self.subTest(args=args), self.assertRaises(Usage):
+				self.propose(*args)
+
+
+if __name__ == "__main__":
+	unittest.main()

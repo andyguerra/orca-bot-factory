@@ -129,6 +129,8 @@ class ContentTest(DigestCase):
 		gh.add_issue(number=12, title="Next", labels=["factory:ready"])
 		gh.add_issue(number=13, title="Another", labels=["factory:ready", "builder:opus"])
 		gh.add_issue(number=14, title="Closed", labels=["factory:ready"], state="closed")
+		gh.add_issue(number=15, title="Check the lease first", labels=["factory:idea"], author="factory-bot")
+		gh.add_issue(number=16, title="Old idea", labels=["factory:idea"], state="closed")
 		for station, result, ago in (("shipper", "merged", 1), ("shipper", "merged", 2), ("qa", "pass", 3), ("qa", "pass", 49)):
 			runlog.append(self.rig.ctx, station, "pr#1", result, now=NOW - timedelta(hours=ago))
 
@@ -145,6 +147,7 @@ class ContentTest(DigestCase):
 - PR #6 Stuck change
 - 🎨 #10 Logo (design to be chosen)
 - 🏛 #11 Storage (architecture to be closed)
+- 💡 #15 Check the lease first (proposal to approve)
 
 **In the pipeline**
 - ready: 2

@@ -268,6 +268,14 @@ class GitHubTracker(_Repo):
 		return sorted((i for i in items if i.trusted or not trusted_only), key=queue_key)
 
 	@writes
+	def create(self, title: str, body: str, stage: str) -> ItemId:
+		if stage not in self.s.stages:
+			raise ValueError(f"unknown stage {stage!r} (FACTORY_STAGES: {' '.join(self.s.stages)})")
+		made = self.c.json("POST", f"{self.base}/issues", {"title": title, "body": body, "labels": [STAGE_PREFIX + stage]})
+		self._mirror(made, stage)
+		return ItemId(str(made["number"]))
+
+	@writes
 	def set_stage(self, id, stage: str) -> None:
 		issue = self._move(id, stage, ())
 		self._mirror(issue, stage)
