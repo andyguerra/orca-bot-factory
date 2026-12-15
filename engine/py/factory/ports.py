@@ -114,10 +114,11 @@ def verdicts_in(comments: Iterable[Comment]) -> list[Verdict]:
 
 
 def item_in(body: str) -> ItemId | None:
-	"""The item a change's body names: the factory's mark, else the first `Closes #N` (older changes have only that)."""
-	m = ITEM_MARK.search(body)
-	if m:
-		return ItemId(m.group(1))
+	"""The item a change's body names: the factory's mark, else the first `Closes #N` (older changes have only that).
+	The last mark counts: the factory writes it at the end, and the summary above it may quote another one."""
+	marks = ITEM_MARK.findall(body)
+	if marks:
+		return ItemId(marks[-1])
 	m = CLOSES.search(body)
 	return ItemId(m.group(1)) if m else None
 
@@ -143,6 +144,7 @@ class Tracker(Protocol):
 	def comments(self, id: ItemId, since: str | None = None) -> list[Comment]: ...
 	def create(self, title: str, body: str, flags: Iterable[str]) -> ItemId: ...  # a new open item with these labels
 	def assign_owner(self, id: ItemId) -> None: ...
+	def close(self, id: ItemId) -> None: ...                    # its done state; nothing when already closed
 	def open_dependencies(self, id: ItemId) -> list[ItemId]: ...  # raises Unverified when any one cannot be read
 	def thread(self, name: str) -> ItemId | None: ...           # a standing item: "digest", "liaison"
 
@@ -154,6 +156,7 @@ class Forge(Protocol):
 	def merged_since(self, since: str) -> list[Change]: ...
 	def with_flag(self, flag: str) -> list[Change]: ...         # open or merged (not closed unmerged), any age
 	def open(self, branch: str, base: str, title: str, body: str, item: ItemId, flags: Iterable[str]) -> ChangeId: ...
+	def update_body(self, id: ChangeId, body: str, item: ItemId) -> None: ...  # names the item as `open` does
 	def set_stage(self, id: ChangeId, stage: str) -> None: ...
 	def set_flags(self, id: ChangeId, add: Iterable[str] = (), remove: Iterable[str] = ()) -> None: ...
 	def take_flag(self, id: ChangeId, flag: str) -> bool: ...   # remove once; True only for the caller that removed it

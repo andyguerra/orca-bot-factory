@@ -297,6 +297,12 @@ class GitHubTracker(_Repo):
 	def assign_owner(self, id) -> None:
 		self.c.json("POST", f"{self.base}/issues/{id}/assignees", {"assignees": [self.s.owner]})
 
+	@writes
+	def close(self, id) -> None:
+		"""Close the issue as completed, unless it is closed already (a merge with `Closes #N` closes it first)."""
+		if self.c.json("GET", f"{self.base}/issues/{id}")["state"] == "open":
+			self.c.json("PATCH", f"{self.base}/issues/{id}", {"state": "closed", "state_reason": "completed"})
+
 	@reads
 	def open_dependencies(self, id) -> list[ItemId]:
 		try:
@@ -381,14 +387,13 @@ class GitHubForge(_Repo):
 
 	@writes
 	def open(self, branch: str, base: str, title: str, body: str, item: ItemId, flags: Iterable[str]) -> ChangeId:
-		"""The body names the item twice: the mark, which `item_in` reads, and `Closes #N`, which closes the issue on merge."""
-		if str(item).isdigit() and not re.search(rf"\bcloses\s+#{item}\b", body, re.IGNORECASE):
-			body = f"Closes #{item}\n\n{body}"
-		if not ITEM_MARK.search(body):
-			body = f"{body}\n\n<!-- factory:item={item} -->"
-		made = self.c.json("POST", f"{self.base}/pulls", {"title": title, "head": branch, "base": base, "body": body})
+		made = self.c.json("POST", f"{self.base}/pulls", {"title": title, "head": branch, "base": base, "body": _naming(body, item)})
 		self._add(str(made["number"]), flags)
 		return ChangeId(str(made["number"]))
+
+	@writes
+	def update_body(self, id, body: str, item: ItemId) -> None:
+		self.c.json("PATCH", f"{self.base}/pulls/{id}", {"body": _naming(body, item)})
 
 	@writes
 	def set_stage(self, id, stage: str) -> None:
@@ -437,6 +442,17 @@ class GitHubForge(_Repo):
 
 	def fetch_ref(self, id) -> str:
 		return f"pull/{id}/head"
+
+
+def _naming(body: str, item: ItemId) -> str:
+	"""The body names the item twice: the mark, which `item_in` reads, and `Closes #N`, which closes the issue on merge.
+	A mark the summary quotes does not count: the body's last mark is always this item's."""
+	if str(item).isdigit() and not re.search(rf"\bcloses\s+#{item}\b", body, re.IGNORECASE):
+		body = f"Closes #{item}\n\n{body}"
+	marks = ITEM_MARK.findall(body)
+	if not marks or marks[-1] != str(item):
+		body = f"{body}\n\n<!-- factory:item={item} -->"
+	return body
 
 
 def pair(settings: Settings, transport: Transport = urllib_transport, token: Callable[[], str] = default_token):
