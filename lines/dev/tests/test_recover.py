@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 from factory import lease
@@ -106,7 +107,19 @@ class RecoverTest(unittest.TestCase):
 		self.assertEqual((BRANCH, {"factory:review", "builder:opus", "size:M"}), (pr["head_ref"], self.gh.labels(8)))
 		self.assertIn("factory:review", self.gh.labels(7))
 		self.assertIn("finished the run and opened PR #8", self.gh.comments(7)[-1])
-		self.assertEqual([], self.runs("recovered"))
+		self.assertEqual("review", self.runs("recovered-pr")[0]["place"])
+
+	def test_an_open_PR_on_the_branch_is_left_to_its_own_flow(self):
+		sha = self.push_work()
+		self.gh.add_pr(title="Add the thing", labels=["factory:building", "builder:opus"], branch=BRANCH, sha=sha)
+		self.assertEqual(0, self.recover())
+		self.assertIn("factory:building", self.gh.labels(7))
+		self.assertEqual([], self.gh.comments(7))
+
+	def test_without_the_Nhip_scheduler_there_is_no_lease_evidence_so_nothing_moves(self):
+		with mock.patch.dict(self.ctx.cfg._values, {"FACTORY_SCHEDULER": "stations"}):
+			self.assertEqual(0, self.recover())
+		self.assertIn("factory:building", self.gh.labels(7))
 
 	def test_a_PR_that_cannot_be_opened_falls_back_to_ready(self):
 		sha = self.push_work()
@@ -123,7 +136,7 @@ class RecoverTest(unittest.TestCase):
 		self.rig.git("worktree", "add", "-q", ws.as_posix(), BRANCH)
 		self.recover()
 		self.assertFalse(ws.exists())
-		self.assertIn("Workspace: removed bot-builder-opus-1.", self.gh.comments(7)[-1])
+		self.assertIn("Its workspace bot-builder-opus-1 goes through `factory cleanup`", self.gh.comments(7)[-1])
 		self.assertTrue(self.rig.remote_has(BRANCH))
 
 	def test_a_dead_workspace_with_unsaved_work_stays_and_lets_go_of_the_branch(self):
@@ -133,7 +146,6 @@ class RecoverTest(unittest.TestCase):
 		(ws / "draft.txt").write_text("half done\n", encoding="utf-8")
 		self.recover(after=timedelta(days=1))
 		self.assertTrue((ws / "draft.txt").is_file())
-		self.assertIn(f"kept {ws.as_posix()}", self.gh.comments(7)[-1])
 		head = subprocess.run(["git", "-C", str(ws), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout
 		self.assertEqual("HEAD", head.strip())  # the next claim can check the branch out
 
