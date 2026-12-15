@@ -19,7 +19,7 @@ Each rule exists because an agent got it wrong. When the owner corrects a mistak
 | The plugin reads and writes engine state only through `factory` commands (`status --json`, `pause`, `resume`, `stations check`). | A test in `plugin/core.test.ts` fails if a shipped `plugin/*.ts(x)` names `nhip`, `Nhịp` or `git-common-dir`. ADR 0001, #29 |
 | Before relying on how Orca behaves (automations, bots, workspaces, orchestration, the sidebar), read Orca's docs and source at github.com/stablyai/orca (`docs/site/content/docs/`, `skill-guides/`), and cite the path in the code comment that depends on it. Don't infer Orca's behaviour from CLI help or JSON alone. | Nothing; a judgment call. #17 |
 | When the owner describes what Orca shows them, look at the screen before explaining. Take an Orca screenshot with `orca computer` or the orca-computer-use skill, or ask the owner for one. Restate what you see in one line the owner can correct. Orca's source documents how Orca behaves. It does not show what is on the owner's screen. | Nothing; a judgment call. 2026-12-14 session |
-| Before saying that an item or a run is stuck, pushed, committed, passed or dropped, read its state from these sources: `git status` and `git log @{u}..` in its workspace, its labels and PR on GitHub, and the run log. Call anything you have not read a guess. | Nothing yet. `factory where` (#76) will be the one way to read it. 2026-12-14 session, #43 |
+| Before saying that an item or a run is stuck, pushed, committed, passed or dropped, read its state from these sources: `git status` and `git log @{u}..` in its workspace, its labels and PR on GitHub, and the run log. Call anything you have not read a guess. | `factory where <item>` reads them all in one go (#76); saying it without reading is still a judgment call. 2026-12-14 session, #43 |
 
 ## Agent skills
 
@@ -30,6 +30,10 @@ GitHub issues in the fork `andyguerra/orca-bot-factory`; always pass `-R`, since
 ### Triage labels
 
 The triage roles map onto the factory's labels (`factory:idea`, `factory:needs-human`, `factory:ready`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Logs
+
+Where each log lives and which clock it uses: `docs/agents/logs.md`.
 
 ### Domain docs
 

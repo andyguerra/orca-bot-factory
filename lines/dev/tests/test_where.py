@@ -1,0 +1,180 @@
+"""where (#76): what happened to an item and its run, over the GitHub fake, a real git origin and a stub Orca."""
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import subprocess
+import unittest
+from datetime import timezone
+from unittest import mock
+
+from factory import runlog
+from factory.orca import Orca
+from fakegithub import Rig
+from line import where
+
+SESSION = "11111111-2222-3333-4444-555555555555"
+
+
+class StubOrca:
+	def __init__(self, chat=None, why="Agent not found."):
+		self.asked: list[str] = []
+		self._chat, self._why = chat, why
+
+	def chat(self, session):
+		self.asked.append(session)
+		return (self._chat, "") if self._chat else (None, self._why)
+
+
+class WhereTest(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		cls.rig = Rig()
+		cls.rig.repo.publish()
+
+	@classmethod
+	def tearDownClass(cls):
+		cls.rig.close()
+
+	def setUp(self):
+		self.rig.reset()
+		self.gh = self.rig.gh
+
+	def workspace(self, n: int, push: bool = True) -> str:
+		"""A run's worktree on factory/<n>-work with one commit; its HEAD."""
+		repo = self.rig.repo
+		path = repo.tmp / f"bot-builder-opus-{n}"
+		repo.git("worktree", "add", "-q", "-b", f"factory/{n}-work", str(path), "main")
+		(path / "change.txt").write_text("x", encoding="utf-8")
+		repo.git("add", "change.txt", cwd=path)
+		repo.git("commit", "-qm", "work", cwd=path)
+		if push:
+			repo.git("push", "-q", "origin", f"factory/{n}-work", cwd=path)
+		return repo.git("rev-parse", "HEAD", cwd=path).strip()
+
+	def log(self, station: str, ref: str, result: str, session: str | None = SESSION):
+		env = {"ORCA_AGENT_SESSION_ID": session} if session else {}
+		with mock.patch.dict(os.environ, env):
+			if not session:
+				os.environ.pop("ORCA_AGENT_SESSION_ID", None)
+			runlog.append(self.rig.ctx, station, ref, result)
+
+	def where(self, n: int, orca=None) -> dict[str, list[str]]:
+		out = io.StringIO()
+		with contextlib.redirect_stdout(out):
+			rc = where.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [str(n)], orca or StubOrca(), timezone.utc)
+		self.assertEqual(0, rc)
+		facts: dict[str, list[str]] = {}
+		for line in out.getvalue().splitlines():
+			label, text = line[:10].strip(), line[11:]
+			facts.setdefault(label, []).append(text)
+		return facts
+
+	def test_claimed_pushed_gate_pass_no_change(self):
+		"""The issue's unit criterion: each fact of a claimed issue with a pushed branch, a gate pass and no PR."""
+		self.gh.add_issue("Fix it", labels=["factory:building", "builder:opus", "priority:high"], number=41)
+		head = self.workspace(41)
+		self.log("builder-opus", "issue#41", "claimed")
+		self.log("gate", head, "pass")
+		orca = StubOrca({"state": "done", "title": "Build (Opus) run 1", "said": "I opened nothing yet.", "updated": 1_700_000_000_000})
+		got = self.where(41, orca)
+		self.assertEqual(["building · lane builder:opus · priority high"], got["stage"])
+		self.assertRegex(got["claimed"][0], r"^builder-opus at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \+0000 \(\d\d:\d\d:\d\dZ\) \(claimed\)")
+		self.assertRegex(got["workspace"][0], rf"bot-builder-opus-41 on factory/41-work: clean, pushed · HEAD {head[:12]}$")
+		self.assertRegex(got["gate"][0], rf"^pass at .* on {head[:12]}$")
+		self.assertEqual(["none open, none merged for this item"], got["change"])
+		self.assertEqual([SESSION], orca.asked)
+		self.assertEqual([f"orca_session_id:{SESSION} · done · Build (Opus) run 1 · updated 2023-11-14 22:13:20 +0000 (22:13:20Z)"], got["chat"])
+		self.assertEqual(["I opened nothing yet."], got["last said"])
+		self.assertEqual(2, len(got["log"]))
+
+	def test_uncommitted_and_unpushed_work_is_named(self):
+		self.gh.add_issue("Fix it", labels=["factory:building", "builder:opus"], number=42)
+		self.workspace(42, push=False)
+		path = self.rig.repo.tmp / "bot-builder-opus-42"
+		(path / "more.txt").write_text("y", encoding="utf-8")
+		self.log("builder-opus", "issue#42", "claimed")
+		got = self.where(42)
+		self.assertIn("1 uncommitted change(s), not pushed (origin has no such branch)", got["workspace"][0])
+		self.assertRegex(got["gate"][0], r"^no gate run in the run log on [0-9a-f]{12}$")
+
+	def test_local_commits_ahead_of_origin(self):
+		self.gh.add_issue("Fix it", labels=["factory:building", "builder:opus"], number=43)
+		self.workspace(43)
+		path = self.rig.repo.tmp / "bot-builder-opus-43"
+		self.rig.repo.git("commit", "-q", "--allow-empty", "-m", "more", cwd=path)
+		self.log("builder-opus", "issue#43", "claimed")
+		self.assertIn("clean, 1 ahead and 0 behind origin", self.where(43)["workspace"][0])
+
+	def test_what_cannot_be_read_is_unknown_with_why(self):
+		"""No item on the tracker, no claim, no branch, no chat: every fact says it is unknown and why."""
+		got = self.where(44)
+		self.assertTrue(got["stage"][0].startswith("unknown (the tracker did not answer"), got["stage"])
+		self.assertEqual(["unknown (no claim of issue#44 in the run log)"], got["claimed"])
+		self.assertEqual(["none (no branch factory/44-* in a worktree, on origin or in a change)"], got["workspace"])
+		self.assertEqual(["unknown (no branch head to look up)"], got["gate"])
+		self.assertEqual(["unknown (no claim in the run log)"], got["chat"])
+
+	def test_a_claim_from_before_session_ids_names_no_chat(self):
+		self.gh.add_issue("Old", labels=["factory:building", "builder:opus"], number=45)
+		self.log("builder-opus", "issue#45", "claimed", session=None)
+		orca = StubOrca()
+		got = self.where(45, orca)
+		self.assertEqual(["unknown (the claim line names no chat; lines before #76 never do)"], got["chat"])
+		self.assertEqual([], orca.asked)
+
+	def test_orca_not_knowing_the_chat_says_why(self):
+		self.gh.add_issue("Fix it", labels=["factory:building", "builder:opus"], number=46)
+		self.log("builder-opus", "issue#46", "claimed")
+		got = self.where(46, StubOrca(why="orca agent show: Agent not found."))
+		self.assertEqual([f"unknown (orca_session_id:{SESSION}; orca agent show: Agent not found.)"], got["chat"])
+
+	def test_a_merged_change_and_its_rework_claim(self):
+		"""Workspace and branch gone after the merge: the change gives the head, and the rework claim (logged on the PR) counts."""
+		self.gh.add_issue("Done", labels=["factory:approved", "builder:opus"], number=47, state="closed")
+		pr = self.gh.add_pr("Done", labels=["factory:approved"], body="Closes #47", branch="factory/47-work",
+			state="closed", merged_at="2026-01-01T00:00:00Z", number=48)
+		head = self.gh.items[pr]["head_sha"]
+		self.log("builder-opus", "issue#47", "claimed")
+		self.log("builder-opus", f"pr#{pr}", "claimed-rework")
+		self.log("gate", head, "pass")
+		got = self.where(47)
+		self.assertIn("(claimed-rework)", got["claimed"][0])
+		self.assertEqual(["none (no worktree has factory/47-work checked out)"], got["workspace"])
+		self.assertRegex(got["gate"][0], rf"^pass at .* on {head[:12]}$")
+		self.assertRegex(got["change"][0], rf"^#{pr} merged · approved · factory/checks none on {head[:12]}")
+
+
+def _done(stdout: str) -> subprocess.CompletedProcess:
+	return subprocess.CompletedProcess([], 0, stdout, "")
+
+
+class OrcaChatTest(unittest.TestCase):
+	"""Orca.chat reads `orca agent show`, and `orca agent read` for a chat open nowhere."""
+
+	def orca(self, *answers: str) -> Orca:
+		o = Orca("orca")
+		o.run = mock.Mock(side_effect=[_done(a) for a in answers])
+		return o
+
+	def test_an_open_chat(self):
+		o = self.orca('{"ok":true,"result":{"places":[{"state":"working","title":"Build","lastAssistantMessage":"On it.","updatedAt":5}]}}')
+		self.assertEqual(({"state": "working", "title": "Build", "said": "On it.", "updated": 5}, ""), o.chat("s1"))
+		self.assertEqual(("agent", "show", "orca_session_id:s1", "--json"), o.run.call_args.args)
+
+	def test_a_closed_chat_falls_back_to_its_history(self):
+		o = self.orca('{"ok":true,"result":{"places":[]}}',
+			'{"ok":true,"result":{"state":"done","entries":[{"kind":"message","role":"assistant","text":"First."},'
+			'{"kind":"tool","name":"Bash"},{"kind":"message","role":"assistant","text":"Last."},{"kind":"message","role":"user","text":"Hi"}]}}')
+		chat, why = o.chat("s1")
+		self.assertEqual(("open nowhere; its last turn: done", "Last.", ""), (chat["state"], chat["said"], why))
+
+	def test_orca_refusing_says_why(self):
+		o = Orca("orca")
+		o.run = mock.Mock(return_value=subprocess.CompletedProcess([], 1, '{"ok":false,"error":{"message":"Agent not found."}}', ""))
+		self.assertEqual((None, "orca agent show: Agent not found."), o.chat("s1"))
+
+
+if __name__ == "__main__":
+	unittest.main()

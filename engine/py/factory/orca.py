@@ -119,6 +119,42 @@ class Orca:
 		except (OSError, KeyError, TypeError):
 			return None
 
+	def _result_of(self, *args: str) -> tuple[dict | None, str]:
+		"""The `result` of `orca <args> --json`, or (None, why not)."""
+		try:
+			p = self.run(*args, "--json", timeout=ITEM_TIMEOUT)
+		except (OSError, subprocess.SubprocessError) as e:
+			return None, f"could not run {self.exe}: {e}"
+		d = self._json(p)
+		if p.returncode == 0 and isinstance(d, dict) and isinstance(d.get("result"), dict):
+			return d["result"], ""
+		try:
+			return None, str(d["error"]["message"])
+		except (KeyError, TypeError):
+			return None, (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
+
+	def chat(self, session: str) -> tuple[dict | None, str]:
+		"""What Orca knows of the chat with this Orca session id: ({state, title, said, updated}, "") or (None, why not).
+		`orca agent show` gives the last state Orca knows, the title, the last reply and `updatedAt` (epoch ms) of each
+		place the chat is open in; a chat open nowhere falls back to `orca agent read`, whose `state` is that of the latest
+		turn its history records, never "done" when unknown (docs/site/content/docs/cli/reference.mdx in
+		github.com/stablyai/orca)."""
+		shown, why = self._result_of("agent", "show", f"orca_session_id:{session}")
+		if shown is None:
+			return None, f"orca agent show: {why}"
+		places = [p for p in shown.get("places") or [] if isinstance(p, dict)]
+		if places:
+			p = places[0]
+			return {"state": str(p.get("state") or "state not given"), "title": str(p.get("title") or ""),
+				"said": str(p.get("lastAssistantMessage") or ""), "updated": p.get("updatedAt")}, ""
+		read, why = self._result_of("agent", "read", f"orca_session_id:{session}", "--limit", "100")
+		if read is None:
+			return None, f"open nowhere in Orca, and orca agent read: {why}"
+		said = [str(e.get("text") or "") for e in read.get("entries") or []
+			if isinstance(e, dict) and e.get("kind") == "message" and e.get("role") == "assistant"]
+		return {"state": f"open nowhere; its last turn: {read.get('state') or 'unknown'}", "title": "",
+			"said": said[-1] if said else "", "updated": None}, ""
+
 	def remove_worktree(self, selector: str) -> str:
 		"""`orca worktree rm --worktree <selector> --force --json` (docs/site/content/docs/cli/reference.mdx): "" when Orca
 		removed it, else why not. --force as `git worktree remove --force` before it: the caller has already checked the
