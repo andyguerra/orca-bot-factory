@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "factory status, version 1",
+  "description": "What `factory status --json` prints: the engine state the Bot Factory panel shows (docs/adr/0001-plugin-engine-contract.md). Additive changes keep schema 1; a breaking change makes schema 2.",
+  "type": "object",
+  "required": ["schema", "line", "scheduler", "automations", "paused", "last_tick", "stations"],
+  "properties": {
+    "schema": { "const": 1 },
+    "line": { "type": "string", "description": "FACTORY_LINE of the install." },
+    "scheduler": { "enum": ["nhip", "stations"], "description": "FACTORY_SCHEDULER: one Nhịp automation, or one automation per station." },
+    "automations": {
+      "type": ["array", "null"],
+      "description": "The automations `factory setup-bots` keeps in place in this scheduler mode that exist in Orca; null when Orca does not answer or FACTORY_MAIN_CHECKOUT is not set.",
+      "items": {
+        "type": "object",
+        "required": ["name", "id", "enabled"],
+        "properties": { "name": { "type": "string" }, "id": { "type": "string" }, "enabled": { "type": "boolean" } }
+      }
+    },
+    "paused": { "type": "boolean", "description": "Paused with `factory pause`; meaningful only when scheduler is nhip." },
+    "last_tick": { "type": ["integer", "null"], "description": "Epoch seconds of the last Nhịp tick, or null." },
+    "stations": {
+      "type": "array",
+      "description": "The rows of stations.tsv, in file order.",
+      "items": {
+        "type": "object",
+        "required": ["key", "bot"],
+        "properties": { "key": { "type": "string" }, "bot": { "type": "string" } }
+      }
+    }
+  }
+}
