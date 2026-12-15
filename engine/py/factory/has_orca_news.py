@@ -3,13 +3,14 @@ $STATE/orca-last-version (no mark: one published in the last 4 weeks), or when u
 lacks and its head is not $STATE/upstream-last-sha; else exit 1. The weekly run writes both marks (PLAYBOOK §Improver).
 The watch is for the factory's own repo; anywhere else this always exits 0, so the weekly review runs every week.
 A project with no `upstream` remote has no upstream news. This repo lands upstream by squash, so the ancestor check stays
-"news" after a merge; only the upstream-last-sha mark quiets it. A failed API call or fetch, or a mark that is not
-vMAJOR.MINOR.PATCH, raises: exit 1, logged for the Medic, and the tick counts the week's slot as used."""
+"news" after a merge; only the upstream-last-sha mark quiets it. A mark that is not vMAJOR.MINOR.PATCH is logged and treated as absent, so the run fires and rewrites it.
+A failed API call or fetch raises: exit 1, logged for the Medic with the reason, and the tick counts the week's slot as used."""
 from __future__ import annotations
 
 import os
 import re
 import subprocess
+import tempfile
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -43,8 +44,6 @@ def read_mark(ctx: Context, name: str) -> str:
 def orca_news(client: Client, mark: str, now: datetime) -> bool:
 	"""The newest page of releases is enough: Orca ships about daily, so the last mark or 4 weeks back is on it."""
 	seen = version(mark) if mark else None
-	if mark and seen is None:
-		raise ValueError(f"$STATE/orca-last-version is {mark!r}, not vMAJOR.MINOR.PATCH")
 	for r in client.json("GET", f"repos/{ORCA}/releases?per_page=100"):
 		v = version(str(r.get("tag_name", "")))
 		if v is None or r.get("draft") or not r.get("published_at"):
@@ -59,8 +58,14 @@ def upstream_news(ctx: Context, mark: str) -> bool:
 	if "upstream" not in host.git(root, "remote").stdout.split():
 		return False
 	# No pipes: on Windows a timed-out run() waits for git-remote-https to let go of them, past the timeout (#88).
-	subprocess.run(["git", "-C", str(root), "fetch", "-q", "upstream", base], stdout=subprocess.DEVNULL,
-		stderr=subprocess.DEVNULL, check=True, timeout=FETCH_TIMEOUT, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+	# So git's stderr goes to a file, read back when the fetch fails.
+	with tempfile.TemporaryFile() as err:
+		try:
+			subprocess.run(["git", "-C", str(root), "fetch", "-q", "upstream", base], stdout=subprocess.DEVNULL,
+				stderr=err, check=True, timeout=FETCH_TIMEOUT, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+		except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+			err.seek(0)
+			raise host.GitError(f"git fetch upstream {base}: {type(e).__name__}: {err.read().decode(errors='replace').strip()}") from e
 	head = host.git(root, "rev-parse", f"upstream/{base}", check=True).stdout.strip()
 	if head == mark:
 		return False
@@ -75,6 +80,10 @@ def run(ctx: Context, client: Client, args: list[str], now: datetime | None = No
 		raise Usage("has-orca-news")
 	if not ((ctx.repo_root / "engine").is_dir() and (ctx.repo_root / "install.sh").is_file()):
 		return 0
-	if orca_news(client, read_mark(ctx, "orca-last-version"), now or clock.now()):
+	mark = read_mark(ctx, "orca-last-version")
+	if mark and version(mark) is None:
+		ctx.log_error(f"has-orca-news: $STATE/orca-last-version is {mark!r}, not vMAJOR.MINOR.PATCH; read as no mark")
+		mark = ""
+	if orca_news(client, mark, now or clock.now()):
 		return 0
 	return 0 if upstream_news(ctx, read_mark(ctx, "upstream-last-sha")) else 1

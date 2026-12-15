@@ -92,11 +92,15 @@ class OrcaReleasesTest(Case):
 		with self.assertRaises(github.ApiError):
 			self.news(status=502)
 
-	def test_a_mark_that_is_not_a_version_raises(self):
-		for text in ("1.4.310", "v1.4.310 (2026-12-14)"):
+	def test_a_mark_that_is_not_a_version_is_logged_and_read_as_no_mark(self):
+		for text in ("1.4.310", "v1.4.311-rc.1", "garbage", ""):
 			self.mark("orca-last-version", text)
-			with self.assertRaises(ValueError):
-				self.news(release("v1.4.310"))
+			self.assertEqual(0, self.news(release("v1.4.310", "2026-12-10T10:00:00Z")))  # inside the 4 weeks: news
+			self.assertEqual(1, self.news(release("v1.4.200", "2026-11-01T10:00:00Z")))  # outside: quiet
+		log = (self.ctx.logs / "errors.log").read_text(encoding="utf-8")
+		self.assertIn("'v1.4.311-rc.1', not vMAJOR.MINOR.PATCH", log)
+		self.assertIn("'garbage'", log)
+		self.assertNotIn("''", log)  # an empty file is no mark, not a bad one
 
 	def test_another_project_always_runs_the_weekly_review(self):
 		(self.ctx.repo_root / "install.sh").unlink()
@@ -164,6 +168,11 @@ class UpstreamTest(Case):
 		with self.assertRaises(host.GitError):
 			self.quiet()
 
+	def test_a_failed_fetch_raises_with_gits_reason(self):
+		self.repo.git("remote", "add", "upstream", (self.repo.tmp / "nowhere.git").as_posix())
+		with self.assertRaisesRegex(host.GitError, r"git fetch upstream main: CalledProcessError: .*nowhere\.git"):
+			self.quiet()
+
 	def test_a_stalled_upstream_times_out_on_time(self):
 		"""A remote that accepts and never answers: the fetch must stop at its timeout, not when the remote lets go (#88)."""
 		server = socket.socket()
@@ -189,7 +198,7 @@ class UpstreamTest(Case):
 		timeout, has_orca_news.FETCH_TIMEOUT = has_orca_news.FETCH_TIMEOUT, 2
 		try:
 			start = time.monotonic()
-			with self.assertRaises(subprocess.TimeoutExpired):
+			with self.assertRaisesRegex(host.GitError, "TimeoutExpired"):
 				self.quiet()
 			self.assertLess(time.monotonic() - start, 8)
 		finally:
