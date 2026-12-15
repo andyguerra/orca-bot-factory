@@ -15,3 +15,4 @@ ship	Laurie	Ship	opus:opus	low	25,55 8-23 * * *	10	factory next-pr approved	ship
 medic	Laurie	Medic	opus:opus	medium	5 8-23 * * *	10	factory has-medic	medic	-
 improve	Laurie	Improve	opus:opus	high	0 20 * * *	720	factory has-improve	improver	-
 digest	Laurie	Digest	sonnet:sonnet	low	0 21 * * *	720	-	shipper	only run factory digest and report
+improve-week	Laurie	Weekly improve	opus:opus	high	0 17 * * 5	720	factory has-orca-news	improver	the weekly review: read the last 7 days of runs.jsonl; clean old worktrees with factory/bin/factory cleanup; then the weekly watch (PLAYBOOK section "Improver")
