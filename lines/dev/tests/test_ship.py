@@ -328,6 +328,29 @@ class ItemMarkTest(ShipCase):
 		self.assertEqual("PR=7 MERGED", self.only())
 		self.assertEqual(("closed", "open"), (self.gh.items[3]["state"], self.gh.items[13]["state"]))
 
+	def test_a_body_that_would_close_another_issue_merges_nothing_goes_to_needs_human_and_alerts_once(self):
+		"""#113: GitHub closes every issue a closing line names, whether it is a line of its own or prose."""
+		for text in ("Closes #13", "this fixes #13.", "Resolved: #13", "closes #3, fixes #13"):
+			with self.subTest(text=text):
+				self.setUp()
+				self.gh.add_issue(number=13, labels=["factory:building"])
+				self.pr(A, comments=[mark("qa", "pass", A)], body=f"Closes #3\n\n{text}\n\n<!-- factory:item=3 -->")
+				self.assertEqual("PR=7 BLOCKED body would close another issue", self.only())
+				self.assertEqual([], self.ship())
+				self.assertFalse(self.merged())
+				self.assertEqual({"factory:needs-human"}, self.labels())
+				self.assertEqual(("open", "open"), (self.gh.items[3]["state"], self.gh.items[13]["state"]))
+				self.assertEqual([("pr#7", "blocked:closes-other")], self.results())
+				self.assertEqual([("7", "PR's body would also close #13, not only its item 3; not merged, so no other issue is closed. "
+					"Send it to rework: remove that closing line from the summary")], self.rig.alerts)
+
+	def test_closing_lines_that_name_only_the_item_and_mentions_of_others_merge(self):
+		self.gh.add_issue(number=13, labels=["factory:building"])
+		self.pr(A, comments=[mark("qa", "pass", A)],
+			body="Closes #3\nFIXES #3\nResolved #3\n\nSee #13, after #13, related to #13.\n\n<!-- factory:item=3 -->")
+		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual(("closed", "open"), (self.gh.items[3]["state"], self.gh.items[13]["state"]))
+
 
 class CarriedTest(ShipCase):
 	"""A clean merge of the base after approval keeps the verdict. Real repository: base M0, the PR's commit P (approved),

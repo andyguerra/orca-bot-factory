@@ -12,7 +12,7 @@ from factory import host, notify, runlog
 from factory.context import Context
 from factory.errors import Usage
 from factory.ports import (ITEM_MARK, Change, CheckState, Comment, Forge, MergeResult, Refused, Tracker, Unverified,
-	branch_item, verdicts_in)
+	branch_item, closed_by, verdicts_in)
 
 SHA = re.compile(r"[0-9a-f]{40}")
 MAX_CARRY_STEPS = 20
@@ -88,6 +88,13 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 		notify.needs_human(id, f"PR's item mark names {change.item} but its branch {change.branch} names {named or 'no item'}; "
 			"not merged, so the wrong item is not closed. Send it to rework: open-pr writes the description again")
 		return f"PR={id} BLOCKED item mark is not the branch's item"
+	others = [n for n in closed_by(change.body) if n != named]
+	if others:  # GitHub closes every issue a closing line names, not only the item
+		forge.set_stage(id, "needs-human")
+		runlog.append(ctx, "shipper", ref, "blocked:closes-other")
+		notify.needs_human(id, f"PR's body would also close {', '.join('#' + n for n in others)}, not only its item {named}; "
+			"not merged, so no other issue is closed. Send it to rework: remove that closing line from the summary")
+		return f"PR={id} BLOCKED body would close another issue"
 	sha = change.head_sha
 	approved = approved_sha(change, forge.comments(id))
 	if approved != sha and carried(ctx, forge, change, approved, sha):

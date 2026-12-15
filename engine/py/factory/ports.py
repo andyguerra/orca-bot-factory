@@ -16,6 +16,7 @@ ChangeId = NewType("ChangeId", str)
 
 ITEM_MARK = re.compile(r"<!-- factory:item=([A-Za-z0-9_-]+) -->")
 CLOSES = re.compile(r"\b(?:closes|fixes|resolves)\s+#(\d+)", re.IGNORECASE)
+GITHUB_CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)", re.IGNORECASE)  # every form GitHub closes an issue on
 DEPENDS_LINE = re.compile(r"depends on|phụ thuộc", re.IGNORECASE)  # "Phụ thuộc" is what older issues say
 DEPENDENCY = re.compile(r"#(\d+)|\b([A-Z][A-Z0-9]*-\d+)\b")
 BRANCH_ITEM = re.compile(r"factory/(\d+|[A-Z][A-Z0-9]*-\d+)-")  # claim names every factory branch factory/<item>-<slug>
@@ -122,6 +123,11 @@ def item_in(body: str) -> ItemId | None:
 		return ItemId(marks[-1])
 	m = CLOSES.search(body)
 	return ItemId(m.group(1)) if m else None
+
+
+def closed_by(body: str) -> list[str]:
+	"""The issues GitHub would close when a change with this body merges, in order, without repeats."""
+	return list(dict.fromkeys(GITHUB_CLOSING.findall(body)))
 
 
 def branch_item(branch: str) -> ItemId | None:
