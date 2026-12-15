@@ -27,7 +27,7 @@ def build(ctx: Context, tracker: Tracker, forge: Forge, since: str, today: str) 
 	out += [f"- PR #{c.id} {c.title}" for c in forge.query("needs-human")]
 	out += [f"- 🎨 #{i.id} {i.title} (design to be chosen)" for i in waiting("design")]
 	out += [f"- 🏛 #{i.id} {i.title} (architecture to be closed)" for i in waiting("arch")]
-	out += [f"- 💡 #{i.id} {i.title} (proposal to approve)" for i in waiting("idea")]
+	out += [f"- 💡 #{i.id} {i.title} (idea to approve)" for i in waiting("idea")]
 	out += ["", "**In the pipeline**"]
 	out += [f"- {stage}: {len(waiting(stage))}" for stage in PIPELINE]
 	out += ["", "**Runs in the last 24 hours**"]

@@ -147,7 +147,7 @@ class ContentTest(DigestCase):
 - PR #6 Stuck change
 - 🎨 #10 Logo (design to be chosen)
 - 🏛 #11 Storage (architecture to be closed)
-- 💡 #15 Check the lease first (proposal to approve)
+- 💡 #15 Check the lease first (idea to approve)
 
 **In the pipeline**
 - ready: 2
