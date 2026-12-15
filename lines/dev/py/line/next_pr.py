@@ -6,6 +6,8 @@ from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import Change, Forge, Tracker
 
+from . import ws
+
 
 def mouse_ready(c: Change) -> bool:
 	"""The owner lent QA the real mouse (`qa:mouse-ok`) and the PR is at `qa`, or in `needs-human` with the `qa:needs-mouse`
@@ -41,4 +43,5 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	if found is None:
 		return 1
 	print(found.id)
+	ws.show(ctx, args[0], found.item or "", found.title, found.id)  # a reviewer's or QA's run picks its PR here
 	return 0

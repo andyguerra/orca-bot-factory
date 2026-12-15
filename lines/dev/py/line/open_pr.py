@@ -13,7 +13,7 @@ from factory.errors import Die, Usage
 from factory.ports import CheckState, Forge, ItemId, Tracker
 
 from . import lane as lanes
-from . import needs, worktree
+from . import needs, worktree, ws
 
 
 def _summary(ctx: Context, item: str) -> str:
@@ -51,6 +51,7 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Pa
 	forge.set_stage(pr, "review")
 	tracker.set_stage(item.id, "review")
 	runlog.append(ctx, f"builder-{lane}", f"pr#{pr}", "opened")
+	ws.show(ctx, "review", item.id, item.title, pr)
 	return pr
 
 

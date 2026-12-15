@@ -71,6 +71,13 @@ def _share_build_folder(ctx: Context, main: Path, station: str, worktree: Path, 
 	host.link_dir(shared, worktree / name)
 
 
+def _comment(station: str) -> str:
+	"""The workspace's Orca comment: the station, and the Orca session id of the chat running it (ORCA_AGENT_SESSION_ID), which
+	`orca agent show <id>` resolves to that chat. Orca has no link from a workspace to the chat that made it (#68)."""
+	session = os.environ.get("ORCA_AGENT_SESSION_ID", "")
+	return f"{station} run" + (f" · orca_session_id:{session}" if session else "")
+
+
 def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO | None = None,
 		err: TextIO | None = None, now: datetime | None = None, orca: Orca | None = None) -> Path:
 	"""Make this run's workspace, write WORKTREE=<path> and the brief to `out`, and return the path."""
@@ -102,7 +109,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 
 	host.git(main, "fetch", "-q", "origin", check=True)
 	path, why = orca.create_worktree(repo=main.as_posix(), base=f"origin/{base}",
-		name=f"bot-{station}-{(now or datetime.now()):%Y%m%dT%H%M%S}", comment=f"{station} run")
+		name=f"bot-{station}-{(now or datetime.now()):%Y%m%dT%H%M%S}", comment=_comment(station))
 	if not path:
 		raise Die(f"orca worktree create failed: {why}")
 	worktree = Path(host.native_path(path))

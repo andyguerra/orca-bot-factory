@@ -16,6 +16,7 @@ from factory.errors import Die
 from factory.ports import Forge, Refused, Tracker, Unverified
 
 from . import lane as lanes
+from . import ws
 
 
 @dataclass(frozen=True)
@@ -42,7 +43,15 @@ def _ref(id: str) -> str:
 
 
 def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
-	"""Take the lane's next piece of work, or raise Die: the WIP limit is full, or nothing is ready and unblocked."""
+	"""Take the lane's next piece of work, or raise Die: the WIP limit is full, or nothing is ready and unblocked. The run's
+	workspace then shows it, outside the lock (a slow Orca must not hold up another claim)."""
+	got, title = _take(ctx, tracker, forge, lane)
+	ws.show(ctx, "building", got.issue, title, got.pr)
+	return got
+
+
+def _take(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> tuple[Claim, str]:
+	"""The claim and the title of its work."""
 	station = f"builder-{lane}"
 	with host.lock(ctx.state_dir / f"claim-{lane}.lock", 30) as held:
 		if not held:
@@ -55,7 +64,7 @@ def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
 			except (Unverified, Refused):  # still in rework: the next claim takes it again
 				pass
 			runlog.append(ctx, station, f"pr#{pr.id}", "claimed-rework")
-			return Claim("rework", pr.item or "", pr.id, pr.branch)
+			return Claim("rework", pr.item or "", pr.id, pr.branch), pr.title
 
 		limit = lanes.wip_limit(ctx, lane)
 		building = len(lanes.building(tracker, lane))
@@ -85,7 +94,7 @@ def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
 			pass
 		tracker.comment(chosen.id, f"🔨 Builder·{lane} claimed this at {datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}.")
 		runlog.append(ctx, station, f"issue#{chosen.id}", "claimed")
-		return Claim("new", chosen.id, "", f"factory/{chosen.id}-{slug(chosen.title, chosen.id)}")
+		return Claim("new", chosen.id, "", f"factory/{chosen.id}-{slug(chosen.title, chosen.id)}"), chosen.title
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:

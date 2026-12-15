@@ -27,6 +27,8 @@ class FakeOrca:
 		self.removed_worktrees: list[str] = []    # the path of each workspace remove_worktree removed
 		self.fail_rm = ""                         # when set, remove_worktree refuses with this message
 		self.agent_states: dict[str, list[str]] = {}  # workspace path (posix) -> the states of its agents, as `worktree ps` shows them
+		self.labels: list[dict] = []              # the path and fields of each set_worktree call
+		self.fail_set = ""                        # when set, set_worktree refuses with this message
 		self._n = 0
 
 	def automations(self) -> dict | None:
@@ -44,6 +46,11 @@ class FakeOrca:
 		if self.fail_worktree:
 			return "", self.fail_worktree
 		return make_worktree(kw["repo"], kw["base"], kw["name"]).as_posix(), ""
+
+	def set_worktree(self, path: str, **kw) -> str:
+		self.events.append(("set_worktree", path))
+		self.labels.append({"path": path, **kw})
+		return self.fail_set
 
 	@staticmethod
 	def id_of(path: Path) -> str:

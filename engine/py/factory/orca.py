@@ -98,6 +98,24 @@ class Orca:
 		except (KeyError, TypeError):
 			return "", (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
 
+	def set_worktree(self, path: str, *, name: str, issue: str, pr: str, status: str) -> str:
+		"""`orca worktree set` (docs/site/content/docs/cli/reference.mdx in github.com/stablyai/orca) on the workspace at `path`:
+		its display name, issue and PR links and board status; the comment it was made with stays. "" when Orca took it, else
+		why not."""
+		args = ["worktree", "set", "--worktree", f"path:{path}", "--display-name", name, "--workspace-status", status]
+		args += ["--issue", issue] if issue else []
+		args += ["--pr", pr] if pr else []
+		try:
+			p = self.run(*args, "--json", timeout=ITEM_TIMEOUT)
+		except (OSError, subprocess.SubprocessError) as e:
+			return f"could not run {self.exe}: {e}"
+		if p.returncode == 0:
+			return ""
+		try:
+			return str(self._json(p)["error"]["message"])
+		except (KeyError, TypeError):
+			return (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
+
 	def worktree(self, selector: str) -> dict | None:
 		"""`orca worktree show --worktree <selector> --json`: Orca's record of a workspace, with its `path` and the ids of
 		its worker workspaces in `childWorktreeIds` (src/cli/workspaces/workspace-format.ts in github.com/stablyai/orca);
