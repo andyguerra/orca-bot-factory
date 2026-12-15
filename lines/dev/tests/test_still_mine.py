@@ -6,6 +6,7 @@ import contextlib
 import io
 import unittest
 
+from factory import host
 from factory.errors import Die, Usage
 from fakegithub import Rig
 from line import mouse, still_mine
@@ -21,6 +22,7 @@ class StillMineTest(unittest.TestCase):
 		cls.rig.close()
 
 	def setUp(self):
+		self.addCleanup(host.remove_tree, mouse.lock_dir(self.rig.ctx))  # Rig.reset cannot remove a lock directory
 		self.rig.reset()
 		self.gh = self.rig.gh
 
