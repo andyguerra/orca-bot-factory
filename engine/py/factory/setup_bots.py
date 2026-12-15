@@ -21,6 +21,9 @@ from .orca import Orca, find_id, walk
 _PENDING_RUN = re.compile(r" · [0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}$")  # the name of a one-off run made by the tick
 
 
+NHIP_BOT = "Laurie"  # the bot the Nhịp automation runs on
+
+
 class SetupError(Exception):
 	pass
 
@@ -93,7 +96,7 @@ def pstack_hook_off(bots: Path, names: set[str], say: Callable[[str], None]) -> 
 			continue
 		path = card.parent / ".claude" / "settings.json"
 		try:
-			settings = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+			settings = json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
 		except (OSError, ValueError) as e:
 			raise SetupError(f"cannot read {path} ({e}): fix it, then rerun setup-bots") from e
 		env = settings.get("env", {}) if isinstance(settings, dict) else None
@@ -102,8 +105,11 @@ def pstack_hook_off(bots: Path, names: set[str], say: Callable[[str], None]) -> 
 		if env.get("PSTACK_SESSION_HOOK") == "off":
 			continue
 		settings["env"] = {**env, "PSTACK_SESSION_HOOK": "off"}
-		path.parent.mkdir(exist_ok=True)
-		path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+		try:
+			path.parent.mkdir(exist_ok=True)
+			path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+		except OSError as e:
+			raise SetupError(f"cannot write {path} ({e.strerror}): fix it, then rerun setup-bots") from e
 		say(f"pstack hook off for {name}")
 
 
@@ -123,7 +129,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 	# The machine-wide gate (~/.orca/bin/slot.sh): spaces out run starts, blocks when the machine is overloaded.
 	# Stations mode: an intraday job that misses its time is skipped (grace 10 minutes); daily/weekly jobs catch up and wait their turn (--wait).
 	slot = slot or Path.home() / ".orca" / "bin" / "slot.sh"
-	pstack_hook_off(bots or Path.home() / ".orca" / "bots", {st.bot for st in table} | {"Laurie"}, say)
+	pstack_hook_off(bots or Path.home() / ".orca" / "bots", {st.bot for st in table} | {NHIP_BOT}, say)
 
 	def rm_auto(name: str) -> None:
 		id_ = find_id(existing, name)
@@ -163,7 +169,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 		if id_:
 			res, verb = orca.edit(id_, **args), "updated"
 		else:
-			res, verb = orca.create(bot="Laurie", name=name, **args), "created"
+			res, verb = orca.create(bot=NHIP_BOT, name=name, **args), "created"
 		if not res.ok:
 			raise SetupError(f"could not {'update' if id_ else 'create'} {name}: {res.err.strip()[:300]}")
 		say(f"{verb} {name}")

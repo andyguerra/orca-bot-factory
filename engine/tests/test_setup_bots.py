@@ -190,6 +190,13 @@ class PstackHookTest(SetupCase):
 		self.assertEqual('{"env": {"PSTACK_SESSION_HOOK": "off"}}', path.read_text(encoding="utf-8"))
 		self.assertNotIn("pstack hook off for Laurie", self.said)
 
+	def test_reads_a_settings_file_saved_with_a_bom(self):
+		path = self.bots / "laurie" / ".claude" / "settings.json"
+		self.home("laurie", "Laurie")
+		path.write_bytes(b'\xef\xbb\xbf{"env": {"FOO": "1"}}')
+		self.run_setup(self.ctx())
+		self.assertEqual({"env": {"FOO": "1", "PSTACK_SESSION_HOOK": "off"}}, self.settings(path))
+
 	def test_an_unreadable_settings_file_stops_and_is_left_as_it_was(self):
 		for text in ("{not json", "[]", '{"env": "off"}'):
 			with self.subTest(text=text):
