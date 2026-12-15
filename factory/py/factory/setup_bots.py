@@ -55,13 +55,33 @@ def _script(path: str, *args: str) -> str:
 	return " ".join([shlex.quote(path), *args])
 
 
+def scheduler(cfg) -> str:
+	"""FACTORY_SCHEDULER: nhip (the default) or stations."""
+	mode = cfg.get("FACTORY_SCHEDULER") or "nhip"
+	if mode not in ("nhip", "stations"):
+		raise SetupError("FACTORY_SCHEDULER must be nhip or stations")
+	return mode
+
+
+def nhip_name(project: str) -> str:
+	return f"{project} · Nhịp"
+
+
+def station_names(project: str, st: stations.Station) -> list[str]:
+	"""The automations of one station in `stations` mode: one per model of its chain."""
+	return [f"{project} · {st.name}{'' if i == 0 else _suffix(link.label)}" for i, link in enumerate(st.chain)]
+
+
+def owned_names(mode: str, project: str, table: list[stations.Station]) -> list[str]:
+	"""The automations setup-bots keeps in place in this scheduler mode (the ones `factory status` reports)."""
+	return [nhip_name(project)] if mode == "nhip" else [n for st in table for n in station_names(project, st)]
+
+
 def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str], None] = print,
 		slot: Path | None = None) -> None:
 	"""Set up the Nhịp automation, or the older one-automation-per-station schedule. `seed` is Tick.seed."""
 	cfg = ctx.cfg
-	mode = cfg.get("FACTORY_SCHEDULER") or "nhip"
-	if mode not in ("nhip", "stations"):
-		raise SetupError("FACTORY_SCHEDULER must be nhip or stations")
+	mode = scheduler(cfg)
 	M = stations.native_main(cfg.get("FACTORY_MAIN_CHECKOUT"))
 	B = f"{M}/factory/bin"
 	P = stations.project_name(M)
@@ -82,7 +102,6 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 		say(f"removed {name}")
 
 	def mk(st: stations.Station, link: stations.Link, name: str, pre: str) -> None:
-		name = f"{P} · {name}"
 		prompt = stations.run_prompt(P, M, repo, st.section, st.task)
 		if slot.is_file():
 			pre = _script(str(slot), *(["--wait"] if st.grace > 10 else []), *([pre] if pre else []))
@@ -100,10 +119,10 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 	if mode == "nhip":
 		# Remove the old station automations first, then turn on Nhịp, so two schedules never dispatch at once.
 		for st in table:
-			for i, link in enumerate(st.chain):
-				rm_auto(f"{P} · {st.name}{'' if i == 0 else _suffix(link.label)}")
+			for name in station_names(P, st):
+				rm_auto(name)
 		seed()  # stations without a .slot get the latest slot: a job the old schedule just ran is not dispatched again
-		name = f"{P} · Nhịp"
+		name = nhip_name(P)
 		id_ = find_id(existing, name)
 		state = str(ctx.state_dir).replace("\\", "/") if host.WINDOWS else str(ctx.state_dir)
 		args = dict(agent="claude", model="sonnet", effort="low", trigger="*/5 * * * *", timezone=tz,
@@ -119,11 +138,11 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 		return
 
 	# stations: disable and remove Nhịp -> remove one-off runs "<project> · <station> · dd/mm HH:MM" not yet run -> clear leases -> recreate each station.
-	id_ = find_id(existing, f"{P} · Nhịp")
+	id_ = find_id(existing, nhip_name(P))
 	if id_:
 		if not orca.disable(id_).ok:
-			raise SetupError(f"could not disable {P} · Nhịp")
-		rm_auto(f"{P} · Nhịp")
+			raise SetupError(f"could not disable {nhip_name(P)}")
+		rm_auto(nhip_name(P))
 	for o in list(walk(existing)):
 		n = o.get("name") or ""
 		if o.get("once") is not None and n.startswith(f"{P} · ") and _PENDING_RUN.search(n) and o.get("lastRunAt") is None:
@@ -140,11 +159,11 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 			script, args = launcher, st.precheck[1:]
 		else:
 			script, args = (f"{B}/{st.precheck[0]}", st.precheck[1:]) if st.precheck else ("", ())
-		for i, link in enumerate(st.chain):
+		for link, name in zip(st.chain, station_names(P, st)):
 			if len(st.chain) > 1:  # `factory lane` decides whether this model has its turn, then runs the station's precheck
 				cmd = " ".join([f'"{launcher}"', "lane", labels, link.label, *([f'"{script}"', *args] if script else [])])
 			elif direct:
 				cmd = " ".join([f'"{script}"', *args])
 			else:
 				cmd = _script(script, *args) if script else ""
-			mk(st, link, st.name + ("" if i == 0 else _suffix(link.label)), cmd)
+			mk(st, link, name, cmd)
