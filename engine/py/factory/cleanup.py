@@ -12,15 +12,21 @@ one would wipe the shared build, so every link goes first (host.drop_links).
 
 Workers: a worktree that stays keeps its workers. A worker's workspace goes only once Orca shows its agent finished;
 until then it and every workspace above it stay. A worker that stays keeps its build folder too: its agent may be using it.
+
+Helpers (#86): at the end of a run, every other workspace of the repo that the run's bot made (Orca's `botOwner`) goes too,
+with a worker's checks, so a helper made outside the run's workspace does not outlive it. Another run's bot-* workspace,
+and anything under a workspace, stay. A helper removed with no commits of its own was only reading, and gets a run-log line.
 """
 from __future__ import annotations
 
+import json
+import re
 import sys
 import time
 from pathlib import Path
 from typing import TextIO
 
-from . import host
+from . import host, runlog
 from .context import Context
 from .errors import Die
 from .orca import Orca
@@ -39,19 +45,41 @@ def worktrees_dir(main: Path) -> Path:
 	return main.with_name(main.name + "-wt")
 
 
-def _bot_worktrees(main: Path) -> list[Path]:
-	"""The main checkout's bot-* worktrees, wherever they are: Orca makes them in its own workspace folder, older runs
-	made them in <main>-wt."""
+def _git_worktrees(main: Path) -> list[Path]:
+	"""The main checkout's worktrees that are on disk."""
 	found = []
 	for line in host.git(main, "worktree", "list", "--porcelain").stdout.splitlines():
 		if line.startswith("worktree "):
 			try:
-				d = Path(host.native_path(line[len("worktree "):])).resolve(strict=True)
+				found.append(Path(host.native_path(line[len("worktree "):])).resolve(strict=True))
 			except OSError:  # gone from disk, left for the prune
 				continue
-			if d.name.startswith("bot-"):
-				found.append(d)
 	return found
+
+
+def _bot_worktrees(main: Path) -> list[Path]:
+	"""The main checkout's bot-* worktrees, wherever they are: Orca makes them in its own workspace folder, older runs
+	made them in <main>-wt."""
+	return [d for d in _git_worktrees(main) if d.name.startswith("bot-")]
+
+
+def _resolved(path: str) -> Path | None:
+	try:
+		return Path(host.native_path(path)).resolve(strict=True)
+	except OSError:
+		return None
+
+
+def _bot_name(bots: Path, bot_id: str) -> str:
+	"""The bot's name from the bot.json in its home (~/.orca/bots/<folder>), else its id."""
+	for card in bots.glob("*/bot.json"):
+		try:
+			d = json.loads(card.read_text(encoding="utf-8"))
+		except (OSError, ValueError):
+			continue
+		if isinstance(d, dict) and d.get("id") == bot_id and d.get("name"):
+			return str(d["name"])
+	return bot_id
 
 
 def _keep_reason(d: Path) -> str:
@@ -99,7 +127,8 @@ def _children(orca: Orca, d: Path) -> list[Path]:
 
 
 def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: Path | None = None,
-		hours: int | None = None, out: TextIO | None = None, err: TextIO | None = None, orca: Orca | None = None) -> int:
+		hours: int | None = None, out: TextIO | None = None, err: TextIO | None = None, orca: Orca | None = None,
+		bots: Path | None = None) -> int:
 	"""Clean the given worktrees, or sweep when none are given. Returns the exit code: 1 when a worktree that should
 	have gone could not be removed (logged to errors.log for the Medic, and the rest still go), else 0."""
 	out, err = out or sys.stdout, err or sys.stderr
@@ -108,7 +137,7 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 	here = (here or Path.cwd()).resolve()
 	hours = ctx.cfg.int("FACTORY_WT_MAX_AGE_HOURS", 3) if hours is None else hours
 	build = ctx.cfg.get("FACTORY_SHARED_TARGET") or "target"
-	bots = _bot_worktrees(main)
+	bot_wts = _bot_worktrees(main)
 	failed = False
 
 	def clean_one(d: Path, worker: bool = False) -> bool:
@@ -144,19 +173,47 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 			failed = True
 		return False
 
+	def helpers(run_ws: Path, rows: list[dict], bot_id: str) -> None:
+		"""Remove the other workspaces this run's bot made (#86). Only `how: created`: a workspace handed over to the bot
+		is the owner's. Another run's bot-* workspace and anything Orca lists under a workspace stay: they go with their
+		own run or parent."""
+		listed = {r["id"] for r in rows if r.get("id")}
+		on_disk = set(_git_worktrees(main))
+		m = re.match(r"bot-(.+)-[0-9]{8}T[0-9]{6}$", run_ws.name)  # workspace.py names a run's workspace bot-<station>-<time>
+		station = m[1] if m else "cleanup"
+		for r in rows:
+			owner = r.get("botOwner") or {}
+			d = _resolved(str(r.get("path") or ""))
+			if (owner.get("botId") != bot_id or owner.get("how") != "created" or r.get("isMainWorktree")
+					or r.get("parentWorktreeId") in listed or d is None or d not in on_disk or d.name.startswith("bot-")
+					or here == d or d in here.parents):
+				continue
+			base = str(r.get("baseRef") or f"origin/{ctx.cfg.get('FACTORY_BASE') or 'main'}")
+			reading = host.git(d, "merge-base", "--is-ancestor", "HEAD", base).returncode == 0
+			clean_one(d, worker=True)
+			if reading and not d.exists():
+				name = _bot_name(bots or Path.home() / ".orca" / "bots", bot_id)
+				runlog.append(ctx, station, d.name, "helper-workspace", note=f"{name} made workspace {d.as_posix()} for a "
+					"helper with no commits: a helper that only reads is a subagent (RUN.md)")
+
 	if worktrees:
+		rows = orca.list_worktrees(main.as_posix())
 		for arg in worktrees:
 			try:
 				d = Path(host.native_path(arg)).resolve(strict=True)
 			except OSError:
 				continue
-			if d in bots:
+			if d in bot_wts:
+				row = next((r for r in rows or [] if _resolved(str(r.get("path") or "")) == d), {})
+				bot_id = (row.get("botOwner") or {}).get("botId")
 				clean_one(d)
+				if bot_id:
+					helpers(d, rows or [], bot_id)
 			else:
 				print(f"skipping {d.as_posix()}: not a bot-* worktree", file=err)
 	else:
 		cutoff = time.time() - hours * 3600
-		for d in sorted(bots):
+		for d in sorted(bot_wts):
 			try:
 				if not d.is_dir() or here == d or d in here.parents or d.stat().st_mtime > cutoff:
 					continue

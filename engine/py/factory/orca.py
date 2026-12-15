@@ -109,6 +109,19 @@ class Orca:
 		except (OSError, KeyError, TypeError):
 			return None
 
+	def list_worktrees(self, repo: str) -> list[dict] | None:
+		"""`orca worktree list --repo path:<repo> --json`: Orca's record of each workspace of the repo, with its `path`,
+		`parentWorktreeId`, `baseRef` and `botOwner` ({botId, how: created | handed-over}, src/shared/worktree/types.ts in
+		github.com/stablyai/orca); None when Orca does not answer or the list is cut short."""
+		try:
+			p = self.run("worktree", "list", "--repo", f"path:{repo}", "--limit", "1000", "--json")
+			d = self._json(p)["result"]
+			if p.returncode != 0 or d.get("truncated"):
+				return None
+			return [w for w in d["worktrees"] if isinstance(w, dict)]
+		except (OSError, KeyError, TypeError, AttributeError):
+			return None
+
 	def agents(self, path: str) -> list[dict] | None:
 		"""`orca agent list --worktree path:<path> --json`: the chat and terminal agents of the workspace at `path`, each
 		with its `state`: working, blocked, waiting, or done (finished its turn) (docs/site/content/docs/cli/reference.mdx

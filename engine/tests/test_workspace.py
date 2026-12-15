@@ -337,6 +337,78 @@ class UnfinishedWorkersTest(ScenarioTest):
 		self.assertFalse((self.r.ctx().logs / "errors.log").exists())
 
 
+class HelperWorkspacesTest(ScenarioTest):
+	"""The end of a run also removes the other finished, clean, pushed workspaces its bot made (#86); another run of the
+	same bot, what is under it, and what another bot or the owner holds stay. A removed helper with no commits is logged."""
+
+	@classmethod
+	def setUpClass(cls):
+		r = cls.build()
+		cls.run_ws, cls.other_run = add_worktree(r, "builder-opus-20261215T140000"), add_worktree(r, "builder-sonnet-20261215T140500")
+		ws = r.tmp / "orca" / "workspaces"
+		names = ("reader", "writer", "dirty", "busy", "theirs", "handed", "under", "here")
+		cls.reader, cls.writer, cls.dirty, cls.busy, cls.theirs, cls.handed, cls.under, cls.here = (ws / n for n in names)
+		for d in (cls.reader, cls.writer, cls.dirty, cls.busy, cls.theirs, cls.handed, cls.under, cls.here):
+			r.git("worktree", "add", "-q", "--detach", str(d), "main")
+		r.git("commit", "-q", "--allow-empty", "-m", "helper work", cwd=cls.writer)
+		r.git("push", "-q", "origin", "HEAD:refs/heads/writer", cwd=cls.writer)
+		(cls.dirty / "f.txt").write_text("x\n", encoding="utf-8")
+		cls.orca = FakeOrca()
+		mine = {"botId": "bot-a", "how": "created"}
+		cls.orca.owners = {d.as_posix(): mine for d in (cls.run_ws, cls.other_run, cls.reader, cls.writer, cls.dirty,
+			cls.busy, cls.under, cls.here)}
+		cls.orca.owners[cls.theirs.as_posix()] = {"botId": "bot-b", "how": "created"}
+		cls.orca.owners[cls.handed.as_posix()] = {"botId": "bot-a", "how": "handed-over"}
+		cls.orca.children = {cls.other_run.as_posix(): [FakeOrca.id_of(cls.under)]}
+		cls.orca.agent_states = {cls.busy.as_posix(): ["working"], cls.reader.as_posix(): ["done"]}
+		bots = r.tmp / "bots"
+		(bots / "dinesh").mkdir(parents=True)
+		(bots / "dinesh" / "bot.json").write_text('{"id": "bot-a", "name": "Dinesh"}', encoding="utf-8")
+		cls.rc = cleanup.run(r.ctx(), [str(cls.run_ws)], here=cls.here, out=io.StringIO(), err=io.StringIO(), orca=cls.orca,
+			bots=bots)
+
+	def test_finishes(self):
+		self.assertEqual(0, self.rc)
+
+	def test_the_run_and_its_bots_finished_helpers_are_removed(self):
+		self.assertEqual([self.run_ws.as_posix(), self.reader.as_posix(), self.writer.as_posix()], self.orca.removed_worktrees)
+
+	def test_another_run_of_the_same_bot_and_what_is_under_it_stay(self):
+		self.assertEqual(("kept", "kept"), (self.swept(self.other_run), self.swept(self.under)))
+
+	def test_a_dirty_or_busy_helper_stays(self):
+		self.assertEqual(("kept", "kept"), (self.swept(self.dirty), self.swept(self.busy)))
+
+	def test_another_bots_and_a_handed_over_workspace_stay(self):
+		self.assertEqual(("kept", "kept"), (self.swept(self.theirs), self.swept(self.handed)))
+
+	def test_the_workspace_the_cleanup_runs_in_stays(self):
+		self.assertEqual("kept", self.swept(self.here))
+
+	def test_a_removed_helper_with_no_commits_is_logged(self):
+		got = [l for l in runlog.read(self.r.ctx()) if l["result"] == "helper-workspace"]
+		self.assertEqual([("builder-opus", "reader")], [(l["station"], l["ref"]) for l in got])
+		self.assertIn(f"Dinesh made workspace {self.reader.as_posix()}", got[0]["note"])
+
+
+class HelperWorkspacesUnknownTest(ScenarioTest):
+	"""When Orca does not list the repo's workspaces, the run still goes and nothing else is touched."""
+
+	@classmethod
+	def setUpClass(cls):
+		r = cls.build()
+		cls.run_ws = add_worktree(r, "run")
+		cls.helper = r.tmp / "orca" / "workspaces" / "helper"
+		r.git("worktree", "add", "-q", "--detach", str(cls.helper), "main")
+		cls.orca = FakeOrca()
+		cls.orca.owners = {d.as_posix(): {"botId": "bot-a", "how": "created"} for d in (cls.run_ws, cls.helper)}
+		cls.orca.fail_list = True
+		cls.rc = cleanup.run(r.ctx(), [str(cls.run_ws)], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=cls.orca)
+
+	def test_the_run_goes_and_the_helper_stays(self):
+		self.assertEqual((0, "gone", "kept"), (self.rc, self.swept(self.run_ws), self.swept(self.helper)))
+
+
 class OrcaRefusesRemovalTest(ScenarioTest):
 	"""Orca refuses to remove a finished run's workspace: it stays, the reason goes to errors.log, the exit code says so."""
 

@@ -14,7 +14,7 @@ import traceback
 import unittest
 from pathlib import Path
 
-from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, runlog, setup_bots, stage, status, tick, workspace
+from . import cleanup, context, guard, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, runlog, setup_bots, stage, status, tick, workspace
 from .config import Config
 from .errors import Die, Usage
 from .orca import Orca
@@ -24,6 +24,7 @@ FACTORY_DIR = Path(__file__).resolve().parent.parent.parent  # <repo>/factory: p
 USAGE = """usage: factory <command> [arguments]
   cleanup [<worktree>...]                           remove finished bot-* worktrees (none given: sweep the old ones)
   config-set <KEY> <value>                          set a value in factory/config.sh
+  guard                                             a bot's PreToolUse hook: exit 2 on a command that makes a workspace the wrong way
   has-improve                                       exit 0 when the Improver has feedback or an incident to look at (its precheck)
   has-orca-news                                     exit 0 when Orca has a new desktop release or new upstream commits (the weekly Improver's precheck)
   improver-mark [begin]                             begin: record the Improver run's start; without it: make that the mark has-improve reads
@@ -239,7 +240,7 @@ def _test(args: list[str]) -> int:
 
 
 COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "has-improve": _ported(has_improve),
-	"has-orca-news": _has_orca_news, "improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
+	"guard": lambda args: guard.run(), "has-orca-news": _has_orca_news, "improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
 	"log-run": _log_run, "notify": notify.run, "pause": _pause(False), "resume": _pause(True), "setup-bots": _setup_bots,
 	"stage": _ported(stage), "start": _start, "stations": _stations, "status": _status, "test": _test, "tick": _tick}
 

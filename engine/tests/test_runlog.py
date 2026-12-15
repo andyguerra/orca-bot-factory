@@ -21,6 +21,7 @@ builder-opus|claimed-rework|pr#1|build claimed build
 builder-sonnet|opened|pr#1|build opened review
 builder-sonnet|escalated|issue#1|build handed-off build
 builder-opus|wip-full|-|build skipped -
+builder-opus|helper-workspace|helper|build info -
 gate|fail:verify|0123456789abcdef0123456789abcdef01234567|gate failed -
 review|changes|pr#1|review changes build
 review|pass|pr#1|review pass qa
