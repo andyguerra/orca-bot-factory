@@ -35,7 +35,8 @@ class OpenPrTest(unittest.TestCase):
 		self.summary(SUMMARY)
 
 	def open(self, item: str = "7") -> str:
-		return open_pr.open_pr(self.rig.ctx, self.rig.tracker, self.rig.forge, item, self.rig.root)
+		root = self.rig.root
+		return open_pr.open_pr(self.rig.ctx, self.rig.tracker, self.rig.forge, item, worktree.branch(root), worktree.head(root))
 
 	def summary(self, text: str) -> None:
 		(self.rig.ctx.state_dir / "summary-7.md").write_text(text, encoding="utf-8", newline="\n")

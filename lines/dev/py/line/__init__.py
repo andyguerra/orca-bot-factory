@@ -21,7 +21,8 @@ USAGE = """dev line:
   has-liaison                                       exit 0 when Jared has news (a merge, marketing feedback, a comment); 1 none; 2 unreadable
   has-medic                                         exit 0 when the Medic has a blocked merge, a failed release or a Nhip error to look at
   has-qa-batch                                      print the qa:batch queue and exit 0 when it is time for a QA batch run; else exit 1
-  has-work <lane>                                   exit 0 when the lane has work to claim (the builder's precheck)
+  has-work <lane>                                   exit 0 when the lane has work to claim (the builder's precheck); with
+                                                    the WIP limit full, first recovers issues whose builder is gone
   liaison-feed                                      print Jared's data as JSON: merges since his last update, work in progress, feedback
   liaison-post <file>                               post the file as Jared's update on the liaison thread, then move his time mark
   mouse claim|release|status [pr]                   the exclusive real mouse for QA

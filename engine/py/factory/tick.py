@@ -259,8 +259,18 @@ class Tick:
 		(skipped_*/dispatch_failed, e.g. bot paused): release with `lease-skipped`. (c) the run has not started after 15
 		minutes: not fired (still listed, lastRunAt empty: remove it) or no longer listed; fired but not marked started is
 		kept until the TTL. (d) the run's model is out of limit (that run died of the limit; the next model takes it this
-		tick). (a) is `factory lease done`."""
-		listing = _UNREAD  # id -> lastRunAt from automations list, read once; None means the read failed (no release under rule c)
+		tick). (e) a run started over 15 minutes ago whose automation Orca no longer lists has ended without releasing its
+		lease (the session died or was closed): release with `lease-ended`. Orca deletes a run-once automation when its run
+		finishes (src/shared/automation-once.ts in github.com/stablyai/orca) and lists it as `dispatched` while it runs.
+		(a) is `factory lease done`."""
+		listing = _UNREAD  # id -> lastRunAt from automations list, read once; None means the read failed (no release under rules c, e)
+
+		def listed() -> dict[str, str] | None:
+			nonlocal listing
+			if listing is _UNREAD:
+				raw = self.d.orca.automations()
+				listing = last_run_at(raw) if raw is not None else None
+			return listing
 		for f in sorted(self.N.glob("*.lease")):
 			key = f.name[:-len(".lease")]
 			d = lease.read(self.ctx.state_dir, key)
@@ -276,10 +286,7 @@ class Tick:
 			if self.now - at > ttl * 60:
 				why = "ttl"
 			elif not started and self.now - at > 300:
-				if listing is _UNREAD:
-					raw = self.d.orca.automations()
-					listing = last_run_at(raw) if raw is not None else None
-				if listing is None:
+				if listed() is None:
 					pass
 				elif listing.get(id_) not in (None, ""):
 					# Fired but not started: ask Orca what happened to it. If Orca skipped it (the bot or all of Orca paused, could
@@ -296,6 +303,8 @@ class Tick:
 						self.err(f"could not remove run {id_} of {key}")
 			elif lim.get(model):
 				why = "limited"
+			elif started and id_ and self.now - at > 900 and listed() is not None and id_ not in listing:
+				why = "ended"
 			if why:
 				f.unlink(missing_ok=True)
 				self.log(key, f"lease-{why}", f"{model} {id_}" + (f" ({note})" if note else ""))

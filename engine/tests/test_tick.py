@@ -262,8 +262,30 @@ class LeaseTest(TickCase):
 		r = self.r
 		r.setslot("qa", "2026-11-30 09:45")
 		r.lease("qa", "2026-11-30 09:43", "codex", started=True)
+		r.orca.listing = {"result": {"automations": [{"id": "auto-old", "lastRunAt": "1"}]}}  # Orca lists a running run
 		r.tick("2026-11-30 10:03")
 		self.assertEqual(0, r.creates())
+		self.assertTrue(r.has_lease("qa"))
+
+	def test_started_run_that_orca_no_longer_lists_has_ended(self):
+		"""#56: Orca deletes a run-once automation when its run ends, so a lease it outlives belongs to a dead run"""
+		r = self.r
+		r.setslot("qa", "2026-11-30 09:45")
+		r.lease("qa", "2026-11-30 09:43", "codex", started=True)
+		r.tick("2026-11-30 10:03")
+		self.assertEqual(1, len(r.runs("lease-ended")))
+		self.assertEqual(1, r.creates())
+
+	def test_a_started_run_is_kept_when_orca_does_not_answer_or_it_is_young(self):
+		r = self.r
+		r.setslot("qa", "2026-11-30 09:45")
+		r.lease("qa", "2026-11-30 09:43", "codex", started=True)
+		r.orca.listing = None
+		r.tick("2026-11-30 10:03")
+		r.orca.listing = {"result": {"automations": []}}
+		r.lease("qa", "2026-11-30 09:50", "codex", started=True)
+		r.tick("2026-11-30 10:04")
+		self.assertEqual(([], 0), (r.runs("lease-ended"), r.creates()))
 		self.assertTrue(r.has_lease("qa"))
 
 	def test_unstarted_and_unlisted_is_released_after_15_minutes(self):

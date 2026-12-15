@@ -1,0 +1,148 @@
+"""#56: a claimed issue whose builder is gone goes back to ready, or gets its PR when the dead run's branch passed the gate,
+over the GitHub fake, a real checkout with an origin and the fake Orca."""
+from __future__ import annotations
+
+import json
+import subprocess
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from factory import lease
+from fakes import FakeOrca
+from line import has_work, recover
+from linerig import BuilderRig
+
+BRANCH = "factory/7-add-thing"
+SUMMARY = "Adds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\n"
+
+
+class RecoverTest(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		cls.rig = BuilderRig()
+
+	@classmethod
+	def tearDownClass(cls):
+		cls.rig.close()
+
+	def setUp(self):
+		rig = self.rig
+		rig.reset()
+		self.gh, self.ctx, self.orca = rig.gh, rig.ctx, FakeOrca()
+		self.claimed = datetime.now(timezone.utc).replace(microsecond=0)
+		self.ctx.runs.write_text("", encoding="utf-8")
+		for p in [self.ctx.state_dir / "summary-7.md", *(self.ctx.state_dir / "nhip").glob("*.lease")]:
+			p.unlink(missing_ok=True)
+		rig.git("checkout", "-q", "-f", "main")
+		rig.quietly("worktree", "remove", "--force", (rig.repo.tmp / "bot-builder-opus-1").as_posix())
+		rig.quietly("branch", "-D", BRANCH)
+		rig.quietly("push", "-q", "origin", "--delete", BRANCH)
+		rig.quietly("update-ref", "-d", f"refs/remotes/origin/{BRANCH}")
+		self.gh.add_issue(number=7, title="Add the thing", labels=["factory:building", "builder:opus", "routed:escalated", "size:M"])
+		self.log("builder-opus", "issue#7", "claimed", self.claimed, ws="bot-builder-opus-1")
+
+	def log(self, station: str, ref: str, result: str, when: datetime, ws: str = "") -> None:
+		line = {"time": f"{when:%Y-%m-%dT%H:%M:%SZ}", "station": station, "ref": ref, "result": result, **({"ws": ws} if ws else {})}
+		with open(self.ctx.runs, "a", encoding="utf-8", newline="\n") as f:
+			f.write(json.dumps(line) + "\n")
+
+	def push_work(self) -> str:
+		"""The dead builder's branch with one commit, pushed to origin; returns its HEAD."""
+		self.rig.fresh_branch(BRANCH)
+		sha = self.rig.commit()
+		self.rig.git("push", "-q", "origin", BRANCH)
+		self.rig.git("checkout", "-q", "main")
+		return sha
+
+	def recover(self, after: timedelta = timedelta(hours=2)) -> int:
+		building = self.rig.tracker.query("building", ["builder:opus"], trusted_only=False)
+		return recover.recover(self.ctx, self.rig.tracker, self.rig.forge, "opus", building, now=self.claimed + after, orca=self.orca)
+
+	def runs(self, result: str) -> list[dict]:
+		return [json.loads(x) for x in self.ctx.runs.read_text(encoding="utf-8").splitlines() if f'"{result}"' in x]
+
+	def test_a_builder_gone_sends_the_issue_back_to_ready_and_keeps_its_branch(self):
+		self.push_work()
+		self.assertEqual(1, self.recover())
+		self.assertEqual({"factory:ready", "builder:opus", "routed:escalated", "size:M"}, self.gh.labels(7))
+		comment = self.gh.comments(7)[-1]
+		self.assertIn(f"Builder·opus claimed this at {self.claimed:%Y-%m-%dT%H:%M:%SZ} and is gone", comment)
+		self.assertIn("no run of builder-opus holds a lease", comment)
+		self.assertIn(f"The branch `{BRANCH}` is kept on origin", comment)
+		self.assertTrue(self.rig.remote_has(BRANCH))
+		self.assertEqual("ready", self.runs("recovered")[0]["place"])
+
+	def test_a_builder_alive_but_quiet_within_the_limit_changes_nothing(self):
+		self.push_work()
+		self.assertEqual(0, self.recover(after=timedelta(minutes=40)))
+		self.assertIn("factory:building", self.gh.labels(7))
+		self.assertEqual([], self.gh.comments(7))
+
+	def test_a_lease_of_the_lane_means_its_run_may_be_alive(self):
+		lease.write(self.ctx.state_dir, "build-opus", 1, 1, "auto-1", "opus")
+		self.assertEqual(0, self.recover())
+		self.assertIn("factory:building", self.gh.labels(7))
+
+	def test_an_issue_the_factory_did_not_claim_is_left_alone(self):
+		self.ctx.runs.write_text("", encoding="utf-8")
+		self.assertEqual(0, self.recover())
+		self.assertIn("factory:building", self.gh.labels(7))
+
+	def test_a_recent_change_in_the_workspace_keeps_the_builder_alive(self):
+		ws = self.rig.repo.tmp / "bot-builder-opus-1"
+		self.rig.git("worktree", "add", "-q", "-b", BRANCH, ws.as_posix(), "main")
+		(ws / "draft.txt").write_text("half done\n", encoding="utf-8")
+		self.assertEqual("", recover.gone(self.ctx, "opus", "7", datetime.now(timezone.utc) + timedelta(minutes=30)))
+		self.assertIn("its workspace bot-builder-opus-1", recover.gone(self.ctx, "opus", "7", datetime.now(timezone.utc) + timedelta(hours=1)))
+
+	def test_a_pushed_branch_that_passed_the_gate_gets_its_PR_instead(self):
+		"""The second case of #56: Orca closed the chat after the gate passed, before open-pr ran."""
+		sha = self.push_work()
+		self.log("gate", sha, "pass", self.claimed)
+		self.gh.add_status(sha, "success")
+		(self.ctx.state_dir / "summary-7.md").write_text(SUMMARY, encoding="utf-8")
+		self.assertEqual(1, self.recover())
+		pr = self.gh.items[8]
+		self.assertEqual((BRANCH, {"factory:review", "builder:opus", "size:M"}), (pr["head_ref"], self.gh.labels(8)))
+		self.assertIn("factory:review", self.gh.labels(7))
+		self.assertIn("finished the run and opened PR #8", self.gh.comments(7)[-1])
+		self.assertEqual([], self.runs("recovered"))
+
+	def test_a_PR_that_cannot_be_opened_falls_back_to_ready(self):
+		sha = self.push_work()
+		self.log("gate", sha, "pass", self.claimed)
+		self.gh.add_status(sha, "success")  # but the dead builder wrote no summary
+		self.recover()
+		self.assertIn("factory:ready", self.gh.labels(7))
+		self.assertIn("could not open the PR", self.gh.comments(7)[-1])
+		self.assertNotIn(8, self.gh.items)
+
+	def test_the_dead_workspace_is_removed_when_its_work_is_pushed(self):
+		self.push_work()
+		ws = self.rig.repo.tmp / "bot-builder-opus-1"
+		self.rig.git("worktree", "add", "-q", ws.as_posix(), BRANCH)
+		self.recover()
+		self.assertFalse(ws.exists())
+		self.assertIn("Workspace: removed bot-builder-opus-1.", self.gh.comments(7)[-1])
+		self.assertTrue(self.rig.remote_has(BRANCH))
+
+	def test_a_dead_workspace_with_unsaved_work_stays_and_lets_go_of_the_branch(self):
+		self.push_work()
+		ws = self.rig.repo.tmp / "bot-builder-opus-1"
+		self.rig.git("worktree", "add", "-q", ws.as_posix(), BRANCH)
+		(ws / "draft.txt").write_text("half done\n", encoding="utf-8")
+		self.recover(after=timedelta(days=1))
+		self.assertTrue((ws / "draft.txt").is_file())
+		self.assertIn(f"kept {ws.as_posix()}", self.gh.comments(7)[-1])
+		head = subprocess.run(["git", "-C", str(ws), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout
+		self.assertEqual("HEAD", head.strip())  # the next claim can check the branch out
+
+	def test_has_work_recovers_a_full_lane_and_reports_the_work(self):
+		self.ctx.runs.write_text("", encoding="utf-8")
+		self.log("builder-opus", "issue#7", "claimed", self.claimed - timedelta(hours=2))
+		self.assertEqual(0, has_work.run(self.ctx, self.rig.tracker, self.rig.forge, ["opus"]))
+		self.assertIn("factory:ready", self.gh.labels(7))
+
+
+if __name__ == "__main__":
+	unittest.main()
