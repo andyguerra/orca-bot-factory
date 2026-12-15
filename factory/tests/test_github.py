@@ -11,7 +11,7 @@ from unittest import mock
 from factory import github, trackers
 from factory.config import Config
 from factory.errors import Die
-from factory.ports import CheckState, MergeResult, Refused, Unverified, item_in
+from factory.ports import CheckState, MergeResult, Priority, Refused, Unverified, item_in
 from fakegithub import Rig
 
 SHA = "a" * 40
@@ -75,16 +75,30 @@ class QueryTest(GitHubCase):
 		self.assertEqual(["1", "2"], [i.id for i in self.tracker.query("ready", trusted_only=False)])
 
 	def test_lists_are_oldest_created_first_with_the_id_breaking_ties(self):
-		"""query order: oldest created first (ties: id), for items and changes"""
+		"""query order: oldest created first (ties: id), for items and changes; a change's priority label changes nothing"""
 		for n, at in ((1, "2026-03-01T00:00:00Z"), (2, "2026-01-01T00:00:00Z"), (3, "2026-02-01T00:00:00Z"), (4, "2026-02-01T00:00:00Z")):
 			self.gh.add_issue(number=n, labels=["factory:ready"])
 			self.gh.items[n]["created_at"] = at
 		self.assertEqual(["2", "3", "4", "1"], [i.id for i in self.tracker.query("ready")])
 		self.assertEqual("2026-01-01T00:00:00Z", self.tracker.get("2").created_at)
 		for n, at in ((11, "2026-03-01T00:00:00Z"), (12, "2026-01-01T00:00:00Z")):
-			self.gh.add_pr(number=n, labels=["factory:review"])
+			self.gh.add_pr(number=n, labels=["factory:review", "priority:high" if n == 11 else "priority:low"])
 			self.gh.items[n]["created_at"] = at
 		self.assertEqual(["12", "11"], [c.id for c in self.forge.query("review")])
+
+	def test_the_priority_labels_order_the_queue_and_no_label_is_normal(self):
+		"""query order: high, then normal, then low; oldest first within each; both labels count as high"""
+		for n, labels in ((1, ["priority:low"]), (2, []), (3, ["priority:high"]), (4, ["priority:low", "priority:high"]), (5, [])):
+			self.gh.add_issue(number=n, labels=["factory:ready", *labels])
+		got = self.tracker.query("ready")
+		self.assertEqual(["3", "4", "2", "5", "1"], [i.id for i in got])
+		self.assertEqual([Priority.HIGH, Priority.HIGH, Priority.NORMAL, Priority.NORMAL, Priority.LOW], [i.priority for i in got])
+		self.assertEqual(Priority.HIGH, self.tracker.get("4").priority)
+
+	def test_the_priority_labels_count_in_any_case(self):
+		self.gh.add_issue(number=1, labels=["factory:ready"])
+		self.gh.add_issue(number=2, labels=["factory:ready", "Priority:High"])
+		self.assertEqual(["2", "1"], [i.id for i in self.tracker.query("ready")])
 
 	def test_the_owner_login_is_matched_ignoring_case(self):
 		self.gh.add_issue(number=1, labels=["factory:ready"], author="ACME")
@@ -293,6 +307,29 @@ class ItemMarkTest(GitHubCase):
 		body = self.forge.get(made).body
 		self.assertEqual((1, 1), (body.count("Closes #5"), body.count("factory:item=5")))
 
+	def test_update_body_names_the_item_as_open_does(self):
+		n = self.gh.add_pr(body="Closes #5\n\nold\n\n<!-- factory:item=5 -->")
+		self.forge.update_body(str(n), "new", "5")
+		self.assertEqual("Closes #5\n\nnew\n\n<!-- factory:item=5 -->", self.forge.get(str(n)).body)
+
+	def test_a_mark_the_summary_quotes_does_not_name_the_item(self):
+		"""#40 review: the summary for #5 quotes another item's mark; open and update_body still name #5."""
+		for quoted in ("13", "N"):
+			with self.subTest(quoted=quoted):
+				summary = f"Same failure as #13, whose body lost `<!-- factory:item={quoted} -->`.\n\nNeeds: x → by hand"
+				made = self.forge.open(f"b{quoted}", "main", "T", summary, "5", [])
+				self.assertEqual("5", self.forge.get(made).item)
+				n = self.gh.add_pr(body="Closes #5\n\nold\n\n<!-- factory:item=5 -->")
+				self.forge.update_body(str(n), summary, "5")
+				self.assertEqual("5", self.forge.get(str(n)).item)
+
+	def test_close_closes_an_open_item_once(self):
+		n = self.gh.add_issue()
+		self.tracker.close(str(n))
+		self.tracker.close(str(n))
+		self.assertFalse(self.tracker.get(str(n)).open)
+		self.assertEqual(1, len(self.gh.called("PATCH", f"issues/{n}")))
+
 
 class CheckTest(GitHubCase):
 	def test_the_newest_status_of_the_gate_context_wins(self):
@@ -436,6 +473,11 @@ class DependenciesAndThreadsTest(GitHubCase):
 		s = dataclasses.replace(self.rig.settings, threads={"digest": "99"})
 		tracker, _ = github.pair(s, self.gh.transport, lambda: self.gh.token)
 		self.assertEqual("4", tracker.thread("digest"))
+
+	def test_a_thread_falls_back_to_the_oldest_issue_whatever_its_priority(self):
+		self.gh.add_issue(number=4, labels=["factory:digest"])
+		self.gh.add_issue(number=7, labels=["factory:digest", "priority:high"])
+		self.assertEqual("4", self.tracker.thread("digest"))
 
 	def test_a_thread_that_cannot_be_read_is_unverified(self):
 		s = dataclasses.replace(self.rig.settings, threads={"digest": "2"})

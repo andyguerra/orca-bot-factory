@@ -28,6 +28,7 @@ qa|needs-mouse|pr#1|qa needs-human human
 qa-mouse|released|pr#1|qa released -
 shipper|merged|pr#1|ship merged done
 shipper|blocked:merge|pr#1|ship blocked ship
+shipper|item-not-closed|issue#3|ship needs-human human
 nhip|lease-skipped|review|schedule skipped -
 jared|posted|issue#3|ops info -
 """
