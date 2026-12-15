@@ -31,6 +31,7 @@ shipper|blocked:merge|pr#1|ship blocked ship
 shipper|item-not-closed|issue#3|ship needs-human human
 nhip|lease-skipped|review|schedule skipped -
 jared|posted|issue#3|ops info -
+propose|proposed|issue#4|ops opened -
 """
 
 SCHEMA = json.loads((FACTORY_DIR / "spec" / "bot-run-log-v1.schema.json").read_text(encoding="utf-8"))
