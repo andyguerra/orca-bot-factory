@@ -37,8 +37,8 @@ def _git_bytes(repo: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def _plain(text: str) -> str:
-	"""A committed path may hold control characters; they must not break a log line."""
-	return re.sub(r"[\x00-\x1f\x7f]", "?", text)
+	"""A committed path may hold control characters or line separators (U+2028 and the like); they must not break a log line."""
+	return "".join(ch if ch.isprintable() else "?" for ch in text)
 
 
 def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list[str]]:
@@ -50,16 +50,13 @@ def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list
 	if gitleaks:
 		# Without --diff-merges, git log -p prints no diff for a merge, so gitleaks would never see what only a merge adds
 		# (checked with gitleaks 8.30.1, #45). Gitleaks' own result says nothing if git refused these options, so the same
-		# options are first tried on git itself: a refusal is a scanner error, never a pass (#65).
+		# options are first tried on git itself: a refusal is a scanner error, never a pass (#65). `--report-path -` writes the
+		# JSON report to stdout (checked with gitleaks 8.30.1, #66).
 		log_opts = [*GITLEAKS_LOG_OPTS, span]
 		if _git_bytes(repo, "log", "-n", "1", "--format=", *log_opts).returncode != 0:
 			return 2, [*lines, "scanner error: git does not accept the log options for gitleaks (needs git 2.31 or newer)"]
 		try:
-<<<<<<< ours
-			r = subprocess.run([gitleaks, "git", f"--log-opts=--diff-merges=first-parent {span}", "--redact", "--report-format", "json", "--report-path", "-", "--no-banner", "."], cwd=repo,
-=======
-			r = subprocess.run([gitleaks, "git", f"--log-opts={' '.join(log_opts)}", "--redact", "--no-banner", "."], cwd=repo,
->>>>>>> theirs
+			r = subprocess.run([gitleaks, "git", f"--log-opts={' '.join(log_opts)}", "--redact", "--report-format", "json", "--report-path", "-", "--no-banner", "."], cwd=repo,
 				capture_output=True, text=True, encoding="utf-8", errors="replace")
 		except OSError as e:
 			return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__})"]

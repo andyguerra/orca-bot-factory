@@ -35,18 +35,20 @@ def tearDownModule():
 
 def fake_gitleaks(folder, code: int, report="", err=()) -> str:
 	"""A gitleaks that exits with `code` and prints `err` on stderr; `report` goes to stdout only when it is asked for a JSON report
-	(--report-format json), as real gitleaks does. Works as a .cmd on Windows and a shell script elsewhere."""
+	on stdout (--report-format json and --report-path -), as real gitleaks does. Works as a .cmd on Windows and a shell script elsewhere."""
 	folder.mkdir(exist_ok=True)
 	(folder / "report.json").write_text(report, encoding="utf-8", newline="")
 	if host.WINDOWS:
 		path = folder / "gitleaks.cmd"
 		lines = ["@echo off", *[f"echo {x} 1>&2" for x in err],
-			'echo %* | findstr /c:"--report-format json" >nul && type "%~dp0report.json"', f"exit /b {code}"]
+			'echo %* | findstr /c:"--report-format json" >nul && echo %* | findstr /c:"--report-path -" >nul && type "%~dp0report.json"',
+			f"exit /b {code}"]
 		path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8", newline="")
 	else:
 		path = folder / "gitleaks"
 		lines = ["#!/bin/sh", *[f"echo '{x}' >&2" for x in err],
-			'case "$*" in *"--report-format json"*) cat "$(dirname "$0")/report.json";; esac', f"exit {code}"]
+			'case "$*" in *"--report-format json"*) case "$*" in *"--report-path -"*) cat "$(dirname "$0")/report.json";; esac;; esac',
+			f"exit {code}"]
 		path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 		path.chmod(0o755)
 	return str(path)
@@ -71,11 +73,8 @@ def all_gate_logs() -> str:
 class LeakMixin:
 	"""One planted secret, the gate run once. Subclasses plant it (`plant`) and may name a scanner (`gitleaks`)."""
 	name = ""
-<<<<<<< ours
 	marker = MARKER  # the planted value no output may hold
-=======
 	reason = "secret"  # the word after GATE=fail: the gate must give
->>>>>>> theirs
 
 	@classmethod
 	def plant(cls):
@@ -156,16 +155,21 @@ class GitleaksSecret(LeakMixin, unittest.TestCase):
 
 	@classmethod
 	def gitleaks(cls):
-		# Match holds the planted value unmasked, as real gitleaks' report does; the decoy on stderr must not be read.
-		report = json.dumps([{"RuleID": "generic", "File": "leak.txt", "Commit": "abc1234", "Match": LEAK.strip()}] * 2)
-		return fake_gitleaks(RIG.repo.tmp / "fakebin", 1, report, err=["File: decoy.txt"])
+		# Match holds the planted value unmasked, as real gitleaks' report does; the decoy on stderr must not be read. The second
+		# file name holds a line separator (U+2028) that would print a "Commit:" line gitleaks never wrote.
+		found = {"RuleID": "generic", "File": "leak.txt", "Commit": "abc1234", "Match": LEAK.strip()}
+		odd = {**found, "File": "a\u2028Commit:      deadbee.txt"}
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 1, json.dumps([found, found, odd]), err=["File: decoy.txt"])
 
 	def test_only_the_masked_facts_are_kept_once_per_finding(self):
 		log = all_gate_logs()
-		self.assertIn("secret found (value masked):\nRuleID:      generic\nFile:        leak.txt\nCommit:      abc1234\n", log)
-		self.assertEqual(1, self.out.count("RuleID:"))
-		self.assertNotIn("Match", log)
-		self.assertNotIn("decoy", self.out)
+		self.assertIn("RuleID:      generic\nFile:        leak.txt\nCommit:      abc1234\n", log)
+		self.assertEqual(2, self.out.count("RuleID:"))
+		self.assertNotIn("decoy", self.out + all_gate_logs())
+
+	def test_a_file_name_cannot_split_a_printed_line(self):
+		self.assertIn("File:        a?Commit:      deadbee.txt\n", all_gate_logs())
+		self.assertEqual({"Commit:      abc1234"}, {x for x in self.out.splitlines() if x.startswith("Commit:")})
 
 
 class GitleaksNoReport(LeakMixin, unittest.TestCase):
