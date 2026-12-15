@@ -16,7 +16,7 @@ from pathlib import Path
 from factory import notify, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import ChangeId, Forge, ItemId, Refused, Tracker, Unverified, verdicts_in
+from factory.ports import ChangeId, Forge, ItemId, Refused, Tracker, Unverified, branch_item, verdicts_in
 
 from . import escalate, mouse, needs
 from . import lane as lanes
@@ -69,7 +69,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		raise Die(f"could not read the HEAD of PR #{pr} ('{change.head_sha}'): no verdict written, run again later.")
 	before = sum(v.result == "changes" for v in earlier)  # the run log's `rounds`: send-backs before this verdict
 	rounds = before + (result == "changes")
-	item = change.item
+	item = branch_item(change.branch)  # the branch names the item; a body mark can be edited by hand
 
 	forge.comment(ChangeId(pr), f"<!-- factory:{station}:{result} sha={change.head_sha} -->\n### {station} · {result}\n\n{text}")
 	logged = result
