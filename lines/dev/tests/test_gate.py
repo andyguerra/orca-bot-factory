@@ -35,18 +35,18 @@ def tearDownModule():
 
 def fake_gitleaks(folder, code: int, report="", err=()) -> str:
 	"""A gitleaks that exits with `code` and prints `err` on stderr; `report` goes to stdout only when it is asked for a JSON report
-	on stdout (--report-format json and --report-path -), as real gitleaks does. Works as a .cmd on Windows and a shell script elsewhere."""
+	on stdout (--report-format json and --report-path -), as real gitleaks does. Its `stdin` scan finds nothing. Works as a .cmd on Windows and a shell script elsewhere."""
 	folder.mkdir(exist_ok=True)
 	(folder / "report.json").write_text(report, encoding="utf-8", newline="")
 	if host.WINDOWS:
 		path = folder / "gitleaks.cmd"
-		lines = ["@echo off", *[f"echo {x} 1>&2" for x in err],
+		lines = ["@echo off", 'if "%1"=="stdin" exit /b 0', *[f"echo {x} 1>&2" for x in err],
 			'echo %* | findstr /c:"--report-format json" >nul && echo %* | findstr /c:"--report-path -" >nul && type "%~dp0report.json"',
 			f"exit /b {code}"]
 		path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8", newline="")
 	else:
 		path = folder / "gitleaks"
-		lines = ["#!/bin/sh", *[f"echo '{x}' >&2" for x in err],
+		lines = ["#!/bin/sh", '[ "$1" = stdin ] && exit 0', *[f"echo '{x}' >&2" for x in err],
 			'case "$*" in *"--report-format json"*) case "$*" in *"--report-path -"*) cat "$(dirname "$0")/report.json";; esac;; esac',
 			f"exit {code}"]
 		path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
@@ -332,6 +332,93 @@ class RealGitleaksUntrackedIgnoreFile(RealGitleaksOwn, unittest.TestCase):
 
 
 @unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksBranchAttributes(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/branch attributes"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit(".gitattributes", "d.txt -diff\n", "attributes")
+		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksEveryPath(RealGitleaksOwn, unittest.TestCase):
+	"""Every file is scanned whatever its name, and the log names each one with its own commit."""
+	name = "gitleaks/every path"
+	paths = ("go.sum", "package-lock.json", "yarn.lock", "node_modules/x.txt", "x.png", "x.pdf")
+
+	@classmethod
+	def plant(cls):
+		cls.commits = {p: RIG.commit(p, f'first line\naws_key = "{REAL_KEY}"\n', p) for p in cls.paths}
+		# Git lists the newest commit first: a file that gives the scanned lines the start of a tar archive (its mark at byte 257,
+		# after a blank line), then enough lines for gitleaks to read the rest in several chunks.
+		RIG.commit("a.bin", b"a" * 256 + b"ustar\0\n" + b"line\n" * 50_000, "a")
+
+	def test_the_log_names_each_file_and_commit(self):
+		log = all_gate_logs()
+		for path, commit in self.commits.items():
+			with self.subTest(path):
+				self.assertIn(f"RuleID:      aws-access-token\nFile:        {path}\nCommit:      {commit}\n", log)
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksTextconv(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/textconv"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "diff.other.textconv", "echo other #")
+		cls.addClassCleanup(RIG.git, "config", "--remove-section", "diff.other")
+		attributes = RIG.root / ".git/info/attributes"
+		attributes.parent.mkdir(exist_ok=True)
+		attributes.write_text("d.txt diff=other\n", encoding="utf-8")
+		cls.addClassCleanup(attributes.unlink)
+		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksBinaryFile(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/binary file"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("d.dat", f'aws_key = "{REAL_KEY}"\n\0\n', "d")
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksRootCommit(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/root commit"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "log.showRoot", "false")
+		cls.addClassCleanup(RIG.git, "config", "--unset", "log.showRoot")
+		RIG.git("checkout", "-q", "--orphan", "other-root")
+		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		RIG.git("checkout", "-q", "-f", "factory/test")
+		RIG.git("merge", "-q", "--allow-unrelated-histories", "-s", "ours", "-m", "merge", "other-root")
+
+
+class GitleaksIgnoreFileInGitDir(LeakMixin, unittest.TestCase):
+	name = "gitleaks/ignore file in the git directory"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+		ignore = RIG.root / ".git/.gitleaksignore"
+		ignore.write_text("", encoding="utf-8")
+		cls.addClassCleanup(ignore.unlink)
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
+
+	def test_the_log_names_the_file(self):
+		self.assertIn("scanner error: the git directory holds a .gitleaksignore file", self.out)
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
 class RealGitleaksCleanBranch(unittest.TestCase):
 	def test_a_clean_branch_is_clean(self):
 		if not REAL_GITLEAKS:
@@ -340,6 +427,28 @@ class RealGitleaksCleanBranch(unittest.TestCase):
 		RIG.fresh_branch("factory/test")
 		RIG.commit("e.txt", "nothing secret here\n", "e")
 		self.assertEqual(0, gate.scan_secrets(RIG.root, "main", REAL_GITLEAKS)[0])
+
+	def test_ordinary_lock_files_and_images_are_clean(self):
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		# A public module's checksum, which the generic rule matches; in pieces so that it does not match here.
+		RIG.commit("go.sum", "golang.org/x/oauth2 v0.37.0 h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n", "sums")
+		RIG.commit("package-lock.json", json.dumps({"packages": {"node_modules/js-tokens": {"version": "4.0.0",
+			"resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz", "integrity": "sha512-" + "RdJUflcE3cUzKiMqQgsCu06" * 3 + "=="}}}, indent=2), "lock")
+		RIG.commit("x.png", b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 40, "image")
+		self.assertEqual((0, ["== secret scan (before push)"]), gate.scan_secrets(RIG.root, "main", RealGitleaksMerge.gitleaks()))
+
+	def test_a_branch_that_only_removes_a_key_is_clean(self):
+		RIG.reset()
+		main = RIG.git("rev-parse", "main").strip()
+		self.addCleanup(RIG.git, "push", "-q", "-f", "origin", "main")
+		self.addCleanup(RIG.git, "checkout", "-q", "-f", "-B", "main", main)
+		RIG.git("checkout", "-q", "-f", "main")
+		RIG.commit("yarn.lock", f'aws_key = "{REAL_KEY}"\nkept\n', "key on main")
+		RIG.git("push", "-q", "origin", "main")
+		RIG.fresh_branch("factory/test")
+		RIG.commit("yarn.lock", "kept\n", "remove")
+		self.assertEqual(0, gate.scan_secrets(RIG.root, "main", RealGitleaksMerge.gitleaks())[0])
 
 
 @unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
