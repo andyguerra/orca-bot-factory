@@ -63,7 +63,7 @@ idea → [design] → [arch] → ready → building → review → qa → approv
 
 `design` (work with UI) and `arch` (work that adds or changes architecture) are the team's gates: Erlich closes the design (after discussing it with Gavin), Richard closes the architecture after Gavin's critique. `needs-human` means the pipeline has stopped for a decision: Monica handles it first (Richard for architecture); it goes to the owner only when it is one of the three kinds above or needs a real person.
 
-**Bot proposals wait for a person.** The Improver, the codebase health check and the Medic file issues only with `factory/bin/factory propose "<title>" <body-file>`: it always creates the issue at `factory:idea`, with no builder or size label, refuses a body without a `Needs:` line, and the digest lists it under "Waiting on the owner". The owner, or Monica once the owner hands this to her, approves one by moving it to `factory:ready` and adding the builder and size labels.
+**Bot proposals wait for a person.** The Improver, the codebase health check and the Medic file issues only with `factory/bin/factory propose "<title>" <body-file>`: it always creates the issue at `factory:idea`, with no builder or size label, refuses a body without a `Needs:` line, and puts a Needs you item "Approve: <title>" on the filing bot's card, which that bot closes when the owner answers it. The digest lists the issue under "Waiting on the owner". The owner, or Monica once the owner hands this to her, approves one by moving it to `factory:ready` and adding the builder and size labels.
 
 ## Navigator · Monica · `navigator` (chat with the owner)
 

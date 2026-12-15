@@ -10,6 +10,7 @@ from pathlib import Path
 from factory.errors import Die, Usage
 from fakegithub import Rig
 from line import propose
+from test_needs_you import FakeItems, quietly
 
 BODY = "## Root cause\nThe lease outlived the run.\n\nNeeds: retrospective → by hand\n"
 
@@ -28,11 +29,12 @@ class ProposeTest(unittest.TestCase):
 	def setUp(self):
 		self.rig.reset()
 		self.gh = self.rig.gh
+		self.cards = FakeItems(me="Laurie", bots=("Laurie",))
 
 	def propose(self, *args: str) -> str:
 		out = io.StringIO()
 		with contextlib.redirect_stdout(out):
-			self.assertEqual(0, propose.run(self.rig.ctx, self.rig.tracker, self.rig.forge, list(args)))
+			self.assertEqual(0, propose.run(self.rig.ctx, self.rig.tracker, self.rig.forge, list(args), orca=self.cards.orca()))
 		return out.getvalue()
 
 	def body_file(self, text: str) -> str:
@@ -45,7 +47,7 @@ class ProposeTest(unittest.TestCase):
 		issues = [it for it in self.gh.items.values() if not it["pr"]]
 		self.assertEqual(1, len(issues))
 		self.assertEqual(["factory:idea"], issues[0]["labels"])
-		self.assertEqual(("Check the lease first", BODY), (issues[0]["title"], issues[0]["body"]))
+		self.assertEqual(("Check the lease first", BODY.rstrip("\n")), (issues[0]["title"], issues[0]["body"]))
 		self.assertEqual(f"ISSUE={issues[0]['number']}\n", out)
 
 	def test_the_run_log_records_proposed(self):
@@ -53,12 +55,28 @@ class ProposeTest(unittest.TestCase):
 		n = next(iter(self.gh.items))
 		self.assertEqual([(f"issue#{n}", "proposed", "opened")], [(r["ref"], r["result"], r["outcome"]) for r in self.rig.runs()])
 
+	def test_the_filing_bots_card_asks_the_owner_to_approve_it(self):
+		self.propose("Check the lease first", self.body_file(BODY))
+		n = next(iter(self.gh.items))
+		(it,) = self.cards.items
+		self.assertEqual(("Laurie", "Approve: Check the lease first", [f"https://github.com/{self.rig.settings.repo}/issues/{n}"], "needs-you"),
+			(it["bot"], it["title"], it["links"], it["status"]))
+
+	def test_the_issue_is_filed_when_orca_refuses_the_item(self):
+		self.cards.fail = {"add"}
+		out = []
+		err = quietly(lambda: out.append(self.propose("Check the lease first", self.body_file(BODY))))
+		self.assertEqual([f"ISSUE={next(iter(self.gh.items))}\n"], out)
+		self.assertEqual([], self.cards.items)
+		self.assertIn("orca bot item add: refused", err)
+
 	def test_a_body_without_a_needs_line_is_refused_and_files_nothing(self):
 		with self.assertRaises(Die) as e:
 			self.propose("Check the lease first", self.body_file("## Root cause\nThe lease outlived the run.\n"))
 		self.assertIn("Needs:", str(e.exception))
 		self.assertEqual({}, self.gh.items)
 		self.assertEqual([], self.rig.runs())
+		self.assertEqual([], self.cards.calls)
 
 	def test_a_missing_body_file_is_refused(self):
 		with self.assertRaises(Die):
