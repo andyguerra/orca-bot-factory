@@ -43,7 +43,7 @@ rm -f "$f"/bin/*.sh "$f"/bin/*.ps1 "$f"/tests/*.sh "$f"/tests/*.py   # code: a s
 cp "$here"/engine/bin/*.sh "$here"/engine/bin/*.ps1 "$here/engine/bin/factory" "$here/engine/bin/factory.cmd" "$f/bin/"
 rm -rf "$f/py" && cp -R "$here/engine/py" "$f/py"
 [ ! -d "$src/py" ] || cp -R "$src"/py/. "$f/py/"   # the line's Python commands: factory/py/line/
-find "$f/py" -name __pycache__ -prune -exec rm -rf {} +
+find "$f" -name __pycache__ -prune -exec rm -rf {} +   # also what an older engine left in tests/
 [ ! -d "$src/bin" ] || cp "$src"/bin/*.sh "$f/bin/"
 chmod +x "$f"/bin/*.sh "$f/bin/factory"
 cp "$here/engine/RUN.md" "$f/RUN.md"

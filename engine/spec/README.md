@@ -11,3 +11,9 @@ repo: [spec/bot-run-log](https://github.com/ngoclinh93qt/orca-bot-metrics/tree/m
   `outcome` and `place`. A new station or result goes into that table and into `tests/test_runlog.py`
   (Bot Metrics' `src/runlog.test.ts` keeps the same table for lines written before the standard).
 - Check a log: `node <bot-metrics>/spec/bot-run-log/check.mjs .git/factory/runs.jsonl`.
+
+# factory status
+
+`factory-status-v1.schema.json` is what `factory status --json` prints, the Bot Factory panel's only way to read engine
+state (`docs/adr/0001-plugin-engine-contract.md`). Additive changes keep `"schema": 1`; a breaking change makes it 2.
+`tests/test_cli.py` checks the output against it.
