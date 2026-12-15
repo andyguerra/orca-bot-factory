@@ -241,6 +241,7 @@ class GateAndMergeTest(ShipCase):
 		self.assertFalse(self.merged())
 		self.assertEqual([("pr#7", "blocked:gate-not-green")], self.results())
 		self.assertEqual([("3", "the gate is not green on PR #7's HEAD, so it was not merged")], self.rig.alerts)
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/3"], [link for link, _ in self.rig.flags])
 
 	def test_a_gate_that_is_green_on_another_commit_does_not_count(self):
 		self.pr(A, comments=[mark("qa", "pass", A)], gate=False)
@@ -268,6 +269,17 @@ class GateAndMergeTest(ShipCase):
 		self.assertTrue(self.merged())
 		self.assertEqual([("pr#7", "merged"), ("issue#3", "item-not-closed")], self.results())
 		self.assertEqual([("3", "PR #7 merged, but its item 3 could not be closed")], [(n, r.split(":")[0]) for n, r in self.rig.alerts])
+		self.assertIn("factory:needs-human", self.gh.labels(3))
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/3"], [link for link, _ in self.rig.flags])
+
+	def test_an_item_that_cannot_be_closed_nor_moved_alerts_without_a_flag(self):
+		self.pr(A, comments=[mark("qa", "pass", A)])
+		self.gh.fail("PATCH", "issues/3")
+		self.gh.fail("POST", "issues/3/labels")
+		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual(1, len(self.rig.alerts))
+		self.assertEqual([], self.rig.flags)
+		self.assertIn("no-flag", [r[1] for r in self.results()])
 
 	def test_only_approved_PRs_are_looked_at_oldest_first(self):
 		self.pr(A, comments=[mark("qa", "pass", A)], number=9)
@@ -301,6 +313,7 @@ class ItemMarkTest(ShipCase):
 				self.assertEqual([("pr#7", "blocked:no-item-mark")], self.results())
 				self.assertEqual([("7", "PR has no factory:item mark; the item would be orphaned. "
 					"Send it to rework: open-pr writes the description again")], self.rig.alerts)
+				self.assertEqual([f"https://github.com/{self.rig.settings.repo}/pull/7"], [link for link, _ in self.rig.flags])  # the PR's own link: no item to key on
 
 	def test_a_mark_that_is_not_the_branchs_item_merges_nothing_goes_to_needs_human_and_alerts_once(self):
 		"""#89: a hand-edited body that lost its own mark but quotes item 13's would close 13."""
@@ -314,11 +327,15 @@ class ItemMarkTest(ShipCase):
 		self.assertEqual([("pr#7", "blocked:item-mismatch")], self.results())
 		self.assertEqual([("7", "PR's item mark names 13 but its branch factory/3-work names 3; not merged, so the wrong item is not closed. Send it to rework: open-pr writes the description again")],
 			self.rig.alerts)
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/pull/7"], [link for link, _ in self.rig.flags])  # never item 13, which the wrong mark names
 
 	def test_a_branch_that_names_no_item_merges_nothing(self):
 		self.pr(A, comments=[mark("qa", "pass", A)], branch="feature/x")
 		self.assertEqual("PR=7 BLOCKED item mark is not the branch's item", self.only())
 		self.assertFalse(self.merged())
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/pull/7"], [link for link, _ in self.rig.flags])
+		self.assertNotIn("rework", self.rig.alerts[0][1])
+		self.assertIn("A person must fix the branch or the PR", self.rig.alerts[0][1])
 
 	def test_a_mark_the_summary_quotes_is_not_the_item_that_closes(self):
 		"""#40 review: the summary for item 3 quotes the mark of 13; the merge closes 3 and leaves 13 alone."""

@@ -79,14 +79,16 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:no-item-mark")
 		notify.needs_human(id, "PR has no factory:item mark; the item would be orphaned. "
-			"Send it to rework: open-pr writes the description again")
+			"Send it to rework: open-pr writes the description again", link=change.url, title=f"PR #{id}: {change.title}")
 		return f"PR={id} BLOCKED no item mark"
 	named = branch_item(change.branch)
 	if named != change.item:  # the branch names the item; a mark that names another would close the wrong one
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:item-mismatch")
+		fix = ("Send it to rework: open-pr writes the description again" if named
+			else "A person must fix the branch or the PR: open-pr refuses a branch that names no item")
 		notify.needs_human(id, f"PR's item mark names {change.item} but its branch {change.branch} names {named or 'no item'}; "
-			"not merged, so the wrong item is not closed. Send it to rework: open-pr writes the description again")
+			f"not merged, so the wrong item is not closed. {fix}", link=change.url, title=f"PR #{id}: {change.title}")
 		return f"PR={id} BLOCKED item mark is not the branch's item"
 	sha = change.head_sha
 	approved = approved_sha(change, forge.comments(id))
@@ -138,7 +140,15 @@ def _close(ctx: Context, tracker: Tracker, change: Change) -> None:
 		tracker.close(change.item)
 	except (Refused, Unverified) as e:
 		runlog.append(ctx, "shipper", f"issue#{change.item}", "item-not-closed", "0", str(e))  # the PR is done; its item waits
-		notify.needs_human(change.item, f"PR #{change.id} merged, but its item {change.item} could not be closed: {e}")
+		why = f"PR #{change.id} merged, but its item {change.item} could not be closed: {e}"
+		try:
+			tracker.set_stage(change.item, "needs-human")  # #41 lowers a flag only when work leaves needs-human
+		except (Refused, Unverified) as moved:
+			runlog.append(ctx, "shipper", f"issue#{change.item}", "no-flag", "0", f"item could not move to needs-human: {moved}")
+			notify.needs_human(change.item, why)
+			return
+		link, title = notify.work_of(tracker, change)
+		notify.needs_human(change.item, why, link=link, title=title)
 
 
 def _to_review(tracker: Tracker, forge: Forge, change: Change) -> None:
