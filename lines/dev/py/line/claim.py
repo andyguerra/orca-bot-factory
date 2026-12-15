@@ -55,7 +55,7 @@ def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
 			except (Unverified, Refused):  # still in rework: the next claim takes it again
 				pass
 			runlog.append(ctx, station, f"pr#{pr.id}", "claimed-rework")
-			return Claim("rework", pr.item or branch_item(pr.branch) or "", pr.id, pr.branch)
+			return Claim("rework", branch_item(pr.branch) or pr.item or "", pr.id, pr.branch)
 
 		limit = lanes.wip_limit(ctx, lane)
 		building = len(lanes.building(tracker, lane))

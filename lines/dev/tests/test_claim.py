@@ -116,6 +116,11 @@ class ClaimTest(ClaimCase):
 		self.gh.add_pr(number=8, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old", body="hand-edited, no mark")
 		self.assertEqual(["MODE=rework", "PR=8", "ISSUE=2", "BRANCH=factory/2-old"], self.claim_cmd()[1].splitlines())
 
+	def test_a_rework_whose_body_names_another_item_takes_its_item_from_the_branch(self):
+		"""#89: the branch wins over a closing line left in a hand-edited body."""
+		self.gh.add_pr(number=8, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old", body="hand-edited, no mark; fixes #13")
+		self.assertEqual(["MODE=rework", "PR=8", "ISSUE=2", "BRANCH=factory/2-old"], self.claim_cmd()[1].splitlines())
+
 	def test_rework_of_the_other_lane_is_not_taken(self):
 		self.gh.add_pr(number=8, labels=["factory:rework", "builder:opus"])
 		with self.assertRaises(Die):

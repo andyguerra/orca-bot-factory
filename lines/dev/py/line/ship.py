@@ -86,7 +86,7 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:item-mismatch")
 		notify.needs_human(id, f"PR's item mark names {change.item} but its branch {change.branch} names {named or 'no item'}; "
-			"not merged, so the wrong item is not closed")
+			"not merged, so the wrong item is not closed. Send it to rework: open-pr writes the description again")
 		return f"PR={id} BLOCKED item mark is not the branch's item"
 	sha = change.head_sha
 	approved = approved_sha(change, forge.comments(id))
