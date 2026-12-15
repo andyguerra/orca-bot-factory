@@ -18,3 +18,17 @@ Each rule exists because an agent got it wrong. When the owner corrects a mistak
 | Tests never read the install's own `factory/config.sh` or `stations.tsv`. | `install.sh` ships the line's copies as `factory/tests/shipped-*`, and `TempRepo` (`engine/tests/factorytest.py`) starts from them; `engine/tests/test_factorytest.py` fails if a temp repo sees an owner's edit. #9 |
 | The plugin reads and writes engine state only through `factory` commands (`status --json`, `pause`, `resume`, `stations check`). | A test in `plugin/core.test.ts` fails if a shipped `plugin/*.ts(x)` names `nhip`, `Nhịp` or `git-common-dir`. ADR 0001, #29 |
 | Before relying on how Orca behaves (automations, bots, workspaces, orchestration, the sidebar), read Orca's docs and source at github.com/stablyai/orca (`docs/site/content/docs/`, `skill-guides/`), and cite the path in the code comment that depends on it. Don't infer Orca's behaviour from CLI help or JSON alone. | Nothing; a judgment call. #17 |
+
+## Agent skills
+
+### Issue tracker
+
+GitHub issues in the fork `andyguerra/orca-bot-factory`; always pass `-R`, since `gh` defaults to upstream. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The triage roles map onto the factory's labels (`factory:idea`, `factory:needs-human`, `factory:ready`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` at the root (not yet written) and `docs/adr/`. See `docs/agents/domain.md`.
