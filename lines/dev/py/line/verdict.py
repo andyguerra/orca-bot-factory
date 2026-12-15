@@ -103,7 +103,8 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 			pass
 	runlog.append(ctx, station, f"pr#{pr}", logged, str(before))
 	if alert:
-		notify.needs_human(item or pr, alert)
+		link, title = notify.work_of(tracker, change)
+		notify.needs_human(item or pr, alert, link=link, title=title)
 	return logged, rounds
 
 

@@ -253,6 +253,7 @@ class StageMovesTest(VerdictCase):
 		"""#30: the engine sends the alert, not a rule a bot can forget; one move of PR and item is one alert"""
 		self.moved(("factory:review",), "review", "needs-human", "factory:needs-human", "factory:needs-human")
 		self.assertEqual([("12", "review gave needs-human on PR #7")], self.rig.alerts)
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/12"], [link for link, _ in self.rig.flags])
 
 	def test_noship_and_needs_mouse_alert_too(self):
 		for result in ("noship", "needs-mouse"):
