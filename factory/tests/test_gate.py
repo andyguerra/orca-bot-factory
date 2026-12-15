@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import shutil
 import subprocess
 import unittest
 from unittest import mock
@@ -65,6 +66,7 @@ def all_gate_logs() -> str:
 class LeakMixin:
 	"""One planted secret, the gate run once. Subclasses plant it (`plant`) and may name a scanner (`gitleaks`)."""
 	name = ""
+	reason = "secret"  # the word after GATE=fail: the gate must give
 
 	@classmethod
 	def plant(cls):
@@ -88,7 +90,7 @@ class LeakMixin:
 	def test_gate_fails(self):
 		"""gate fails"""
 		self.assertEqual(1, self.rc, self.why)
-		self.assertIn("GATE=fail:", self.out)
+		self.assertIn(f"GATE=fail:{self.reason} (not pushed)", self.out)
 
 	def test_no_marker_in_stdout_stderr(self):
 		"""no marker in stdout/stderr"""
@@ -120,6 +122,7 @@ class FallbackSecret(LeakMixin, unittest.TestCase):
 
 class FallbackError(LeakMixin, unittest.TestCase):
 	name = "fallback/error"
+	reason = "scanner"
 
 	@classmethod
 	def plant(cls):
@@ -155,6 +158,7 @@ class GitleaksSecret(LeakMixin, unittest.TestCase):
 
 
 class GitleaksError(LeakMixin, unittest.TestCase):
+	reason = "scanner"
 	name = "gitleaks/error"
 
 	@classmethod
@@ -168,6 +172,58 @@ class GitleaksError(LeakMixin, unittest.TestCase):
 	def test_it_is_a_scanner_error(self):
 		self.assertIn("GATE=fail:scanner (not pushed)", self.out)
 		self.assertIn("scanner error: gitleaks exited 2", self.out)
+
+
+class GitleaksLogOptsRefused(LeakMixin, unittest.TestCase):
+	"""A gitleaks that finds nothing proves nothing when git refuses the log options it was given (#65)."""
+	name = "gitleaks/log-opts-refused"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+		cls.patch = mock.patch.object(gate, "GITLEAKS_LOG_OPTS", ("--no-such-log-option",))
+		cls.patch.start()
+		cls.addClassCleanup(cls.patch.stop)
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
+
+	def test_it_is_a_scanner_error(self):
+		self.assertIn("GATE=fail:scanner (not pushed)", self.out)
+		self.assertIn("scanner error: git does not accept the log options", self.out)
+
+
+REAL_GITLEAKS = shutil.which("gitleaks")
+# Built in pieces so this file holds no key-shaped literal.
+REAL_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
+
+
+# CI sets this: a missing gitleaks there is a broken install, so the real-gitleaks tests fail instead of skipping.
+REQUIRE_GITLEAKS = bool(os.environ.get("FACTORY_REQUIRE_GITLEAKS"))
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksMerge(LeakMixin, unittest.TestCase):
+	"""Real gitleaks must see a secret only a merge commit adds, also when a later commit removes it (#45)."""
+	name = "gitleaks/merge-removed"
+
+	@classmethod
+	def gitleaks(cls):
+		if not REAL_GITLEAKS:
+			raise AssertionError("FACTORY_REQUIRE_GITLEAKS is set but gitleaks is not on PATH")
+		return REAL_GITLEAKS
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "side3", "main")
+		RIG.commit("side3.txt", "side3\n", "side3")
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.git("merge", "-q", "--no-ff", "--no-commit", "side3")
+		RIG.commit("evil3.txt", f'aws_key = "{REAL_KEY}"\n', "merge3")
+		RIG.git("rm", "-q", "evil3.txt")
+		RIG.git("commit", "-q", "-m", "remove")
 
 
 class FallbackLargeDiff(LeakMixin, unittest.TestCase):
@@ -208,9 +264,27 @@ class FallbackMergeThenRemoved(LeakMixin, unittest.TestCase):
 		RIG.git("commit", "-q", "-m", "remove")
 
 
+class FallbackOctopusMergeThenRemoved(LeakMixin, unittest.TestCase):
+	"""The marker added in a merge of two side branches at once and removed in a later commit (git prints no remerge
+	diff for a merge with three or more parents)."""
+	name = "fallback/octopus-removed"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "side3", "main")
+		RIG.commit("side3.txt", "side3\n", "side3")
+		RIG.git("checkout", "-q", "-f", "-B", "side4", "main")
+		RIG.commit("side4.txt", "side4\n", "side4")
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.git("merge", "-q", "--no-ff", "--no-commit", "side3", "side4")
+		RIG.commit("evil3.txt", LEAK, "octopus")
+		RIG.git("rm", "-q", "evil3.txt")
+		RIG.git("commit", "-q", "-m", "remove")
+
+
 class FallbackMergeOfOlderHistory(unittest.TestCase):
-	"""A merge of a history that forked before main gained a pattern match (an upstream merge, #36): the merge is diffed
-	against its first parent only, so main's own match is not replayed and the gate passes."""
+	"""A merge of a history that forked before main gained a pattern match (an upstream merge, #36): the merge is shown
+	as a remerge diff, so main's own match is not replayed and the gate passes."""
 
 	@classmethod
 	def setUpClass(cls):
@@ -236,6 +310,33 @@ class FallbackMergeOfOlderHistory(unittest.TestCase):
 		self.assertTrue(RIG.remote_has("factory/test-upstream"))
 
 
+class FallbackMergeOfBase(unittest.TestCase):
+	"""Main gained a pattern match after the branch forked and the branch merges it in (#42): the merge brings nothing
+	of its own, so the gate passes."""
+
+	@classmethod
+	def setUpClass(cls):
+		RIG.reset()
+		cls.main = RIG.git("rev-parse", "main").strip()
+		RIG.fresh_branch("factory/test-base", pushed=True)
+		RIG.commit("mine.txt", "mine\n", "branch work")
+		RIG.git("checkout", "-q", "-f", "main")
+		RIG.commit("fixture.txt", LEAK, "main gains a pattern match")
+		RIG.git("push", "-q", "origin", "main")
+		RIG.git("checkout", "-q", "factory/test-base")
+		RIG.git("merge", "-q", "--no-ff", "-m", "merge main", "origin/main")
+		cls.rc, cls.out, cls.why = run_gate()
+
+	@classmethod
+	def tearDownClass(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "main", cls.main)
+		RIG.git("push", "-q", "-f", "origin", "main")
+
+	def test_gate_passes_and_pushes(self):
+		self.assertEqual((0, ""), (self.rc, self.why), self.out)
+		self.assertTrue(RIG.remote_has("factory/test-base"))
+
+
 class FallbackRemovedLater(LeakMixin, unittest.TestCase):
 	"""The marker added in one commit and removed in the next: every commit is scanned, not only the final diff."""
 	name = "fallback/removed later"
@@ -254,6 +355,97 @@ class FallbackOddByte(LeakMixin, unittest.TestCase):
 	@classmethod
 	def plant(cls):
 		RIG.commit("bin.txt", b"\xff" + LEAK.encode(), "bin")
+
+
+class FallbackBinaryFile(LeakMixin, unittest.TestCase):
+	"""The marker in a file git treats as binary (a NUL byte first; plain git prints only "Binary files differ")."""
+	name = "fallback/binary file"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("blob.bin", b"x\0y\n" + LEAK.encode(), "blob")
+
+
+class FallbackForcedColour(LeakMixin, unittest.TestCase):
+	"""color.ui=always in the repo config (every added line would start with an escape, not a plus)."""
+	name = "fallback/forced colour"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "color.ui", "always")
+		RIG.commit("c.txt", LEAK, "c")
+
+	@classmethod
+	def tearDownClass(cls):
+		RIG.git("config", "--unset", "color.ui")
+
+
+class FallbackTextconv(LeakMixin, unittest.TestCase):
+	"""A textconv driver (prints nothing) on *.dat; the marker is added and removed, so only the history scan can see it."""
+	name = "fallback/textconv"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "diff.hide.textconv", "true")
+		RIG.commit(".gitattributes", "*.dat diff=hide\n", "attributes")
+		RIG.commit("k.dat", LEAK, "k")
+		RIG.git("rm", "-q", "k.dat")
+		RIG.git("commit", "-q", "-m", "remove it")
+
+	@classmethod
+	def tearDownClass(cls):
+		RIG.git("config", "--unset", "diff.hide.textconv")
+
+
+class FallbackExternalDiff(LeakMixin, unittest.TestCase):
+	"""diff.external prints nothing: `git diff` would use it, so the marker (kept in the final diff) must still be seen."""
+	name = "fallback/external diff"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "diff.external", "true")
+		RIG.commit("e.txt", LEAK, "e")
+
+	@classmethod
+	def tearDownClass(cls):
+		RIG.git("config", "--unset", "diff.external")
+
+
+class FallbackRootCommit(LeakMixin, unittest.TestCase):
+	"""log.showRoot=false and the marker added in an unrelated root commit, removed in its next one, the history merged in."""
+	name = "fallback/root commit"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "log.showRoot", "false")
+		RIG.git("checkout", "-q", "-f", "--orphan", "unrelated")
+		RIG.git("rm", "-rf", "-q", ".")
+		RIG.commit("root.txt", LEAK, "root")
+		RIG.git("rm", "-q", "root.txt")
+		RIG.git("commit", "-q", "-m", "remove it")
+		RIG.git("checkout", "-q", "-f", "factory/test")
+		RIG.git("merge", "-q", "--no-ff", "--allow-unrelated-histories", "-m", "merge unrelated", "unrelated")
+
+	@classmethod
+	def tearDownClass(cls):
+		RIG.git("config", "--unset", "log.showRoot")
+
+
+class FallbackOptionsOnBothCommands(unittest.TestCase):
+	"""Each git command of the scan (both logs and the diff) gets every pinned option: one that keeps them hides nothing from the other."""
+
+	def test_log_and_diff_both_pass_the_options(self):
+		RIG.reset()
+		RIG.fresh_branch("factory/test", pushed=True)
+		seen = []
+		real = gate._git_bytes
+		with mock.patch.object(gate, "_git_bytes", side_effect=lambda repo, *a: (seen.append(a), real(repo, *a))[1]):
+			gate.scan_secrets(RIG.root, "main", None)
+		self.assertEqual(["log", "log", "diff"], [a[0] for a in seen])
+		for a in seen:
+			for opt in ("--text", "--no-color", "--no-ext-diff", "--no-textconv"):
+				self.assertIn(opt, a)
+		self.assertIn("--root", seen[0])
 
 
 class FallbackOtherPatterns(unittest.TestCase):

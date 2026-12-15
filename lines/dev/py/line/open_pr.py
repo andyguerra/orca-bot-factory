@@ -8,7 +8,7 @@ from __future__ import annotations
 from factory import runlog
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import CheckState, Forge, ItemId, Tracker
+from factory.ports import CheckState, Forge, ItemId, Tracker, branch_item
 
 from . import lane as lanes
 from . import needs, worktree
@@ -28,6 +28,8 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, branch: 
 	"""Open the change for `branch`, whose HEAD is `sha` (or take the one already open), and move it and its item to review."""
 	if forge.check(sha) != CheckState.SUCCESS:
 		raise Die(f"gate not green on {sha}; run factory gate")
+	if branch_item(branch) != item_id:  # claim names the branch; opening it for another item would close that item on merge
+		raise Die(f"branch {branch} is not item {item_id}'s branch (factory/{item_id}-…); no PR opened")
 	item = tracker.get(ItemId(item_id))
 	lane = lanes.lane_of(item.flags)
 	summary = _summary(ctx, item.id)
@@ -35,8 +37,6 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, branch: 
 	body = f"{summary}\n\n---\nBuilder·{lane} · gate `{context}` green on {sha[:12]}"
 	found = forge.find_open(branch)
 	if found:  # a rework, or a PR escalate opened: the description is the summary of this round
-		if not branch.startswith(f"factory/{item.id}-"):  # claim names the branch; the body may be the damage to repair
-			raise Die(f"PR #{found.id} on {branch} is not on item {item.id}'s branch (factory/{item.id}-…)")
 		pr = found.id
 		forge.update_body(pr, body, item.id)
 	else:

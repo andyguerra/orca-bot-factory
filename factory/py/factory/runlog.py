@@ -17,7 +17,8 @@ _SAME_WORD = {"opened", "moved", "pass", "changes", "failed", "blocked", "merged
 	"released", "dropped", "handed-off", "needs-human"}
 _OUTCOME = {"claimed": "claimed", "claimed-rework": "claimed", "noship": "changes", "fail": "failed",
 	"deps-error": "failed", "skipped-deps": "skipped", "wip-full": "skipped", "skip-grace": "skipped",
-	"yielded": "released", "escalated": "handed-off", "needs-mouse": "needs-human", "stuck": "needs-human"}
+	"yielded": "released", "escalated": "handed-off", "needs-mouse": "needs-human", "stuck": "needs-human",
+	"item-not-closed": "needs-human"}
 _BOARD_PLACE = {"idea": "plan", "design": "plan", "arch": "plan", "ready": "ready", "building": "build",
 	"rework": "build", "review": "review", "qa": "qa", "approved": "ship"}
 

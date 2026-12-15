@@ -11,7 +11,7 @@ from factory.errors import Die
 from factory.ports import Refused, Unverified
 
 from . import (claim, digest, escalate, gate, has_liaison, has_medic, has_qa_batch, has_work, liaison_feed, liaison_post, mouse,
-	next_pr, open_pr, ship, still_mine, verdict)
+	next_pr, open_pr, post, ship, still_mine, verdict)
 
 USAGE = """dev line:
   claim <lane>                                      take work for builder lane opus|sonnet: prints MODE, ISSUE, PR and BRANCH lines
@@ -28,6 +28,8 @@ USAGE = """dev line:
   mouse claim|release|status [pr]                   the exclusive real mouse for QA
   next-pr <stage> [S|M]                             print the oldest open PR at the stage (size S, or not S); exit 1 when none
   open-pr <item>                                    open the PR for this branch (the gate must be green on HEAD); prints PR=<id>
+  post new <file> "<title>" [label ...]            file the file as a new issue with these labels; prints ISSUE=<id>
+  post <item> <file>                                comment the file on an item; both refuse a file without its Needs: line
   ship                                              merge the approved PRs whose HEAD passed review and QA and the gate; print PR=<id> lines
   still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale); 2 when unreadable
   verdict <pr> <station> <verdict> [report.md]      a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse)"""
@@ -65,6 +67,7 @@ COMMANDS = {
 	"mouse": _command(mouse),
 	"next-pr": _command(next_pr),
 	"open-pr": _command(open_pr),
+	"post": _command(post),
 	"ship": _command(ship),
 	"still-mine": _command(still_mine),
 	"verdict": _command(verdict),

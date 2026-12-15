@@ -126,6 +126,15 @@ class OpenPrTest(unittest.TestCase):
 				self.open()
 				self.assertEqual(self.body(), self.gh.items[8]["body"])
 
+	def test_a_first_open_pr_for_an_item_the_branch_does_not_name_opens_nothing(self):
+		"""#89: item 9 on item 7's branch would open a PR that closes 9 when it merges."""
+		self.gh.add_issue(number=9, labels=["factory:building", "builder:sonnet"])
+		(self.rig.ctx.state_dir / "summary-9.md").write_text(SUMMARY, encoding="utf-8", newline="\n")
+		with self.assertRaises(Die) as e:
+			self.open("9")
+		self.assertIn("factory/7-add-thing is not item 9's branch", str(e.exception))
+		self.assertEqual([], [n for n, i in self.gh.items.items() if i.get("pr")])
+
 	def test_the_branch_PR_of_another_item_is_not_rewritten(self):
 		"""#40 review: open-pr 9 on item 7's branch would turn PR #8 into `Closes #9`."""
 		self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework"], body="x\n\n<!-- factory:item=7 -->")
