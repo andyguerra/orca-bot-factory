@@ -23,6 +23,10 @@ Each rule exists because an agent got it wrong. When the owner corrects a mistak
 
 ## Agent skills
 
+### Verification tool
+
+To check a change the way a bot uses the factory (a fresh install, real Orca workspaces, a station's commands over a fake GitHub), run `bash .claude/skills/verify/verify.sh` from the checkout under test, in Git Bash with Orca running. `--help` lists its steps; `.claude/skills/verify/SKILL.md` says how to read a failure.
+
 ### Issue tracker
 
 GitHub issues in the fork `andyguerra/orca-bot-factory`; always pass `-R`, since `gh` defaults to upstream. See `docs/agents/issue-tracker.md`.

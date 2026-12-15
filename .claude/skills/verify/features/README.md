@@ -17,8 +17,8 @@ Every `factory` command and station step, and how to check it. `verify.sh <step>
 | `stations check` | `verify.sh install` on the shipped `stations.tsv` |
 | `has-work`, `claim`, `next-pr`, `still-mine`, `stage` | `verify.sh install station`, over the fake GitHub |
 | `notify` | `verify.sh install notify`: watch for the toast |
-| `label`, `escalate`, `verdict`, `ship`, `open-pr`, `gate` | tests (`lines/dev/tests/`); they write to GitHub or push, so no real run |
-| `has-improve`, `improver-mark`, `has-liaison`, `liaison-feed`, `liaison-post`, `digest`, `has-medic`, `has-qa-batch` | tests; by hand on the scratch install, the ones that read GitHub (`has-liaison`, `has-improve`, `has-qa-batch`) fail with HTTP 401: the dummy token, never the owner's. `has-medic` reads only local state and exits 1 there |
+| `label`, `escalate`, `verdict`, `ship`, `open-pr`, `gate`, `post` | tests (`lines/dev/tests/`); they write to GitHub or push, so no real run |
+| `has-improve`, `has-orca-news`, `improver-mark`, `has-liaison`, `liaison-feed`, `liaison-post`, `digest`, `has-medic`, `has-qa-batch` | tests; by hand on the scratch install, the ones that read GitHub (`has-liaison`, `has-improve`, `has-orca-news`, `has-qa-batch`) fail with HTTP 401: the dummy token, never the owner's. `has-medic` reads only local state and exits 1 there |
 | `lease start/done`, `log-run`, `limited`, `lane`, `mouse` | tests; by hand on the scratch install: `factory lease start verify:1`, then `lease done verify:1` (state lives in `scratch/.git/factory/`) |
 | `tick`, `setup-bots`, `status`, `pause`, `resume` | tests; never `tick`, `setup-bots`, `pause` or `resume` by hand against real Orca: they create, edit or pause the owner's automations (`status` only reads them) |
 | `test` | the gate (`tools/dev/verify.sh`) |
@@ -34,7 +34,8 @@ Every station (`stations.tsv`) starts with `factory start` and ends with `factor
 | qa-batch | has-qa-batch → verdict | tests |
 | ship, digest, release | ship; digest; `factory/bin/release.sh` | tests (`release-test.sh`, `digest-test.sh`) |
 | medic | has-medic → ship | tests |
-| improve, improve-week | has-improve → improver-mark | tests |
+| improve | has-improve → improver-mark | tests |
+| improve-week | has-orca-news → improver-mark | tests |
 | liaison, liaison-week | has-liaison → liaison-feed → liaison-post | tests |
 | security, compass, health | none between start and cleanup (they read the code and file issues) | `verify.sh start cleanup` |
 | the scheduler (Nhịp) | tick → lane → the station's precheck | tests |

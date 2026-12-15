@@ -7,7 +7,7 @@
 #   install  fresh install.sh into the scratch repo, config-set, stations check, commit and push to its own bare origin
 #   start    factory start verify: a real Orca workspace of the scratch repo (registered once in Orca, hidden)
 #   cleanup  factory cleanup <that workspace>: gone from disk and from Orca
-#   station  claim, has-work, next-pr, still-mine and stage over a fake GitHub, in-process (station.py)
+#   station  has-work, claim, next-pr, still-mine and stage over a fake GitHub, in-process (station.py)
 #   item     orca bot item add + cancel on a throwaway item (only inside a bot's chat; skipped elsewhere)
 #   notify   factory notify: a real toast with sound, so only when asked for
 # --dry-run prints what the Orca and toast steps would do, and does them not. Evidence: $FACTORY_VERIFY_HOME/runs/<id>/.
@@ -23,13 +23,14 @@ orca="${ORCA:-orca}"
 # Nothing here may write to GitHub as the owner: every token is a dummy, and the install's FACTORY_REPO names no real repo.
 export GH_TOKEN=factory-verify-not-a-token GITHUB_TOKEN=factory-verify-not-a-token
 
+order=(install start cleanup station item notify)   # the order steps always run in, whatever order they were named in
 dry=0; steps=()
 for a in "$@"; do
 	case "$a" in
 	--dry-run) dry=1 ;;
-	-h | --help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-	install | start | cleanup | station | item | notify) steps+=("$a") ;;
-	*) echo "verify: unknown step or flag: $a (run with --help)" >&2; exit 2 ;;
+	-h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-*) echo "verify: unknown flag: $a (run with --help)" >&2; exit 2 ;;
+	*) case " ${order[*]} " in *" $a "*) steps+=("$a") ;; *) echo "verify: unknown step: $a (run with --help)" >&2; exit 2 ;; esac ;;
 	esac
 done
 [ ${#steps[@]} -gt 0 ] || steps=(install start cleanup station item)
@@ -54,11 +55,12 @@ log() { # log <command...>: run it, keep command, stdout, stderr and exit code i
 }
 factory() { log "$scratch/factory/bin/factory" "$@"; }
 would() { echo "dry-run $step: would $*"; }
-python() { # the interpreter the factory launcher would pick
-	if [ -n "${FACTORY_PYTHON:-}" ]; then "$FACTORY_PYTHON" -I "$@"
-	elif command -v py >/dev/null; then py -3 -I "$@"
-	elif command -v python3 >/dev/null; then python3 -I "$@"
-	else command python -I "$@"; fi
+python() { # the interpreter engine/bin/factory picks, in its order: on Windows python3 is the Microsoft Store stub
+	if [ -n "${FACTORY_PYTHON:-}" ]; then "$FACTORY_PYTHON" -I "$@"; return; fi
+	case "$OSTYPE" in
+	msys* | cygwin*) if command -v py >/dev/null; then py -3 -I "$@"; else command python -I "$@"; fi ;;
+	*) python3 -I "$@" ;;
+	esac
 }
 
 step_install() {
@@ -137,7 +139,8 @@ step_cleanup() {
 
 step_station() {
 	log python "$here/station.py" "$scratch/factory" ||
-		{ fail "$(grep '^FAIL' "$out/station.out" | head -1)" "read $out/station.log; it shows each command's output over the fake GitHub"; return; }
+		{ local rc=$? why; why="$(grep '^FAIL' "$out/station.out" | head -1)"; why="${why:-station.py exited $rc: $(tail -1 "$out/station.err")}"
+		  fail "$why" "read $out/station.log; it shows each command's output over the fake GitHub"; return; }
 	echo "ok   station ($(grep -c '^ok' "$out/station.out") commands over a fake GitHub)"
 }
 
@@ -147,8 +150,8 @@ step_item() {
 	# (github.com/stablyai/orca src/main/runtime/rpc/methods/bots-items-write-support.ts).
 	log "$orca" bot item add --title 'factory verify: throwaway item' --done-means 'cancelled by verify.sh' --json >/dev/null
 	local rc=$? n
-	if [ "$rc" != 0 ] && grep -qiE "bot('s)? chat|not.*bot|no bot" "$out/item.out" "$out/item.err"; then
-		echo "skip item (not inside a bot's chat: $(grep -hiE "bot" "$out/item.out" "$out/item.err" | head -1))"; return
+	if [ "$rc" != 0 ] && grep -qF "Run this from the bot's chat." "$out/item.out" "$out/item.err"; then
+		echo "skip item (not inside a bot's chat: $(grep -hF "from the bot's chat" "$out/item.out" "$out/item.err" | head -1))"; return
 	fi
 	n="$(grep -oE '"number": *[0-9]+' "$out/item.out" | head -1 | grep -oE '[0-9]+$')"
 	[ "$rc" = 0 ] && [ -n "$n" ] || { fail "orca bot item add failed (see $out/item.log)" "run $orca bot item add --help and compare"; return; }
@@ -165,7 +168,7 @@ step_notify() {
 }
 
 t0=$SECONDS
-for step in install start cleanup station item notify; do  # always in this order, whatever order they were named in
+for step in "${order[@]}"; do
 	case " ${steps[*]} " in *" $step "*) ;; *) continue ;; esac
 	"step_$step" && continue
 	if [ "$step" = install ]; then echo "verify: install failed, so no later step ran: they would test an older install"; break; fi
