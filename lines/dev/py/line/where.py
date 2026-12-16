@@ -19,6 +19,7 @@ from factory.ports import Change, Forge, Item, Tracker, Unverified, branch_item
 
 HISTORY = 15  # run-log lines shown
 CHATS = 5  # chats Orca is asked about
+UNREAD = "the change could not be read"  # on the rows that need the item's PR; the `change` row says why
 
 
 def unknown(why: str) -> str:
@@ -34,15 +35,18 @@ def when(stamp: str, tz: tzinfo | None = None) -> str:
 	return f"{t.astimezone(tz):%Y-%m-%d %H:%M:%S %z} ({stamp})"
 
 
-def worktrees(repo: Path) -> dict[str, Path]:
-	"""Branch → path of every worktree of the repository with a branch checked out (`git worktree list --porcelain`)."""
+def worktrees(repo: Path) -> tuple[dict[str, Path], str]:
+	"""Branch → path of every worktree of the repository with a branch checked out; ({}, why) when git cannot list them."""
+	r = host.git(repo, "worktree", "list", "--porcelain")
+	if r.returncode != 0:
+		return {}, f"git worktree list: {git_reason(r.stderr) or f'exit code {r.returncode}'}"
 	out, path = {}, None
-	for line in host.git(repo, "worktree", "list", "--porcelain").stdout.splitlines():
+	for line in r.stdout.splitlines():
 		if line.startswith("worktree "):
 			path = Path(line[len("worktree "):])
 		elif line.startswith("branch refs/heads/") and path:
 			out[line[len("branch refs/heads/"):]] = path
-	return out
+	return out, ""
 
 
 def git_reason(stderr: str) -> str:
@@ -69,7 +73,7 @@ def remote_heads(repo: Path) -> tuple[dict[str, str] | None, str]:
 
 def local_state(path: Path) -> tuple[str, str]:
 	"""(clean or the number of uncommitted changes, HEAD) of a worktree, or (unknown(why), "")."""
-	status = host.git(path, "status", "--porcelain")
+	status = host.git(path, "--no-optional-locks", "status", "--porcelain")  # without it, status rewrites the run's index
 	head = host.git(path, "rev-parse", "HEAD")
 	if status.returncode != 0 or head.returncode != 0:
 		return unknown(f"git cannot read {path.as_posix()}"), ""
@@ -100,7 +104,7 @@ def claim_line(lines: list[dict], refs: set[str]) -> dict | None:
 
 @dataclass
 class Where:
-	"""What `where` found; each text is a fact or `unknown(why)`. #56 reads the same facts to tell a builder is gone."""
+	"""What `where` found; each text is a fact or `unknown(why)`."""
 	id: str
 	item: Item | None = None
 	branch: str = ""
@@ -139,7 +143,8 @@ def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz
 
 	since = w.item.created_at if w.item else clock.EPOCH
 	w.change, change_why = _change(forge, id, since)
-	local = {b: p for b, p in worktrees(repo).items() if branch_item(b) == id}
+	trees, trees_why = worktrees(repo)
+	local = {b: p for b, p in trees.items() if branch_item(b) == id}
 	remote, remote_why = remote_heads(repo)
 	pushed = {b: sha for b, sha in (remote or {}).items() if branch_item(b) == id}
 	if w.change and w.change.state == "open":
@@ -154,9 +159,11 @@ def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz
 	if w.claim:
 		c = w.claim
 		ws = f" · in {c['ws']}" if c.get("ws") else " · workspace not logged"
-		w.facts.append(("claimed", f"{c.get('station')} at {when(c.get('time', ''), tz)} ({c.get('result')}){ws}"))
+		later = f" · a later claim on its PR is {unknown(UNREAD)}" if change_why else ""
+		w.facts.append(("claimed", f"{c.get('station')} at {when(c.get('time', ''), tz)} ({c.get('result')}){ws}{later}"))
 	else:
-		w.facts.append(("claimed", unknown(f"no claim of {' or '.join(sorted(refs))} in the run log")))
+		on_pr = f"; a claim on its PR is unknown: {UNREAD}" if change_why else ""
+		w.facts.append(("claimed", unknown(f"no claim of {' or '.join(sorted(refs))} in the run log{on_pr}")))
 
 	w.workspace = local.get(w.branch)
 	remote_sha = pushed.get(w.branch)
@@ -169,7 +176,7 @@ def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz
 		w.facts.append(("workspace", f"{w.workspace.as_posix()} on {w.branch}: {state}"))
 	else:
 		gone = f"no worktree has {w.branch} checked out" if w.branch else "no branch of this item found"
-		w.facts.append(("workspace", f"none ({gone})"))
+		w.facts.append(("workspace", unknown(trees_why) if trees_why else f"none ({gone})"))
 		if remote is None:
 			w.facts.append(("branch", no_origin))
 		elif remote_sha:
@@ -203,8 +210,10 @@ def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz
 		w.facts.append(("change", unknown(change_why) if change_why else "none open, none merged for this item"))
 
 	mine = [x for x in lines if x.get("ref") in refs or x.get("ref") in shas]
-	w.facts += _chats(mine, w.claim, orca, tz)
+	w.facts += _chats(mine, w.claim, bool(change_why), orca, tz)
 
+	if change_why:
+		w.facts.append(("log", unknown(f"lines logged on the item's PR: {change_why}")))
 	if earlier_unread:
 		w.facts.append(("log", unknown(f"gate runs on commits before {w.head[:12]}: git cannot list them in this clone")))
 	if len(mine) > HISTORY:
@@ -216,15 +225,17 @@ def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz
 	return w
 
 
-def _chats(mine: list[dict], claim: dict | None, orca: Orca, tz: tzinfo | None) -> list[tuple[str, str]]:
+def _chats(mine: list[dict], claim: dict | None, change_unread: bool, orca: Orca, tz: tzinfo | None) -> list[tuple[str, str]]:
 	"""Every chat that wrote one of the item's lines, newest first: the run that dropped the item may not be the latest one."""
 	sessions = list(dict.fromkeys(x["session"] for x in reversed(mine) if x.get("session")))
 	facts = [fact for s in sessions[:CHATS] for fact in _chat(s, orca, tz)]
 	facts += [("chat", f"orca_session_id:{s} · not asked, older than the latest {CHATS}") for s in sessions[CHATS:]]
 	if claim and not claim.get("session"):
 		facts.append(("chat", unknown("the claim line names no chat (written before #76, or outside an Orca chat)")))
-	elif not facts:
+	elif not facts and not change_unread:
 		facts.append(("chat", unknown("no claim in the run log")))
+	if change_unread:
+		facts.append(("chat", unknown(f"chats logged on the item's PR: {UNREAD}")))
 	return facts
 
 

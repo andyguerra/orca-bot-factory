@@ -161,6 +161,38 @@ class WhereTest(unittest.TestCase):
 		self.assertRegex(got["change"][0], r"^#57 open · review")
 		self.assertTrue(got["branch"][0].startswith("unknown (cannot reach origin: fatal: "), got["branch"])
 
+	def test_an_unreadable_change_is_said_on_every_row_built_without_it(self):
+		"""The rework claim is logged on the PR: with the forge down, the issue's older claim is not the item's last word."""
+		self.gh.add_issue("Fix it", labels=["factory:building", "builder:opus"], number=62)
+		self.gh.add_pr("Fix it", labels=["factory:building"], branch="factory/62-work", number=63)
+		self.log("builder-opus", "issue#62", "claimed", "run-1")
+		self.log("builder-opus", "pr#63", "claimed-rework", "run-2")
+		got = self.where(62)
+		self.assertRegex(got["claimed"][0], r"\(claimed-rework\)(?!.*unknown)")
+		self.gh.fail("GET", "/pulls", 503)
+		got = self.where(62)
+		self.assertRegex(got["claimed"][0], r"\(claimed\).* · a later claim on its PR is unknown \(the change could not be read\)$")
+		self.assertRegex(got["log"][0], r"^unknown \(lines logged on the item's PR: .*503")
+		self.assertRegex(got["chat"][-1], r"^unknown \(chats logged on the item's PR: the change could not be read\)$")
+
+	def test_no_claim_found_without_the_change_is_not_no_claim(self):
+		self.gh.add_issue("Fix it", labels=["factory:building", "builder:opus"], number=64)
+		self.gh.fail("GET", "/pulls", 503)
+		got = self.where(64)
+		self.assertEqual(["unknown (no claim of issue#64 in the run log; a claim on its PR is unknown: the change could not be read)"], got["claimed"])
+		self.assertEqual(["unknown (chats logged on the item's PR: the change could not be read)"], got["chat"])
+
+	def test_worktrees_git_cannot_list_are_unknown_not_none(self):
+		self.gh.add_issue("Fix it", labels=["factory:building", "builder:opus"], number=65)
+		self.workspace(65)
+		git = where.host.git
+		def failing(repo, *args, **kw):
+			return subprocess.CompletedProcess([], 128, "", "fatal: no worktrees today") if args[0] == "worktree" else git(repo, *args, **kw)
+		with mock.patch.object(where.host, "git", failing):
+			got = self.where(65)
+		self.assertEqual(["unknown (git worktree list: fatal: no worktrees today)"], got["workspace"])
+		self.assertRegex(got["branch"][0], r"^factory/65-work on origin at ")
+
 	def test_the_branch_names_a_merged_changes_item_before_its_body(self):
 		self.gh.add_issue("Done", labels=["factory:approved", "builder:opus"], number=58, state="closed")
 		self.gh.add_pr("Done", body="Closes #58", branch="factory/58-work", state="closed", merged_at="2026-01-01T00:00:00Z", number=59)
