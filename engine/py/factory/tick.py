@@ -108,8 +108,7 @@ class Tick:
 
 	def err(self, msg: str) -> None:
 		t = datetime.fromtimestamp(self.d.wall(), timezone.utc)
-		with open(self.N / "error.log", "a", encoding="utf-8", newline="\n") as f:
-			f.write(f"{t:%Y-%m-%dT%H:%M:%SZ} {msg}\n")
+		host.append_line(self.N / "error.log", f"{t:%Y-%m-%dT%H:%M:%SZ} {msg}\n")
 
 	def alarm(self, reason: str) -> None:
 		"""Reason -> error.log; this tick becomes an alarm if none was raised in the last hour."""
