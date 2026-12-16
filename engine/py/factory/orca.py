@@ -156,6 +156,25 @@ class Orca:
 		return {"state": f"open nowhere; its last turn: {read.get('state') or 'unknown'}", "title": "",
 			"said": said[-1] if said else "", "updated": None}, ""
 
+	def chat_idle_since(self, bot: str, session: str) -> float | None:
+		"""When `bot`'s chat `session` was last active (epoch seconds), or None while its turn runs and when Orca does not
+		answer or know the chat. `orca agent read` gives the state of the chat's latest turn, also for a chat `agent list` no
+		longer shows: `working` while it runs, `done` after it, and none when the agent's process died in the middle of it
+		(agentReadPage in src/main/native-chat/agent-session-wire/host/structured-agent-session-conversation-reads.ts in
+		github.com/stablyai/orca). The last activity is the end of the chat's last turn, else its creation
+		(botChatLastActivityAt in src/main/bots/bot-finished-chat-close.ts)."""
+		try:
+			ps = [self.run(*a, "--json", timeout=CHAT_TIMEOUT) for a in (
+				("agent", "read", f"orca_session_id:{session}", "--limit", "1"), ("bot", "chats", "--bot", bot, "--all"))]
+			if any(p.returncode != 0 for p in ps):
+				return None
+			turn, chats = (self._json(p)["result"] for p in ps)
+			if turn["orcaSessionId"] != session or turn.get("state", "done") != "done":
+				return None
+			return next((c["lastActivityAt"] / 1000 for c in chats["chats"] if c["id"] == session), None)
+		except (OSError, subprocess.SubprocessError, KeyError, TypeError):
+			return None
+
 	def remove_worktree(self, selector: str) -> str:
 		"""`orca worktree rm --worktree <selector> --force --json` (docs/site/content/docs/cli/reference.mdx): "" when Orca
 		removed it, else why not. --force as `git worktree remove --force` before it: the caller has already checked the
@@ -268,6 +287,7 @@ class Orca:
 			"--subject", subject, "--body-file", "-", input=body) is not None
 
 
+CHAT_TIMEOUT = 15  # seconds for each read of a chat's state, inside the tick's budget
 ITEM_TIMEOUT = 30  # seconds for one `orca bot ...` call; a hung Orca must not hold up the stage move
 MARK = "Raised by the factory on a move to needs-human; it closes when the work leaves needs-human."
 
