@@ -7,13 +7,15 @@ import contextlib
 import dataclasses
 import io
 import unittest
+from unittest import mock
 
 from factory import host
 from factory.config import Config
 from factory.errors import Die, Usage
-from factory.ports import verdicts_in
+from factory.ports import Unverified, verdicts_in
 from fakegithub import Rig
 from line import mouse, verdict
+from linerig import as_run
 
 
 def mark(station: str, result: str, sha: str = "a" * 40) -> str:
@@ -33,6 +35,7 @@ class VerdictCase(unittest.TestCase):
 		host.remove_tree(mouse.lock_dir(self.rig.ctx))
 		self.rig.reset()
 		self.gh = self.rig.gh
+		self.ctx = as_run(self.rig.ctx)
 		self.report = self.rig.repo.tmp / "report.md"
 		self.report.write_text("What I found.\n\n- one\n- two\n\nNeeds: a correctness review → by hand\n\n", encoding="utf-8", newline="\n")
 
@@ -49,7 +52,7 @@ class VerdictCase(unittest.TestCase):
 		self.why = ""
 		try:
 			with contextlib.redirect_stdout(out):
-				rc = verdict.run(self.rig.ctx, self.rig.tracker, self.rig.forge, args)
+				rc = verdict.run(self.ctx, self.rig.tracker, self.rig.forge, args)
 		except Die as e:
 			rc, self.why = 1, str(e)
 		return rc, out.getvalue()
@@ -385,10 +388,12 @@ class NeedsMouseTest(VerdictCase):
 class MouseLoanVerdictTest(VerdictCase):
 	"""#97: the QA run that holds the mouse for a PR waiting at needs-human gives it its verdict."""
 
-	def lend(self, *labels: str, holder: int = 7) -> None:
-		self.pr("factory:needs-human", "qa:needs-mouse", *labels)
-		mouse.lock_dir(self.rig.ctx).mkdir()
-		(mouse.lock_dir(self.rig.ctx) / "owner").write_text(f"pr#{holder} 2026-01-01T00:00:00Z\n", encoding="utf-8")
+	OTHER = "bot-qa-20260101T090000"
+
+	def lend(self, run: str = "") -> None:
+		"""PR 7 waits for the mouse; `run` (default: the run giving the verdicts) claims it for real."""
+		self.pr("factory:needs-human", "qa:needs-mouse", "qa:mouse-ok")
+		mouse.claim(as_run(self.rig.ctx, run) if run else self.ctx, self.rig.forge, "7")
 
 	def test_pass_moves_the_PR_on_and_takes_the_mark_and_the_Needs_you_flag_down(self):
 		self.lend()
@@ -411,32 +416,61 @@ class MouseLoanVerdictTest(VerdictCase):
 		self.assertEqual(0, self.give("qa", "needs-mouse")[0])
 		self.assertEqual("factory:needs-human,qa:needs-mouse", self.labels(7))
 
-	def test_a_run_that_does_not_hold_the_mouse_for_it_is_refused_as_stale(self):
-		self.lend(holder=8)
-		self.assertEqual(1, self.give("qa", "pass")[0])
+	def assert_refused_as_stale(self, result: str) -> None:
+		self.assertEqual(1, self.give("qa", result)[0])
 		self.assertIn("no longer qa", self.why)
 		self.assertEqual("factory:needs-human,qa:needs-mouse", self.labels(7))
 		self.assertEqual([], self.gh.comments(7))
 
-	def test_after_a_real_claim_the_verdict_passes_and_frees_the_lock(self):
-		"""Step 3a in its order: the owner's mark, `mouse claim`, the verdict (no release in between)."""
-		self.pr("factory:needs-human", "qa:needs-mouse", "qa:mouse-ok")
-		mouse.claim(self.rig.ctx, self.rig.forge, "7")
-		self.assertEqual(0, self.give("qa", "pass")[0])
-		self.assertEqual("factory:approved", self.labels(7))
-		self.assertFalse(mouse.lock_dir(self.rig.ctx).is_dir())
+	def test_a_run_that_does_not_hold_the_mouse_is_refused_as_stale_and_the_holder_keeps_it(self):
+		self.lend(run=self.OTHER)
+		for result in ("pass", "changes", "needs-human", "noship", "needs-mouse"):
+			with self.subTest(result):
+				self.assert_refused_as_stale(result)
+				self.assertTrue(mouse.holds(as_run(self.rig.ctx, self.OTHER), "7"))
 
-	def test_without_the_mark_it_is_refused_as_stale(self):
-		self.pr("factory:needs-human")
+	def test_a_lock_that_names_no_run_does_not_make_this_run_the_holder(self):
+		self.pr("factory:needs-human", "qa:needs-mouse")
 		mouse.lock_dir(self.rig.ctx).mkdir()
 		(mouse.lock_dir(self.rig.ctx) / "owner").write_text("pr#7 2026-01-01T00:00:00Z\n", encoding="utf-8")
+		self.assert_refused_as_stale("pass")
+		self.assertIsNotNone(mouse.holder(self.ctx))
+
+	def test_the_verdict_frees_the_lock(self):
+		self.lend()
+		self.assertEqual(0, self.give("qa", "pass")[0])
+		self.assertIsNone(mouse.holder(self.ctx))
+
+	def test_a_step_that_fails_after_the_verdict_is_recorded_leaves_the_lock_free(self):
+		self.lend()
+		with mock.patch.object(self.rig.forge, "set_stage", side_effect=Unverified("no network")):
+			with self.assertRaises(Unverified):
+				self.give("qa", "pass")
+		self.assertEqual(1, len(self.gh.comments(7)))
+		self.assertIsNone(mouse.holder(self.ctx))
+
+	def test_a_PR_moved_by_hand_is_refused_as_stale_and_the_lock_is_freed(self):
+		self.lend()
+		self.gh.items[7]["labels"] = ["factory:needs-human"]  # without QA's mark it no longer waits for the mouse
 		self.assertEqual(1, self.give("qa", "pass")[0])
+		self.assertIsNone(mouse.holder(self.ctx))
+
+	def test_a_PR_that_cannot_be_read_keeps_the_lock(self):
+		self.lend()
+		self.gh.signed_out = True
+		self.assertEqual(1, self.give("qa", "pass")[0])
+		self.assertTrue(mouse.holds(self.ctx, "7"))
 
 
 class MouseReleaseTest(VerdictCase):
-	def hold(self, n: int) -> None:
-		mouse.lock_dir(self.rig.ctx).mkdir()
-		(mouse.lock_dir(self.rig.ctx) / "owner").write_text(f"pr#{n} 2026-01-01T00:00:00Z\n", encoding="utf-8")
+	def hold(self, n: int, run: str = "") -> None:
+		"""A run (default: the one giving the verdicts) claims the mouse for PR n, at qa while it does."""
+		if n not in self.gh.items:
+			self.gh.add_pr(number=n, labels=["factory:qa"])
+		before = self.gh.items[n]["labels"]
+		self.gh.items[n]["labels"] = ["factory:qa", "qa:mouse-ok"]
+		mouse.claim(as_run(self.rig.ctx, run) if run else self.ctx, self.rig.forge, str(n))
+		self.gh.items[n]["labels"] = before
 
 	def held(self) -> bool:
 		return mouse.lock_dir(self.rig.ctx).is_dir()
@@ -451,6 +485,12 @@ class MouseReleaseTest(VerdictCase):
 	def test_a_QA_verdict_leaves_the_mouse_another_PR_holds(self):
 		self.pr("factory:qa")
 		self.hold(8)
+		self.assertEqual(0, self.give("qa", "pass")[0])
+		self.assertTrue(self.held())
+
+	def test_a_QA_verdict_leaves_the_mouse_another_run_holds_for_this_PR(self):
+		self.pr("factory:qa")
+		self.hold(7, run="bot-qa-20260101T090000")
 		self.assertEqual(0, self.give("qa", "pass")[0])
 		self.assertTrue(self.held())
 

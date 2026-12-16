@@ -12,6 +12,8 @@ from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import Forge, Tracker
 
+from . import mouse
+
 PIPELINE = ("ready", "building", "review", "qa", "approved")
 BUILDERS = {"builder:opus", "builder:sonnet"}
 
@@ -28,6 +30,9 @@ def build(ctx: Context, tracker: Tracker, forge: Forge, since: str, today: str) 
 	out += [f"- 🎨 #{i.id} {i.title} (design to be chosen)" for i in waiting("design")]
 	out += [f"- 🏛 #{i.id} {i.title} (architecture to be closed)" for i in waiting("arch")]
 	out += [f"- 💡 #{i.id} {i.title} (idea to approve)" for i in waiting("idea")]
+	if held := mouse.holder(ctx):
+		out.append(f"- 🖱 PR #{held.pr}: {held.run or 'an unnamed run'} has held the real mouse since {held.since}. If that "
+			f"run has stopped, free the mouse from the main checkout: `factory/bin/factory mouse release pr#{held.pr}`")
 	out += ["", "**In the pipeline**"]
 	out += [f"- {stage}: {len(waiting(stage))}" for stage in PIPELINE]
 	out += ["", "**Runs in the last 24 hours**"]
