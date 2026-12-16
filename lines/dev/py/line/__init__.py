@@ -11,7 +11,7 @@ from factory.errors import Die
 from factory.ports import Refused, Unverified
 
 from . import (claim, digest, escalate, gate, has_liaison, has_medic, has_qa_batch, has_work, liaison_feed, liaison_post, mouse,
-	next_pr, open_pr, post, propose, ship, still_mine, verdict)
+	next_pr, open_pr, post, propose, ship, still_mine, verdict, where)
 
 USAGE = """dev line:
   claim <lane>                                      take work for builder lane opus|sonnet: prints MODE, ISSUE, PR and BRANCH lines
@@ -33,7 +33,8 @@ USAGE = """dev line:
   propose <title> <body-file>                       file a proposal as a factory:idea issue for the owner to approve; prints ISSUE=<id>
   ship                                              merge the approved PRs whose HEAD passed review and QA and the gate; print PR=<id> lines
   still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale); 2 when unreadable
-  verdict <pr> <station> <verdict> [report.md]      a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse)"""
+  verdict <pr> <station> <verdict> [report.md]      a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse)
+  where <item>                                      what happened to an item and its run: stage, claim, workspace, gate, change, chat"""
 
 
 def _command(module):
@@ -73,4 +74,5 @@ COMMANDS = {
 	"ship": _command(ship),
 	"still-mine": _command(still_mine),
 	"verdict": _command(verdict),
+	"where": _command(where),
 }
