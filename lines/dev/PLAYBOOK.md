@@ -92,12 +92,14 @@ orca orchestration send --to bot:Gavin --type handoff --subject "Design #<n>" --
 orca orchestration send --to bot:Richard --type handoff --subject "Architecture #<n>" --body "Project <repo>. Issue #<n>: …"
 ```
 
-## Weekly compass · Monica · `navigator` (Monday 8:30)
+## Weekly compass · Monica · `navigator`
 
 Keeps the project on course. Monica only reads and reports; she changes nothing.
 
+`$FACTORY_REPO` is the project's repository, set in `factory/config.sh`.
+
 1. Read `docs/product/GOALS.md` (goals, order, deadlines, "not now", drift signals), then the rest of `docs/product/`.
-2. Collect the last 7 days: merged PRs (`gh pr list -R acme/app --state merged --search "merged:>=<date>"`), issues by stage, new `factory:idea` issues, commits pushed straight to main without a PR.
+2. Collect the last 7 days: merged PRs (`gh pr list -R "$FACTORY_REPO" --state merged --search "merged:>=<date>"`), issues by stage, new `factory:idea` issues, commits pushed straight to main without a PR.
 3. Tie each piece of work to a goal (G1…): **on-goal** (pushes the goal directly), **supporting** (infrastructure, pipeline, fixes the goal needs), **drift** (serves no goal, or is on the "not now" list), **unclear**. Use the issue's "Goal served" section; where it is missing, judge it yourself and say so.
 4. For each goal: what moved this week, how long until the deadline, whether any work is running for it, the risk of being late.
 5. Critique your own report before sending: the strongest case that a "drift" item is in fact on-goal (and the reverse); what could make a goal wrong.
@@ -105,7 +107,7 @@ Keeps the project on course. Monica only reads and reports; she changes nothing.
 7. With real drift (on-goal plus supporting under 70% of the work, a goal due within 3 weeks with nothing running, "not now" work in progress, or GOALS.md not reviewed for 30 days): put it in the next Needs-you batch for the owner: one question, 2–3 options, Monica's recommendation. GOALS.md changes only with the owner's approval, through a `size:S` issue for the Builder. No drift: just post the issue and do not disturb the owner.
 8. Close the previous Weekly compass issue.
 
-## Builder · Dinesh (`builder-opus` at :00/:30, `builder-sonnet` at :15/:45, 8–23h)
+## Builder · Dinesh
 
 1. `factory/bin/factory claim <opus|sonnet>`. It prints the lines `MODE=`, `ISSUE=`, `PR=` and `BRANCH=`; use those values below. Exit 1 (no work, or the lane is full): stop.
 2. `MODE=new`: `git fetch -q origin`, then `git switch -C <BRANCH> origin/main`; when `origin/<BRANCH>` already exists (a builder that died left it, and the issue's 🩺 comment says so), `git switch -C <BRANCH> origin/<BRANCH>` instead and carry on from that work. `MODE=rework`: `gh pr checkout <PR>`, read the latest `factory:*:changes` comments on the PR.
@@ -144,7 +146,7 @@ How to use it for real (QA and the Reviewer, each in its own run):
 5. **Every image or clip has a comment right below it:** what it shows, right or wrong against the criteria or the design, how it feels to a user (smooth, confusing, janky, slow…), how severe.
 6. Quit the app.
 
-## Reviewer · Gilfoyle · `reviewer` (Fable → GPT → Opus, at :10 and :40, 8–23h)
+## Reviewer · Gilfoyle · `reviewer`
 
 1. `factory/bin/factory next-pr review` prints the number of the oldest PR waiting for review (any size); that is `$n` below, and no output (exit 1) means no PR: stop. `factory still-mine` before each heavy step (`factory/RUN-line.md`); exit 1 means stop with `NO_REPLY`.
 2. Read the issue (scenarios, approved architecture: see Builder step 4 for where it is), `gh pr diff $n`, the files involved.
@@ -153,7 +155,7 @@ How to use it for real (QA and the Reviewer, each in its own run):
 5. Only when the PR is in the **use it now** tier (section above; batch-tier work is left to QA batch): `gh pr checkout $n` and use it for real from an engineer's eye: does it behave as the code intends, are there errors in the logs, jank or slowness, edge cases the code leaves open. Record and comment as in the section above.
 6. Write the report to a temporary file: each defect with `file:line`, why it is wrong, how to fix it; the real-use part (if any) with images or clips and comments. Then `factory/bin/factory verdict $n review pass|changes|needs-human <file>`.
 
-## QA · Big Head · `qa` (GPT → Sonnet, at :20 and :50, 8–23h)
+## QA · Big Head · `qa`
 
 1. `factory/bin/factory next-pr qa` prints the number of the oldest PR waiting for QA (any size); that is `$n` below, and no output (exit 1) means no PR: stop. Put the PR in one of the three tiers (section above) and write the tier and the reason at the top of the report. `factory still-mine` before each heavy step (`factory/RUN-line.md`); exit 1 means stop with `NO_REPLY`.
 2. **Batch** or **not needed:** read the diff and the issue, check each criterion, look at the gate, conclude. Do not run the app. Batch tier: label the PR `qa:batch`.
@@ -165,7 +167,7 @@ How to use it for real (QA and the Reviewer, each in its own run):
 4. A PR labelled `ui` that was used for real: send the screenshots to Gavin (`--type question`) to check against the chosen artboard in the issue's Claude Design artifact; when Gavin does not answer within the run, start an Opus worker to check instead. Put the conclusion in the report.
 5. Quit the app. Report in the template in `factory/roles/qa.md`. `factory/bin/factory verdict $n qa pass|changes|noship|needs-mouse <file>`. MINOR/POLISH defects: collect them in one `factory:polish` issue; they do not block.
 
-## QA batch · Big Head · `qa` (10:00, 15:00, 20:00, precheck `factory has-qa-batch`)
+## QA batch · Big Head · `qa`
 
 One real-use run for all the small work in the `qa:batch` queue, on the latest `main` (these PRs are usually merged already).
 1. `factory has-qa-batch` prints the PR list. Read each PR's issue and criteria.
@@ -180,19 +182,19 @@ One real-use run for all the small work in the `qa:batch` queue, on the latest `
 - 21:00 every day: `factory digest` (posts the digest to the digest issue).
 - 21:30 every day: `factory/bin/release.sh` runs `FACTORY_RELEASE` (`factory/config.sh`); empty means no release (`factory/roles/shipper.md`).
 
-## Medic · Laurie · `medic` (GPT → Sonnet, hourly at :05, 8–23h, precheck `factory has-medic`)
+## Medic · Laurie · `medic`
 
 A blocked merge (conflict), a failed release, a broken Nhịp (new lines in `$STATE/nhip/error.log`, or `lease-ttl`/`lease-unstarted`/`lease-ended` entries of `station=nhip` in `runs.jsonl`; also `$STATE/nhip/last` and the `<key>.lease` files). Stop the bleeding first: **merge** `origin/main` into the PR branch (`git merge`, not rebase) and rerun the gate. A clean merge (done by git, no hand edits) keeps the PR's stage and verdicts; `factory ship` accepts it. Conflicts fixed by hand, a rebase, or extra commits: send the PR back to `review`. Or file an issue describing the release failure with `factory propose`. No large fixes. When done: `date -u +%Y-%m-%dT%H:%M:%SZ > $STATE/medic-last`.
 
-## Security · Gilfoyle · `security` (Friday 18:00)
+## Security · Gilfoyle · `security`
 
 Read every change on origin/main since `$STATE/security-last-sha` (first time: 7 days). Check auth, permissions, input, secrets, dependencies, configuration, data leaving the machine (local-first). Post the report as one issue "🔒 Weekly security <date>". Serious findings: their own issue with `risk:*` + `factory:needs-human`. Write the new sha to `$STATE/security-last-sha`.
 
-## Architect · Richard · `architect` (Sunday 10:00: codebase health)
+## Architect · Richard · `architect`
 
 Files growing too large, duplication, areas nobody touches, module boundary violations, old dependencies, canonical docs that drifted from the code. Each problem worth doing becomes an issue filed with `factory propose`; say in its body when it needs `needs:arch`, which the approver adds. Post a summary to the digest issue.
 
-## Improver · Laurie · `improver` (daily at 20:00 when `factory has-improve` reports work, and Friday 17:00 when `factory has-orca-news` reports news)
+## Improver · Laurie · `improver`
 
 Every Improver proposal triggers a full round of build, review and QA, so the Improver collects a whole day's incidents into **one** run and proposes only changes the numbers show are worth making.
 
@@ -209,7 +211,7 @@ b. File at most **2** Orca issues a week, each a **deletion**: "Replace <our cod
 c. **Upstream.** `git fetch -q upstream`. If `upstream/main` has commits `origin/main` lacks (`main` here is `FACTORY_BASE`; upstream lands here by squash, so commits already merged still show: check the "Merge upstream" issues), let H be its short sha; when an issue titled "Merge upstream H" exists (open or closed), skip. Otherwise read `git log origin/main..upstream/main` and the diff, do a trial merge in a scratch worktree (`git worktree add <tmp> origin/main`, `git -C <tmp> merge --no-commit upstream/main`, list the conflicts, `merge --abort`, `git worktree remove <tmp>`), and file at most **1** issue "Merge upstream H": what changed in plain words, the conflicts, the implications (Windows port, the self-install, souls, Orca) and a recommendation. Never merge, push or edit files.
 d. File every issue with `factory propose`, as in the Improver's step 3. Then write the marks: the newest desktop tag read into `$STATE/orca-last-version`, exactly `vMAJOR.MINOR.PATCH` (anything else makes the precheck fail), `git rev-parse upstream/main` into `$STATE/upstream-last-sha`. When nothing qualified, file nothing and write one line in the run's report.
 
-## Dev ↔ Marketing · Jared · `jared` (9:00 and 17:00 when `factory has-liaison` reports news; weekly summary Monday 9:00)
+## Dev ↔ Marketing · Jared · `jared`
 
 Jared does no marketing. Jared only carries information between the product team and the marketing team, through the pinned **liaison issue** (`FACTORY_LIAISON_ISSUE` in `config.sh`).
 
