@@ -1,6 +1,6 @@
 """Each station's role file names what its steps need inside those steps, not in a separate list a run reads and skips;
-the stations that `open-pr` and `verdict` hold to a `Needs:` line are told its exact format; a run sees it, because
-`factory start` prints it (#26)."""
+the stations that `open-pr`, `verdict` and `post` hold to a `Needs:` line are told its exact format; a run sees it, because
+`factory start` prints it (#26, #47)."""
 from __future__ import annotations
 
 import re
@@ -10,8 +10,9 @@ from factory.cli import FACTORY_DIR
 from factorytest import TempRepo
 from line import needs
 
-STATIONS = ("builder-opus", "builder-sonnet", "reviewer", "qa", "shipper", "medic", "improver", "security")
-HELD_TO_THE_LINE = ("builder-opus", "builder-sonnet", "reviewer", "qa")  # open-pr for the builders, verdict for review and QA
+STATIONS = ("builder-opus", "builder-sonnet", "reviewer", "qa", "shipper", "medic", "improver", "security", "architect", "navigator")
+# open-pr for the builders, verdict for review and QA, post for the rest
+HELD_TO_THE_LINE = ("builder-opus", "builder-sonnet", "reviewer", "qa", "improver", "medic", "architect", "navigator")
 
 
 def role(station: str) -> str:
@@ -38,7 +39,7 @@ class RoleNeedsTest(unittest.TestCase):
 			self.assertEqual(0, done.returncode, done.stderr.decode("utf-8", "replace"))
 			printed = done.stdout.decode("utf-8").split("===== factory/roles/builder-opus.md\n", 1)[1].split("\n===== ", 1)[0]
 			(gate,) = [line for line in printed.splitlines() if line.startswith("- Gate:")]
-			self.assertIn("Before it: a cleanup pass over your own diff", gate)
+			self.assertIn("Before it: a slop and style cleanup of your own diff", gate)
 			self.assertIn(needs.FORMAT, printed)
 
 
