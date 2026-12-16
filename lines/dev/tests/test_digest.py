@@ -8,11 +8,12 @@ import io
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from factory import runlog
+from factory import host, runlog
 from factory.errors import Die, Usage
 from factory.ports import Unverified
 from fakegithub import Rig
-from line import digest
+from line import digest, mouse
+from linerig import as_run
 
 NOW = datetime(2023, 11, 14, 22, 15, tzinfo=timezone.utc)  # just after the fake's clock, which starts at 1_700_000_000
 
@@ -27,6 +28,7 @@ class DigestCase(unittest.TestCase):
 		cls.rig.close()
 
 	def setUp(self):
+		self.addCleanup(host.remove_tree, mouse.lock_dir(self.rig.ctx))  # Rig.reset cannot remove a lock directory
 		self.rig.reset()
 		self.gh = self.rig.gh
 
@@ -101,6 +103,14 @@ class PostingTest(DigestCase):
 		with self.assertRaises(Unverified):
 			self.run_digest()
 		self.assertEqual([], self.gh.comments(151))
+
+	def test_a_held_mouse_is_one_line_under_Waiting_on_the_owner(self):
+		self.digest_thread()
+		self.gh.add_pr(number=7, labels=["factory:qa", "qa:mouse-ok"])
+		mouse.claim(as_run(self.rig.ctx, "bot-qa-20260101T090000"), self.rig.forge, "7")
+		waiting = self.run_digest()[1].split("**Waiting on the owner**\n")[1].split("\n\n")[0]
+		self.assertRegex(waiting, r"^- 🖱 PR #7: bot-qa-20260101T090000 has held the real mouse since 20\S+Z\. If that run has "
+			r"stopped, free the mouse from the main checkout: `factory/bin/factory mouse release pr#7`$")
 
 	def test_a_digest_of_an_empty_factory_has_empty_sections(self):
 		self.digest_thread()

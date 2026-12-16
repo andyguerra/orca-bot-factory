@@ -13,6 +13,7 @@ from factory import host
 from factory.errors import Die, Usage
 from fakegithub import Rig
 from line import mouse
+from linerig import as_run
 
 
 class MouseCase(unittest.TestCase):
@@ -28,6 +29,7 @@ class MouseCase(unittest.TestCase):
 		host.remove_tree(mouse.lock_dir(self.rig.ctx))  # the fake's reset only clears lock files, and this lock is a folder
 		self.rig.reset()
 		self.gh = self.rig.gh
+		self.ctx = as_run(self.rig.ctx)
 
 	def pr(self, n: int, *labels: str) -> None:
 		self.gh.add_pr(number=n, labels=list(labels))
@@ -35,7 +37,7 @@ class MouseCase(unittest.TestCase):
 	def run_mouse(self, *args: str) -> tuple[int, str]:
 		"""(exit code, Die message) of `factory mouse ...`, printing to the current stdout; a Die is exit 1."""
 		try:
-			return mouse.run(self.rig.ctx, self.rig.tracker, self.rig.forge, list(args)), ""
+			return mouse.run(self.ctx, self.rig.tracker, self.rig.forge, list(args)), ""
 		except Die as e:
 			return 1, str(e)
 
@@ -225,6 +227,7 @@ class LongRunTest(MouseCase):
 		self.fixture()
 		_, _, why = self.mouse("claim", "8")
 		self.assertIn("factory mouse release pr#7", why)
+		self.ctx = self.rig.ctx  # the owner, in the main checkout
 		self.mouse("release", "pr#7")
 		self.assertFalse(self.held())
 
@@ -281,7 +284,8 @@ class MouseTest(MouseCase):
 		mouse.lock_dir(self.rig.ctx).mkdir()
 		rc, _, why = self.mouse("claim", "7")
 		self.assertEqual(1, rc)
-		self.assertIn("another run holds the mouse (?)", why)
+		self.assertIn("the mouse is taken (pr#unknown by", why)
+		self.assertIn("factory mouse release pr#unknown", why)
 		self.assertTrue(self.lent(7))
 
 	def test_status_of_a_free_mouse(self):
@@ -298,6 +302,74 @@ class MouseTest(MouseCase):
 		self.assertEqual(1, self.mouse("claim")[0])
 		self.assertEqual(1, self.mouse("release")[0])
 		self.assertEqual(1, self.mouse("borrow", "1")[0])
+
+
+class OneRunTest(MouseCase):
+	"""The lock belongs to the run that took it (#132)."""
+
+	C = "bot-qa-20260101T090000"
+
+	def setUp(self):
+		super().setUp()
+		self.pr(7, "factory:needs-human", "qa:needs-mouse", "qa:mouse-ok")
+		self.ctx = as_run(self.rig.ctx, self.C)
+
+	def test_only_the_run_that_claimed_it_holds_it(self):
+		self.claim(7)
+		self.assertTrue(mouse.holds(self.ctx, "7"))
+		self.assertFalse(mouse.holds(self.ctx, "8"))
+		self.assertFalse(mouse.holds(as_run(self.rig.ctx), "7"))
+		self.assertFalse(mouse.holds(self.rig.ctx, "7"))
+
+	def test_another_run_cannot_release_it(self):
+		self.claim(7)
+		self.ctx = as_run(self.rig.ctx)
+		rc, _, why = self.mouse("release", "7")
+		self.assertEqual(1, rc)
+		self.assertIn(self.C, why)
+		self.assertTrue(self.held())
+
+	def test_the_owner_releases_the_lock_of_a_run_that_stopped(self):
+		self.claim(7)
+		self.ctx = self.rig.ctx
+		self.assertEqual(0, self.mouse("release", "7")[0])
+		self.assertFalse(self.held())
+
+	def test_a_lock_that_names_no_run_is_nobodys_and_only_the_owner_releases_it(self):
+		lock = mouse.lock_dir(self.rig.ctx)
+		lock.mkdir()
+		(lock / "owner").write_text("pr#7 2026-01-01T00:00:00Z\n", encoding="utf-8")
+		for ctx in (self.ctx, self.rig.ctx):
+			self.assertFalse(mouse.holds(ctx, "7"))
+		self.assertEqual(1, self.mouse("release", "7")[0])
+		self.ctx = self.rig.ctx
+		self.assertEqual(0, self.mouse("release", "7")[0])
+		self.assertFalse(self.held())
+
+	def test_the_owner_can_release_a_lock_with_no_owner_file_as_suggested(self):
+		mouse.lock_dir(self.rig.ctx).mkdir()
+		self.ctx = self.rig.ctx
+		self.assertEqual(0, self.mouse("release", "pr#unknown")[0])
+		self.assertFalse(self.held())
+
+	def test_status_and_a_refused_claim_name_the_PR_the_run_and_the_time(self):
+		self.claim(7)
+		self.pr(8, "factory:qa", "qa:mouse-ok")
+		self.ctx = as_run(self.rig.ctx)
+		for said in (self.mouse("status")[1], self.mouse("claim", "8")[2]):
+			self.assertRegex(said, rf"pr#7 by {self.C} since 20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+
+	def test_a_claim_outside_a_bot_run_is_refused_and_keeps_the_loan(self):
+		self.ctx = self.rig.ctx
+		self.assertEqual(1, self.claim(7))
+		self.assertFalse(self.held())
+		self.assertTrue(self.lent(7))
+
+	def test_a_lock_that_cannot_be_deleted_does_not_stop_the_caller(self):
+		self.claim(7)
+		with mock.patch.object(host, "remove_tree", side_effect=PermissionError("in use")):
+			mouse.give_back(self.ctx, "7")
+		self.assertTrue(self.held())
 
 
 if __name__ == "__main__":
