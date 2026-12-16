@@ -54,6 +54,12 @@ class ClaimCase(unittest.TestCase):
 			rc = claim.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [lane])
 		return rc, out.getvalue()
 
+	def has_work(self, lane: str = "sonnet"):
+		err = io.StringIO()
+		with contextlib.redirect_stderr(err):
+			rc = has_work.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [lane])
+		return rc, err.getvalue()
+
 	def issue_printed(self, out: str) -> str:
 		return next((x.split("=", 1)[1] for x in out.splitlines() if x.startswith("ISSUE=")), "")
 
@@ -188,11 +194,13 @@ class ClaimTest(ClaimCase):
 		self.gh.add_pr(number=20, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old", body="Closes #2")
 		self.assertEqual("rework", self.claim_cmd()[1].splitlines()[0].split("=")[1])
 
-	def test_review_below_the_limit_claims_and_zero_turns_it_off(self):
+	def test_review_below_the_limit_claims(self):
 		self.queued(3)
 		self.ready(5)
 		self.assertEqual(0, self.has_work()[0])
 		self.assertEqual("5", self.issue_printed(self.claim_cmd()[1]))
+
+	def test_review_queue_max_zero_turns_it_off(self):
 		self.queued(5)
 		self.ready(6)
 		off = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_REVIEW_QUEUE_MAX": "0"}, {}))
@@ -359,12 +367,6 @@ class DependencyClaimTest(ClaimCase):
 		self.ready(5, body=blocked(11))
 		self.gh.fail("GET", "issues/11", 503)
 		self.assertEqual(1, self.has_work()[0])
-
-	def has_work(self, lane: str = "sonnet"):
-		err = io.StringIO()
-		with contextlib.redirect_stderr(err):
-			rc = has_work.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [lane])
-		return rc, err.getvalue()
 
 	def test_K6_precheck_reports_the_lookup_error(self):
 		"""K6 precheck reports the lookup error"""
