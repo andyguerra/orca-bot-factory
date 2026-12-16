@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import http.client
 import io
 import tarfile
 import unittest
@@ -84,6 +85,19 @@ class SetupGitleaks(unittest.TestCase):
 			self.install(name, archive(name, "other.exe", b"x"))
 		self.assertIn("not found in the archive", str(e.exception))
 		self.assertIsNone(gitleaks.find(self.ctx))
+
+	def test_a_download_cut_short_stops_with_a_message(self):
+		with mock.patch.object(gitleaks, "_download", side_effect=http.client.IncompleteRead(b"half")), self.assertRaises(Die) as e:
+			gitleaks.install(self.ctx)
+		self.assertIn("could not download", str(e.exception))
+
+	def test_a_refused_replace_stops_with_a_message_and_leaves_nothing(self):
+		"""Windows refuses it when a setup running at the same time holds the binary."""
+		name = "windows_x64.zip"
+		with mock.patch.object(gitleaks.os, "replace", side_effect=PermissionError("in use")), self.assertRaises(Die) as e:
+			self.install(name, archive(name, gitleaks.EXE, b"x"))
+		self.assertIn("could not install", str(e.exception))
+		self.assertEqual([], list(gitleaks.path(self.ctx).parent.iterdir()))
 
 	def test_it_takes_no_arguments(self):
 		with self.assertRaises(Usage):

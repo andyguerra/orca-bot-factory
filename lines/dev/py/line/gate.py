@@ -81,7 +81,7 @@ def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[s
 				"--redact", "--report-format", "json", "--report-path", "-", "--no-banner", str(gitdir)], cwd=own,
 				capture_output=True, text=True, encoding="utf-8", errors="replace")
 	except OSError as e:
-		return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__})"]
+		return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__}): delete {Path(binary).parent.as_posix()} and run `{gitleaks.SETUP}`"]
 	if r.returncode == 0:
 		return 0, lines
 	if r.returncode != 1:

@@ -6,6 +6,7 @@ version bump makes the gate stop with "run factory setup-gitleaks" instead of ru
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
 import os
 import platform
@@ -79,7 +80,7 @@ def install(ctx: Context) -> Path:
 	url = f"https://github.com/gitleaks/gitleaks/releases/download/v{VERSION}/gitleaks_{VERSION}_{name}"
 	try:
 		data = _download(url)
-	except OSError as e:
+	except (OSError, http.client.HTTPException) as e:
 		raise Die(f"could not download {url}: {e}") from e
 	if hashlib.sha256(data).hexdigest() != SHA256[name]:
 		raise Die(f"gitleaks {VERSION} {name}: the SHA-256 does not match the pinned one; nothing installed")
@@ -87,11 +88,15 @@ def install(ctx: Context) -> Path:
 		binary = _binary(name, data)
 	except (KeyError, tarfile.TarError, zipfile.BadZipFile) as e:
 		raise Die(f"gitleaks {VERSION} {name}: {EXE} not found in the archive ({e})") from e
-	target.parent.mkdir(parents=True, exist_ok=True)
-	part = target.with_name(f"{EXE}.part")
-	part.write_bytes(binary)
-	part.chmod(0o755)
-	os.replace(part, target)
+	part = target.with_name(f"{EXE}.{os.getpid()}.part")  # its own name, so two setups at once do not share it
+	try:
+		target.parent.mkdir(parents=True, exist_ok=True)
+		part.write_bytes(binary)
+		part.chmod(0o755)
+		os.replace(part, target)
+	except OSError as e:
+		part.unlink(missing_ok=True)
+		raise Die(f"could not install {target}: {e}") from e
 	return target
 
 
