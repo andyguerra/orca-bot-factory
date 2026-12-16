@@ -1,6 +1,6 @@
-"""has-work <lane>: the builder's precheck. Exit 0 when the lane has work (a PR sent back, or room under its WIP limit and a
-ready issue with no open dependency), else exit 1. With the WIP limit full it first recovers issues whose builder is gone
-(recover.py), which can free the room."""
+"""has-work <lane>: the builder's precheck. Exit 0 when the lane has work (a PR sent back, or room under its WIP limit and in
+the review queue and a ready issue with no open dependency), else exit 1. With the WIP limit full it first recovers issues
+whose builder is gone (recover.py), which can free the room."""
 from __future__ import annotations
 
 import sys
@@ -18,12 +18,12 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	host.git(ctx.repo_root, "fetch", "-q", "origin")  # best effort: the builder's branch starts from a fresh origin
 	if lanes.rework(forge, lane):
 		return 0
-	if lanes.review_full(ctx, forge) is not None:
-		return 1
 	limit = lanes.wip_limit(ctx, lane)
 	building = lanes.building(tracker, lane)
 	if len(building) >= limit and not (recover.recover(ctx, tracker, forge, lane, building)
 			and len(lanes.building(tracker, lane)) < limit):
+		return 1
+	if lanes.review_full(ctx, forge) is not None:  # after the recovery, which must not wait for the queue to drain
 		return 1
 	for item in lanes.ready(tracker, lane):
 		try:

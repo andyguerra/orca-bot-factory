@@ -42,7 +42,8 @@ def _ref(id: str) -> str:
 
 
 def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
-	"""Take the lane's next piece of work, or raise Die: the WIP limit is full, or nothing is ready and unblocked."""
+	"""Take the lane's next piece of work, or raise Die: the review queue or the WIP limit is full, or nothing is ready and
+	unblocked."""
 	station = f"builder-{lane}"
 	with host.lock(ctx.state_dir / f"claim-{lane}.lock", 30) as held:
 		if not held:
