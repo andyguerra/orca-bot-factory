@@ -18,6 +18,7 @@ ITEM_MARK = re.compile(r"<!-- factory:item=([A-Za-z0-9_-]+) -->")
 CLOSES = re.compile(r"\b(?:closes|fixes|resolves)\s+#(\d+)", re.IGNORECASE)
 DEPENDS_LINE = re.compile(r"depends on|phụ thuộc", re.IGNORECASE)  # "Phụ thuộc" is what older issues say
 DEPENDENCY = re.compile(r"#(\d+)|\b([A-Z][A-Z0-9]*-\d+)\b")
+BRANCH_ITEM = re.compile(r"factory/(\d+|[A-Z][A-Z0-9]*-\d+)-")  # claim names every factory branch factory/<item>-<slug>
 VERDICT_MARK = re.compile(r"\A<!-- factory:([a-z]+):([a-z-]+)(?: sha=([0-9a-f]{40}))? -->")
 
 
@@ -123,6 +124,13 @@ def item_in(body: str) -> ItemId | None:
 	return ItemId(m.group(1)) if m else None
 
 
+def branch_item(branch: str) -> ItemId | None:
+	"""The item a factory branch names (`factory/12-fix-it`, `factory/ABC-7-fix-it`), or None for any other branch. The branch
+	is the reliable source of the item: claim writes it, and a change's body can be edited by hand."""
+	m = BRANCH_ITEM.match(branch)
+	return ItemId(m.group(1)) if m else None
+
+
 def dependencies_in(body: str, own: str = "") -> list[str]:
 	"""Ids on the body's "Depends on" lines ("#12" or "ABC-7"), once each, in the order written. A mention on any other
 	line is not a dependency, and neither is the item itself."""
@@ -142,6 +150,7 @@ class Tracker(Protocol):
 	def set_flags(self, id: ItemId, add: Iterable[str] = (), remove: Iterable[str] = ()) -> None: ...
 	def comment(self, id: ItemId, markdown: str) -> None: ...
 	def comments(self, id: ItemId, since: str | None = None) -> list[Comment]: ...
+	def create(self, title: str, body: str, flags: Iterable[str]) -> ItemId: ...  # a new open item with these labels
 	def assign_owner(self, id: ItemId) -> None: ...
 	def close(self, id: ItemId) -> None: ...                    # its done state; nothing when already closed
 	def open_dependencies(self, id: ItemId) -> list[ItemId]: ...  # raises Unverified when any one cannot be read

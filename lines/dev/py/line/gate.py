@@ -8,8 +8,10 @@ Only masked facts are written (rule name, file, commit); never the matching line
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -23,6 +25,10 @@ from . import gitleaks, worktree
 VERIFY = "tools/dev/verify.sh"
 KEEP_FAIL_LOGS = 20
 GITLEAKS_LOG_OPTS = ("--diff-merges=first-parent",)  # git 2.31 or newer
+# The scan runs with the factory's own settings (GHSA-6mwg-55mf-873w): gitleaks' default rules, not the checkout's
+# .gitleaks.toml, and neither inline allow comments nor a .gitleaksignore file, which the branch under scan controls
+# (the last by scanning the git directory from a folder of the factory's, see scan_secrets).
+GITLEAKS_CONFIG = "[extend]\nuseDefault = true\n"
 FACT_KEYS = ("RuleID", "File", "Commit")
 
 
@@ -56,14 +62,24 @@ def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[s
 		return 2, [*lines, f"scanner error: could not fetch origin/{base}"]
 	# Without --diff-merges, git log -p prints no diff for a merge, so gitleaks would never see what only a merge adds
 	# (checked with gitleaks 8.30.1, #45). Gitleaks' own result says nothing if git refused these options, so the same
-	# options are first tried on git itself: a refusal is a scanner error, never a pass (#65). `--report-path -` writes the
-	# JSON report to stdout (checked with gitleaks 8.30.1, #66).
+	# options are first tried on git itself, in the folder gitleaks is given: a refusal is a scanner error, never a pass (#65).
+	# `--report-path -` writes the JSON report to stdout (checked with gitleaks 8.30.1, #66).
 	log_opts = [*GITLEAKS_LOG_OPTS, f"origin/{base}..HEAD"]
-	if _git_bytes(repo, "log", "-n", "1", "--format=", *log_opts).returncode != 0:
-		return 2, [*lines, "scanner error: git does not accept the log options for gitleaks (needs git 2.31 or newer)"]
+	found_dir = _git_bytes(repo, "rev-parse", "--absolute-git-dir")
+	if found_dir.returncode != 0:
+		return 2, [*lines, "scanner error: could not find the git directory"]
+	gitdir = Path(os.fsdecode(found_dir.stdout).strip())
+	if _git_bytes(gitdir, "log", "-n", "1", "--format=", *log_opts).returncode != 0:
+		return 2, [*lines, "scanner error: git does not accept the log options for gitleaks in the git directory (needs git 2.31 or newer, and a git directory git agrees to run in)"]
 	try:
-		r = subprocess.run([binary, "git", f"--log-opts={' '.join(log_opts)}", "--redact", "--report-format", "json", "--report-path", "-", "--no-banner", "."], cwd=repo,
-			capture_output=True, text=True, encoding="utf-8", errors="replace")
+		with tempfile.TemporaryDirectory(prefix="factory-gitleaks-") as own:
+			config = Path(own) / "gitleaks.toml"
+			config.write_text(GITLEAKS_CONFIG, encoding="utf-8")
+			# The source is the git directory and the working folder is the factory's: gitleaks always reads <source>/.gitleaksignore,
+			# so a source inside the checkout would read the branch's file (checked with gitleaks 8.30.1, GHSA-6mwg-55mf-873w).
+			r = subprocess.run([binary, "git", f"--log-opts={' '.join(log_opts)}", f"--config={config}", "--ignore-gitleaks-allow",
+				"--redact", "--report-format", "json", "--report-path", "-", "--no-banner", str(gitdir)], cwd=own,
+				capture_output=True, text=True, encoding="utf-8", errors="replace")
 	except OSError as e:
 		return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__})"]
 	if r.returncode == 0:

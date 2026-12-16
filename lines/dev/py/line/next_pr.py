@@ -7,10 +7,15 @@ from factory.errors import Die, Usage
 from factory.ports import Change, Forge, Tracker
 
 
+def waits_for_mouse(c: Change) -> bool:
+	"""At `needs-human` with the `qa:needs-mouse` mark QA itself wrote: the PR waits for a mouse loan. The one definition of that state."""
+	return "needs-human" in c.stages and "qa:needs-mouse" in c.flags
+
+
 def mouse_ready(c: Change) -> bool:
-	"""The owner lent QA the real mouse (`qa:mouse-ok`) and the PR is at `qa`, or in `needs-human` with the `qa:needs-mouse`
-	mark QA itself wrote after review passed. Anywhere else the label has no effect. `mouse claim` applies the same rule."""
-	return "qa:mouse-ok" in c.flags and ("qa" in c.stages or ("needs-human" in c.stages and "qa:needs-mouse" in c.flags))
+	"""The owner lent QA the real mouse (`qa:mouse-ok`) and the PR is at `qa`, or waits for the mouse (`waits_for_mouse`).
+	Anywhere else the label has no effect. `mouse claim` applies the same rule."""
+	return "qa:mouse-ok" in c.flags and ("qa" in c.stages or waits_for_mouse(c))
 
 
 def _sized(changes: list[Change], size: str) -> list[Change]:
