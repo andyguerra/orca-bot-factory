@@ -57,6 +57,11 @@ def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
 			runlog.append(ctx, station, f"pr#{pr.id}", "claimed-rework")
 			return Claim("rework", branch_item(pr.branch) or pr.item or "", pr.id, pr.branch)
 
+		waiting = lanes.review_full(ctx, forge)
+		if waiting is not None:
+			runlog.append(ctx, station, "-", "review-full", "0", f"review={waiting}")
+			raise Die(f"review queue full ({waiting} at review): no new issue for lane {lane}")
+
 		limit = lanes.wip_limit(ctx, lane)
 		building = len(lanes.building(tracker, lane))
 		if building >= limit:

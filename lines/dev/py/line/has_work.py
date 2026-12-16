@@ -18,6 +18,8 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	host.git(ctx.repo_root, "fetch", "-q", "origin")  # best effort: the builder's branch starts from a fresh origin
 	if lanes.rework(forge, lane):
 		return 0
+	if lanes.review_full(ctx, forge) is not None:
+		return 1
 	limit = lanes.wip_limit(ctx, lane)
 	building = lanes.building(tracker, lane)
 	if len(building) >= limit and not (recover.recover(ctx, tracker, forge, lane, building)

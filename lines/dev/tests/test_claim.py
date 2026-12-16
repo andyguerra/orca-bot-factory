@@ -168,6 +168,36 @@ class ClaimTest(ClaimCase):
 		self.ready(5)
 		self.assertEqual(0, self.claim_cmd()[0])
 
+	def queued(self, n: int) -> None:
+		for i in range(n):
+			self.gh.add_pr(labels=["factory:review", "builder:opus"])
+
+	def test_review_full_takes_nothing_and_logs(self):
+		"""a full review queue: claim takes nothing, has-work says no"""
+		self.queued(4)
+		self.ready(5)
+		with self.assertRaises(Die):
+			self.claim_cmd()
+		self.assertEqual("builder:sonnet,factory:ready", self.labels(5))
+		(line,) = self.results("review-full")
+		self.assertEqual("review=4", line["note"])
+		self.assertEqual(1, self.has_work()[0])
+
+	def test_review_full_still_claims_rework(self):
+		self.queued(4)
+		self.gh.add_pr(number=20, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old", body="Closes #2")
+		self.assertEqual("rework", self.claim_cmd()[1].splitlines()[0].split("=")[1])
+
+	def test_review_below_the_limit_claims_and_zero_turns_it_off(self):
+		self.queued(3)
+		self.ready(5)
+		self.assertEqual(0, self.has_work()[0])
+		self.assertEqual("5", self.issue_printed(self.claim_cmd()[1]))
+		self.queued(5)
+		self.ready(6)
+		off = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_REVIEW_QUEUE_MAX": "0"}, {}))
+		self.assertEqual("6", claim.claim(off, self.rig.tracker, self.rig.forge, "sonnet").issue)
+
 	def test_a_wip_limit_of_two_lets_a_second_run_in(self):
 		two = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_WIP_SONNET": "2"}, {}))
 		self.running(1)

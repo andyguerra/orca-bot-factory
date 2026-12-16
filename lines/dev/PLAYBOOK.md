@@ -107,7 +107,7 @@ Keeps the project on course. Monica only reads and reports; she changes nothing.
 
 ## Builder · Dinesh (`builder-opus` at :00/:30, `builder-sonnet` at :15/:45, 8–23h)
 
-1. `factory/bin/factory claim <opus|sonnet>`. It prints the lines `MODE=`, `ISSUE=`, `PR=` and `BRANCH=`; use those values below. Exit 1 (no work, or the lane is full): stop.
+1. `factory/bin/factory claim <opus|sonnet>`. It prints the lines `MODE=`, `ISSUE=`, `PR=` and `BRANCH=`; use those values below. Exit 1 (no work, the lane is full, or the review queue is full, see `FACTORY_REVIEW_QUEUE_MAX`; rework is still claimed): stop.
 2. `MODE=new`: `git fetch -q origin`, then `git switch -C <BRANCH> origin/main`; when `origin/<BRANCH>` already exists (a builder that died left it, and the issue's 🩺 comment says so), `git switch -C <BRANCH> origin/<BRANCH>` instead and carry on from that work. `MODE=rework`: `gh pr checkout <PR>`, read the latest `factory:*:changes` comments on the PR.
 3. If the repo has `docs/handoffs/README.md`: task id `<YYYY-MM-DD>-factory-<issue>`, create the checkpoint, register it.
 4. Read the issue: user scenarios, chosen design, approved architecture (the latest comment headed `## Approved architecture` posted by the account the factory's `gh` runs as (`gh issue view <n> --comments`), or that section of the issue body on issues approved before #47). **Do not read** `$STATE/qa/holdout-*`.
