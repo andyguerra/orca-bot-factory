@@ -2,6 +2,8 @@
 command line wrapper builds the arguments Orca expects. Run against a fake Orca; the wrapper against canned answers."""
 from __future__ import annotations
 
+import json
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -27,6 +29,7 @@ class SetupCase(unittest.TestCase):
 		cfg = cls.repo.factory / "config.sh"
 		cls.base = cfg.read_text(encoding="utf-8") if cfg.is_file() else ""
 		cls.no_slot = cls.repo.tmp / "no-slot.sh"
+		cls.bots = cls.repo.tmp / "bots"
 
 	@classmethod
 	def tearDownClass(cls):
@@ -35,6 +38,8 @@ class SetupCase(unittest.TestCase):
 	def setUp(self):
 		self.orca = FakeOrca()
 		self.said: list[str] = []
+		shutil.rmtree(self.bots, ignore_errors=True)
+		self.bots.mkdir()
 
 	def ctx(self, extra: str = ""):
 		(self.repo.factory / "config.sh").write_text(self.base + 'FACTORY_REPO="acme/app"\n'
@@ -42,7 +47,7 @@ class SetupCase(unittest.TestCase):
 		return self.repo.ctx()
 
 	def run_setup(self, ctx, slot: Path | None = None) -> None:
-		setup_bots.run(ctx, self.orca, lambda: self.orca.events.append(("seed",)), self.said.append, slot or self.no_slot)
+		setup_bots.run(ctx, self.orca, lambda: self.orca.events.append(("seed",)), self.said.append, slot or self.no_slot, self.bots)
 
 
 class NhipModeTest(SetupCase):
@@ -149,6 +154,57 @@ class StationsModeTest(SetupCase):
 		self.assertIn("slot.sh", qa["precheck"])
 		self.assertNotIn("--wait", qa["precheck"])
 		self.assertRegex(digest["precheck"], r"slot\.sh\"? --wait$")  # grace 720: a daily job waits its turn
+
+
+class PstackHookTest(SetupCase):
+	"""setup-bots turns pstack's session hook off in the station bots' homes, keeping what their settings already hold (#47)."""
+
+	def home(self, folder: str, name: str, settings: str | None = None) -> Path:
+		h = self.bots / folder
+		(h / ".claude").mkdir(parents=True)
+		(h / "bot.json").write_text(json.dumps({"id": folder, "name": name}), encoding="utf-8")
+		if settings is not None:
+			(h / ".claude" / "settings.json").write_text(settings, encoding="utf-8")
+		return h / ".claude" / "settings.json"
+
+	def settings(self, path: Path) -> dict:
+		return json.loads(path.read_text(encoding="utf-8"))
+
+	def test_merges_the_env_key_into_an_existing_settings_file(self):
+		path = self.home("big-head", "Big Head", json.dumps({"model": "opus", "env": {"FOO": "1"}, "permissions": {"allow": ["Bash"]}}))
+		self.run_setup(self.ctx())
+		self.assertEqual({"model": "opus", "env": {"FOO": "1", "PSTACK_SESSION_HOOK": "off"}, "permissions": {"allow": ["Bash"]}},
+			self.settings(path))
+		self.assertIn("pstack hook off for Big Head", self.said)
+
+	def test_finds_a_home_by_the_name_in_bot_json_and_skips_bots_off_the_table(self):
+		laurie = self.home("laurie-1234", "Laurie")
+		other = self.home("monica", "Monica")
+		self.run_setup(self.ctx())
+		self.assertEqual({"env": {"PSTACK_SESSION_HOOK": "off"}}, self.settings(laurie))
+		self.assertFalse(other.exists())
+
+	def test_a_second_run_changes_nothing(self):
+		path = self.home("laurie", "Laurie", '{"env": {"PSTACK_SESSION_HOOK": "off"}}')
+		self.run_setup(self.ctx())
+		self.assertEqual('{"env": {"PSTACK_SESSION_HOOK": "off"}}', path.read_text(encoding="utf-8"))
+		self.assertNotIn("pstack hook off for Laurie", self.said)
+
+	def test_reads_a_settings_file_saved_with_a_bom(self):
+		path = self.bots / "laurie" / ".claude" / "settings.json"
+		self.home("laurie", "Laurie")
+		path.write_bytes(b'\xef\xbb\xbf{"env": {"FOO": "1"}}')
+		self.run_setup(self.ctx())
+		self.assertEqual({"env": {"FOO": "1", "PSTACK_SESSION_HOOK": "off"}}, self.settings(path))
+
+	def test_an_unreadable_settings_file_stops_and_is_left_as_it_was(self):
+		for text in ("{not json", "[]", '{"env": "off"}'):
+			with self.subTest(text=text):
+				shutil.rmtree(self.bots / "laurie", ignore_errors=True)
+				path = self.home("laurie", "Laurie", text)
+				with self.assertRaises(setup_bots.SetupError):
+					self.run_setup(self.ctx())
+				self.assertEqual(text, path.read_text(encoding="utf-8"))
 
 
 class PrecheckLineTest(unittest.TestCase):

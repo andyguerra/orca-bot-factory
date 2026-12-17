@@ -14,7 +14,7 @@ import shlex
 from pathlib import Path
 from typing import Callable
 
-from . import guard, host, stations
+from . import host, stations
 from .context import Context
 from .orca import Orca, find_id, walk
 
@@ -81,39 +81,12 @@ def owned_names(mode: str, project: str, table: list[stations.Station]) -> list[
 	return [nhip_name(project)] if mode == "nhip" else [n for st in table for n in station_names(project, st)]
 
 
-GUARD = '/factory" guard; '  # what marks a PreToolUse hook command as the factory's guard
-
-
-def guard_command(bin_dir: str) -> str:
-	"""The workspace guard's PreToolUse hook command (#86). Claude Code runs a hook command in Git's bash on Windows too
-	(pstack's SessionStart hook is a .sh file), so the sh launcher serves every system. Only the guard's own refusal
-	becomes the blocking exit code 2; a missing launcher or a crash allows the call (guard.py)."""
-	return f'"{bin_dir}{GUARD}[ $? -eq {guard.REFUSED} ] && exit 2; exit 0'
-
-
-def _is_guard(group) -> bool:
-	"""A PreToolUse group of the factory's guard, from this install or another path."""
-	return isinstance(group, dict) and any(isinstance(h, dict) and GUARD in str(h.get("command", ""))
-		for h in group.get("hooks") or [])
-
-
-def _with_guard(groups: list, command: str) -> list:
-	"""The PreToolUse groups with the guard running `command` on Bash and PowerShell calls: an earlier guard group is
-	replaced where it stands, every other group kept."""
-	ours = {"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": command}]}
-	if not any(_is_guard(g) for g in groups):
-		return [*groups, ours]
-	return [ours if _is_guard(g) else g for g in groups]
-
-
-def bot_settings(bots: Path, names: set[str], guard: str, say: Callable[[str], None]) -> None:
-	"""In the .claude/settings.json of each named bot's home, keeping its other keys: set PSTACK_SESSION_HOOK=off (#47) and
-	install the workspace guard hook (#86). Orca starts a local bot's session in its home (stablyai/orca
-	src/main/runtime/session-tabs/chat/structured-session-create-support.ts, `hostLaunchDirectory`), so Claude Code reads
-	that file there, and pstack's hooks/session-start.sh exits on the variable; the owner's own sessions keep the hook. Orca
-	writes only .claude/skills in a home (src/main/bots/bot-skill-projects.ts, from a source search, not yet seen live), so
-	the file should stay as written. A home is
-	found by the name in its bot.json (the folder name may differ); a bot with no home on this computer is skipped."""
+def pstack_hook_off(bots: Path, names: set[str], say: Callable[[str], None]) -> None:
+	"""Set PSTACK_SESSION_HOOK=off in the .claude/settings.json of each named bot's home, keeping its other keys (#47).
+	Orca starts a local bot's session in its home (stablyai/orca src/main/runtime/session-tabs/chat/
+	structured-session-create-support.ts, `hostLaunchDirectory`), so Claude Code reads that file there, and pstack's
+	hooks/session-start.sh exits on the variable; the owner's own sessions keep the hook. A home is found by the name in its
+	bot.json (the folder name may differ); a bot with no home on this computer is skipped."""
 	for card in sorted(bots.glob("*/bot.json")):
 		try:
 			name = json.loads(card.read_text(encoding="utf-8")).get("name")
@@ -127,33 +100,23 @@ def bot_settings(bots: Path, names: set[str], guard: str, say: Callable[[str], N
 		except (OSError, ValueError) as e:
 			raise SetupError(f"cannot read {path} ({e}): fix it, then rerun setup-bots") from e
 		env = settings.get("env", {}) if isinstance(settings, dict) else None
-		hooks = settings.get("hooks", {}) if isinstance(settings, dict) else None
-		if not isinstance(env, dict) or not isinstance(hooks, dict) or not isinstance(hooks.get("PreToolUse", []), list):
-			raise SetupError(f"{path}: expected a JSON object with \"env\" and \"hooks\" objects; fix it, then rerun setup-bots")
-		changes = []
-		if env.get("PSTACK_SESSION_HOOK") != "off":
-			settings["env"] = {**env, "PSTACK_SESSION_HOOK": "off"}
-			changes.append("pstack hook off")
-		groups = hooks.get("PreToolUse", [])
-		if _with_guard(groups, guard) != groups:
-			settings["hooks"] = {**hooks, "PreToolUse": _with_guard(groups, guard)}
-			changes.append("workspace guard on")
-		if not changes:
+		if not isinstance(env, dict):
+			raise SetupError(f"{path}: expected a JSON object with an \"env\" object; fix it, then rerun setup-bots")
+		if env.get("PSTACK_SESSION_HOOK") == "off":
 			continue
+		settings["env"] = {**env, "PSTACK_SESSION_HOOK": "off"}
 		try:
 			path.parent.mkdir(exist_ok=True)
 			path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 		except OSError as e:
 			raise SetupError(f"cannot write {path} ({e.strerror}): fix it, then rerun setup-bots") from e
-		for change in changes:
-			say(f"{change} for {name}")
+		say(f"pstack hook off for {name}")
 
 
 def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str], None] = print,
 		slot: Path | None = None, bots: Path | None = None) -> None:
 	"""Set up the Nhịp automation, or the older one-automation-per-station schedule. `seed` is Tick.seed. Either way,
-	turn pstack's session hook off and the workspace guard on for the station table's bots (homes under `bots`, default
-	~/.orca/bots)."""
+	turn pstack's session hook off for the station table's bots (homes under `bots`, default ~/.orca/bots)."""
 	cfg = ctx.cfg
 	mode = scheduler(cfg)
 	M = stations.native_main(cfg.get("FACTORY_MAIN_CHECKOUT"))
@@ -166,7 +129,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 	# The machine-wide gate (~/.orca/bin/slot.sh): spaces out run starts, blocks when the machine is overloaded.
 	# Stations mode: an intraday job that misses its time is skipped (grace 10 minutes); daily/weekly jobs catch up and wait their turn (--wait).
 	slot = slot or Path.home() / ".orca" / "bin" / "slot.sh"
-	bot_settings(bots or Path.home() / ".orca" / "bots", {st.bot for st in table} | {NHIP_BOT}, guard_command(B), say)
+	pstack_hook_off(bots or Path.home() / ".orca" / "bots", {st.bot for st in table} | {NHIP_BOT}, say)
 
 	def rm_auto(name: str) -> None:
 		id_ = find_id(existing, name)

@@ -1,4 +1,4 @@
-"""post (what the improver, medic, architect and navigator write to the tracker) over the GitHub fake: it files or comments
+"""post (what the navigator, architect and medic write to the tracker) over the GitHub fake: it files or comments
 the record, and refuses one without its `Needs:` line, writing nothing (#47)."""
 from __future__ import annotations
 
@@ -14,8 +14,7 @@ NEEDS = "Needs: find mistake classes that repeat in send-backs → by hand\n"
 
 # Each station's record without the line: (station, the post arguments, with {file} for the record's path).
 RECORDS = (
-	("improver", ["new", "{file}", "Builders skip the self-review", "factory:idea", "from:improver"]),
-	("medic", ["new", "{file}", "Release fails on a locked file", "factory:idea"]),
+	("medic", ["7", "{file}"]),
 	("architect", ["7", "{file}"]),
 	("navigator", ["new", "{file}", "Show the queue", "factory:ready", "builder:sonnet", "size:S"]),
 )
@@ -48,11 +47,11 @@ class PostTest(unittest.TestCase):
 
 	def test_new_files_the_record_as_an_issue_with_its_labels(self):
 		self.write(f"Root cause: …\n\n{NEEDS}")
-		self.assertEqual("ISSUE=8\n", self.post("new", "{file}", "Builders skip the self-review", "factory:idea", "from:improver"))
+		self.assertEqual("ISSUE=8\n", self.post("new", "{file}", "Show the queue", "factory:ready", "size:S"))
 		issue = self.gh.items[8]
-		self.assertEqual(("Builders skip the self-review", f"Root cause: …\n\n{NEEDS}".rstrip("\n"), "open"),
+		self.assertEqual(("Show the queue", f"Root cause: …\n\n{NEEDS}".rstrip("\n"), "open"),
 			(issue["title"], issue["body"], issue["state"]))
-		self.assertEqual({"factory:idea", "from:improver"}, self.gh.labels(8))
+		self.assertEqual({"factory:ready", "size:S"}, self.gh.labels(8))
 
 	def test_an_item_gets_the_record_as_a_comment(self):
 		self.write(f"## Approved architecture\n\nOne store per window.\n\n{NEEDS}")

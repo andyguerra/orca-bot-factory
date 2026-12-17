@@ -36,7 +36,6 @@ label risk:data 'b60205' 'Touches user data'
 label risk:infra 'b60205' 'Touches infrastructure'
 label from:marketing 'ff7619' 'Feedback from the marketing team'
 label factory:compass '5319e7' 'Monica'\''s weekly compass report'
-label from:improver '0e8a16' 'Pipeline improvement proposal from Laurie'
 label liaison:triaged 'ededed' 'Jared passed it to the product team'
 label liaison 'ededed' 'Dev ↔ Marketing liaison issue'
 echo "labels ok"

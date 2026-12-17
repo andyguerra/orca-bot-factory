@@ -173,72 +173,38 @@ class PstackHookTest(SetupCase):
 	def test_merges_the_env_key_into_an_existing_settings_file(self):
 		path = self.home("big-head", "Big Head", json.dumps({"model": "opus", "env": {"FOO": "1"}, "permissions": {"allow": ["Bash"]}}))
 		self.run_setup(self.ctx())
-		got = self.settings(path)
-		got.pop("hooks")
-		self.assertEqual({"model": "opus", "env": {"FOO": "1", "PSTACK_SESSION_HOOK": "off"}, "permissions": {"allow": ["Bash"]}}, got)
+		self.assertEqual({"model": "opus", "env": {"FOO": "1", "PSTACK_SESSION_HOOK": "off"}, "permissions": {"allow": ["Bash"]}},
+			self.settings(path))
 		self.assertIn("pstack hook off for Big Head", self.said)
 
 	def test_finds_a_home_by_the_name_in_bot_json_and_skips_bots_off_the_table(self):
 		laurie = self.home("laurie-1234", "Laurie")
 		other = self.home("monica", "Monica")
 		self.run_setup(self.ctx())
-		self.assertEqual({"PSTACK_SESSION_HOOK": "off"}, self.settings(laurie)["env"])
+		self.assertEqual({"env": {"PSTACK_SESSION_HOOK": "off"}}, self.settings(laurie))
 		self.assertFalse(other.exists())
 
 	def test_a_second_run_changes_nothing(self):
 		path = self.home("laurie", "Laurie", '{"env": {"PSTACK_SESSION_HOOK": "off"}}')
 		self.run_setup(self.ctx())
-		first, self.said[:] = path.read_text(encoding="utf-8"), []
-		self.run_setup(self.ctx())
-		self.assertEqual(first, path.read_text(encoding="utf-8"))
-		self.assertEqual([], [s for s in self.said if "for Laurie" in s])
+		self.assertEqual('{"env": {"PSTACK_SESSION_HOOK": "off"}}', path.read_text(encoding="utf-8"))
+		self.assertNotIn("pstack hook off for Laurie", self.said)
 
 	def test_reads_a_settings_file_saved_with_a_bom(self):
 		path = self.bots / "laurie" / ".claude" / "settings.json"
 		self.home("laurie", "Laurie")
 		path.write_bytes(b'\xef\xbb\xbf{"env": {"FOO": "1"}}')
 		self.run_setup(self.ctx())
-		self.assertEqual({"FOO": "1", "PSTACK_SESSION_HOOK": "off"}, self.settings(path)["env"])
+		self.assertEqual({"env": {"FOO": "1", "PSTACK_SESSION_HOOK": "off"}}, self.settings(path))
 
 	def test_an_unreadable_settings_file_stops_and_is_left_as_it_was(self):
-		for text in ("{not json", "[]", '{"env": "off"}', '{"hooks": []}', '{"hooks": {"PreToolUse": {}}}'):
+		for text in ("{not json", "[]", '{"env": "off"}'):
 			with self.subTest(text=text):
 				shutil.rmtree(self.bots / "laurie", ignore_errors=True)
 				path = self.home("laurie", "Laurie", text)
 				with self.assertRaises(setup_bots.SetupError):
 					self.run_setup(self.ctx())
 				self.assertEqual(text, path.read_text(encoding="utf-8"))
-
-
-class GuardHookTest(SetupCase):
-	"""setup-bots installs the workspace guard as a PreToolUse hook in the station bots' homes, keeping other hooks (#86)."""
-
-	def home(self, settings: dict | None = None) -> Path:
-		h = self.bots / "big-head"
-		(h / ".claude").mkdir(parents=True)
-		(h / "bot.json").write_text(json.dumps({"id": "b", "name": "Big Head"}), encoding="utf-8")
-		if settings is not None:
-			(h / ".claude" / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
-		return h / ".claude" / "settings.json"
-
-	def pre_tool_use(self, path: Path) -> list:
-		return json.loads(path.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
-
-	def test_installs_the_guard_on_shell_calls(self):
-		path = self.home()
-		self.run_setup(self.ctx())
-		self.assertEqual([{"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": setup_bots.guard_command(self.B)}]}],
-			self.pre_tool_use(path))
-		self.assertIn("workspace guard on for Big Head", self.said)
-
-	def test_keeps_other_hooks_and_replaces_an_older_guard_where_it_stands(self):
-		other = {"matcher": "Edit", "hooks": [{"type": "command", "command": "lint"}]}
-		old = {"matcher": "Bash", "hooks": [{"type": "command", "command": setup_bots.guard_command("/old/factory/bin")}]}
-		path = self.home({"hooks": {"PreToolUse": [old, other], "Stop": [other]}})
-		self.run_setup(self.ctx())
-		got = json.loads(path.read_text(encoding="utf-8"))["hooks"]
-		self.assertEqual([setup_bots.guard_command(self.B), "lint"], [g["hooks"][0]["command"] for g in got["PreToolUse"]])
-		self.assertEqual([other], got["Stop"])
 
 
 class PrecheckLineTest(unittest.TestCase):

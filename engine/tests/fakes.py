@@ -27,8 +27,7 @@ class FakeOrca:
 		self.removed_worktrees: list[str] = []    # the path of each workspace remove_worktree removed
 		self.fail_rm = ""                         # when set, remove_worktree refuses with this message
 		self.agent_states: dict[str, list[str]] = {}  # workspace path (posix) -> the states of its agents, as `worktree ps` shows them
-		self.owners: dict[str, dict] = {}         # workspace path (posix) -> its botOwner, as `worktree list` shows it
-		self.fail_list = False                    # when set, `worktree list` does not answer
+		self.idle_since: dict[tuple[str, str], float] = {}  # (bot, session) -> last activity of a chat whose turn is over; others: None
 		self._n = 0
 
 	def automations(self) -> dict | None:
@@ -61,24 +60,14 @@ class FakeOrca:
 			return None
 		return {"id": self.id_of(Path(path)), "path": path, "childWorktreeIds": self.children.get(path, [])}
 
-	def list_worktrees(self, repo: str) -> list[dict] | None:
-		"""Orca's list of the repo's workspaces: each git worktree, with its parent from `children` and its owner from
-		`owners`."""
-		self.events.append(("list_worktrees", repo))
-		if self.fail_list:
-			return None
-		key = lambda p: Path(p).resolve().as_posix()
-		parent = {key(c.partition("::")[2]): self.id_of(Path(p)) for p, ids in self.children.items() for c in ids}
-		owners = {key(p): o for p, o in self.owners.items()}
-		porcelain = subprocess.run(["git", "-C", repo, "worktree", "list", "--porcelain"], capture_output=True, text=True).stdout
-		paths = [key(line[len("worktree "):]) for line in porcelain.splitlines() if line.startswith("worktree ")]
-		return [{"id": self.id_of(Path(p)), "path": p, "isMainWorktree": i == 0, "parentWorktreeId": parent.get(p),
-			"botOwner": owners.get(p)} for i, p in enumerate(paths)]
-
 	def agents(self, path: str) -> list[dict] | None:
 		"""The agents of an existing folder, from `agent_states`."""
 		self.events.append(("agents", path))
 		return [{"state": s} for s in self.agent_states.get(path, [])] if Path(path).is_dir() else None
+
+	def chat_idle_since(self, bot: str, session: str) -> float | None:
+		self.events.append(("chat", bot, session))
+		return self.idle_since.get((bot, session))
 
 	def remove_worktree(self, selector: str) -> str:
 		"""Removes the git worktree at `path:<path>` as Orca does; `fail_rm` is Orca's refusal instead."""

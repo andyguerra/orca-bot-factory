@@ -1,7 +1,8 @@
 """still-mine <pr> <stage> <station>: the Review and QA stations call it before each heavy step (build, run the app, export,
 real use) and when a run resumes after a pause. While the PR is still at the station's stage it exits 0 and prints nothing.
 Once it is not, it logs `stale`, says why and exits 1. When the stage cannot be read (signed out, no network) it exits 2
-without logging: an ordinary error, not a stale run."""
+without logging: an ordinary error, not a stale run. For QA a PR waiting at `needs-human` for the mouse counts as at `qa`
+once the owner lent it (`qa:mouse-ok`) or this run holds the mouse for it."""
 from __future__ import annotations
 
 import sys
@@ -11,18 +12,24 @@ from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import ChangeId, Forge, Tracker, Unverified
 
+from . import mouse
+from .next_pr import mouse_ready, waits_for_mouse
+
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	if len(args) != 3:
 		raise Usage("still-mine <pr> <stage> <station>")
 	pr, want, station = args
 	try:
-		have = forge.get(ChangeId(pr)).stages
+		change = forge.get(ChangeId(pr))
 	except Unverified as e:
 		print(f"factory: could not read the stage of PR #{pr}: {e}", file=sys.stderr)
 		return 2
+	have = change.stages
 	if want in have:
 		return 0
+	if want == "qa" and waits_for_mouse(change) and (mouse_ready(change) or mouse.holds(ctx, pr)):
+		return 0  # a mouse loan: the PR is at needs-human until QA's verdict (#97)
 	cur = ",".join(sorted(have))
 	runlog.append(ctx, station, f"pr#{pr}", "stale", "0", f"PR is at '{cur}', no longer {want} (before a heavy step)")
 	raise Die(f"PR #{pr} is at '{cur or 'no stage'}', no longer {want}: stopping this run, skipping the heavy step.")

@@ -109,19 +109,6 @@ class Orca:
 		except (OSError, KeyError, TypeError):
 			return None
 
-	def list_worktrees(self, repo: str) -> list[dict] | None:
-		"""`orca worktree list --repo path:<repo> --json`: Orca's record of each workspace of the repo, with its `path`,
-		`parentWorktreeId`, `baseRef` and `botOwner` ({botId, how: created | handed-over}, src/shared/worktree/types.ts in
-		github.com/stablyai/orca); None when Orca does not answer or the list is cut short."""
-		try:
-			p = self.run("worktree", "list", "--repo", f"path:{repo}", "--limit", "1000", "--json")
-			d = self._json(p)["result"]
-			if p.returncode != 0 or d.get("truncated"):
-				return None
-			return [w for w in d["worktrees"] if isinstance(w, dict)]
-		except (OSError, KeyError, TypeError, AttributeError):
-			return None
-
 	def agents(self, path: str) -> list[dict] | None:
 		"""`orca agent list --worktree path:<path> --json`: the chat and terminal agents of the workspace at `path`, each
 		with its `state`: working, blocked, waiting, or done (finished its turn) (docs/site/content/docs/cli/reference.mdx
@@ -130,6 +117,62 @@ class Orca:
 			p = self.run("agent", "list", "--worktree", f"path:{path}", "--json")
 			return list(self._json(p)["result"]["agents"]) if p.returncode == 0 else None
 		except (OSError, KeyError, TypeError):
+			return None
+
+	def _result_of(self, *args: str) -> tuple[dict | None, str]:
+		"""The `result` of `orca <args> --json`, or (None, why not)."""
+		try:
+			p = self.run(*args, "--json", timeout=ITEM_TIMEOUT)
+		except (OSError, subprocess.SubprocessError) as e:
+			return None, f"could not run {self.exe}: {e}"
+		d = self._json(p)
+		if p.returncode == 0 and isinstance(d, dict) and isinstance(d.get("result"), dict):
+			return d["result"], ""
+		try:
+			return None, str(d["error"]["message"])
+		except (KeyError, TypeError):
+			return None, (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
+
+	def chat(self, session: str) -> tuple[dict | None, str]:
+		"""What Orca knows of the chat with this Orca session id: ({state, title, said, updated}, "") or (None, why not).
+		`orca agent show` answers with the `places` the chat is open in, each with its `state`, `title`,
+		`lastAssistantMessage` and `updatedAt` (epoch ms); the place updated last counts. A chat open nowhere falls back to
+		`orca agent read`, whose `state` is that of the latest turn its history records, absent when unknown
+		(AgentShowResult, AgentConversationRow and AgentReadResult in
+		src/shared/agent-conversations/agent-conversation-contracts.ts in github.com/stablyai/orca)."""
+		shown, why = self._result_of("agent", "show", f"orca_session_id:{session}")
+		if shown is None:
+			return None, f"orca agent show: {why}"
+		places = [p for p in shown.get("places") or [] if isinstance(p, dict)]
+		if places:
+			p = max(places, key=lambda p: p.get("updatedAt") or 0)
+			return {"state": str(p.get("state") or "state not given"), "title": str(p.get("title") or ""),
+				"said": str(p.get("lastAssistantMessage") or ""), "updated": p.get("updatedAt")}, ""
+		read, why = self._result_of("agent", "read", f"orca_session_id:{session}", "--limit", "100")
+		if read is None:
+			return None, f"open nowhere in Orca, and orca agent read: {why}"
+		said = [str(e.get("text") or "") for e in read.get("entries") or []
+			if isinstance(e, dict) and e.get("kind") == "message" and e.get("role") == "assistant"]
+		return {"state": f"open nowhere; its last turn: {read.get('state') or 'unknown'}", "title": "",
+			"said": said[-1] if said else "", "updated": None}, ""
+
+	def chat_idle_since(self, bot: str, session: str) -> float | None:
+		"""When `bot`'s chat `session` was last active (epoch seconds), or None while its turn runs and when Orca does not
+		answer or know the chat. `orca agent read` gives the state of the chat's latest turn, also for a chat `agent list` no
+		longer shows: `working` while it runs, `done` after it, and none when the agent's process died in the middle of it
+		(agentReadPage in src/main/native-chat/agent-session-wire/host/structured-agent-session-conversation-reads.ts in
+		github.com/stablyai/orca). The last activity is the end of the chat's last turn, else its creation
+		(botChatLastActivityAt in src/main/bots/bot-finished-chat-close.ts)."""
+		try:
+			ps = [self.run(*a, "--json", timeout=CHAT_TIMEOUT) for a in (
+				("agent", "read", f"orca_session_id:{session}", "--limit", "1"), ("bot", "chats", "--bot", bot, "--all"))]
+			if any(p.returncode != 0 for p in ps):
+				return None
+			turn, chats = (self._json(p)["result"] for p in ps)
+			if turn["orcaSessionId"] != session or turn.get("state", "done") != "done":
+				return None
+			return next((c["lastActivityAt"] / 1000 for c in chats["chats"] if c["id"] == session), None)
+		except (OSError, subprocess.SubprocessError, KeyError, TypeError):
 			return None
 
 	def remove_worktree(self, selector: str) -> str:
@@ -244,6 +287,7 @@ class Orca:
 			"--subject", subject, "--body-file", "-", input=body) is not None
 
 
+CHAT_TIMEOUT = 15  # seconds for each read of a chat's state, inside the tick's budget
 ITEM_TIMEOUT = 30  # seconds for one `orca bot ...` call; a hung Orca must not hold up the stage move
 MARK = "Raised by the factory on a move to needs-human; it closes when the work leaves needs-human."
 
