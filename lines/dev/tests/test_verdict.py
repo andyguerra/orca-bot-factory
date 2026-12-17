@@ -8,10 +8,10 @@ import dataclasses
 import io
 import unittest
 
-from factory import host
+from factory import host, notify
 from factory.config import Config
 from factory.errors import Die, Usage
-from factory.ports import verdicts_in
+from factory.ports import ChangeId, verdicts_in
 from fakegithub import Rig
 from line import mouse, verdict
 
@@ -36,10 +36,10 @@ class VerdictCase(unittest.TestCase):
 		self.report = self.rig.repo.tmp / "report.md"
 		self.report.write_text("What I found.\n\n- one\n- two\n\nNeeds: a correctness review → by hand\n\n", encoding="utf-8", newline="\n")
 
-	def pr(self, *labels: str, body: str = "Closes #12", n: int = 7) -> str:
-		"""PR 7 for issue 12, at the given labels; returns its HEAD."""
+	def pr(self, *labels: str, body: str = "Closes #12", n: int = 7, branch: str = "factory/12-work") -> str:
+		"""PR 7 on the branch of issue 12, at the given labels; returns its HEAD."""
 		self.gh.add_issue(number=12, labels=["factory:building", "builder:sonnet"])
-		self.gh.add_pr(number=n, labels=list(labels), body=body)
+		self.gh.add_pr(number=n, labels=list(labels), body=body, branch=branch)
 		return self.gh.items[n]["head_sha"]
 
 	def give(self, station: str, result: str, report: bool = True, pr: str = "7"):
@@ -246,6 +246,33 @@ class StageMovesTest(VerdictCase):
 	def test_changes_send_the_PR_to_rework_and_the_item_back_to_building(self):
 		self.moved(("factory:review",), "review", "changes", "factory:rework", "factory:building")
 
+	def test_the_branch_names_the_item_not_the_body_mark(self):
+		"""#118: a PR on factory/12-work whose mark names item 13 moves item 12 and leaves 13 alone"""
+		self.gh.add_issue(number=13, labels=["factory:ready"])
+		self.pr("factory:review", body="Closes #13\n\n<!-- factory:item=13 -->")
+		self.assertEqual(0, self.give("review", "changes")[0], self.why)
+		self.assertEqual(("factory:rework", "factory:building", "factory:ready"),
+			tuple(next(x for x in self.gh.items[n]["labels"] if x.startswith("factory:")) for n in (7, 12, 13)))
+
+	def test_the_needs_you_flag_is_keyed_on_the_branchs_item(self):
+		self.gh.add_issue(number=13, labels=["factory:ready"])
+		self.pr("factory:review", body="Closes #13\n\n<!-- factory:item=13 -->")
+		self.give("review", "needs-human")
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/12"], [link for link, _ in self.rig.flags])
+		self.assertEqual([("12", "review gave needs-human on PR #7")], self.rig.alerts)
+
+	def test_a_branch_that_names_no_item_moves_no_item(self):
+		self.pr("factory:review", branch="hotfix-thing")
+		self.assertEqual(0, self.give("review", "changes")[0], self.why)
+		self.assertEqual("factory:rework", next(x for x in self.gh.items[7]["labels"] if x.startswith("factory:")))
+		self.assertEqual("factory:building", next(x for x in self.gh.items[12]["labels"] if x.startswith("factory:")))
+
+	def test_work_of_finds_the_branchs_item(self):
+		self.gh.add_issue(number=13, labels=["factory:ready"])
+		self.pr("factory:review", body="Closes #13\n\n<!-- factory:item=13 -->")
+		link, title = notify.work_of(self.rig.tracker, self.rig.forge.get(ChangeId("7")))
+		self.assertEqual((f"https://github.com/{self.rig.settings.repo}/issues/12", True), (link, title.startswith("#12:")))
+
 	def test_needs_human_stops_both(self):
 		self.moved(("factory:review",), "review", "needs-human", "factory:needs-human", "factory:needs-human")
 
@@ -263,7 +290,7 @@ class StageMovesTest(VerdictCase):
 			self.assertEqual([("12", f"qa gave {result} on PR #7")], self.rig.alerts)
 
 	def test_a_PR_without_an_item_alerts_with_its_own_number(self):
-		self.pr("factory:review", body="no closing line here")
+		self.pr("factory:review", body="no closing line here", branch="hotfix-thing")
 		self.give("review", "needs-human")
 		self.assertEqual([("7", "review gave needs-human on PR #7")], self.rig.alerts)
 
@@ -282,7 +309,7 @@ class StageMovesTest(VerdictCase):
 		self.assertEqual("changes", line["outcome"])  # the run log's own table words it so (runlog.py), as before
 
 	def test_a_PR_without_an_item_moves_alone(self):
-		self.pr("factory:review", body="no closing line here")
+		self.pr("factory:review", body="no closing line here", branch="hotfix-thing")
 		self.assertEqual(0, self.give("review", "pass")[0])
 		self.assertEqual("builder:sonnet,factory:building", self.labels(12))
 		self.assertIn("factory:qa", self.gh.labels(7))
