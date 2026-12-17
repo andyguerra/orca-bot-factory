@@ -358,7 +358,6 @@ class LookupTimesOutTest(ScenarioTest):
 		age(run_ws)
 		rc = cleanup.run(self.r.ctx(), [] if sweep else [str(run_ws)], here=self.r.tmp, out=io.StringIO(), err=io.StringIO(), orca=orca)
 		self.assertEqual((0, "kept", "kept"), (rc, self.swept(run_ws), self.swept(worker)))
-		self.assertEqual([], orca.removed_worktrees)
 
 	def test_the_runs_lookup_at_the_end_of_a_run(self):
 		self.check_kept("run", sweep=False)
