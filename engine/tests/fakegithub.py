@@ -77,12 +77,14 @@ class FakeGitHub:
 
 	def add_pr(self, title: str = "", labels=(), body: str = "", branch: str | None = None, sha: str | None = None,
 			author: str = "acme", state: str = "open", number: int | None = None, mergeable: bool = True,
-			merged_at: str | None = None) -> int:
+			merged_at: str | None = None, closes=()) -> int:
+		"""`closes`: GitHub's list of what the merge closes, whatever the body says: 13, or "acme/other#13" for another repository."""
 		with self._lock:
 			n = self.add_issue(title, labels, body, author, state, number)
 			self.items[n]["title"] = title or f"PR {n}"
 			branch = branch or f"factory/{n}-work"
-			self.items[n].update(pr=True, head_ref=branch, head_sha=sha or self.new_sha(n), mergeable=mergeable, merged_at=merged_at)
+			self.items[n].update(pr=True, head_ref=branch, head_sha=sha or self.new_sha(n), mergeable=mergeable, merged_at=merged_at,
+				closes=list(closes))
 			if merged_at:
 				self.items[n]["updated_at"] = merged_at  # a merge is the PR's last update
 			self.branches.add(branch)
@@ -274,6 +276,14 @@ class FakeGitHub:
 		self.graphql.append(body)
 		if self.graphql_errors:
 			return 200, {}, {"errors": [{"message": "Resource not accessible by personal access token"}]}
+		if "closingIssuesReferences" in body["query"]:
+			pr = self.items.get(body["variables"]["n"])
+			if not pr or not pr["pr"]:
+				return 200, {}, {"data": {"repository": {"nameWithOwner": self.repo, "pullRequest": None}},
+					"errors": [{"type": "NOT_FOUND", "message": "Could not resolve to a PullRequest"}]}
+			refs = [str(c).rpartition("#") for c in pr["closes"]]
+			return 200, {}, {"data": {"repository": {"nameWithOwner": self.repo, "pullRequest": {"closingIssuesReferences": {
+				"nodes": [{"number": int(n), "repository": {"nameWithOwner": repo or self.repo}} for repo, _, n in refs]}}}}}
 		if "addProjectV2ItemById" in body["query"]:
 			return 200, {}, {"data": {"addProjectV2ItemById": {"item": {"id": "PVTI_1"}}}}
 		return 200, {}, {"data": {"updateProjectV2ItemFieldValue": {"projectV2Item": {"id": "PVTI_1"}}}}

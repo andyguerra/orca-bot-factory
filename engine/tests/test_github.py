@@ -410,6 +410,25 @@ class MergeTest(GitHubCase):
 		self.assertEqual("pull/7/head", self.forge.fetch_ref("7"))
 
 
+class ClosesTest(GitHubCase):
+	def test_the_issues_of_this_repository_github_lists(self):
+		n = self.gh.add_pr(closes=[3, 13, "acme/other#14"])
+		self.assertEqual(["3", "13"], self.forge.closes(str(n)))
+		self.assertEqual([], self.forge.closes(str(self.gh.add_pr())))
+
+	def test_an_answer_without_the_list_is_unverified_never_empty(self):
+		n = str(self.gh.add_pr(closes=[13]))
+		with self.assertRaises(Unverified):
+			self.forge.closes("99")  # GitHub: 200, a null pull request and an error
+		for answer in ({"data": None}, {"data": {"repository": {"nameWithOwner": "acme/app", "pullRequest": None}}}, None):
+			with self.subTest(answer=answer), mock.patch.object(self.gh, "_graphql", return_value=(200, {}, answer)):
+				with self.assertRaises(Unverified):
+					self.forge.closes(n)
+		self.gh.fail("POST", "graphql", 502)
+		with self.assertRaises(Unverified):
+			self.forge.closes(n)
+
+
 class ForgeListsTest(GitHubCase):
 	def test_changes_at_a_stage_come_lowest_first_with_their_fields(self):
 		self.gh.add_pr(number=9, labels=["factory:review"], branch="factory/9-z", sha=SHA, body="Closes #4")
