@@ -4,8 +4,18 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from factory.orca import Result
+from factory.orca import Orca, Result
 from fake_orca import make_worktree
+
+
+class HungOrca(Orca):
+	"""The real wrapper around an Orca that never answers: every call ends at its timeout."""
+
+	def __init__(self):
+		super().__init__("orca")
+
+	def run(self, *args, **kw):
+		raise subprocess.TimeoutExpired(["orca", *args], 30)
 
 
 class FakeOrca:
@@ -24,6 +34,7 @@ class FakeOrca:
 		self.worktrees: list[dict] = []   # the arguments of each create_worktree call
 		self.fail_worktree = ""           # when set, create_worktree fails with this message
 		self.children: dict[str, list[str]] = {}  # workspace path (posix) -> ids of its worker workspaces, as `worktree show` lists them
+		self.hung_shows: set[str] = set()         # the selectors whose `worktree show` times out
 		self.removed_worktrees: list[str] = []    # the path of each workspace remove_worktree removed
 		self.fail_rm = ""                         # when set, remove_worktree refuses with this message
 		self.agent_states: dict[str, list[str]] = {}  # workspace path (posix) -> the states of its agents, as `worktree ps` shows them
@@ -54,6 +65,8 @@ class FakeOrca:
 	def worktree(self, selector: str) -> dict | None:
 		"""Orca's record of an existing folder, selected by `path:<path>` or `id:<id_of(path)>`."""
 		self.events.append(("show_worktree", selector))
+		if selector in self.hung_shows:
+			return HungOrca().worktree(selector)
 		kind, _, value = selector.partition(":")
 		path = value.partition("::")[2] if kind == "id" else value
 		if not Path(path).is_dir():
