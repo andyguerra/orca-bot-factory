@@ -1,6 +1,7 @@
 """The Orca command line as the scheduler and setup-bots (`orca automations ...`), `factory start` (`orca worktree
 create`), `factory cleanup` (`orca worktree show` and `rm`, `orca agent list`) and the needs-human moves (`orca bot item
-...`, the Needs you flag on a bot's card) use it.
+...`, the Needs you flag on a bot's card) use it, and so does a run that labels its own workspace (`orca worktree set`, `orca
+reference add`).
 
 Tests replace this class with a fake that has the same methods (engine/tests/fakes.py).
 """
@@ -53,7 +54,7 @@ class Orca:
 
 	def run(self, *args: str, input: str | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
 		"""`input` goes to the command's stdin (a `-file -` flag reads it), so free text never passes through a wrapper's
-		argument parsing."""
+		argument parsing. The exception is the title in `set_worktree`: `--display-name` has no file form."""
 		stdin = {"input": input} if input is not None else {"stdin": subprocess.DEVNULL}
 		return subprocess.run([self.exe, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
 			timeout=timeout, **stdin)
@@ -97,6 +98,20 @@ class Orca:
 			return "", str(d["error"]["message"])
 		except (KeyError, TypeError):
 			return "", (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
+
+	def set_worktree(self, path: str, *, name: str, status: str) -> str:
+		"""`orca worktree set` (docs/site/content/docs/cli/reference.mdx in github.com/stablyai/orca) on the workspace at `path`:
+		its display name and board status; the comment it was made with stays. "" when Orca took it, else why not."""
+		return self._result_of("worktree", "set", "--worktree", f"path:{path}", "--display-name", name,
+			"--workspace-status", status)[1]
+
+	def add_references(self, path: str, urls: list[str]) -> str:
+		"""`orca reference add` (docs/site/content/docs/cli/reference.mdx in github.com/stablyai/orca): link issues and PRs to
+		the workspace at `path` by full web address. Not `worktree set --issue` or `--pr`: a bare number names no repository,
+		and in a fork Orca takes the upstream one unless the project's issue source is set to origin (effectiveIssueSource in
+		src/renderer/src/components/github/IssueSourceSelector.tsx). Links already there stay (mutateReferences in
+		src/cli/references/reference.ts). "" when Orca took them, else why not."""
+		return self._result_of("reference", "add", *urls, "--worktree", f"path:{path}")[1]
 
 	def worktree(self, selector: str) -> dict | None:
 		"""`orca worktree show --worktree <selector> --json`: Orca's record of a workspace, with its `path` and the ids of

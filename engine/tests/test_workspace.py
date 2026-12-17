@@ -415,7 +415,7 @@ class StartTest(ScenarioTest):
 	def test_asks_orca_for_a_workspace_named_after_the_station_and_the_time(self):
 		"""workspace: finishes"""
 		self.assertEqual({"repo": self.r.root.as_posix(), "base": "origin/main", "name": "bot-test-20261209T100000",
-			"comment": "test run"}, self.orca.worktrees[0])
+			"comment": "test run · orca_session_id:chat-1"}, self.orca.worktrees[0])
 		self.assertEqual("bot-test-20261209T100000", self.first.name)
 
 	def test_run_log_lines_written_in_the_workspace_name_it(self):
