@@ -9,6 +9,7 @@ import subprocess
 import unittest
 from unittest import mock
 
+from factory import stage
 from factory.errors import Usage
 from fakegithub import Rig
 from line import ship
@@ -279,7 +280,8 @@ class GateAndMergeTest(ShipCase):
 		self.assertEqual("PR=7 MERGED", self.only())
 		self.assertEqual(1, len(self.rig.alerts))
 		self.assertEqual([], self.rig.flags)
-		self.assertIn("no-flag", [r[1] for r in self.results()])
+		(row,) = [r for r in self.rig.runs() if r["result"] == "item-not-closed"]
+		self.assertIn("no Needs you flag, the item could not move to needs-human", row["note"])
 
 	def test_only_approved_PRs_are_looked_at_oldest_first(self):
 		self.pr(A, comments=[mark("qa", "pass", A)], number=9)
@@ -336,6 +338,28 @@ class ItemMarkTest(ShipCase):
 		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/pull/7"], [link for link, _ in self.rig.flags])
 		self.assertNotIn("rework", self.rig.alerts[0][1])
 		self.assertIn("A person must fix the branch or the PR", self.rig.alerts[0][1])
+
+	def test_no_mark_on_a_branch_that_names_no_item_does_not_advise_rework(self):
+		self.pr(A, comments=[mark("qa", "pass", A)], branch="feature/x", body="Adds the thing.")
+		self.assertEqual("PR=7 BLOCKED no item mark", self.only())
+		self.assertNotIn("rework", self.rig.alerts[0][1])
+		self.assertIn("A person must fix the branch or the PR", self.rig.alerts[0][1])
+
+	def test_the_flag_comes_down_when_the_PR_leaves_needs_human(self):
+		"""#104: ship flags the PR's own link, though the body may name an item, right or wrong"""
+		for case, body, branch in (("no mark, no item", "Adds the thing.", "factory/3-work"),
+				("no mark, Closes #3", "Closes #3", "factory/3-work"),
+				("another item's mark", "<!-- factory:item=13 -->", "factory/3-work"),
+				("a branch that names no item", NAMED, "feature/x")):
+			with self.subTest(case):
+				self.setUp()
+				self.gh.add_issue(number=13, labels=["factory:building"])
+				self.pr(A, comments=[mark("qa", "pass", A)], body=body, branch=branch)
+				self.ship()
+				stage.run(self.rig.ctx, self.rig.tracker, self.rig.forge, ["pr", "7", "rework", "fixed"])
+				own = f"https://github.com/{self.rig.settings.repo}/pull/7"
+				self.assertEqual([own], [link for link, _ in self.rig.flags])
+				self.assertEqual(1, self.rig.lowered.count((own, "rework")))
 
 	def test_a_mark_the_summary_quotes_is_not_the_item_that_closes(self):
 		"""#40 review: the summary for item 3 quotes the mark of 13; the merge closes 3 and leaves 13 alone."""
