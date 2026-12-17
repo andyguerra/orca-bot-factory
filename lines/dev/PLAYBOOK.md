@@ -31,7 +31,7 @@ Bots live in `~/.orca/bots/<name>` and work for every project. A bot's SOUL.md d
 | Jared | Dev ↔ Marketing | `jared` | Claude Sonnet |
 
 **Model routing** (by label and by outcome, never guessed up front):
-- **Builder:** Monica sets `builder:opus` for `size:M` or `ui`, otherwise `builder:sonnet`. When Sonnet's work is sent back by review or QA a second time, or fails the gate twice, it moves to `builder:opus` (`factory escalate`, `routed:escalated`); Opus continues on Sonnet's branch.
+- **Builder:** Monica sets `builder:opus` for `size:M` or `ui`, otherwise `builder:sonnet`. When `factory/stations.tsv` has no `build-sonnet` row, every issue gets `builder:opus`: nobody takes `builder:sonnet` work there. When Sonnet's work is sent back by review or QA a second time, or fails the gate twice, it moves to `builder:opus` (`factory escalate`, `routed:escalated`); Opus continues on Sonnet's branch.
 - **Review and QA:** one lane each for every size, oldest PR first. A `size:S` PR gets a short review (the diff and the code it touches, no real use) and mostly a diff read or the batch queue in QA.
 - **When a model hits its limit**, `factory tick` runs the next model in the station's chain (`factory/stations.tsv`). QA deliberately uses a different model family from the Builder so they do not share blind spots.
 - Laurie watches the `routed:escalated` rate in the weekly improvement run: high means Monica is giving Sonnet work that is too hard; near zero means more work could move to Sonnet.
@@ -77,7 +77,7 @@ Monica **does not code**: no edits to code, config or docs, no workers that edit
    - `needs:arch` if it touches any of: state ownership, a protocol, a module boundary, runtime order, persistence or DB migration, a new package or service, a large dependency, money or permission flows.
    - `priority:high` or `priority:low` to move a `ready` issue ahead of or behind the rest of the queue: builders take high first, then normal (no label), then low, oldest first within each. The owner can set it too, at any time. A high issue that depends on another open issue waits for it, so label that dependency `priority:high` too.
    - `risk:*` if it touches money, auth, user data or infrastructure.
-   - `builder:opus` for `size:M` or `ui`; otherwise `builder:sonnet`.
+   - `builder:opus` for `size:M` or `ui`, and for everything when `factory/stations.tsv` has no `build-sonnet` row; otherwise `builder:sonnet`.
    - When issues have an order: write one line `**Depends on: #N, #M (merge first).**` in the issue, with only the dependency numbers on it; `factory claim` skips the issue while any of them is open.
 3. Create the issue from `.github/ISSUE_TEMPLATE/factory.md` with `factory/bin/factory post new <file> "<title>" <label ...>` (the body ends with its `Needs:` line, `factory/roles/navigator.md`), the labels above and **one** stage label: `factory:design` with needs:design, otherwise `factory:arch` with needs:arch, otherwise `factory:ready`.
 4. Write 1–3 **hidden scenarios** for QA in `$STATE/qa/holdout-<issue>.md`. Never put them in the issue.
