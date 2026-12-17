@@ -107,9 +107,10 @@ class Orca:
 
 	def add_references(self, path: str, urls: list[str]) -> str:
 		"""`orca reference add` (docs/site/content/docs/cli/reference.mdx in github.com/stablyai/orca): link issues and PRs to
-		the workspace at `path` by full web address. Not `worktree set --issue` or `--pr`: in a fork, Orca looks a bare number
-		up in the upstream repository first. Links already there stay (mutateReferences in src/cli/references/reference.ts).
-		"" when Orca took them, else why not."""
+		the workspace at `path` by full web address. Not `worktree set --issue` or `--pr`: a bare number names no repository,
+		and in a fork Orca takes the upstream one unless the project's issue source is set to origin (effectiveIssueSource in
+		src/renderer/src/components/github/IssueSourceSelector.tsx). Links already there stay (mutateReferences in
+		src/cli/references/reference.ts). "" when Orca took them, else why not."""
 		return self._result_of("reference", "add", *urls, "--worktree", f"path:{path}")[1]
 
 	def worktree(self, selector: str) -> dict | None:
