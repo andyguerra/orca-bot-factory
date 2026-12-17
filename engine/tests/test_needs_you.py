@@ -50,7 +50,7 @@ class FakeItems:
 			return self._answer(0, {})
 		if cmd == "list":
 			bot = opts.get("--bot", self.me)
-			found = [i for i in self.items if i["bot"] == bot and opts["--link"] in i["links"] and i["status"] not in ("done", "canceled")]
+			found = [i for i in self.items if i["bot"] == bot and opts.get("--link", i["links"][0]) in i["links"] and i["status"] not in ("done", "canceled")]
 			return self._answer(0, {"items": found})
 		if cmd == "add":
 			it = self.item(self.me, opts["--title"], text("--description-file"), opts["--link"], "planned")
@@ -138,6 +138,71 @@ class CloseTest(unittest.TestCase):
 		own = fake.item("Gilfoyle", description="my review notes")
 		quietly(orcas.close_needs_you, fake.orca(), LINK, "ready")
 		self.assertEqual(("in-progress", []), (own["status"], fake.sent))
+
+
+APPROVE = f"A bot proposes {LINK}. Approve it.\n\n{orcas.APPROVE_MARK}"
+
+
+class ApproveTest(unittest.TestCase):
+	"""#125: the Approve item is open exactly while its issue is open at factory:idea."""
+
+	def test_a_move_out_of_idea_closes_the_item_saying_where_the_issue_went(self):
+		fake = FakeItems(me="Laurie", bots=("Laurie",))
+		it = fake.item("Laurie", "Approve: t", APPROVE, status="needs-you")
+		orcas.close_approvals(fake.orca(), LINK, "Decided: the issue moved to ready.")
+		self.assertEqual(("done", ["Decided: the issue moved to ready."]), (it["status"], it["comments"]))
+
+	def test_another_bots_item_is_handed_to_that_bot_to_close(self):
+		fake = FakeItems(me="Monica", bots=("Monica", "Laurie"))
+		theirs = fake.item("Laurie", "Approve: t", APPROVE, status="needs-you")
+		quietly(orcas.close_approvals, fake.orca(), LINK, "Decided: the issue moved to ready.")
+		self.assertEqual("needs-you", theirs["status"])
+		(sent,) = fake.sent
+		self.assertEqual(("bot:Laurie", "1"), (sent["to"], sent["item"]))
+		self.assertIn("orca bot item done 1 --force", sent["body"])
+
+	def test_a_bots_own_item_and_a_needs_human_flag_for_the_same_issue_stay_open(self):
+		fake = FakeItems(me="Laurie", bots=("Laurie",))
+		own = fake.item("Laurie", "Review of #41", description="my notes")
+		flag = fake.item("Laurie", "#41: t", description=MARK, status="needs-you")
+		orcas.close_approvals(fake.orca(), LINK, "Decided: the issue moved to ready.")
+		self.assertEqual([("in-progress", []), ("needs-you", [])], [(i["status"], i["comments"]) for i in (own, flag)])
+
+	def sweep(self, fake: FakeItems, decided) -> list[str]:
+		asked = []
+		quietly(orcas.sweep_approvals, fake.orca(), lambda link: asked.append(link) or decided(link))
+		return asked
+
+	def test_the_sweep_closes_an_item_whose_issue_was_decided_and_keeps_one_still_at_idea(self):
+		fake = FakeItems(me="Laurie", bots=("Laurie",))
+		other = "https://github.com/acme/app/issues/42"
+		done = fake.item("Laurie", "Approve: a", APPROVE, status="needs-you")
+		waiting = fake.item("Laurie", "Approve: b", APPROVE.replace(LINK, other), link=other, status="needs-you")
+		asked = self.sweep(fake, lambda link: "Decided: the issue was closed." if link == LINK else None)
+		self.assertEqual({LINK, other}, set(asked))
+		self.assertEqual([("done", ["Decided: the issue was closed."]), ("needs-you", [])],
+			[(i["status"], i["comments"]) for i in (done, waiting)])
+
+	def test_the_sweep_leaves_other_items_alone_and_does_not_ask_about_them(self):
+		fake = FakeItems(me="Laurie", bots=("Laurie",))
+		fake.item("Laurie", "Review of #41", description="my notes")
+		fake.item("Laurie", "#41: t", description=MARK, status="needs-you")
+		self.assertEqual([], self.sweep(fake, lambda link: "Decided"))
+		self.assertEqual(2, len(fake.open()))
+
+	def test_the_sweep_hands_another_bots_item_to_that_bot(self):
+		fake = FakeItems(me="Monica", bots=("Monica", "Laurie"))
+		fake.item("Laurie", "Approve: t", APPROVE, status="needs-you")
+		self.sweep(fake, lambda link: "Decided: the issue was closed.")
+		self.assertEqual(["bot:Laurie"], [s["to"] for s in fake.sent])
+
+	def test_when_orca_refuses_the_sweep_logs_why_and_raises_nothing(self):
+		fake = FakeItems(me="Laurie", bots=("Laurie",))
+		it = fake.item("Laurie", "Approve: t", APPROVE, status="needs-you")
+		fake.fail = {"done", "send"}
+		err = quietly(orcas.sweep_approvals, fake.orca(), lambda link: "Decided: closed.")
+		self.assertEqual("needs-you", it["status"])
+		self.assertIn("orca bot item done: refused", err)
 
 
 class UnreachableTest(unittest.TestCase):

@@ -1,6 +1,7 @@
 """stage issue|pr <id> <stage> [reason]: move an item or a change to a stage by hand or from an agent. The reason is
 commented on it and goes in the run log; a move to needs-human also raises the owner's desktop alert with it and the
-Needs you flag on the bot's card, which a move out of needs-human takes down."""
+Needs you flag on the bot's card, which a move out of needs-human takes down; a move of an issue out of idea takes down
+its Approve item (#125)."""
 from __future__ import annotations
 
 from . import notify, runlog
@@ -39,4 +40,6 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 		notify.needs_human(id, why, **({"link": work[0], "title": work[1]} if work else {}))
 	elif work and "needs-human" in work[2]:
 		notify.left_needs_human(work[0], stage)
+	if kind == "issue" and work and "idea" in work[2] and stage != "idea":
+		notify.left_idea(work[0], stage)
 	return 0
