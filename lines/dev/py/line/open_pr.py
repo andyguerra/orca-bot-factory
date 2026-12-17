@@ -47,7 +47,6 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, branch: 
 	forge.set_stage(pr, "review")
 	tracker.set_stage(item.id, "review")
 	runlog.append(ctx, f"builder-{lane}", f"pr#{pr}", "opened")
-	ws.show(ctx, "review", item.id, item.title, pr)
 	return pr
 
 
@@ -55,5 +54,7 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	if len(args) != 1 or not args[0]:
 		raise Usage("open-pr <item>")
 	repo = worktree.top()
-	print(f"PR={open_pr(ctx, tracker, forge, args[0], worktree.branch(repo), worktree.head(repo))}")
+	pr = open_pr(ctx, tracker, forge, args[0], worktree.branch(repo), worktree.head(repo))
+	print(f"PR={pr}", flush=True)
+	ws.show(ctx, tracker, forge, "review", args[0], pr)
 	return 0

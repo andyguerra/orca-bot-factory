@@ -43,15 +43,7 @@ def _ref(id: str) -> str:
 
 
 def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
-	"""Take the lane's next piece of work, or raise Die: the WIP limit is full, or nothing is ready and unblocked. The run's
-	workspace then shows it, outside the lock (a slow Orca must not hold up another claim)."""
-	got, title = _take(ctx, tracker, forge, lane)
-	ws.show(ctx, "building", got.issue, title, got.pr)
-	return got
-
-
-def _take(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> tuple[Claim, str]:
-	"""The claim and the title of its work."""
+	"""Take the lane's next piece of work, or raise Die: the WIP limit is full, or nothing is ready and unblocked."""
 	station = f"builder-{lane}"
 	with host.lock(ctx.state_dir / f"claim-{lane}.lock", 30) as held:
 		if not held:
@@ -64,7 +56,7 @@ def _take(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> tuple[Clai
 			except (Unverified, Refused):  # still in rework: the next claim takes it again
 				pass
 			runlog.append(ctx, station, f"pr#{pr.id}", "claimed-rework")
-			return Claim("rework", branch_item(pr.branch) or pr.item or "", pr.id, pr.branch), pr.title
+			return Claim("rework", branch_item(pr.branch) or pr.item or "", pr.id, pr.branch)
 
 		limit = lanes.wip_limit(ctx, lane)
 		building = len(lanes.building(tracker, lane))
@@ -94,10 +86,11 @@ def _take(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> tuple[Clai
 			pass
 		tracker.comment(chosen.id, f"🔨 Builder·{lane} claimed this at {datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}.")
 		runlog.append(ctx, station, f"issue#{chosen.id}", "claimed")
-		return Claim("new", chosen.id, "", f"factory/{chosen.id}-{slug(chosen.title, chosen.id)}"), chosen.title
+		return Claim("new", chosen.id, "", f"factory/{chosen.id}-{slug(chosen.title, chosen.id)}")
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	got = claim(ctx, tracker, forge, lanes.check(args[0] if len(args) == 1 else ""))
-	print("\n".join(got.lines()))
+	print("\n".join(got.lines()), flush=True)  # before the label: a slow Orca must not hold back the claim
+	ws.show(ctx, tracker, forge, "building", got.issue, got.pr)
 	return 0

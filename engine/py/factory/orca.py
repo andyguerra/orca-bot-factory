@@ -1,6 +1,7 @@
 """The Orca command line as the scheduler and setup-bots (`orca automations ...`), `factory start` (`orca worktree
 create`), `factory cleanup` (`orca worktree show` and `rm`, `orca agent list`) and the needs-human moves (`orca bot item
-...`, the Needs you flag on a bot's card) use it.
+...`, the Needs you flag on a bot's card) use it, and so does a run that labels its own workspace (`orca worktree set`, `orca
+reference add`).
 
 Tests replace this class with a fake that has the same methods (engine/tests/fakes.py).
 """
@@ -53,7 +54,7 @@ class Orca:
 
 	def run(self, *args: str, input: str | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
 		"""`input` goes to the command's stdin (a `-file -` flag reads it), so free text never passes through a wrapper's
-		argument parsing."""
+		argument parsing. The exception is the title in `set_worktree`: `--display-name` has no file form."""
 		stdin = {"input": input} if input is not None else {"stdin": subprocess.DEVNULL}
 		return subprocess.run([self.exe, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
 			timeout=timeout, **stdin)
@@ -98,23 +99,18 @@ class Orca:
 		except (KeyError, TypeError):
 			return "", (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
 
-	def set_worktree(self, path: str, *, name: str, issue: str, pr: str, status: str) -> str:
+	def set_worktree(self, path: str, *, name: str, status: str) -> str:
 		"""`orca worktree set` (docs/site/content/docs/cli/reference.mdx in github.com/stablyai/orca) on the workspace at `path`:
-		its display name, issue and PR links and board status; the comment it was made with stays. "" when Orca took it, else
-		why not."""
-		args = ["worktree", "set", "--worktree", f"path:{path}", "--display-name", name, "--workspace-status", status]
-		args += ["--issue", issue] if issue else []
-		args += ["--pr", pr] if pr else []
-		try:
-			p = self.run(*args, "--json", timeout=ITEM_TIMEOUT)
-		except (OSError, subprocess.SubprocessError) as e:
-			return f"could not run {self.exe}: {e}"
-		if p.returncode == 0:
-			return ""
-		try:
-			return str(self._json(p)["error"]["message"])
-		except (KeyError, TypeError):
-			return (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
+		its display name and board status; the comment it was made with stays. "" when Orca took it, else why not."""
+		return self._result_of("worktree", "set", "--worktree", f"path:{path}", "--display-name", name,
+			"--workspace-status", status)[1]
+
+	def add_references(self, path: str, urls: list[str]) -> str:
+		"""`orca reference add` (docs/site/content/docs/cli/reference.mdx in github.com/stablyai/orca): link issues and PRs to
+		the workspace at `path` by full web address. Not `worktree set --issue` or `--pr`: in a fork, Orca looks a bare number
+		up in the upstream repository first. Links already there stay (mutateReferences in src/cli/references/reference.ts).
+		"" when Orca took them, else why not."""
+		return self._result_of("reference", "add", *urls, "--worktree", f"path:{path}")[1]
 
 	def worktree(self, selector: str) -> dict | None:
 		"""`orca worktree show --worktree <selector> --json`: Orca's record of a workspace, with its `path` and the ids of
