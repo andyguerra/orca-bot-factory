@@ -16,7 +16,6 @@ ChangeId = NewType("ChangeId", str)
 
 ITEM_MARK = re.compile(r"<!-- factory:item=([A-Za-z0-9_-]+) -->")
 CLOSES = re.compile(r"\b(?:closes|fixes|resolves)\s+#(\d+)", re.IGNORECASE)
-GITHUB_CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)", re.IGNORECASE)  # every form GitHub closes an issue on
 DEPENDS_LINE = re.compile(r"depends on|phụ thuộc", re.IGNORECASE)  # "Phụ thuộc" is what older issues say
 DEPENDENCY = re.compile(r"#(\d+)|\b([A-Z][A-Z0-9]*-\d+)\b")
 BRANCH_ITEM = re.compile(r"factory/(\d+|[A-Z][A-Z0-9]*-\d+)-")  # claim names every factory branch factory/<item>-<slug>
@@ -125,11 +124,6 @@ def item_in(body: str) -> ItemId | None:
 	return ItemId(m.group(1)) if m else None
 
 
-def closed_by(body: str) -> list[str]:
-	"""The issues GitHub would close when a change with this body merges, in order, without repeats."""
-	return list(dict.fromkeys(GITHUB_CLOSING.findall(body)))
-
-
 def branch_item(branch: str) -> ItemId | None:
 	"""The item a factory branch names (`factory/12-fix-it`, `factory/ABC-7-fix-it`), or None for any other branch. The branch
 	is the reliable source of the item: claim writes it, and a change's body can be edited by hand."""
@@ -167,6 +161,7 @@ class Forge(Protocol):
 	def get(self, id: ChangeId) -> Change: ...                  # raises Unverified
 	def query(self, stage: str | None = None, flags: Iterable[str] = ()) -> list[Change]: ...  # open, oldest created first (ties: id)
 	def find_open(self, branch: str) -> Change | None: ...
+	def closes(self, id: ChangeId) -> list[str]: ...            # issues of its repository the forge closes on merge; raises Unverified
 	def merged_since(self, since: str) -> list[Change]: ...
 	def with_flag(self, flag: str) -> list[Change]: ...         # open or merged (not closed unmerged), any age
 	def open(self, branch: str, base: str, title: str, body: str, item: ItemId, flags: Iterable[str]) -> ChangeId: ...

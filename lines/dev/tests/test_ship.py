@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 from factory.errors import Usage
+from factory.ports import Unverified
 from fakegithub import Rig
 from line import ship
 
@@ -328,28 +329,38 @@ class ItemMarkTest(ShipCase):
 		self.assertEqual("PR=7 MERGED", self.only())
 		self.assertEqual(("closed", "open"), (self.gh.items[3]["state"], self.gh.items[13]["state"]))
 
-	def test_a_body_that_would_close_another_issue_merges_nothing_goes_to_needs_human_and_alerts_once(self):
-		"""#113: GitHub closes every issue a closing line names, whether it is a line of its own or prose."""
-		for text in ("Closes #13", "this fixes #13.", "Resolved: #13", "closes #3, fixes #13"):
-			with self.subTest(text=text):
+	def test_a_PR_GitHub_would_close_another_issue_with_merges_nothing_goes_to_needs_human_and_alerts_once(self):
+		"""#113: GitHub's list decides, so a closing word in any form and an issue linked in the sidebar are refused alike."""
+		for closes in ([3, 13], [13]):
+			with self.subTest(closes=closes):
 				self.setUp()
 				self.gh.add_issue(number=13, labels=["factory:building"])
-				self.pr(A, comments=[mark("qa", "pass", A)], body=f"Closes #3\n\n{text}\n\n<!-- factory:item=3 -->")
-				self.assertEqual("PR=7 BLOCKED body would close another issue", self.only())
+				self.pr(A, comments=[mark("qa", "pass", A)], closes=closes)
+				self.assertEqual("PR=7 BLOCKED merge would close another issue", self.only())
 				self.assertEqual([], self.ship())
 				self.assertFalse(self.merged())
 				self.assertEqual({"factory:needs-human"}, self.labels())
 				self.assertEqual(("open", "open"), (self.gh.items[3]["state"], self.gh.items[13]["state"]))
 				self.assertEqual([("pr#7", "blocked:closes-other")], self.results())
-				self.assertEqual([("7", "PR's body would also close #13, not only its item 3; not merged, so no other issue is closed. "
-					"Send it to rework: remove that closing line from the summary")], self.rig.alerts)
+				self.assertEqual([("7", "merging this PR would also close #13, not only its item 3; not merged, so no other issue is closed. "
+					"Send it to rework: reword the summary, or unlink the issue in the PR's sidebar")], self.rig.alerts)
 
-	def test_closing_lines_that_name_only_the_item_and_mentions_of_others_merge(self):
+	def test_a_PR_GitHub_would_close_only_the_item_with_merges_whatever_the_body_says(self):
 		self.gh.add_issue(number=13, labels=["factory:building"])
-		self.pr(A, comments=[mark("qa", "pass", A)],
-			body="Closes #3\nFIXES #3\nResolved #3\n\nSee #13, after #13, related to #13.\n\n<!-- factory:item=3 -->")
+		self.pr(A, comments=[mark("qa", "pass", A)], closes=[3, "acme/other#13"],
+			body="Closes #3\n\nA stray `fixes #13` in a code span.\n\n<!-- factory:item=3 -->")
 		self.assertEqual("PR=7 MERGED", self.only())
 		self.assertEqual(("closed", "open"), (self.gh.items[3]["state"], self.gh.items[13]["state"]))
+
+	def test_without_GitHubs_list_nothing_merges_and_the_PR_stays_approved(self):
+		self.pr(A, comments=[mark("qa", "pass", A)], closes=[3])
+		self.gh.graphql_errors = True
+		with self.assertRaises(Unverified):
+			self.ship()
+		self.assertFalse(self.merged())
+		self.assertEqual(({"factory:approved"}, [], []), (self.labels(), self.results(), self.rig.alerts))
+		self.gh.graphql_errors = False
+		self.assertEqual("PR=7 MERGED", self.only())
 
 
 class CarriedTest(ShipCase):
