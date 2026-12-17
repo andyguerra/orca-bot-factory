@@ -66,7 +66,7 @@ class Orca:
 				stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", start_new_session=not host.WINDOWS) as p:
 			try:
 				out, err = p.communicate(input, timeout=timeout or CALL_TIMEOUT)
-			except subprocess.TimeoutExpired:
+			except BaseException:  # the timeout, and Ctrl-C, which does not reach the command's own session on POSIX
 				_kill_tree(p)
 				p.communicate()
 				raise
@@ -103,8 +103,8 @@ class Orca:
 	def create_worktree(self, *, repo: str, base: str, name: str, comment: str) -> tuple[str, str]:
 		"""`orca worktree create` (docs/site/content/docs/cli/reference.mdx in github.com/stablyai/orca): (path, "") of the
 		new workspace, or ("", why) when Orca refuses. Run from a bot's session, Orca records that bot as its owner. Past
-		CREATE_TIMEOUT it raises subprocess.TimeoutExpired; Orca may still make the workspace later, and the next
-		`factory start` sweep removes it (cleanup.py)."""
+		CREATE_TIMEOUT it raises subprocess.TimeoutExpired; Orca may still make the workspace later, and a
+		`factory start` sweep removes it as any other stale one (cleanup.py)."""
 		try:
 			p = self.run("worktree", "create", "--repo", f"path:{repo}", "--base-branch", base, "--name", name,
 				"--comment", comment, "--json", timeout=CREATE_TIMEOUT)
@@ -124,9 +124,10 @@ class Orca:
 	def worktree(self, selector: str) -> dict | None:
 		"""`orca worktree show --worktree <selector> --json`: Orca's record of a workspace, with its `path` and the ids of
 		its worker workspaces in `childWorktreeIds` (src/cli/workspaces/workspace-format.ts in github.com/stablyai/orca);
-		None when Orca does not know it or does not answer."""
+		None when Orca does not know it. Past CALL_TIMEOUT it raises subprocess.TimeoutExpired: a caller that deletes on
+		None must not take a hung Orca for that."""
 		try:
-			p = self._call("worktree", "show", "--worktree", selector, "--json")
+			p = self.run("worktree", "show", "--worktree", selector, "--json")
 			d = self._json(p)
 			return d["result"]["worktree"] if p.returncode == 0 and isinstance(d["result"]["worktree"], dict) else None
 		except (OSError, KeyError, TypeError):
@@ -321,7 +322,7 @@ def _kill_tree(p: subprocess.Popen) -> None:
 	else:
 		try:
 			os.killpg(p.pid, signal.SIGKILL)
-		except ProcessLookupError:
+		except (ProcessLookupError, PermissionError):  # already gone; macOS may say EPERM when only a zombie is left
 			pass
 
 

@@ -15,6 +15,7 @@ until then it and every workspace above it stay. A worker that stays keeps its b
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -89,7 +90,7 @@ def _remove_worktree(orca: Orca, d: Path) -> str:
 
 
 def _children(orca: Orca, d: Path) -> list[Path]:
-	"""The worker workspaces Orca lists under `d`."""
+	"""The worker workspaces Orca lists under `d`. Raises subprocess.TimeoutExpired when Orca does not answer."""
 	paths = []
 	for id in (orca.worktree(f"path:{d.as_posix()}") or {}).get("childWorktreeIds") or []:
 		child = orca.worktree(f"id:{id}")
@@ -121,8 +122,11 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 			why = _working(orca, d)
 			running = bool(why)
 		if not why:  # workers before their parent, so none is left under a removed parent; a kept parent keeps them all
-			running = any([clean_one(child, worker=True) for child in _children(orca, d)])
-			why = "a worker under it has not finished" if running else ""
+			try:
+				running = any([clean_one(child, worker=True) for child in _children(orca, d)])
+				why = "a worker under it has not finished" if running else ""
+			except subprocess.TimeoutExpired:
+				running, why = True, "Orca does not say whether it has workers"
 		if why and worker:  # untouched: its agent may still be building there, or its uncommitted work is not done
 			return running
 		if why:
