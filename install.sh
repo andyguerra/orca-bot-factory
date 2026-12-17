@@ -94,6 +94,7 @@ Next:
   1. Edit factory/config.sh and factory/stations.tsv (bots, models, schedule).
   2. factory/bin/factory test            # the Python tests; then bash factory/tests/<name>-test.sh, each should print PASS
   3. factory/bin/setup-github.sh         # labels (and, for the dev line, the board and digest issue)
+     Dev line: then factory/bin/factory setup-gitleaks   # the secret scanner the gate needs, once per clone
   4. Create the bots in Orca and copy their souls from bots/ (docs/INSTALL.md, step 4)
   5. Commit factory/, then factory/bin/factory setup-bots   # one Nhịp automation, every 5 minutes
      (Windows: Git for Windows and Python 3, then: py -3 -m pip install tzdata; from cmd or PowerShell run factory\bin\factory.cmd)

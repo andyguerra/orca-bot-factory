@@ -1,7 +1,7 @@
 # Factory changelog
-The Improver records each change: date · why (which run/feedback) · what changed · how it is measured · result after 5 runs.
+Each change is recorded by its builder: date · why (which run/feedback) · what changed · how it is measured · result after 5 runs (written in by a builder, from the Improver's results issue).
 
-**New entries (since 2026-11-29) live in `factory/changelog/`, one file per change `<YYYY-MM-DD>-<issue>.md`** (file name order is the right order). This file only keeps the history up to 2026-11-29, written in Vietnamese at the time; no PR edits it any more.
+**New entries (since 2026-11-29) live in `factory/changelog/`, one file per change `<YYYY-MM-DD>-<issue>.md`** (file name order is the right order). This file only keeps the history up to 2026-11-29, written in Vietnamese at the time; no PR adds entries to it any more.
 
 - 2026-11-27 · khởi tạo nhà máy (theo thiết kế "Bot Factory cá nhân").
 - 2026-11-27 · smoke test: dây chuyền chạy trọn một vòng

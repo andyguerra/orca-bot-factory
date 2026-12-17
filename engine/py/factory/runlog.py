@@ -6,6 +6,7 @@ the same table Bot Metrics uses for older lines. A new station or result goes he
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timezone
 from typing import Iterator
@@ -18,7 +19,7 @@ _SAME_WORD = {"opened", "moved", "pass", "changes", "failed", "blocked", "merged
 _OUTCOME = {"claimed": "claimed", "claimed-rework": "claimed", "noship": "changes", "fail": "failed",
 	"deps-error": "failed", "skipped-deps": "skipped", "wip-full": "skipped", "skip-grace": "skipped",
 	"yielded": "released", "escalated": "handed-off", "needs-mouse": "needs-human", "stuck": "needs-human",
-	"item-not-closed": "needs-human"}
+	"item-not-closed": "needs-human", "proposed": "opened", "recovered": "released", "recovered-pr": "info"}
 _BOARD_PLACE = {"idea": "plan", "design": "plan", "arch": "plan", "ready": "ready", "building": "build",
 	"rework": "build", "review": "review", "qa": "qa", "approved": "ship"}
 
@@ -46,7 +47,7 @@ def _place(role: str, word: str, outcome: str) -> str | None:
 	if role == "gate":
 		return "build"
 	if role == "build":
-		return "review" if outcome == "opened" else "build"
+		return {"opened": "review", "recovered": "ready", "recovered-pr": "review"}.get(word, "build")
 	return None
 
 
@@ -76,7 +77,12 @@ def _rounds(n: str) -> int | float:
 
 def append(ctx: Context, station: str, ref: str, result: str, rounds: str = "0", note: str = "",
 		now: datetime | None = None) -> dict:
-	"""Write one line. `ws` names the run's worktree (bot-<station>-<time>) so Bot Metrics can tie its tokens to the task."""
+	"""Write one line. `ws` names the run's worktree (bot-<station>-<time>) so Bot Metrics can tie its tokens to the task;
+	`session` is the Orca session id of the chat that ran the command, so `factory where` finds the chat (#76). Orca gives
+	ORCA_AGENT_SESSION_ID to every chat, whichever agent it runs (childIdentity in
+	src/main/runtime/agent-session/environment/structured-session-child-env.ts; a Codex chat on a shared server gets it
+	per thread, src/main/codex/app-server/shared-servers/codex-shared-server-key.ts), and keeps it out of agents in a
+	terminal (src/main/ipc/pty/host-env/spawn-env-keys.ts, all in github.com/stablyai/orca)."""
 	role, outcome, place = words(station, result, ref)
 	t = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
 	line: dict = {"schema": "bot-run-log/1", "time": t, "station": station, "ref": ref, "result": result,
@@ -88,6 +94,9 @@ def append(ctx: Context, station: str, ref: str, result: str, rounds: str = "0",
 	ws = ctx.repo_root.name
 	if ws.startswith("bot-"):
 		line["ws"] = ws
+	session = os.environ.get("ORCA_AGENT_SESSION_ID")
+	if session:
+		line["session"] = session
 	with open(ctx.runs, "a", encoding="utf-8", newline="\n") as f:
 		f.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
 	return line

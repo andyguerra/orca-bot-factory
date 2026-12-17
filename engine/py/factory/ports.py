@@ -18,6 +18,7 @@ ITEM_MARK = re.compile(r"<!-- factory:item=([A-Za-z0-9_-]+) -->")
 CLOSES = re.compile(r"\b(?:closes|fixes|resolves)\s+#(\d+)", re.IGNORECASE)
 DEPENDS_LINE = re.compile(r"depends on|phụ thuộc", re.IGNORECASE)  # "Phụ thuộc" is what older issues say
 DEPENDENCY = re.compile(r"#(\d+)|\b([A-Z][A-Z0-9]*-\d+)\b")
+BRANCH_ITEM = re.compile(r"factory/(\d+|[A-Z][A-Z0-9]*-\d+)-")  # claim names every factory branch factory/<item>-<slug>
 VERDICT_MARK = re.compile(r"\A<!-- factory:([a-z]+):([a-z-]+)(?: sha=([0-9a-f]{40}))? -->")
 
 
@@ -120,6 +121,13 @@ def item_in(body: str) -> ItemId | None:
 	if marks:
 		return ItemId(marks[-1])
 	m = CLOSES.search(body)
+	return ItemId(m.group(1)) if m else None
+
+
+def branch_item(branch: str) -> ItemId | None:
+	"""The item a factory branch names (`factory/12-fix-it`, `factory/ABC-7-fix-it`), or None for any other branch. The branch
+	is the reliable source of the item: claim writes it, and a change's body can be edited by hand."""
+	m = BRANCH_ITEM.match(branch)
 	return ItemId(m.group(1)) if m else None
 
 

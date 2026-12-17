@@ -399,8 +399,9 @@ class StartTest(ScenarioTest):
 		lease.write(r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
 		cls.shared = r.wt / ".targets" / "test"
 		cls.out, cls.err, cls.orca = io.StringIO(), io.StringIO(), FakeOrca()
-		cls.first = workspace.start(r.ctx(), "test", "qa:1000", out=cls.out, err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
-			orca=cls.orca)
+		with mock.patch.dict(os.environ, {lease.SESSION_ENV: "chat-1"}):
+			cls.first = workspace.start(r.ctx(), "test", "qa:1000", out=cls.out, err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
+				orca=cls.orca)
 		cls.first_has_run_md = (cls.first / "factory" / "RUN.md").is_file()
 		cls.first_target_is_shared = os.path.samefile(cls.first / "target", cls.shared)
 		cls.first_target_is_link = host.is_link(cls.first / "target")
@@ -460,6 +461,7 @@ class StartTest(ScenarioTest):
 
 	def test_the_lease_is_marked_started(self):
 		self.assertIn("started", lease.read(self.r.ctx().state_dir, "qa"))
+		self.assertEqual("chat-1", lease.read(self.r.ctx().state_dir, "qa")["session"])
 
 
 class LeaseStartTest(ScenarioTest):

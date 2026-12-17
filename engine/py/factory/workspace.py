@@ -86,7 +86,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 
 	if token:
 		try:
-			lease.start(ctx.state_dir, lease.Token.parse(token))
+			lease.start(ctx.state_dir, lease.Token.parse(token), session=os.environ.get(lease.SESSION_ENV, ""))
 		except (lease.BadToken, OSError) as e:
 			print(f"factory: warning: could not mark lease {token} started: {e}", file=err)
 
