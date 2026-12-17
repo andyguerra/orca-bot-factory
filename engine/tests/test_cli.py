@@ -243,6 +243,7 @@ class ReaderLeavesEarlyTest(unittest.TestCase):
 		from factory import host
 		with TempRepo() as r:
 			r.publish()
+			r.install_code()
 			launcher = r.factory / "bin" / ("factory.cmd" if host.WINDOWS else "factory")
 			p = subprocess.Popen([str(launcher), "start", "review"], cwd=r.tmp, env=r.fake_orca_env(), stdout=subprocess.PIPE,
 				stderr=subprocess.PIPE)

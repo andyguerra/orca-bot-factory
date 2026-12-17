@@ -36,16 +36,15 @@ class FakeReleases:
 		return github.Client(token=lambda: "t", transport=self.transport)
 
 
+def factory_repo() -> TempRepo:
+	"""The factory's own repo: the only one the watch is for."""
+	repo = TempRepo()
+	(repo.root / "engine").mkdir()
+	(repo.root / "install.sh").touch()
+	return repo
+
+
 class Case(unittest.TestCase):
-	def setUp(self):
-		self.repo = TempRepo()
-		self.ctx = self.repo.ctx()
-		(self.ctx.repo_root / "engine").mkdir()  # the factory's own repo: the only one the watch is for
-		(self.ctx.repo_root / "install.sh").touch()
-
-	def tearDown(self):
-		self.repo.close()
-
 	def mark(self, name: str, text: str, encoding: str = "utf-8") -> None:
 		(self.ctx.state_dir / name).write_bytes(text.encode(encoding))
 
@@ -54,6 +53,16 @@ class Case(unittest.TestCase):
 
 
 class OrcaReleasesTest(Case):
+	@classmethod
+	def setUpClass(cls):
+		cls.repo = factory_repo()
+		cls.addClassCleanup(cls.repo.close)
+		cls.ctx = cls.repo.ctx()
+
+	def setUp(self):
+		(self.repo.root / "install.sh").touch()
+		(self.ctx.state_dir / "orca-last-version").unlink(missing_ok=True)
+
 	def test_no_mark_a_release_in_the_last_4_weeks_is_news(self):
 		self.assertEqual(0, self.news(release("v1.4.310", "2026-11-20T10:00:00Z")))
 
@@ -111,9 +120,13 @@ class UpstreamTest(Case):
 	"""Orca is quiet in every test here, so the exit code is the upstream check's."""
 
 	def setUp(self):
-		super().setUp()
+		self.repo = factory_repo()
+		self.ctx = self.repo.ctx()
 		self.mark("orca-last-version", "v1.4.310")
 		self.repo.publish()
+
+	def tearDown(self):
+		self.repo.close()
 
 	def add_upstream(self) -> None:
 		upstream = self.repo.tmp / "upstream.git"
