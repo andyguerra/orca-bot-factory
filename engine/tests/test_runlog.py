@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
+import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -128,6 +130,20 @@ class RunLogTest(unittest.TestCase):
 			got = lines(r.ctx().runs)
 			self.assertEqual([("review", "pr#4", "pass", "qa", 1, "from bash")],
 				[(x["station"], x["ref"], x["result"], x["place"], x["rounds"], x["note"]) for x in got])
+
+	def test_two_processes_appending_lose_no_line(self):
+		"""On Windows a plain append can overwrite another writer's line (#19); `host.append_line` must not."""
+		with TempRepo() as r:
+			target = r.tmp / "race.log"
+			code = ("import sys; from pathlib import Path; from factory import host\n"
+				"for i in range(500): host.append_line(Path(sys.argv[1]), sys.argv[2] + str(i) + '\\n')")
+			env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(host.__file__).parent.parent), os.environ.get("PYTHONPATH", "")])}
+			procs = [subprocess.Popen([sys.executable, "-c", code, str(target), tag], env=env) for tag in ("a", "b")]
+			for p in procs:
+				self.assertEqual(0, p.wait(timeout=120))
+			got = target.read_text(encoding="utf-8").splitlines()
+			self.assertEqual(1000, len(got))
+			self.assertEqual({f"{t}{i}" for t in "ab" for i in range(500)}, set(got))
 
 
 if __name__ == "__main__":
