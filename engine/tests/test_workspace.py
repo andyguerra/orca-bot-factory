@@ -15,6 +15,7 @@ import unittest
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from factory import brief, cleanup, host, lease, runlog, workspace
 from factory.config import Config
@@ -396,8 +397,9 @@ class StartTest(ScenarioTest):
 		lease.write(r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
 		cls.shared = r.wt / ".targets" / "test"
 		cls.out, cls.err, cls.orca = io.StringIO(), io.StringIO(), FakeOrca()
-		cls.first = workspace.start(r.ctx(), "test", "qa:1000", out=cls.out, err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
-			orca=cls.orca)
+		with mock.patch.dict(os.environ, {lease.SESSION_ENV: "chat-1"}):
+			cls.first = workspace.start(r.ctx(), "test", "qa:1000", out=cls.out, err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
+				orca=cls.orca)
 		cls.first_has_run_md = (cls.first / "factory" / "RUN.md").is_file()
 		cls.first_target_is_shared = os.path.samefile(cls.first / "target", cls.shared)
 		cls.first_target_is_link = host.is_link(cls.first / "target")
@@ -413,7 +415,7 @@ class StartTest(ScenarioTest):
 	def test_asks_orca_for_a_workspace_named_after_the_station_and_the_time(self):
 		"""workspace: finishes"""
 		self.assertEqual({"repo": self.r.root.as_posix(), "base": "origin/main", "name": "bot-test-20261209T100000",
-			"comment": "test run"}, self.orca.worktrees[0])
+			"comment": "test run · orca_session_id:chat-1"}, self.orca.worktrees[0])
 		self.assertEqual("bot-test-20261209T100000", self.first.name)
 
 	def test_run_log_lines_written_in_the_workspace_name_it(self):
@@ -457,6 +459,7 @@ class StartTest(ScenarioTest):
 
 	def test_the_lease_is_marked_started(self):
 		self.assertIn("started", lease.read(self.r.ctx().state_dir, "qa"))
+		self.assertEqual("chat-1", lease.read(self.r.ctx().state_dir, "qa")["session"])
 
 
 class LeaseStartTest(ScenarioTest):

@@ -32,7 +32,8 @@ The `orca` command ships inside the app: `/Applications/Orca.app/Contents/Resour
 5. Dev line only: the repo needs `tools/dev/verify.sh` (build and test, non-zero on failure; `factory gate` runs it
    instead of CI), an `AGENTS.md` at the root, and `.github/ISSUE_TEMPLATE/factory.md`.
 6. Run the tests: `factory/bin/factory test`, then `for t in factory/tests/*-test.sh; do bash "$t" >/dev/null || echo "FAILED $t"; done`.
-7. `gh auth refresh -s project && factory/bin/setup-github.sh`.
+7. `gh auth refresh -s project && factory/bin/setup-github.sh`. Dev line: then `factory/bin/factory setup-gitleaks`, once per
+   clone; `factory gate` stops without it.
 8. Bots: every bot named in `stations.tsv` must exist in Orca (`orca bot list`). The owner creates missing ones;
    their souls are in `~/orca-bot-factory/bots/<name>/SOUL.md`. Never press Create or approve anything for the owner.
 9. Commit `factory/` to the base branch and push. Station runs work in fresh worktrees of `origin/<base>`.

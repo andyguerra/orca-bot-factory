@@ -17,6 +17,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 from factory import cli, host, lease, setup_bots, stations, tick
+from factory.orca import Orca
 from factorytest import TempRepo
 from fakes import FakeOrca
 
@@ -243,6 +244,26 @@ class DispatchTest(TickCase):
 		self.assertEqual(("claude", "opus"), (r.created(1)["agent"], r.created(1)["model"]))
 
 
+class ChatIdleTest(unittest.TestCase):
+	"""Orca.chat_idle_since over the answers Orca 1.4.309 gives (times in milliseconds)."""
+
+	def idle(self, state: str | None, *, chat: str = "c1", code: int = 0) -> float | None:
+		answers = {"agent": {"orcaSessionId": "c1", "kind": "chat", "entries": [], **({"state": state} if state else {})},
+			"bot": {"chats": [{"id": "c0", "lastActivityAt": 9000}, {"id": chat, "lastActivityAt": 5000}]}}
+		orca = Orca("orca")
+		orca.run = lambda *a, **kw: subprocess.CompletedProcess(a, code, json.dumps({"result": answers[a[0]]}), "")
+		return orca.chat_idle_since("Dinesh", "c1")
+
+	def test_a_chat_is_idle_only_when_no_turn_of_it_runs(self):
+		self.assertEqual([None, None, None], [self.idle(s) for s in ("working", "blocked", "waiting")])
+		self.assertEqual(5.0, self.idle("done"))
+		self.assertEqual(5.0, self.idle(None), "its process died in the middle of a turn")
+
+	def test_an_unknown_chat_or_a_failed_read_is_no_answer(self):
+		self.assertIsNone(self.idle("done", chat="c2"))
+		self.assertIsNone(self.idle("done", code=1))
+
+
 class LeaseTest(TickCase):
 	def setUp(self):
 		super().setUp()
@@ -264,6 +285,52 @@ class LeaseTest(TickCase):
 		r.lease("qa", "2026-11-30 09:43", "codex", started=True)
 		r.tick("2026-11-30 10:03")
 		self.assertEqual(0, r.creates())
+		self.assertTrue(r.has_lease("qa"))
+
+	def started(self, key: str, when: str, session: str = "chat-1") -> None:
+		"""A started run in chat `session`, whose automation Orca no longer lists."""
+		self.r.lease(key, when, "opus")
+		lease.start(self.r.state, lease.Token(key, at(when)), session=session)
+
+	def test_a_run_whose_turn_ended_but_wakes_again_keeps_its_lease(self):
+		"""#118's builder on 2026-12-15: dispatched 16:15, its turn ended 16:26 with the gate in the background, Orca dropped
+		its automation, it woke and committed at 16:35. No release and no second run at any tick of it."""
+		r = self.r
+		r.table("bs|Dinesh|Build|opus:opus|high|15,45 * * * *|10|pre-yes.sh|builder-sonnet|-")
+		r.setslot("bs", "2026-12-15 16:15")
+		self.started("bs", "2026-12-15 16:15")
+		for now, idle in (("16:25", None), ("16:30", "16:26"), ("16:34", "16:26"), ("16:40", None), ("17:05", "16:43")):
+			r.orca.idle_since = {("Dinesh", "chat-1"): at(f"2026-12-15 {idle}")} if idle else {}
+			r.tick(f"2026-12-15 {now}")
+		self.assertIn(("chat", "Dinesh", "chat-1"), r.orca.events)
+		self.assertEqual(([], 0), (r.runs("lease-ended"), r.creates()))
+		self.assertTrue(r.has_lease("bs"))
+
+	def test_a_review_still_working_after_an_hour_keeps_its_lease(self):
+		"""A review writes nothing in its workspace until its verdict; its chat is the only sign of life."""
+		r = self.r
+		r.table(REVIEW)
+		self.started("rv", "2026-11-30 09:00")
+		r.tick("2026-11-30 10:03")
+		self.assertIn(("chat", "Gilfoyle", "chat-1"), r.orca.events)
+		self.assertEqual(([], 0), (r.runs("lease-ended"), r.creates()))
+		self.assertTrue(r.has_lease("rv"))
+
+	def test_a_run_whose_chat_is_over_and_quiet_for_45_minutes_has_ended(self):
+		"""#56: kept at minute 45 of the quiet, released and dispatched again after it"""
+		r = self.r
+		self.started("qa", "2026-11-30 09:00")
+		r.orca.idle_since = {("Big Head", "chat-1"): at("2026-11-30 09:17")}
+		r.tick("2026-11-30 10:02")
+		self.assertTrue(r.has_lease("qa"))
+		r.tick("2026-11-30 10:03")
+		self.assertEqual((1, 1), (len(r.runs("lease-ended")), r.creates()))
+
+	def test_a_started_lease_without_a_session_waits_for_its_ttl(self):
+		r = self.r
+		self.started("qa", "2026-11-30 09:00", session="")
+		r.orca.idle_since = {("Big Head", ""): at("2026-11-30 09:01")}
+		r.tick("2026-11-30 10:03")
 		self.assertTrue(r.has_lease("qa"))
 
 	def test_unstarted_and_unlisted_is_released_after_15_minutes(self):

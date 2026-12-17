@@ -76,6 +76,7 @@ repository. Check them, and edit the rest of `factory/config.sh`:
 ```sh
 gh auth refresh -s project          # the board needs the project scope
 factory/bin/setup-github.sh
+factory/bin/factory setup-gitleaks  # dev line: the pinned secret scanner the gate runs, once per clone
 ```
 
 This creates the labels (`factory:ready`, `factory:review`, `size:S`, `risk:*`…), a GitHub Project
@@ -210,3 +211,8 @@ make.
 - **The disk fills up:** each run deletes its worktree when it finishes (`factory cleanup`), and `factory start` sweeps old `bot-*`
   worktrees after `FACTORY_WT_MAX_AGE_HOURS`. Shared build folders are capped by `FACTORY_TARGET_MAX_GB`.
 - **A model is out of limit:** the chain in `stations.tsv` moves to the next model on its own.
+- **A builder died mid-run:** `factory has-work` notices once the lane is full and the dead run's lease is gone: it opens
+  the PR if the branch already passed the gate, else moves the issue back to `ready` with a 🩺 comment. To read what a
+  Claude-run bot was doing, open the newest `~/.claude/projects/C--Users-<user>--orca-bots-<bot>/<session>.jsonl`: Orca runs
+  each bot in its home `~/.orca/bots/<bot>` (`src/main/bots/bot-home.ts` in github.com/stablyai/orca) and reads Claude
+  transcripts from that folder's bucket under `~/.claude/projects` (`src/main/native-chat/session-file-resolver.ts`).

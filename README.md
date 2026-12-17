@@ -37,6 +37,7 @@ git clone https://github.com/ngoclinh93qt/orca-bot-factory ~/orca-bot-factory
 ~/orca-bot-factory/install.sh --line dev /path/to/your-repo   # then edit factory/config.sh and stations.tsv
 cd /path/to/your-repo
 gh auth refresh -s project && factory/bin/setup-github.sh      # labels, board, digest issue
+factory/bin/factory setup-gitleaks                             # the secret scanner the gate needs, once per clone
 # create the nine bots in Orca and copy their souls from bots/
 factory/bin/factory setup-bots                                 # one scheduler, every 5 minutes
 ```
@@ -62,7 +63,8 @@ steps, for a repository Orca already knows.
    lets only you create bots, so the panel gives you a prompt to paste into any bot's chat: it offers
    one card per missing bot, and you press **Create bot** on each. **Apply souls** then writes each
    bot's SOUL.md (the old one is kept as SOUL.orig.md).
-5. **GitHub**: `setup-github.sh` (labels, board, digest issue).
+5. **GitHub**: `setup-github.sh` (labels, board, digest issue). For the dev line, also run
+   `factory/bin/factory setup-gitleaks` in a terminal, once per clone: the panel does not run it.
 6. **Go live**: once `factory/` is committed and pushed, `factory setup-bots` creates the one Nhịp
    automation. **Pause** and **Resume** stop and restart dispatching.
 

@@ -66,7 +66,7 @@ class HasMedicTest(unittest.TestCase):
 		self.assertEqual(0, self.medic())
 
 	def test_a_lease_released_for_its_TTL_or_a_run_that_never_started_needs_the_medic(self):
-		for result in ("lease-ttl", "lease-unstarted"):
+		for result in ("lease-ttl", "lease-unstarted", "lease-ended"):
 			self.rig.reset()
 			self.log("nhip", result)
 			self.assertEqual(0, self.medic(), result)

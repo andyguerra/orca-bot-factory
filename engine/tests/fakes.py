@@ -27,6 +27,11 @@ class FakeOrca:
 		self.removed_worktrees: list[str] = []    # the path of each workspace remove_worktree removed
 		self.fail_rm = ""                         # when set, remove_worktree refuses with this message
 		self.agent_states: dict[str, list[str]] = {}  # workspace path (posix) -> the states of its agents, as `worktree ps` shows them
+		self.labels: list[dict] = []              # the path and fields of each set_worktree call
+		self.fail_set = ""                        # when set, set_worktree refuses with this message
+		self.references: list[tuple[str, list[str]]] = []  # the path and addresses of each add_references call
+		self.fail_reference = ""                  # when set, add_references refuses with this message
+		self.idle_since: dict[tuple[str, str], float] = {}  # (bot, session) -> last activity of a chat whose turn is over; others: None
 		self._n = 0
 
 	def automations(self) -> dict | None:
@@ -44,6 +49,16 @@ class FakeOrca:
 		if self.fail_worktree:
 			return "", self.fail_worktree
 		return make_worktree(kw["repo"], kw["base"], kw["name"]).as_posix(), ""
+
+	def set_worktree(self, path: str, **kw) -> str:
+		self.events.append(("set_worktree", path))
+		self.labels.append({"path": path, **kw})
+		return self.fail_set
+
+	def add_references(self, path: str, urls: list[str]) -> str:
+		self.events.append(("add_references", path))
+		self.references.append((path, urls))
+		return self.fail_reference
 
 	@staticmethod
 	def id_of(path: Path) -> str:
@@ -63,6 +78,10 @@ class FakeOrca:
 		"""The agents of an existing folder, from `agent_states`."""
 		self.events.append(("agents", path))
 		return [{"state": s} for s in self.agent_states.get(path, [])] if Path(path).is_dir() else None
+
+	def chat_idle_since(self, bot: str, session: str) -> float | None:
+		self.events.append(("chat", bot, session))
+		return self.idle_since.get((bot, session))
 
 	def remove_worktree(self, selector: str) -> str:
 		"""Removes the git worktree at `path:<path>` as Orca does; `fail_rm` is Orca's refusal instead."""
