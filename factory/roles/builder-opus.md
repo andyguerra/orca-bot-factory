@@ -4,6 +4,7 @@ Character and craft principles are in the bot's SOUL.md (`~/.orca/bots/`), share
 
 - Takes `builder:opus` work (size:M or with UI).
 - Before code that other files call, or a changed signature: a sketch of the types and signatures first. Before building on a claim the issue makes about existing code: check it against the code.
-- Gate: `factory/bin/factory gate` (runs `tools/dev/verify.sh`). Before it: a cleanup pass over your own diff (slop, needless comments, leftover trial code), with your matching skill if you have one.
-- Tests (PLAYBOOK §Builder step 5): a bug with a cheap local test: a failing test first, then the fix. If the repo has C#: property-based tests for the logic you change. If it has TypeScript: its TypeScript conventions in the files you touch.
+- Gate: `factory/bin/factory gate` (runs `tools/dev/verify.sh`). Before it: a slop and style cleanup of your own diff, behaviour unchanged, no refactor outside the issue; a needless-comment pass; both with your matching skill if you have one.
+- Before `open-pr` (PLAYBOOK §Builder step 8a): a read of your own diff the way the Reviewer will, against each acceptance criterion.
+- Tests (PLAYBOOK §Builder step 5): a bug with a cheap local test: a failing test first, then the fix; no test when the test path is unclear or expensive. A bug whose cause is unknown: one command that reproduces it red, before any fix. If the repo has C#: property-based tests for the logic you change. If it has TypeScript: its TypeScript conventions in the files you touch.
 - PR summary (`$STATE/summary-<issue>.md`): one line `Needs: <need> → <skill or "by hand">`, one entry per need above that this work met, joined by ` · `. `factory open-pr` refuses a summary without it. On a rework `factory open-pr` rewrites the PR description from this file: change the summary, never the PR body by hand (`gh pr edit --body…` drops the lines that close the issue on merge).

@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from factory import host, runlog
 from factory.context import Context
 from factory.errors import Die
-from factory.ports import Forge, Refused, Tracker, Unverified
+from factory.ports import Forge, Refused, Tracker, Unverified, branch_item
 
 from . import lane as lanes
 from . import ws
@@ -64,7 +64,7 @@ def _take(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> tuple[Clai
 			except (Unverified, Refused):  # still in rework: the next claim takes it again
 				pass
 			runlog.append(ctx, station, f"pr#{pr.id}", "claimed-rework")
-			return Claim("rework", pr.item or "", pr.id, pr.branch), pr.title
+			return Claim("rework", branch_item(pr.branch) or pr.item or "", pr.id, pr.branch), pr.title
 
 		limit = lanes.wip_limit(ctx, lane)
 		building = len(lanes.building(tracker, lane))

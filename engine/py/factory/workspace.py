@@ -74,7 +74,7 @@ def _share_build_folder(ctx: Context, main: Path, station: str, worktree: Path, 
 def _comment(station: str) -> str:
 	"""The workspace's Orca comment: the station, and the Orca session id of the chat running it (ORCA_AGENT_SESSION_ID), which
 	`orca agent show <id>` resolves to that chat. Orca has no link from a workspace to the chat that made it (#68)."""
-	session = os.environ.get("ORCA_AGENT_SESSION_ID", "")
+	session = os.environ.get(lease.SESSION_ENV, "")
 	return f"{station} run" + (f" · orca_session_id:{session}" if session else "")
 
 
@@ -92,7 +92,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 
 	if token:
 		try:
-			lease.start(ctx.state_dir, lease.Token.parse(token))
+			lease.start(ctx.state_dir, lease.Token.parse(token), session=os.environ.get(lease.SESSION_ENV, ""))
 		except (lease.BadToken, OSError) as e:
 			print(f"factory: warning: could not mark lease {token} started: {e}", file=err)
 

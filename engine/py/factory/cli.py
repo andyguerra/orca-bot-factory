@@ -93,7 +93,10 @@ def _lease(args: list[str]) -> int:
 	except lease.BadToken as e:
 		raise Die(str(e)) from e
 	state = context.load(FACTORY_DIR).state_dir
-	(lease.start if args[0] == "start" else lease.done)(state, tok)
+	if args[0] == "start":
+		lease.start(state, tok, session=os.environ.get(lease.SESSION_ENV, ""))
+	else:
+		lease.done(state, tok)
 	return 0
 
 

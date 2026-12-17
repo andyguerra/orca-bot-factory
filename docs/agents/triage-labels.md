@@ -12,4 +12,4 @@ The skills speak in terms of five canonical triage roles. This repo maps them on
 
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
 
-`factory:ready` puts the issue in front of the factory's builder bots. Give it exactly one stage label, plus `size:S` or `size:M` and `builder:sonnet` (size:S) or `builder:opus` (size:M or `ui`), as `lines/dev/PLAYBOOK.md` (Navigator, step 2) requires. Remove `factory:idea` when moving an issue to `factory:ready`.
+`factory:ready` puts the issue in front of the factory's builder bots. Give it exactly one stage label, plus `size:S` or `size:M` and `builder:opus`, as `lines/dev/PLAYBOOK.md` (Navigator, step 2) requires. This install has one builder, on Opus, for every size: an issue labelled `builder:sonnet` is never built here. Remove `factory:idea` when moving an issue to `factory:ready`.

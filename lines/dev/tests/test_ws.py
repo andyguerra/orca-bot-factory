@@ -52,7 +52,7 @@ class WorkspaceLabelTest(unittest.TestCase):
 		self.gh.add_issue(number=7, title="Add the thing", labels=["factory:building", "builder:opus", "size:S"])
 		self.gh.add_status(sha, "success")
 		(self.rig.ctx.state_dir / "summary-7.md").write_text("Adds it.\n\nNeeds: tests → by hand\n", encoding="utf-8")
-		pr = open_pr.open_pr(self.ctx, self.rig.tracker, self.rig.forge, "7", self.rig.root)
+		pr = open_pr.open_pr(self.ctx, self.rig.tracker, self.rig.forge, "7", "factory/7-add-thing", sha)
 		self.assertEqual([{"path": self.run_dir.as_posix(), "name": "Dinesh · #7 Add the thing", "issue": "7", "pr": pr,
 			"status": "in-review"}], self.orca.labels)
 
