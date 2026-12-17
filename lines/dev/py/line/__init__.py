@@ -10,7 +10,7 @@ from factory.cli import FACTORY_DIR
 from factory.errors import Die
 from factory.ports import Refused, Unverified
 
-from . import (claim, digest, escalate, gate, has_liaison, has_medic, has_qa_batch, has_work, liaison_feed, liaison_post, mouse,
+from . import (claim, digest, escalate, gate, gitleaks, has_liaison, has_medic, has_qa_batch, has_work, liaison_feed, liaison_post, mouse,
 	next_pr, open_pr, post, propose, ship, still_mine, verdict, where)
 
 USAGE = """dev line:
@@ -31,6 +31,7 @@ USAGE = """dev line:
   post new <file> "<title>" [label ...]            file the file as a new issue with these labels; prints ISSUE=<id>
   post <item> <file>                                comment the file on an item; both refuse a file without its Needs: line
   propose <title> <body-file>                       file a proposal as a factory:idea issue for the owner to approve; prints ISSUE=<id>
+  setup-gitleaks                                    install the pinned gitleaks the gate runs (SHA-256 checked) in the state folder
   ship                                              merge the approved PRs whose HEAD passed review and QA and the gate; print PR=<id> lines
   still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale); 2 when unreadable
   verdict <pr> <station> <verdict> [report.md]      a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse)
@@ -71,6 +72,7 @@ COMMANDS = {
 	"open-pr": _command(open_pr),
 	"post": _command(post),
 	"propose": _command(propose),
+	"setup-gitleaks": _local(gitleaks),
 	"ship": _command(ship),
 	"still-mine": _command(still_mine),
 	"verdict": _command(verdict),

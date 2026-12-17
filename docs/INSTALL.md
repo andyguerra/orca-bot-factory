@@ -76,6 +76,7 @@ repository. Check them, and edit the rest of `factory/config.sh`:
 ```sh
 gh auth refresh -s project          # the board needs the project scope
 factory/bin/setup-github.sh
+factory/bin/factory setup-gitleaks  # dev line: the pinned secret scanner the gate runs, once per clone
 ```
 
 This creates the labels (`factory:ready`, `factory:review`, `size:S`, `risk:*`…), a GitHub Project
