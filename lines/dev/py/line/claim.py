@@ -42,7 +42,8 @@ def _ref(id: str) -> str:
 
 
 def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
-	"""Take the lane's next piece of work, or raise Die: the WIP limit is full, or nothing is ready and unblocked."""
+	"""Take the lane's next piece of work, or raise Die: the review queue or the WIP limit is full, or nothing is ready and
+	unblocked."""
 	station = f"builder-{lane}"
 	with host.lock(ctx.state_dir / f"claim-{lane}.lock", 30) as held:
 		if not held:
@@ -56,6 +57,11 @@ def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
 				pass
 			runlog.append(ctx, station, f"pr#{pr.id}", "claimed-rework")
 			return Claim("rework", branch_item(pr.branch) or pr.item or "", pr.id, pr.branch)
+
+		waiting = lanes.review_full(ctx, forge)
+		if waiting is not None:
+			runlog.append(ctx, station, "-", "review-full", "0", f"review={waiting}")
+			raise Die(f"review queue full ({waiting} at review): no new issue for lane {lane}")
 
 		limit = lanes.wip_limit(ctx, lane)
 		building = len(lanes.building(tracker, lane))
