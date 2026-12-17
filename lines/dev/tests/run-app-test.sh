@@ -17,7 +17,7 @@ cat >"$repo/tools/dev/run-desktop.sh" <<'SH'
 echo "PWD=$(pwd -P)"; echo "TMPDIR=$TMPDIR"; echo "DATA=$TOBI_DATA_DIR"; echo "FULL=$TOBI_SUPERVISOR_START_FULL"
 SH
 chmod +x "$repo/tools/dev/run-desktop.sh"
-# Puff's app command, as its config.sh sets it.
+# A project's app command, as its config.sh sets it.
 cat >>"$repo/factory/config.sh" <<'CFG'
 FACTORY_RUN_APP='TOBI_DATA_DIR="$FACTORY_QA_DIR/data" TOBI_SUPERVISOR_START_FULL=1 ./tools/dev/run-desktop.sh'
 CFG
