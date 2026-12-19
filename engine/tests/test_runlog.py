@@ -124,6 +124,7 @@ class RunLogTest(unittest.TestCase):
 			script = r.tmp / "call.sh"
 			script.write_text('gh() { :; }; export -f gh\n. factory/bin/lib.sh\nlog_run review pr#4 pass 1 "from bash"\n',
 				encoding="utf-8", newline="\n")
+			r.install_code()
 			out = host.run_bash(script, cwd=r.root)
 			self.assertEqual(0, out.returncode, out.stderr)
 			got = lines(r.ctx().runs)

@@ -22,13 +22,20 @@ class TempRepo:
 		self.wt = self.tmp / f"{name}-wt"  # where the run worktrees of this repo live
 		self.root.mkdir()
 		subprocess.run(["git", "init", "-q", "-b", "main", str(self.root)], check=True)
-		shutil.copytree(FACTORY_DIR, self.root / "factory", ignore=shutil.ignore_patterns("__pycache__"))
+		# On Windows each file costs about 4 ms to write and delete, so leave out what most tests never read: tests/, changelog/
+		# and py/, which install_code adds for a test that starts the launcher (#60).
+		shutil.copytree(FACTORY_DIR, self.root / "factory", ignore=shutil.ignore_patterns("py", "tests", "changelog"))
 		self.factory = self.root / "factory"
 		# Start from the line's shipped settings, never the owner's edited config.sh and stations.tsv (#9).
 		for name in ("config.sh", "stations.tsv"):
 			shipped = FACTORY_DIR / "tests" / f"shipped-{name}"
 			if shipped.is_file():
 				shutil.copyfile(shipped, self.factory / name)
+
+	def install_code(self) -> None:
+		"""Add the engine's factory/py, for a test that starts this copy's launcher."""
+		if not (self.factory / "py").is_dir():
+			shutil.copytree(FACTORY_DIR / "py", self.factory / "py", ignore=shutil.ignore_patterns("__pycache__"))
 
 	def append_config(self, text: str) -> None:
 		with open(self.factory / "config.sh", "a", encoding="utf-8", newline="\n") as f:
@@ -78,6 +85,7 @@ class TempRepo:
 	def run_factory(self, *args: str, cwd: Path | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
 		"""Run this copy's launcher, as a bot does from bash, cmd.exe or PowerShell; stdout and stderr stay apart, as bytes.
 		Its `orca` is always the fake (fake_orca_env)."""
+		self.install_code()
 		launcher = self.factory / "bin" / ("factory.cmd" if host.WINDOWS else "factory")
 		return subprocess.run([str(launcher), *args], cwd=cwd, env=self.fake_orca_env(env), capture_output=True)
 
