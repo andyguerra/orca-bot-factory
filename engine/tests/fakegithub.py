@@ -76,7 +76,7 @@ class FakeGitHub:
 			return n
 
 	def add_pr(self, title: str = "", labels=(), body: str = "", branch: str | None = None, sha: str | None = None,
-			author: str = "acme", state: str = "open", number: int | None = None, mergeable: bool = True,
+			author: str = "acme", state: str = "open", number: int | None = None, mergeable: bool | None = True,
 			merged_at: str | None = None) -> int:
 		with self._lock:
 			n = self.add_issue(title, labels, body, author, state, number)
@@ -169,8 +169,8 @@ class FakeGitHub:
 			if r[0] == "pulls" and not it["pr"]:
 				raise KeyError
 			rest = r[2:]
-			if not rest and method == "GET":
-				return 200, {}, self._pull(it) if r[0] == "pulls" else self._issue(it)
+			if not rest and method == "GET":  # only this answer carries `mergeable` (None: GitHub still computing), as on GitHub
+				return 200, {}, dict(self._pull(it), mergeable=it["mergeable"]) if r[0] == "pulls" else self._issue(it)
 			if not rest and method == "PATCH":
 				it.update({k: body[k] for k in ("title", "body", "state") if k in body})
 				return 200, {}, self._pull(it) if r[0] == "pulls" else self._issue(it)

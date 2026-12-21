@@ -1,5 +1,10 @@
 """next-pr <stage> [S|M]: prints the number of the oldest open PR at the stage, filtered by size when given (S: `size:S`,
-M: any other); exit 1 when there is none. The precheck of the Reviewer, QA and the Shipper."""
+M: any other); exit 1 when there is none. The precheck of the Reviewer, QA and the Shipper. At review and qa it first hands
+each PR that conflicts with the base to the Medic (`verdict.conflict_check`, #169) and takes the next one.
+
+Only one caller moves the PRs at a stage at a time: `factory tick` runs a station's precheck only while that station holds no
+lease, and the station's own run calls this under its lease; review and qa are different PRs, and the Medic reads only
+needs-human ones."""
 from __future__ import annotations
 
 from factory import workspace
@@ -10,6 +15,7 @@ from factory.ports import Change, Forge, Tracker
 from . import ws
 
 _STATION = {"review": "reviewer", "qa": "qa"}  # the station whose run picks its PR here, by stage
+_CHECKED = ("review", "qa")  # the stages whose PRs are checked for a conflict with the base before they are taken
 
 
 def waits_for_mouse(c: Change) -> bool:
@@ -31,14 +37,18 @@ def _sized(changes: list[Change], size: str) -> list[Change]:
 	return changes
 
 
-def pick(forge: Forge, stage: str, size: str = "") -> Change | None:
-	"""QA first takes a PR the owner just lent the mouse to; every station then takes the oldest at its own stage."""
+def pick(ctx: Context, tracker: Tracker, forge: Forge, stage: str, size: str = "") -> Change | None:
+	"""QA first takes a PR the owner just lent the mouse to; every station then takes the oldest at its own stage that does
+	not conflict with the base."""
+	from . import verdict  # here, not at the top: verdict imports this module
 	if stage == "qa":
 		lent = _sized([c for c in forge.query(None, ["qa:mouse-ok"]) if mouse_ready(c)], size)
 		if lent:
 			return lent[0]
-	found = _sized(forge.query(stage), size)
-	return found[0] if found else None
+	for c in _sized(forge.query(stage), size):
+		if not (stage in _CHECKED and verdict.conflict_check(ctx, tracker, forge, c, stage)):
+			return c
+	return None
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
@@ -47,7 +57,7 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	size = args[1] if len(args) > 1 else ""
 	if size not in ("", "S", "M"):
 		raise Die("size must be S or M")
-	found = pick(forge, args[0], size)
+	found = pick(ctx, tracker, forge, args[0], size)
 	if found is None:
 		return 1
 	print(found.id, flush=True)

@@ -1,5 +1,5 @@
 """has-medic: the Medic's precheck. Exit 0 when, since the Medic's last run (`medic-last`, else the epoch), there is a
-blocked merge, a failed release, a Nhịp lease released for passing its TTL, for a run that never started or for one that ended
+blocked merge (at ship, or a review or QA conflict), a failed release, a Nhịp lease released for passing its TTL, for a run that never started or for one that ended
 without releasing it, or a new line in
 `nhip/error.log`; else exit 1. It reads the run log and that file, no tracker."""
 from __future__ import annotations
@@ -15,6 +15,7 @@ TIME = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T")  # `factory tick` starts each
 
 def needs_medic(station: str, result: str) -> bool:
 	return ((station == "shipper" and result.startswith("blocked")) or (station == "release" and result == "fail")
+		or (station in ("review", "qa") and result == "blocked:merge")  # a `conflict` verdict or early check (#169)
 		or (station == "nhip" and result in ("lease-ttl", "lease-unstarted", "lease-ended")))
 
 

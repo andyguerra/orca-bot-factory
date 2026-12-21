@@ -8,10 +8,11 @@ import unittest
 
 from factory.errors import Die, Usage
 from fakegithub import Rig
-from line import next_pr
+from factory.ports import verdicts_in
+from line import has_medic, next_pr
 
 
-class NextPrTest(unittest.TestCase):
+class PickerCase(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
 		cls.rig = Rig()
@@ -34,6 +35,8 @@ class NextPrTest(unittest.TestCase):
 			rc = next_pr.run(self.rig.ctx, self.rig.tracker, self.rig.forge, list(args))
 		return rc, out.getvalue().strip()
 
+
+class NextPrTest(PickerCase):
 	def test_other_review_rework_needs_human_do_not_jump_ahead_falls_back_to_factory_qa(self):
 		"""other review/rework/needs-human do not jump ahead, falls back to factory:qa"""
 		self.pr(1, "factory:review", "qa:mouse-ok")
@@ -96,6 +99,62 @@ class NextPrTest(unittest.TestCase):
 		for args in ([], ["qa", "S", "x"]):
 			with self.assertRaises(Usage):
 				self.next_pr(*args)
+
+
+class ConflictCheckTest(PickerCase):
+	"""The early check (#169): before review or QA takes a PR, one that conflicts with main goes to the Medic, with no model."""
+
+	def setUp(self):
+		super().setUp()
+		(self.rig.ctx.state_dir / "medic-last").unlink(missing_ok=True)
+
+	def conflict_marks(self, n: int) -> list:
+		return [v for v in verdicts_in(self.rig.forge.comments(str(n))) if v.result == "conflict"]
+
+	def test_the_conflicting_pr_goes_to_the_medic_and_the_station_takes_the_next(self):
+		for stage in ("review", "qa"):
+			with self.subTest(stage):
+				self.rig.reset()
+				self.gh = self.rig.gh
+				self.gh.add_pr(number=1, labels=[f"factory:{stage}"], mergeable=False)
+				self.pr(2, f"factory:{stage}")
+				self.assertEqual((0, "2"), self.next_pr(stage))
+				self.assertEqual({"factory:needs-human"}, self.gh.labels(1))
+				self.assertEqual([(stage, self.gh.items[1]["head_sha"])], [(v.station, v.sha) for v in self.conflict_marks(1)])
+				self.assertEqual(["blocked:merge"], [r["result"] for r in self.rig.runs()])
+				self.assertEqual(0, has_medic.run(self.rig.ctx, []))
+				self.assertEqual([], self.rig.alerts)
+
+	def test_with_only_conflicting_prs_there_is_no_work(self):
+		self.gh.add_pr(number=1, labels=["factory:review"], mergeable=False)
+		self.assertEqual((1, ""), self.next_pr("review"))
+
+	def test_unknown_or_unreadable_moves_nothing(self):
+		self.gh.add_pr(number=1, labels=["factory:review"], mergeable=None)
+		self.assertEqual((0, "1"), self.next_pr("review"))
+		self.rig.reset()
+		self.gh = self.rig.gh
+		self.gh.add_pr(number=1, labels=["factory:review"], mergeable=False)
+		self.gh.fail("GET", "/pulls/1")
+		self.assertEqual((0, "1"), self.next_pr("review"))
+		self.assertEqual({"factory:review"}, self.gh.labels(1))
+		self.assertEqual([], self.gh.comments(1))
+		self.assertEqual([], self.rig.runs())
+
+	def test_a_second_check_at_the_same_head_writes_nothing_new(self):
+		self.gh.add_pr(number=1, labels=["factory:review"], mergeable=False)
+		self.next_pr("review")
+		self.next_pr("review")
+		self.gh.items[1]["labels"] = ["factory:review"]  # put back at review by hand, the conflict still there
+		self.assertEqual((1, ""), self.next_pr("review"))
+		self.assertEqual({"factory:needs-human"}, self.gh.labels(1))
+		self.assertEqual(1, len(self.gh.comments(1)))
+		self.assertEqual(1, len(self.rig.runs()))
+
+	def test_other_stages_are_not_checked(self):
+		self.gh.add_pr(number=1, labels=["factory:approved"], mergeable=False)
+		self.assertEqual((0, "1"), self.next_pr("approved"))
+		self.assertEqual([], self.gh.comments(1))
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ from factory.config import Config
 from factory.errors import Die, Usage
 from factory.ports import verdicts_in
 from fakegithub import Rig
-from line import mouse, verdict
+from line import has_medic, mouse, verdict
 
 
 def mark(station: str, result: str, sha: str = "a" * 40) -> str:
@@ -464,6 +464,60 @@ class MouseReleaseTest(VerdictCase):
 		self.pr("factory:qa")
 		self.assertEqual(0, self.give("qa", "pass")[0])
 		self.assertEqual([], self.results("released"))
+
+
+class ConflictTest(VerdictCase):
+	"""`conflict` (#169): a PR whose only required fix is a conflict with main goes to the Medic, not back to its builder."""
+
+	def setUp(self):
+		super().setUp()
+		(self.rig.ctx.state_dir / "medic-last").unlink(missing_ok=True)
+
+	def conflicts(self, count: int) -> None:
+		for _ in range(count):
+			self.gh.add_comment(7, mark("qa", "conflict", self.gh.new_sha()))
+
+	def test_adds_no_round_logs_blocked_merge_and_wakes_the_medic(self):
+		self.pr("factory:review", "builder:sonnet")
+		self.earlier_changes(1)
+		rc, out = self.give("review", "conflict")
+		self.assertEqual(0, rc)
+		self.assertIn("VERDICT=blocked:merge ROUNDS=1", out)
+		self.assertEqual("builder:sonnet,factory:needs-human", self.labels(7))
+		self.assertEqual("conflict", verdicts_in(self.rig.forge.comments("7"))[-1].result)
+		self.assertEqual([1], [r["rounds"] for r in self.results("blocked:merge")])
+		self.assertEqual(0, has_medic.run(self.rig.ctx, []))
+
+	def test_qa_may_give_it_too(self):
+		self.pr("factory:qa")
+		self.assertEqual(0, self.give("qa", "conflict")[0])
+		self.assertEqual(1, len(self.results("blocked:merge")))
+
+	def test_refused_at_any_other_station(self):
+		for station in ("design", "shipper"):
+			self.pr(f"factory:{station}")
+			rc, _ = self.give(station, "conflict")
+			self.assertEqual(1, rc)
+			self.assertIn("conflict", self.why)
+			self.assertEqual([], self.gh.comments(7))
+			self.assertEqual([], self.rig.runs())
+
+	def test_no_owner_flag_for_a_first_conflict(self):
+		self.pr("factory:review")
+		self.give("review", "conflict")
+		self.assertEqual([], self.rig.alerts)
+		self.assertEqual([], self.rig.flags)
+
+	def test_the_third_conflict_goes_to_the_navigator_and_does_not_wake_the_medic(self):
+		self.pr("factory:review")
+		self.conflicts(2)
+		rc, out = self.give("review", "conflict")
+		self.assertEqual(0, rc)
+		self.assertIn("VERDICT=needs-human", out)
+		self.assertEqual("factory:needs-human", self.labels(7))
+		self.assertEqual([], self.results("blocked:merge"))
+		self.assertEqual(1, len(self.rig.alerts))
+		self.assertEqual(1, has_medic.run(self.rig.ctx, []))
 
 
 class UsageTest(VerdictCase):

@@ -443,6 +443,13 @@ class GitHubForge(_Repo):
 	def fetch_ref(self, id) -> str:
 		return f"pull/{id}/head"
 
+	@reads
+	def conflicts(self, id) -> bool | None:
+		"""GitHub's `mergeable`, which only the single pull request's answer carries (not the list): false is a conflict
+		with the base, null means GitHub is still computing it (UNKNOWN)."""
+		mergeable = self.c.json("GET", f"{self.base}/pulls/{id}").get("mergeable")
+		return None if mergeable is None else not mergeable
+
 
 def _naming(body: str, item: ItemId) -> str:
 	"""The body names the item twice: the mark, which `item_in` reads, and `Closes #N`, which closes the issue on merge.

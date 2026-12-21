@@ -76,8 +76,15 @@ class HasMedicTest(unittest.TestCase):
 		self.log("nhip", "dispatched")
 		self.assertEqual(1, self.medic())
 
+	def test_a_review_or_qa_conflict_counts(self):
+		for station in ("review", "qa"):
+			with self.subTest(station):
+				self.rig.reset()
+				self.log(station, "blocked:merge")
+				self.assertEqual(0, self.medic())
+
 	def test_the_same_result_from_another_station_does_not(self):
-		self.log("review", "blocked:merge")
+		self.log("design", "blocked:merge")
 		self.log("qa", "fail")
 		self.log("shipper", "lease-ttl")
 		self.assertEqual(1, self.medic())

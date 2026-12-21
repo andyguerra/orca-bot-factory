@@ -410,6 +410,21 @@ class MergeTest(GitHubCase):
 		self.assertEqual("pull/7/head", self.forge.fetch_ref("7"))
 
 
+class ConflictsTest(GitHubCase):
+	"""conflicts (#169): GitHub's `mergeable`, which only the single pull request's answer carries."""
+
+	def test_mergeable_false_is_a_conflict_true_is_not_null_is_unknown(self):
+		for mergeable, conflicts in ((False, True), (True, False), (None, None)):
+			with self.subTest(mergeable):
+				self.assertIs(conflicts, self.forge.conflicts(str(self.gh.add_pr(mergeable=mergeable))))
+
+	def test_a_failed_read_is_unverified(self):
+		n = self.gh.add_pr(mergeable=False)
+		self.gh.fail("GET", f"/pulls/{n}", 502)
+		with self.assertRaises(Unverified):
+			self.forge.conflicts(str(n))
+
+
 class ForgeListsTest(GitHubCase):
 	def test_changes_at_a_stage_come_lowest_first_with_their_fields(self):
 		self.gh.add_pr(number=9, labels=["factory:review"], branch="factory/9-z", sha=SHA, body="Closes #4")

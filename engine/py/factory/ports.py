@@ -55,7 +55,7 @@ class Item:
 @dataclass(frozen=True)
 class Verdict:
 	station: str
-	result: str                # pass | changes | needs-human | noship | needs-mouse
+	result: str                # pass | changes | needs-human | noship | needs-mouse | conflict
 	sha: str | None            # the change's HEAD when the verdict was given
 	body: str                  # the whole comment, mark included
 
@@ -173,4 +173,5 @@ class Forge(Protocol):
 	def set_check(self, sha: str, state: CheckState, description: str) -> None: ...
 	def check(self, sha: str) -> CheckState: ...
 	def merge(self, id: ChangeId, expected_sha: str) -> MergeResult: ...  # squash, then delete the branch
+	def conflicts(self, id: ChangeId) -> bool | None: ...      # with its base; None while the forge still works it out; raises Unverified
 	def fetch_ref(self, id: ChangeId) -> str: ...               # the git ref `git fetch origin <ref>` brings the HEAD with
