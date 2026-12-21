@@ -11,7 +11,7 @@ from xml.sax.saxutils import escape
 
 from . import orca as orcas
 from .errors import Usage
-from .ports import Change, Tracker, Unverified
+from .ports import Change, Tracker, Unverified, branch_item
 
 SCRIPT = Path(__file__).resolve().parent.parent.parent / "bin" / "notify.ps1"  # factory/py/factory → factory/bin
 QUOTES = {'"': "&quot;", "'": "&apos;"}
@@ -66,13 +66,19 @@ def left_needs_human(link: str, stage: str, orca=None) -> None:
 	orcas.close_needs_you(orca or orcas.Orca(), link, stage)
 
 
+def own_work(change: Change) -> tuple[str, str]:
+	"""The link and title of a change's own flag: for a change whose item is missing or not to be trusted (#104)."""
+	return change.url, f"PR #{change.id}: {change.title}"
+
+
 def work_of(tracker: Tracker, change: Change) -> tuple[str, str]:
-	"""The link and title a change's flag is keyed on: its item's, when it has one, so a move of the issue and a verdict
-	on its PR find the same flag; else the change's own."""
-	if change.item:
+	"""The link and title a change's flag is keyed on: its item's (the one its branch names), when it has one, so a move of
+	the issue and a verdict on its PR find the same flag; else the change's own."""
+	item_id = branch_item(change.branch)
+	if item_id:
 		try:
-			item = tracker.get(change.item)
+			item = tracker.get(item_id)
 			return item.url, f"#{item.id}: {item.title}"
 		except Unverified:
 			pass
-	return change.url, f"PR #{change.id}: {change.title}"
+	return own_work(change)

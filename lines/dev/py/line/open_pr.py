@@ -5,7 +5,7 @@ Prints PR=<id>.
 """
 from __future__ import annotations
 
-from pathlib import Path
+import re
 
 from factory import runlog
 from factory.context import Context
@@ -13,7 +13,10 @@ from factory.errors import Die, Usage
 from factory.ports import CheckState, Forge, ItemId, Tracker, branch_item
 
 from . import lane as lanes
-from . import needs, worktree
+from . import needs, worktree, ws
+
+# A closing word and the issue numbers after it: GitHub also closes the later ones of a comma list ("fixes #3, #13").
+CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s*(#\d+(?:\s*,\s*#\d+)*)", re.IGNORECASE)
 
 
 def _summary(ctx: Context, item: str) -> str:
@@ -23,15 +26,17 @@ def _summary(ctx: Context, item: str) -> str:
 	except OSError:
 		text = ""
 	needs.require(text, str(path))
+	others = [n for n in dict.fromkeys(re.findall(r"\d+", " ".join(CLOSING.findall(text)))) if n != item]
+	if others:  # ship asks GitHub for the real list; refusing here spares a review and QA round
+		raise Die(f"{path} has a closing word before {', '.join('#' + n for n in others)}, which GitHub would close with item {item} "
+			f"on merge: use other words, such as \"issue {others[0]}\". Nothing written.")
 	return text
 
 
-def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Path) -> str:
-	"""Open the change for the checked-out branch (or take the one already open) and move it and its item to review."""
-	sha = worktree.head(repo)
+def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, branch: str, sha: str) -> str:
+	"""Open the change for `branch`, whose HEAD is `sha` (or take the one already open), and move it and its item to review."""
 	if forge.check(sha) != CheckState.SUCCESS:
 		raise Die(f"gate not green on {sha}; run factory gate")
-	branch = worktree.branch(repo)
 	if branch_item(branch) != item_id:  # claim names the branch; opening it for another item would close that item on merge
 		raise Die(f"branch {branch} is not item {item_id}'s branch (factory/{item_id}-…); no PR opened")
 	item = tracker.get(ItemId(item_id))
@@ -57,5 +62,8 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Pa
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	if len(args) != 1 or not args[0]:
 		raise Usage("open-pr <item>")
-	print(f"PR={open_pr(ctx, tracker, forge, args[0], worktree.top())}")
+	repo = worktree.top()
+	pr = open_pr(ctx, tracker, forge, args[0], worktree.branch(repo), worktree.head(repo))
+	print(f"PR={pr}", flush=True)
+	ws.show(ctx, tracker, forge, "review", args[0], pr)
 	return 0
