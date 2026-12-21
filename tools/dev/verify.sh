@@ -8,7 +8,7 @@ command -v shellcheck >/dev/null || { echo "FAIL shellcheck not found: install i
 fail=0
 if git ls-files -z -- '*.sh' engine/bin/factory install.sh test.sh ':(exclude)factory/*' | xargs -0 shellcheck; then echo "ok   shellcheck"
 else echo "FAIL shellcheck"; fail=1; fi
-case "$OSTYPE" in msys* | cygwin*) py=(py -3); command -v py >/dev/null || py=(python) ;; *) py=(python3) ;; esac  # as engine/bin/factory
+case "$OSTYPE" in msys* | cygwin*) py=(py -3); command -v py >/dev/null || py=(python) ;; *) py=(python3) ;; esac
 [ -z "${FACTORY_PYTHON:-}" ] || py=("$FACTORY_PYTHON")
 if why="$("${py[@]}" -I lines/dev/py/line/changelog.py origin/main 2>&1)"; then echo "ok   changelog file"
 else echo "FAIL changelog file: $why"; fail=1; fi

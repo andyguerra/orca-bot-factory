@@ -26,6 +26,10 @@ def _names(repo: Path, *args: str) -> list[str]:
 	return [p for p in r.stdout.split("\0") if p]
 
 
+def _is_factory_repo(repo: Path, commit: str) -> bool:
+	return _git(repo, "cat-file", "-e", f"{commit}:{FOLDER}").returncode == 0
+
+
 def missing(repo: Path, base: str, head: str, exempt: str, item: str, where: str) -> str:
 	"""Why `head` needs a changelog file it lacks, compared with its merge base with `base`; "" when it needs none or has
 	one. `exempt` is the text that may carry the `Changelog: none (...)` line, `where` names that text in the message."""
@@ -33,8 +37,8 @@ def missing(repo: Path, base: str, head: str, exempt: str, item: str, where: str
 	if mb.returncode != 0:
 		return f"cannot check the changelog file: no merge base of {base} and {head} ({(mb.stderr or mb.stdout).strip()})"
 	mb_sha = mb.stdout.strip()
-	if _git(repo, "cat-file", "-e", f"{mb_sha}:{FOLDER}").returncode != 0:
-		return ""  # not the factory's own repo: a project's own engine/ folder is not factory code
+	if not _is_factory_repo(repo, mb_sha):
+		return ""
 	changed = [p for p in _names(repo, mb_sha, head)
 		if p.split("/")[0] in WATCHED and not {"tests", "changelog"} & set(p.split("/")[:-1])]
 	if not changed or _names(repo, "--diff-filter=A", mb_sha, head, "--", f"{FOLDER}/") or EXEMPT.search(exempt):
@@ -51,21 +55,14 @@ def on_branch(repo: Path, base: str) -> str:
 	return missing(repo, base, "HEAD", last, "<issue>", "the branch's last commit message")
 
 
-def main(argv: list[str]) -> int:
-	if len(argv) != 1:
-		print("usage: changelog.py <base ref>", file=sys.stderr)
-		return 2
-	top = _git(Path.cwd(), "rev-parse", "--show-toplevel")
-	if top.returncode != 0:
-		print("changelog.py: run it inside the checkout to check", file=sys.stderr)
-		return 2
-	why = on_branch(Path(top.stdout.strip()), argv[0])
+def main(base: str) -> int:
+	why = on_branch(Path.cwd(), base)
 	if why:
-		sys.stdout.reconfigure(encoding="utf-8")  # Windows defaults to cp1252, which cannot print "§"
+		sys.stdout.reconfigure(encoding="utf-8")
 		print(why)
 		return 1
 	return 0
 
 
 if __name__ == "__main__":
-	sys.exit(main(sys.argv[1:]))
+	sys.exit(main(sys.argv[1]))

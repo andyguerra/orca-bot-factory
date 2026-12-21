@@ -245,6 +245,18 @@ class ChangelogTest(unittest.TestCase):
 		self.rig.git("commit", "-q", "--allow-empty", "-m", "test: rename a helper\n\nChangelog: none (a test helper rename)")
 		self.assertEqual("", changelog.on_branch(self.rig.root, "origin/main"))
 
+	def test_in_ci_the_exception_is_read_past_githubs_merge_commit(self):
+		"""actions/checkout puts HEAD on a merge of the PR into the base, whose message never has the line."""
+		self.build("engine/py/factory/thing.py")
+		self.rig.git("checkout", "-q", "--detach", "origin/main")
+		self.rig.git("merge", "-q", "--no-ff", "-m", "Merge abc into def", "factory/7-add-thing")
+		self.assertTrue(changelog.on_branch(self.rig.root, "origin/main").startswith("the branch changes engine/py/factory/thing.py "))
+		self.rig.git("checkout", "-q", "factory/7-add-thing")
+		self.rig.git("commit", "-q", "--allow-empty", "-m", "test: rename a helper\n\nChangelog: none (a test helper rename)")
+		self.rig.git("checkout", "-q", "--detach", "origin/main")
+		self.rig.git("merge", "-q", "--no-ff", "-m", "Merge abc into def", "factory/7-add-thing")
+		self.assertEqual("", changelog.on_branch(self.rig.root, "origin/main"))
+
 	def test_verify_passes_on_main_and_fails_without_a_base(self):
 		self.rig.git("checkout", "-q", "main")
 		self.assertEqual("", changelog.on_branch(self.rig.root, "origin/main"))
