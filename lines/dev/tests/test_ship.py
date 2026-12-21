@@ -1,4 +1,4 @@
-"""ship (the Shipper merges approved changes) over the GitHub fake: merges only the commit the deciding station approved,
+"""ship (the Shipper merges approved changes) over the GitHub fake: merges only the commit review and QA both approved,
 and the merge is pinned to the SHA that passed the gate. Ported from the old ship-test.sh; each test names its check.
 The `carried` rule (an approved commit plus clean merges of the base) runs against a real git repository."""
 from __future__ import annotations
