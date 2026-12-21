@@ -418,8 +418,9 @@ class ClosesTest(GitHubCase):
 
 	def test_an_answer_without_the_list_is_unverified_never_empty(self):
 		n = str(self.gh.add_pr(closes=[13]))
-		with self.assertRaises(Unverified):
+		with self.assertRaises(Unverified) as got:
 			self.forge.closes("99")  # GitHub: 200, a null pull request and an error
+		self.assertIn("Could not resolve to a PullRequest", str(got.exception))  # GitHub's reason, not "unexpected answer"
 		for answer in ({"data": None}, {"data": {"repository": {"nameWithOwner": "acme/app", "pullRequest": None}}}, None):
 			with self.subTest(answer=answer), mock.patch.object(self.gh, "_graphql", return_value=(200, {}, answer)):
 				with self.assertRaises(Unverified):

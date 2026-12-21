@@ -348,14 +348,15 @@ class ItemMarkTest(ShipCase):
 
 	def test_the_flag_comes_down_when_the_PR_leaves_needs_human(self):
 		"""#104: ship flags the PR's own link, though the body may name an item, right or wrong"""
-		for case, body, branch in (("no mark, no item", "Adds the thing.", "factory/3-work"),
-				("no mark, Closes #3", "Closes #3", "factory/3-work"),
-				("another item's mark", "<!-- factory:item=13 -->", "factory/3-work"),
-				("a branch that names no item", NAMED, "feature/x")):
+		for case, body, branch, extra in (("no mark, no item", "Adds the thing.", "factory/3-work", {}),
+				("no mark, Closes #3", "Closes #3", "factory/3-work", {}),
+				("another item's mark", "<!-- factory:item=13 -->", "factory/3-work", {}),
+				("a branch that names no item", NAMED, "feature/x", {}),
+				("GitHub would close #13 too", NAMED, "factory/3-work", {"closes": [3, 13]})):
 			with self.subTest(case):
 				self.setUp()
 				self.gh.add_issue(number=13, labels=["factory:building"])
-				self.pr(A, comments=[mark("qa", "pass", A)], body=body, branch=branch)
+				self.pr(A, comments=[mark("qa", "pass", A)], body=body, branch=branch, **extra)
 				self.ship()
 				stage.run(self.rig.ctx, self.rig.tracker, self.rig.forge, ["pr", "7", "rework", "fixed"])
 				own = f"https://github.com/{self.rig.settings.repo}/pull/7"
@@ -385,6 +386,7 @@ class ItemMarkTest(ShipCase):
 				self.assertEqual([("pr#7", "blocked:closes-other")], self.results())
 				self.assertEqual([("7", "merging this PR would also close #13, not only its item 3; not merged, so no other issue is closed. "
 					"Send it to rework: reword the summary, or unlink the issue in the PR's sidebar")], self.rig.alerts)
+				self.assertEqual([f"https://github.com/{self.rig.settings.repo}/pull/7"], [link for link, _ in self.rig.flags])
 
 	def test_a_PR_GitHub_would_close_only_the_item_with_merges_whatever_the_body_says(self):
 		self.gh.add_issue(number=13, labels=["factory:building"])

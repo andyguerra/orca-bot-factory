@@ -95,7 +95,8 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:closes-other")
 		notify.needs_human(id, f"merging this PR would also close {', '.join('#' + n for n in others)}, not only its item {named}; "
-			"not merged, so no other issue is closed. Send it to rework: reword the summary, or unlink the issue in the PR's sidebar")
+			"not merged, so no other issue is closed. Send it to rework: reword the summary, or unlink the issue in the PR's sidebar",
+			link=own_link, title=own_title)
 		return f"PR={id} BLOCKED merge would close another issue"
 	sha = change.head_sha
 	approved = approved_sha(change, forge.comments(id))
