@@ -1,7 +1,6 @@
 """post new <file> "<title>" [label ...] | post <item> <file>: what the navigator, architect and medic write to the
-tracker. `new` files the file as an issue with those labels, work always at `factory:idea` and a report (REPORTS) at no stage
-(#121; bot proposals go through propose.py, #51); `<item>`
-comments it on that item (an architecture note, a report). Like `open-pr` and `verdict`, it refuses a file without its
+tracker. `new` files the file as an issue with those labels, work always at `factory:idea` and a report (REPORTS) at no
+stage (#121; bot proposals go through propose.py, #51); `<item>` comments it on that item (an architecture note, a report). Like `open-pr` and `verdict`, it refuses a file without its
 `Needs:` line (needs.py, #47). Prints ISSUE=<id>."""
 from __future__ import annotations
 
