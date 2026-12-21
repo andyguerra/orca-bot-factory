@@ -37,7 +37,7 @@ Orca must be running for `start`, `cleanup` and `item`. `item` only works inside
 `verify.sh` runs the steps in this order. The feature map (`features/README.md`) says which step checks which command, and how to check the commands it does not run.
 
 - **install**: empties `scratch/` (removing workspaces a failed run left; under `--dry-run` it fails on one instead), runs `install.sh --line dev`, checks the launchers and the usage text, sets `FACTORY_REPO=factory-verify/no-such-repo`, `FACTORY_MAIN_CHECKOUT=<scratch>` and `FACTORY_SHARED_TARGET=` with `factory config-set`, runs `factory stations check`, commits and pushes.
-- **start**: `factory start verify` in the scratch install. Passes only when it prints `WORKTREE=<path>`, the folder has `factory/`, Orca's record of it (`orca worktree show`) has the comment `verify run` that `factory start` gives `orca worktree create`, and the brief follows. Orca shows any git worktree of a registered project, so being known is not enough.
+- **start**: `factory start verify` in the scratch install. Passes only when it prints `WORKTREE=<path>`, the folder has `factory/`, Orca's record of it (`orca worktree show`) has a comment starting with `verify run`, which `factory start` gives `orca worktree create`, and the brief follows. Orca shows any git worktree of a registered project, so being known is not enough.
 - **cleanup**: `factory cleanup <that path>` from outside it. Passes only when the folder is gone and Orca no longer lists it.
 - **station**: `station.py` runs the installed copy's `factory.cli.main` with the tracker and forge served by the install's `tests/fakegithub.py`: `has-work opus`, `claim opus`, `next-pr review`, `still-mine`, `stage pr <n> rework`, `still-mine` again. It checks exit codes, output and the labels left on the fake.
 - **item**: `orca bot item add` a throwaway item, then `orca bot item cancel` it.
@@ -55,6 +55,6 @@ The `cleanup` step removes the workspace `start` made. A run that stopped betwee
 
 ## Proving a change breaks it
 
-`verify.sh install start` against a checkout whose `factory start` prints a path without making the workspace fails with `FAIL start: ...` and the reason; one that makes a plain git worktree instead of an Orca workspace fails with `FAIL start: Orca's record of ... lacks the comment "verify run" ...`.
+`verify.sh install start` against a checkout whose `factory start` prints a path without making the workspace fails with `FAIL start: ...` and the reason; one that makes a plain git worktree instead of an Orca workspace fails with `FAIL start: Orca's record of ... has no comment starting with "verify run" ...`.
 
 Keep the map honest as the factory changes: `/maintain-verification-skill`.

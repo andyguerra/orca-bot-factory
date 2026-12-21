@@ -11,7 +11,7 @@ from factory.errors import Die, Usage
 from factory.ports import CheckState, Forge, ItemId, Tracker, branch_item
 
 from . import lane as lanes
-from . import needs, worktree
+from . import needs, worktree, ws
 
 
 def _summary(ctx: Context, item: str) -> str:
@@ -54,5 +54,7 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	if len(args) != 1 or not args[0]:
 		raise Usage("open-pr <item>")
 	repo = worktree.top()
-	print(f"PR={open_pr(ctx, tracker, forge, args[0], worktree.branch(repo), worktree.head(repo))}")
+	pr = open_pr(ctx, tracker, forge, args[0], worktree.branch(repo), worktree.head(repo))
+	print(f"PR={pr}", flush=True)
+	ws.show(ctx, tracker, forge, "review", args[0], pr)
 	return 0
