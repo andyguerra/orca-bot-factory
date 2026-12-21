@@ -2,6 +2,8 @@
 
 One row per station, ten TAB-separated columns (an empty cell is "-"):
 key, bot, name, chain, effort, cron, grace, precheck, section, task. The scheduler (tick.py) and setup-bots read it here.
+The effort cell is one effort, or one followed by `<word>:<effort>` pairs (`medium,rework:high`, #155): a run whose
+precheck prints that word gets that effort; any other run, and setup-bots, get the first value.
 """
 from __future__ import annotations
 
@@ -28,12 +30,18 @@ class Station:
 	bot: str
 	name: str
 	chain: tuple[Link, ...]
-	effort: str
+	effort: str  # the first value of the effort cell
 	cron: str
 	grace: int  # minutes a missed slot may still be dispatched
 	precheck: tuple[str, ...]  # a script in factory/bin, or `factory <command>`, with its arguments; empty = always work
 	section: str
 	task: str  # "" = none
+	effort_when: tuple[tuple[str, str], ...] = ()  # (word, effort) from the effort cell's `<word>:<effort>` pairs
+
+	def effort_for(self, report: str) -> str:
+		"""The run's effort: the pair whose word the precheck printed, else the first value."""
+		words = report.split()
+		return next((e for w, e in self.effort_when if w in words), self.effort)
 
 
 def _dash(s: str) -> str:
@@ -45,6 +53,19 @@ def _rows(path: Path):
 	for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
 		if line.strip() and not line.startswith("#"):
 			yield n, line
+
+
+def _effort(key: str, cell: str) -> tuple[str, tuple[tuple[str, str], ...]]:
+	"""`medium,rework:high` -> ("medium", (("rework", "high"),)); ValueError names what is wrong."""
+	first, *rest = cell.split(",")
+	pairs = [p.split(":", 1) for p in rest]
+	if not first or ":" in first or any(len(p) != 2 or not all(p) for p in pairs):
+		raise ValueError(f"station {key} effort {cell!r} is not <effort> or <effort>,<word>:<effort>,...")
+	words = [w for w, _ in pairs]
+	twice = next((w for w in words if words.count(w) > 1), None)
+	if twice:
+		raise ValueError(f"station {key} effort {cell!r} names {twice} twice")
+	return first, tuple((w, e) for w, e in pairs)
 
 
 def _station(line: str) -> Station:
@@ -60,7 +81,8 @@ def _station(line: str) -> Station:
 		grace = int(f[6])
 	except ValueError:
 		raise ValueError(f"station {f[0]} grace is not a number: {f[6]!r}") from None
-	return Station(f[0], f[1], f[2], chain, f[4], f[5], grace, tuple(_dash(f[7]).split()), f[8], _dash(f[9]))
+	effort, when = _effort(f[0], f[4])
+	return Station(f[0], f[1], f[2], chain, effort, f[5], grace, tuple(_dash(f[7]).split()), f[8], _dash(f[9]), when)
 
 
 def load(path: Path) -> list[Station]:

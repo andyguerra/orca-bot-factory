@@ -59,14 +59,15 @@ class Rig:
 		self.fable = self.codex = False  # out of limit
 		self.machine_slots = 99          # how many more runs the machine lets start
 		self.prechecks: list[list[str]] = []
+		self.report = ""                 # what pre-yes.sh prints
 		self.table()
 
 	def table(self, *rows: str) -> None:
 		self.table_path.write_text(HEADER + "".join(r.replace("|", "\t") + "\n" for r in rows), encoding="utf-8", newline="\n")
 
-	def _precheck(self, words: list[str]) -> bool:
+	def _precheck(self, words: list[str]) -> str | None:
 		self.prechecks.append(words)
-		return words[0] == "pre-yes.sh"
+		return self.report if words[0] == "pre-yes.sh" else None
 
 	def _machine_slot(self) -> bool:
 		if self.machine_slots <= 0:
@@ -160,7 +161,7 @@ class DispatchTest(TickCase):
 		got = lease.read(r.state, "qa")
 		self.assertEqual(("auto-1", "codex"), (got["automation_id"], got["model"]))
 		self.assertEqual(1, len(r.runs("dispatched")))
-		self.assertEqual("codex gpt-x auto-1", r.runs("dispatched")[0]["note"])
+		self.assertEqual("codex gpt-x auto-1 effort=high", r.runs("dispatched")[0]["note"])
 		(r.N / "qa.lease").unlink()
 		r.tick("2026-11-30 10:08")
 		self.assertEqual(1, r.creates())
@@ -620,7 +621,7 @@ class AlarmTest(TickCase):
 		def precheck(words):
 			if words[0] == "boom.sh":
 				raise RuntimeError("bash is gone")
-			return True
+			return ""
 		self.assertEqual(0, r.tick("2026-11-30 10:01", precheck=precheck))
 		self.assertEqual(1, r.creates())
 		self.assertIn("station a: error RuntimeError: bash is gone", r.error_log())
@@ -675,14 +676,14 @@ class AlarmTest(TickCase):
 
 
 	def test_a_factory_command_precheck_runs_in_this_process_and_prints_nothing(self):
-		"""`factory <command>` in the precheck column: its exit code decides, its output is not the tick's"""
+		"""`factory <command>` in the precheck column: its exit code decides, its output is handed back (#155), not printed"""
 		def main(argv):
 			print("oldest PR: 7")
 			return 0 if argv == ["next-pr", "qa"] else 1
 		out = io.StringIO()
 		with mock.patch("factory.cli.main", side_effect=main), contextlib.redirect_stdout(out):
-			self.assertTrue(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "qa"]))
-			self.assertFalse(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "review"]))
+			self.assertEqual("oldest PR: 7\n", tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "qa"]))
+			self.assertIsNone(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "review"]))
 		self.assertEqual("", out.getvalue())
 
 
@@ -826,6 +827,40 @@ class WrapperTest(unittest.TestCase):
 				self.assertIn(b"tick failed", p.stderr)
 				codes.append(p.returncode)
 			self.assertEqual([0, 1, 1, 0], codes)
+
+
+class EffortTest(TickCase):
+	"""#155: the effort cell `medium,rework:high` picks the run's effort by the word its precheck prints."""
+	BUILD = "b|Dinesh|Build|opus:opus|{}|*/10 * * * *|10|{}|builder-opus|-"
+
+	def effort(self, cell: str, report: str, precheck: str = "pre-yes.sh opus") -> str:
+		r = self.r
+		r.reset()
+		r.table(self.BUILD.format(cell, precheck))
+		r.report = report
+		r.tick("2026-11-30 10:01")
+		self.assertEqual(1, r.creates())
+		return r.created(1)["effort"]
+
+	def test_rework_gets_the_rework_effort(self):
+		self.assertEqual("high", self.effort("medium,rework:high", "rework\n"))
+
+	def test_new_work_gets_the_first_value(self):
+		self.assertEqual("medium", self.effort("medium,rework:high", "new\n"))
+
+	def test_a_precheck_that_reports_nothing_gets_the_first_value(self):
+		self.assertEqual("medium", self.effort("medium,rework:high", ""))
+		self.assertEqual("medium", self.effort("medium,rework:high", "", precheck="-"))
+
+	def test_a_plain_value_is_one_effort_for_every_run(self):
+		self.assertEqual("high", self.effort("high", "rework\n"))
+		self.assertEqual("high", self.effort("high", "new\n"))
+		self.assertEqual("high", self.effort("high", ""))
+
+	def test_the_dispatched_line_shows_the_effort_used(self):
+		self.effort("medium,rework:high", "rework\n")
+		self.assertEqual("opus opus auto-1 effort=high", self.r.runs("dispatched")[0]["note"])
+
 
 if __name__ == "__main__":
 	unittest.main()

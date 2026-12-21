@@ -418,6 +418,24 @@ class DependencyClaimTest(ClaimCase):
 		self.assertEqual(0, self.has_work()[0])
 		self.assertEqual(1, self.has_work("opus")[0])
 
+	def reports(self, lane: str = "sonnet") -> str:
+		"""what has-work prints, the word the scheduler picks the run's effort by (#155)"""
+		out = io.StringIO()
+		with contextlib.redirect_stdout(out):
+			self.assertEqual(0, self.has_work(lane)[0])
+		return out.getvalue()
+
+	def test_has_work_reports_rework_first_even_with_ready_issues(self):
+		self.gh.add_issue(number=5, labels=["factory:ready", "builder:sonnet", "size:S"])
+		self.gh.add_pr(number=8, labels=["factory:rework", "builder:sonnet"])
+		self.assertEqual("rework\n", self.reports())
+
+	def test_has_work_reports_new_for_a_ready_issue_of_either_size(self):
+		self.gh.add_issue(number=5, labels=["factory:ready", "builder:sonnet", "size:S"])
+		self.gh.add_issue(number=6, labels=["factory:ready", "builder:opus", "size:M"])
+		self.assertEqual("new\n", self.reports())
+		self.assertEqual("new\n", self.reports("opus"))
+
 
 if __name__ == "__main__":
 	unittest.main()
