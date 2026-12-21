@@ -39,7 +39,7 @@ def worktrees_dir(main: Path) -> Path:
 	return main.with_name(main.name + "-wt")
 
 
-def _bot_worktrees(main: Path) -> list[Path]:
+def bot_worktrees(main: Path) -> list[Path]:
 	"""The main checkout's bot-* worktrees, wherever they are: Orca makes them in its own workspace folder, older runs
 	made them in <main>-wt."""
 	found = []
@@ -108,7 +108,7 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 	here = (here or Path.cwd()).resolve()
 	hours = ctx.cfg.int("FACTORY_WT_MAX_AGE_HOURS", 3) if hours is None else hours
 	build = ctx.cfg.get("FACTORY_SHARED_TARGET") or "target"
-	bots = _bot_worktrees(main)
+	bots = bot_worktrees(main)
 	failed = False
 
 	def clean_one(d: Path, worker: bool = False) -> bool:

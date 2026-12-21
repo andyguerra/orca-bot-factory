@@ -33,7 +33,8 @@
     },
     "rounds": { "type": "integer", "minimum": 0, "description": "How many times this task has been through this step before." },
     "note": { "type": "string", "description": "Free text for people." },
-    "ws": { "type": "string", "description": "The run's workspace (worktree folder name). Joins the line to the agent session that ran in that folder." }
+    "ws": { "type": "string", "description": "The run's workspace (worktree folder name). Joins the line to the agent session that ran in that folder." },
+    "session": { "type": "string", "description": "The Orca session id of the chat that wrote the line (ORCA_AGENT_SESSION_ID), for `orca agent show <id>`." }
   },
   "additionalProperties": true
 }
