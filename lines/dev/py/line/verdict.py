@@ -1,18 +1,22 @@
-"""verdict <pr> <station> <verdict> [report.md]: a station's verdict on a PR.
+"""verdict <pr> <station> <verdict> [report.md] [reviewed-sha]: a station's verdict on a PR.
 
 station: review|qa|design. verdict: pass|changes|needs-human|noship, and needs-mouse (QA only): like needs-human, plus the
 `qa:needs-mouse` mark so a later QA run picks the PR up when the owner adds `qa:mouse-ok`. The report body is read from a
 (Markdown) file to keep its formatting.
 
-The verdict is a comment that opens with `<!-- factory:<station>:<verdict> sha=<HEAD> -->`. The mark records the PR's HEAD at
-verdict time, so the Shipper merges only the approved commit. Everything that can fail is read before the first write: a
+Review and QA also pass `reviewed-sha`, the PR's HEAD their run read when it started, before the work (#158). When HEAD has
+moved since, nobody checked the new commit: nothing is written, the PR keeps its stage and is checked again on the new HEAD.
+
+The verdict is a comment that opens with `<!-- factory:<station>:<verdict> sha=<HEAD> -->`. The mark records the commit the
+verdict covers, so the Shipper merges only the approved commit. Everything that can fail is read before the first write: a
 verdict is never written without its SHA, for a PR that left the station's stage (QA holding the mouse for a PR that waits
-at `needs-human` for it counts as at `qa`), or for a verdict that does not exist.
+at `needs-human` for it counts as at `qa`), for a commit the station did not check, or for a verdict that does not exist.
 """
 from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import NoReturn
 
 from factory import notify, runlog
 from factory.context import Context
@@ -21,6 +25,7 @@ from factory.ports import ChangeId, Forge, ItemId, Refused, Tracker, Unverified,
 
 from . import escalate, mouse, needs
 from .next_pr import waits_for_mouse
+from .ship import last_pass
 from . import lane as lanes
 
 RESULTS = ("pass", "changes", "needs-human", "noship", "needs-mouse")
@@ -28,6 +33,7 @@ STAGED = ("review", "qa", "design")  # the stations whose verdict is valid only 
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 NEXT_STAGE = {"review": "qa"}  # after a pass; any other station goes to approved
 NEEDS_LINE = ("review", "qa")  # the stations whose report must say what each need of their steps was done with (#26)
+CHECKED = ("review", "qa")  # the stations that name the commit they checked
 
 
 def _report(path: str) -> str:
@@ -44,7 +50,34 @@ def _stage(tracker: Tracker, forge: Forge, pr: str, item: str | None, pr_stage: 
 		tracker.set_stage(ItemId(item), item_stage)
 
 
-def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str, result: str, report: str = "") -> tuple[str, int]:
+def _release_mouse(ctx: Context, pr: str) -> None:
+	"""A QA verdict ends the QA run: release the mouse if that run still holds it for this PR."""
+	try:
+		mouse.release(ctx, pr)
+	except Die:
+		pass
+
+
+def _refuse_stale_sha(ctx: Context, forge: Forge, pr: str, station: str, checked: str, head: str) -> NoReturn:
+	"""HEAD moved after the run started: log it, end a QA run's mouse loan, and refuse the verdict."""
+	runlog.append(ctx, station, f"pr#{pr}", "stale-sha", "", f"checked {checked[:12]}, HEAD is now {head[:12]}")
+	untold = ""
+	if station == "qa":
+		loaned = mouse.holds(ctx, pr)  # only a `mouse claim` that took the owner's `qa:mouse-ok` leaves the lock
+		_release_mouse(ctx, pr)
+		if loaned:
+			try:
+				forge.comment(ChangeId(pr), f"QA used the owner's mouse loan (`{mouse.FLAG}`) on {checked[:12]}, but the PR's HEAD "
+					f"moved to {head[:12]} before the verdict, so **no verdict was written and the loan is used up**. The mouse is "
+					f"free again. For QA to use the mouse on the new HEAD, add `{mouse.FLAG}` again.")
+			except (Unverified, Refused) as e:
+				untold = f" Could not tell the owner on the PR that the mouse loan is used up ({e}): tell them."
+	raise Die(f"PR #{pr}: this run checked {checked[:12]} but HEAD is now {head[:12]}. No verdict written; the PR keeps its "
+		f"stage and is checked again on the new HEAD. Stopping this run.{untold}")
+
+
+def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str, result: str, report: str = "",
+		reviewed: str = "") -> tuple[str, int]:
 	"""Give the verdict. Returns the verdict as logged (`stuck` when a send-back passed the round limit) and the rounds so far."""
 	if not re.fullmatch(r"[a-z]+", station):
 		raise Die(f"invalid station: {station}")
@@ -52,6 +85,9 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		raise Die(f"invalid verdict: {result}")
 	if result == "needs-mouse" and station != "qa":
 		raise Die("only QA may give needs-mouse")
+	if station in CHECKED and not FULL_SHA.fullmatch(reviewed):
+		raise Die(f"a {station} verdict needs the commit the run checked (the PR's HEAD read when the run started) as its "
+			f"5th argument, a full SHA; got '{reviewed}'. No verdict written.")
 	text = _report(report)
 	if station in NEEDS_LINE:
 		needs.require(text, "the report")
@@ -71,6 +107,8 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 			"No verdict written; stopping this run.")
 	if not FULL_SHA.fullmatch(change.head_sha):
 		raise Die(f"could not read the HEAD of PR #{pr} ('{change.head_sha}'): no verdict written, run again later.")
+	if station in CHECKED and reviewed != change.head_sha:
+		_refuse_stale_sha(ctx, forge, pr, station, reviewed, change.head_sha)
 	before = sum(v.result == "changes" for v in earlier)  # the run log's `rounds`: send-backs before this verdict
 	rounds = before + (result == "changes")
 	item = branch_item(change.branch)
@@ -80,6 +118,8 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 	alert = ""  # the reason for the owner's alert when the PR moves to needs-human
 	if result == "pass":
 		nxt = NEXT_STAGE.get(station, "approved")
+		if station == "review" and last_pass(earlier, "qa") == change.head_sha:
+			nxt = "approved"  # QA already passed this commit (ship sent it back for review's): no second QA run
 		_stage(tracker, forge, pr, item, nxt, nxt)
 	elif result == "changes":
 		if rounds > ctx.cfg.int("FACTORY_MAX_ROUNDS", 2):
@@ -104,11 +144,8 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		forge.set_flags(ChangeId(pr), remove=["qa:needs-mouse"])
 		if not alert:  # the PR left needs-human: take its Needs you flag down (#41)
 			notify.left_needs_human(notify.work_of(tracker, change)[0], "rework" if result == "changes" else "approved")
-	if station == "qa":  # a QA verdict ends the QA run: release the mouse if that run still holds it for this PR
-		try:
-			mouse.release(ctx, pr)
-		except Die:
-			pass
+	if station == "qa":
+		_release_mouse(ctx, pr)
 	runlog.append(ctx, station, f"pr#{pr}", logged, str(before))
 	if alert:
 		link, title = notify.work_of(tracker, change)
@@ -117,9 +154,10 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
-	if not 3 <= len(args) <= 4 or not all(args[:3]):
-		raise Usage("verdict <pr> <station> <verdict> [report.md]")
+	if not 3 <= len(args) <= 5 or not all(args[:3]):
+		raise Usage("verdict <pr> <station> <verdict> [report.md] [reviewed-sha]")
 	pr, station, result = args[:3]
-	logged, rounds = verdict(ctx, tracker, forge, pr, station, result, args[3] if len(args) > 3 else "")
+	report, reviewed = (args[3:] + ["", ""])[:2]
+	logged, rounds = verdict(ctx, tracker, forge, pr, station, result, report, reviewed)
 	print(f"PR={pr} STATION={station} VERDICT={logged} ROUNDS={rounds}")
 	return 0

@@ -34,7 +34,8 @@ USAGE = """dev line:
   setup-gitleaks                                    install the pinned gitleaks the gate runs (SHA-256 checked) in the state folder
   ship                                              merge the approved PRs whose HEAD passed review and QA and the gate; print PR=<id> lines
   still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale); 2 when unreadable
-  verdict <pr> <station> <verdict> [report.md]      a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse)
+  verdict <pr> <station> <verdict> [report] [sha]   a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse);
+                                                    review and QA pass the PR HEAD read when the run started
   where <item>                                      what happened to an item and its run: stage, claim, workspace, gate, change, chat"""
 
 

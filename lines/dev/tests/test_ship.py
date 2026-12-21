@@ -187,7 +187,7 @@ class ApprovedHeadTest(ShipCase):
 		"""(b) ...no changes mark written"""
 		self.pr(B, comments=[*passed(A)])
 		self.ship()
-		self.assertEqual([], [c for c in self.gh.comments(7)[1:] if c.startswith("<!-- factory:")])
+		self.assertEqual([], [c for c in self.gh.comments(7)[2:] if c.startswith("<!-- factory:")])
 		self.assertEqual([("pr#7", "blocked:unapproved-head")], self.results())
 
 	def test_a_new_HEAD_sends_the_PRs_item_back_to_review_too(self):

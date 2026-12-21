@@ -1,8 +1,8 @@
 """ship: the Shipper merges the changes at `approved` when the gate is green on that exact HEAD. It never merges any other change.
 
-The approved commit is the SHA in the last `pass` verdict of the deciding station: QA, or review for a change labeled
-`qa:skip`. Setting `approved` by hand cannot merge a HEAD that has no such verdict. The merge itself is pinned to the
-commit that was checked: if the HEAD moves midway, nothing merges.
+The approved commit is the SHA that review's last `pass` verdict and QA's last `pass` verdict both name (#158), or review's
+alone for a change labeled `qa:skip`. Setting `approved` by hand cannot merge a HEAD that has no such verdicts. The merge
+itself is pinned to the commit that was checked: if the HEAD moves midway, nothing merges.
 """
 from __future__ import annotations
 
@@ -12,18 +12,27 @@ from factory import host, notify, runlog
 from factory.context import Context
 from factory.errors import Usage
 from factory.ports import (ITEM_MARK, Change, CheckState, Comment, Forge, MergeResult, Refused, Tracker, Unverified,
-	branch_item, verdicts_in)
+	Verdict, branch_item, verdicts_in)
 
 SHA = re.compile(r"[0-9a-f]{40}")
 MAX_CARRY_STEPS = 20
 
 
-def approved_sha(change: Change, comments: list[Comment]) -> str:
-	"""The SHA of the deciding station's last `pass` verdict, or "" when there is none (or the last one names no SHA: an
-	earlier pass never stands in for it). Only a comment that opens with the mark counts."""
-	station = "review" if "qa:skip" in change.flags else "qa"
-	passes = [v for v in verdicts_in(comments) if v.station == station and v.result == "pass"]
+def last_pass(verdicts: list[Verdict], station: str) -> str:
+	"""The SHA of the station's last `pass` verdict, or "" when there is none (or the last one names no SHA: an earlier pass
+	never stands in for it)."""
+	passes = [v for v in verdicts if v.station == station and v.result == "pass"]
 	return passes[-1].sha or "" if passes else ""
+
+
+def approved_sha(change: Change, comments: list[Comment]) -> str:
+	"""The commit review and QA both passed last, review's alone with `qa:skip`; "" when there is none. Only a comment that
+	opens with the mark counts."""
+	verdicts = verdicts_in(comments)
+	review = last_pass(verdicts, "review")
+	if "qa:skip" in change.flags:
+		return review
+	return review if review == last_pass(verdicts, "qa") else ""
 
 
 def carried(ctx: Context, forge: Forge, change: Change, approved: str, head: str) -> bool:
@@ -108,7 +117,7 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 	if approved != sha:
 		# Not counted as a `changes` round: the change just goes back to review to approve this HEAD.
 		_to_review(tracker, forge, change)
-		shown = _twelve(approved) or "(no SHA found in the verdict)"
+		shown = _twelve(approved) or "(none: no SHA found in the verdict, or review and QA passed different commits)"
 		forge.comment(id, f"→ **review**: current HEAD {_twelve(sha)} differs from the approved commit {shown}; "
 			"not merged, this HEAD needs review/QA again.")
 		runlog.append(ctx, "shipper", ref, "blocked:unapproved-head", "0", f"HEAD {_twelve(sha)} != approved {approved or 'none'}")

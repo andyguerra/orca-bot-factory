@@ -154,7 +154,7 @@ class MarkTest(VerdictCase):
 
 	def test_a_HEAD_that_is_not_a_full_sha_writes_nothing(self):
 		self.gh.items[7]["head_sha"] = "abc123"
-		self.assertEqual(1, self.give("qa", "pass")[0])
+		self.assertEqual(1, self.give("qa", "pass", sha="a" * 40)[0])
 		self.assertEqual("could not read the HEAD of PR #7 ('abc123'): no verdict written, run again later.", self.why)
 		self.assertEqual([], self.gh.comments(7))
 
@@ -376,10 +376,10 @@ class RoundsTest(VerdictCase):
 		self.assertEqual([("12", "review sent PR #7 back 3 times, past the round limit")], self.rig.alerts)
 
 	def test_the_limit_is_FACTORY_MAX_ROUNDS(self):
-		self.pr("factory:review", "builder:opus")
+		head = self.pr("factory:review", "builder:opus")
 		self.earlier_changes(2)
 		three = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_MAX_ROUNDS": "3"}, {}))
-		self.assertEqual(("changes", 3), verdict.verdict(three, self.rig.tracker, self.rig.forge, "7", "review", "changes", str(self.report)))
+		self.assertEqual(("changes", 3), verdict.verdict(three, self.rig.tracker, self.rig.forge, "7", "review", "changes", str(self.report), head))
 
 	def test_a_pass_reports_the_rounds_so_far(self):
 		self.pr("factory:qa")
