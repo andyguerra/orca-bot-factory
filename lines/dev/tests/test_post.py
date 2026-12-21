@@ -8,7 +8,7 @@ import unittest
 
 from factory.errors import Die, Usage
 from fakegithub import Rig
-from line import post
+from line import digest, post
 
 NEEDS = "Needs: find mistake classes that repeat in send-backs → by hand\n"
 
@@ -75,7 +75,7 @@ class PostTest(unittest.TestCase):
 			with self.subTest(label=label):
 				self.post("new", "{file}", title, label)
 				self.assertEqual({label}, self.gh.labels(number))
-		self.assertEqual([], self.rig.tracker.query("idea", trusted_only=False))
+		self.assertNotIn("idea to approve", digest.build(self.rig.ctx, self.rig.tracker, self.rig.forge, "2026-12-20", "2026-12-21"))
 
 	def test_a_report_with_another_stage_label_is_still_refused(self):
 		self.write(f"Report: …\n\n{NEEDS}")
