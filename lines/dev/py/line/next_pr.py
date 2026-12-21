@@ -1,6 +1,6 @@
 """next-pr <stage> [S|M]: prints the number of the oldest open PR at the stage, filtered by size when given (S: `size:S`,
 M: any other); exit 1 when there is none. The precheck of the Reviewer, QA and the Shipper. At review and qa it first hands
-each PR that conflicts with the base to the Medic (`verdict.conflict_check`, #169) and takes the next one.
+every PR there that conflicts with the base to the Medic (`verdict.conflict_check`, #169) and takes the oldest of the rest.
 
 Only one caller moves the PRs at a stage at a time: `factory tick` runs a station's precheck only while that station holds no
 lease, and the station's own run calls this under its lease; review and qa are different PRs, and the Medic reads only
@@ -45,10 +45,10 @@ def pick(ctx: Context, tracker: Tracker, forge: Forge, stage: str, size: str = "
 		lent = _sized([c for c in forge.query(None, ["qa:mouse-ok"]) if mouse_ready(c)], size)
 		if lent:
 			return lent[0]
-	for c in _sized(forge.query(stage), size):
-		if not (stage in _CHECKED and verdict.conflict_check(ctx, tracker, forge, c, stage)):
-			return c
-	return None
+	queue = _sized(forge.query(stage), size)
+	if stage in _CHECKED:  # every conflicting PR at the stage, not only those ahead of the one taken
+		queue = [c for c in queue if not verdict.conflict_check(ctx, tracker, forge, c, stage)]
+	return queue[0] if queue else None
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:

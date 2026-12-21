@@ -8,6 +8,7 @@ import unittest
 
 from factory.errors import Die, Usage
 from fakegithub import Rig
+from test_ship import History
 from factory.ports import verdicts_in
 from line import has_medic, next_pr
 
@@ -125,6 +126,25 @@ class ConflictCheckTest(PickerCase):
 				self.assertEqual(0, has_medic.run(self.rig.ctx, []))
 				self.assertEqual([], self.rig.alerts)
 
+	def test_a_conflicting_pr_behind_the_one_taken_goes_too(self):
+		self.pr(1, "factory:review")
+		self.gh.add_pr(number=2, labels=["factory:review"], mergeable=False)
+		self.assertEqual((0, "1"), self.next_pr("review"))
+		self.assertEqual({"factory:needs-human"}, self.gh.labels(2))
+
+	def test_the_comment_names_the_conflicting_files(self):
+		"""Real repository: base M0, the PR's commit P edits a.txt and adds c.txt, the base moves to M1 with its own a.txt."""
+		h = History()
+		m0 = h.commit("main", "M0", {"a.txt": "0\n", "b.txt": "0\n"})
+		p = h.commit("pr", "P", {"a.txt": "p\n", "c.txt": "c\n"}, m0)
+		h.commit("main", "M1", {"a.txt": "1\n"}, m0)
+		sha = h.write(self.rig.repo.root)
+		self.gh.add_pr(number=1, labels=["factory:review"], sha=sha[p], mergeable=False)
+		self.next_pr("review")
+		(comment,) = self.gh.comments(1)
+		self.assertIn("Conflicting files:\n- `a.txt`", comment)
+		self.assertNotIn("c.txt", comment)
+
 	def test_with_only_conflicting_prs_there_is_no_work(self):
 		self.gh.add_pr(number=1, labels=["factory:review"], mergeable=False)
 		self.assertEqual((1, ""), self.next_pr("review"))
@@ -132,6 +152,7 @@ class ConflictCheckTest(PickerCase):
 	def test_unknown_or_unreadable_moves_nothing(self):
 		self.gh.add_pr(number=1, labels=["factory:review"], mergeable=None)
 		self.assertEqual((0, "1"), self.next_pr("review"))
+		self.assertEqual(({"factory:review"}, [], []), (self.gh.labels(1), self.gh.comments(1), self.rig.runs()))
 		self.rig.reset()
 		self.gh = self.rig.gh
 		self.gh.add_pr(number=1, labels=["factory:review"], mergeable=False)
