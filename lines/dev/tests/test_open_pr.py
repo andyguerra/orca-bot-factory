@@ -73,6 +73,32 @@ class OpenPrTest(unittest.TestCase):
 			self.open()
 		self.assertEqual({"factory:rework", "builder:sonnet"}, self.gh.labels(8))
 
+	def test_a_closing_word_before_another_issue_opens_nothing(self):
+		"""#113: GitHub would close issue 13 when item 7's PR merges."""
+		words = ("close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved")
+		texts = [f"{w}{colon} #13" for w in words for colon in ("", ":")]
+		for text in (*texts, "this FIXES #13.", "a stray `fixes #13`", "Closes #7, #13"):
+			with self.subTest(text=text):
+				self.summary(f"{text}\n\n{SUMMARY}")
+				with self.assertRaises(Die) as caught:
+					self.open()
+				self.assertEqual(f"{self.rig.ctx.state_dir / 'summary-7.md'} has a closing word before #13, which GitHub would close with "
+					"item 7 on merge: use other words, such as \"issue 13\". Nothing written.", str(caught.exception))
+				self.assertEqual([], self.gh.called("POST"))
+				self.assertEqual({"factory:building", "builder:sonnet", "size:S"}, self.gh.labels(7))
+
+	def test_a_rework_with_a_closing_word_before_another_issue_changes_nothing(self):
+		self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework", "builder:sonnet"], body="Closes #7")
+		self.summary(f"This fixes #13.\n\n{SUMMARY}")
+		with self.assertRaises(Die):
+			self.open()
+		self.assertEqual(("Closes #7", {"factory:rework", "builder:sonnet"}), (self.gh.items[8]["body"], self.gh.labels(8)))
+
+	def test_a_summary_that_closes_only_its_item_or_mentions_another_issue_opens_the_PR(self):
+		self.summary(f"Closes #7, fixes: #7. See #13, after #13; prefixes #13.\n\n{SUMMARY}")
+		self.assertEqual("8", self.open())
+		self.assertEqual({"factory:review", "builder:sonnet", "size:S"}, self.gh.labels(8))
+
 	def test_the_PR_and_the_item_go_to_review_and_the_PR_carries_the_lane_and_size(self):
 		self.open()
 		self.assertEqual({"factory:review", "builder:sonnet", "size:S"}, self.gh.labels(8))
