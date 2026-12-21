@@ -9,7 +9,9 @@ import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from . import orca as orcas
 from .errors import Usage
+from .ports import Change, Tracker, Unverified
 
 SCRIPT = Path(__file__).resolve().parent.parent.parent / "bin" / "notify.ps1"  # factory/py/factory → factory/bin
 QUOTES = {'"': "&quot;", "'": "&apos;"}
@@ -49,6 +51,28 @@ def run(args: list[str], platform: str = sys.platform, runner=subprocess.run) ->
 	return 0
 
 
-def needs_human(number: str, reason: str, runner=None) -> None:
-	"""The alert for a move to needs-human. Every engine move to needs-human sends it itself, so no bot has to remember."""
-	run([f"needs-human: #{number}", reason or "(no reason given)"], runner=runner or subprocess.run)
+def needs_human(number: str, reason: str, runner=None, *, link: str = "", title: str = "", orca=None) -> None:
+	"""The alert for a move to needs-human. Every engine move to needs-human sends it itself, so no bot has to remember.
+	With the work's `link`, the calling bot's card in Orca also gets the Needs you flag, which stays until the owner
+	answers (#41)."""
+	reason = reason or "(no reason given)"
+	run([f"needs-human: #{number}", reason], runner=runner or subprocess.run)
+	if link:
+		orcas.raise_needs_you(orca or orcas.Orca(), link, title or f"#{number}", reason)
+
+
+def left_needs_human(link: str, stage: str, orca=None) -> None:
+	"""The work at `link` moved out of needs-human to `stage`: take its Needs you flag down."""
+	orcas.close_needs_you(orca or orcas.Orca(), link, stage)
+
+
+def work_of(tracker: Tracker, change: Change) -> tuple[str, str]:
+	"""The link and title a change's flag is keyed on: its item's, when it has one, so a move of the issue and a verdict
+	on its PR find the same flag; else the change's own."""
+	if change.item:
+		try:
+			item = tracker.get(change.item)
+			return item.url, f"#{item.id}: {item.title}"
+		except Unverified:
+			pass
+	return change.url, f"PR #{change.id}: {change.title}"

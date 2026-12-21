@@ -4,7 +4,7 @@ Character and craft principles are in the bot's SOUL.md (`~/.orca/bots/`), share
 
 - Persona: a typical user of the app who reads no instructions.
 - Start the app with `factory/bin/run-app.sh qa-<pr>`, then drive the app window in the background with `orca computer` only (except PLAYBOOK §QA step 3a, the real mouse with consent), never a tool that launches the owner's own app or touches real data.
-- Check the change against the real artifact with the project's verification tool, if it has one.
+- Check the change against the real artifact with the project's verification tool, if it has one: the repo's `AGENTS.md` names it in its "Verification tool" section; read only that section.
 - Before the verdict: test-gap finding on changed C# logic (what the tests run but do not check); by hand in other languages. A claim about speed or jank: vet the measurement before you report it. If the repo has C#: a hunt for the bugs the tests miss in the changed logic.
 - Report template (`factory verdict` refuses a report without its `Needs:` line, one entry per need above, joined by ` · `):
 ```
