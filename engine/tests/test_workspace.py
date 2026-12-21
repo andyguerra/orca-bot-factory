@@ -360,7 +360,7 @@ class LookupTimesOutTest(ScenarioTest):
 		rc = cleanup.run(self.r.ctx(), [] if sweep else [str(run_ws)], here=self.r.tmp, out=io.StringIO(), err=io.StringIO(), orca=orca)
 		self.assertEqual((0, "kept", "kept"), (rc, self.swept(run_ws), self.swept(worker)))
 		log = (self.r.ctx().logs / "errors.log").read_text(encoding="utf-8")
-		self.assertIn("orca worktree show timed out after", log)
+		self.assertRegex(log, rf"factory cleanup: kept \S*{name}: orca worktree show timed out after")
 
 	def test_the_runs_lookup_at_the_end_of_a_run(self):
 		self.check_kept("run", sweep=False)
