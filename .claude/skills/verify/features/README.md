@@ -18,7 +18,7 @@ Every `factory` command and station step, and how to check it. `verify.sh <step>
 | `has-work`, `claim`, `next-pr`, `still-mine`, `stage` | `verify.sh install station`, over the fake GitHub |
 | `notify` | `verify.sh install notify`: watch for the toast |
 | `label`, `escalate`, `verdict`, `ship`, `open-pr`, `gate`, `post` | tests (`lines/dev/tests/`); they write to GitHub or push, so no real run |
-| `has-improve`, `has-orca-news`, `improver-mark`, `has-liaison`, `liaison-feed`, `liaison-post`, `digest`, `has-medic`, `has-qa-batch` | tests; by hand on the scratch install, the ones that read GitHub (`has-liaison`, `has-improve`, `has-orca-news`, `has-qa-batch`) fail with HTTP 401: the dummy token, never the owner's. `has-medic` reads only local state and exits 1 there |
+| `has-improve`, `has-orca-news`, `improver-mark`, `has-liaison`, `liaison-feed`, `liaison-post`, `digest`, `has-medic`, `has-qa-batch` | tests; by hand on the scratch install, the ones that read GitHub (`has-liaison`, `has-improve`, `has-qa-batch`) fail with HTTP 401: the dummy token, never the owner's. `has-orca-news` exits 0 there with no output; `has-medic` reads only local state and exits 1 there |
 | `lease start/done`, `log-run`, `limited`, `lane`, `mouse` | tests; by hand on the scratch install: `factory lease start verify:1`, then `lease done verify:1` (state lives in `scratch/.git/factory/`) |
 | `tick`, `setup-bots`, `status`, `pause`, `resume` | tests; never `tick`, `setup-bots`, `pause` or `resume` by hand against real Orca: they create, edit or pause the owner's automations (`status` only reads them) |
 | `where` | tests; by hand on the scratch install: `factory where 1` only reads, and prints the stage and change as unknown (HTTP 401: the dummy token) |
@@ -28,15 +28,22 @@ Every `factory` command and station step, and how to check it. `verify.sh <step>
 
 Every station (`stations.tsv`) starts with `factory start` and ends with `factory cleanup` and `lease done`; `start` and `cleanup` are checked by `verify.sh`. Between them:
 
-| Station (stations.tsv) | Commands it runs | Checked by |
-|---|---|---|
-| build-opus, build-sonnet | has-work → claim → gate → open-pr (escalate) | has-work, claim: `verify.sh station`; the rest: tests |
-| review, qa | next-pr → still-mine → verdict (qa: mouse) | next-pr, still-mine: `verify.sh station`; verdict, mouse: tests |
-| qa-batch | has-qa-batch → verdict | tests |
-| ship, digest, release | ship; digest; `factory/bin/release.sh` | tests (`release-test.sh`, `digest-test.sh`) |
-| medic | has-medic → ship | tests |
-| improve | has-improve → improver-mark | tests |
-| improve-week | has-orca-news → improver-mark | tests |
-| liaison, liaison-week | has-liaison → liaison-feed → liaison-post | tests |
-| security, compass, health | none between start and cleanup (they read the code and file issues) | `verify.sh start cleanup` |
-| the scheduler (Nhịp) | tick → lane → the station's precheck | tests |
+| Station (stations.tsv) | Precheck | Commands it runs | Checked by |
+|---|---|---|---|
+| build-opus | has-work | has-work → claim → gate → open-pr (escalate) | has-work, claim: `verify.sh station`; the rest: tests |
+| build-sonnet | has-work | has-work → claim → gate → open-pr (escalate) | has-work, claim: `verify.sh station`; the rest: tests |
+| review | next-pr | next-pr → still-mine → verdict | next-pr, still-mine: `verify.sh station`; verdict: tests |
+| qa | next-pr | next-pr → still-mine → verdict (mouse) | next-pr, still-mine: `verify.sh station`; verdict, mouse: tests |
+| qa-batch | has-qa-batch | has-qa-batch → verdict | tests |
+| ship | next-pr | ship | tests |
+| digest | - | digest | tests (`digest-test.sh`) |
+| release | - | `factory/bin/release.sh` | tests (`release-test.sh`) |
+| medic | has-medic | has-medic → ship | tests |
+| improve | has-improve | has-improve → improver-mark | tests |
+| improve-week | has-orca-news | has-orca-news → improver-mark | tests |
+| liaison | has-liaison | has-liaison → liaison-feed → liaison-post | tests |
+| liaison-week | - | liaison-feed → liaison-post | tests |
+| security, compass, health | - | none between start and cleanup (they read the code and file issues) | `verify.sh start cleanup` |
+| the scheduler (Nhịp) | | tick → lane → the station's precheck | tests |
+
+The station list and the Precheck column (the precheck's command, not its arguments) are checked against `stations.tsv` by `tools/dev/test_verify_map.py` (run by `tools/dev/verify.sh`): a station added, removed or given another precheck command there must change here.
