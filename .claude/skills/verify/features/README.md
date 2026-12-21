@@ -46,4 +46,4 @@ Every station (`stations.tsv`) starts with `factory start` and ends with `factor
 | security, compass, health | - | none between start and cleanup (they read the code and file issues) | `verify.sh start cleanup` |
 | the scheduler (Nhịp) | | tick → lane → the station's precheck | tests |
 
-The Precheck column is checked against `stations.tsv` by `tools/dev/test_verify_map.py` (run by `tools/dev/verify.sh`): a station whose precheck changes there must change here.
+The station list and the Precheck column (the precheck's command, not its arguments) are checked against `stations.tsv` by `tools/dev/test_verify_map.py` (run by `tools/dev/verify.sh`): a station added, removed or given another precheck command there must change here.
