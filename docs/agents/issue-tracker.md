@@ -2,9 +2,18 @@
 
 Issues and specs for this repo live as GitHub issues in the fork `andyguerra/orca-bot-factory`. Use the `gh` CLI for all operations.
 
+## Filing from a bot session
+
+A factory bot session never files an issue with `gh issue create`. It files through its line's commands, which refuse a body without its `Needs:` line:
+
+- **The Improver (its Weekly watch too), the codebase health check and the Medic**: `factory/bin/factory propose "<title>" <body-file>`. The issue is always created at `factory:idea`, with no builder or size label, and waits for the owner's approval (`lines/dev/PLAYBOOK.md`, §Stages).
+- **Every other bot**: `factory/bin/factory post new <file> "<title>" [label ...]`.
+
+A skill that says to create an issue (`/to-tickets`, "publish to the issue tracker") files through these commands in a bot session. The `gh` conventions below are for the owner's own sessions.
+
 ## Conventions
 
-- **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
+- **Create an issue** (the owner's sessions only; a bot files as in **Filing from a bot session**): `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
 - **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`.
 - **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
 - **Make an issue a sub-issue of a parent**: `gh issue create --parent <parent> ...`, or `gh issue edit <parent> --add-sub-issue <child>` afterwards (`gh` 2.94+). Older `gh`: `gh api --method POST repos/<owner>/<repo>/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>` (database id, as in **Blocking** below). Without sub-issues, put `Part of #<parent>` at the top of the child body.
@@ -28,7 +37,7 @@ GitHub shares one number space across issues and PRs, so a bare `#42` may be eit
 
 ## When a skill says "publish to the issue tracker"
 
-Create a GitHub issue in `andyguerra/orca-bot-factory`. An issue meant for the factory's bots carries the labels in `docs/agents/triage-labels.md`.
+In the owner's session, create a GitHub issue in `andyguerra/orca-bot-factory`; in a bot session, file it as in **Filing from a bot session**. An issue meant for the factory's bots carries the labels in `docs/agents/triage-labels.md`.
 
 ## When a skill says "fetch the relevant ticket"
 
