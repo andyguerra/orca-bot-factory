@@ -8,11 +8,16 @@ Tests replace this class with a fake that has the same methods (engine/tests/fak
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import sys
 from typing import Iterator, NamedTuple
 
 from . import host
+
+CALL_TIMEOUT = 30     # seconds for one Orca call; a hung Orca must not hold up a run (#69)
+CREATE_TIMEOUT = 180  # for `orca worktree create`, measured at up to about 30 s (#69)
 
 
 class Result(NamedTuple):
@@ -54,10 +59,26 @@ class Orca:
 
 	def run(self, *args: str, input: str | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
 		"""`input` goes to the command's stdin (a `-file -` flag reads it), so free text never passes through a wrapper's
-		argument parsing. The exception is the title in `set_worktree`: `--display-name` has no file form."""
-		stdin = {"input": input} if input is not None else {"stdin": subprocess.DEVNULL}
-		return subprocess.run([self.exe, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
-			timeout=timeout, **stdin)
+		argument parsing. Past `timeout` (default CALL_TIMEOUT) the command and everything it started are killed and
+		subprocess.TimeoutExpired is raised: subprocess.run would kill only the command, then on Windows wait for the pipes
+		its children still hold. The exception to `input` is the title in `set_worktree`: `--display-name` has no file form."""
+		cmd = [self.exe, *args]
+		with subprocess.Popen(cmd, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE, stdout=subprocess.PIPE,
+				stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", start_new_session=not host.WINDOWS) as p:
+			try:
+				out, err = p.communicate(input, timeout=timeout or CALL_TIMEOUT)
+			except BaseException:  # the timeout, and Ctrl-C, which does not reach the command's own session on POSIX
+				_kill_tree(p)
+				p.communicate()
+				raise
+		return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+	def _call(self, *args: str) -> subprocess.CompletedProcess:
+		"""`run`, with a timeout answered as a failed call, so each method returns what it returns when Orca refuses."""
+		try:
+			return self.run(*args)
+		except subprocess.TimeoutExpired as e:
+			return subprocess.CompletedProcess(e.cmd, 1, "", f"orca {' '.join(args[:2])} timed out after {e.timeout:g}s")
 
 	def _json(self, p: subprocess.CompletedProcess):
 		try:
@@ -67,13 +88,13 @@ class Orca:
 
 	def automations(self) -> dict | None:
 		"""`orca automations list --json`, or None when it fails or does not answer with a JSON object."""
-		p = self.run("automations", "list", "--json")
+		p = self._call("automations", "list", "--json")
 		d = self._json(p) if p.returncode == 0 else None
 		return d if isinstance(d, dict) else None
 
 	def last_run(self, id: str) -> tuple[str, str]:
 		"""(status, errorCode) of the automation's latest run; ("", "") when it has none or Orca does not say."""
-		p = self.run("automations", "runs", "--id", id, "--limit", "1", "--json")
+		p = self._call("automations", "runs", "--id", id, "--limit", "1", "--json")
 		try:
 			r = self._json(p)["result"]["runs"][0]
 			return str(r.get("status") or ""), str(r.get("errorCode") or "")
@@ -82,10 +103,12 @@ class Orca:
 
 	def create_worktree(self, *, repo: str, base: str, name: str, comment: str) -> tuple[str, str]:
 		"""`orca worktree create` (docs/site/content/docs/cli/reference.mdx in github.com/stablyai/orca): (path, "") of the
-		new workspace, or ("", why) when Orca refuses. Run from a bot's session, Orca records that bot as its owner."""
+		new workspace, or ("", why) when Orca refuses. Run from a bot's session, Orca records that bot as its owner. Past
+		CREATE_TIMEOUT it raises subprocess.TimeoutExpired; Orca may still make the workspace later (not confirmed in
+		Orca's source), and a `factory start` sweep removes it as any other stale one (cleanup.py)."""
 		try:
 			p = self.run("worktree", "create", "--repo", f"path:{repo}", "--base-branch", base, "--name", name,
-				"--comment", comment, "--json")
+				"--comment", comment, "--json", timeout=CREATE_TIMEOUT)
 		except OSError as e:
 			return "", f"could not run {self.exe}: {e}"
 		d = self._json(p)
@@ -116,7 +139,8 @@ class Orca:
 	def worktree(self, selector: str) -> dict | None:
 		"""`orca worktree show --worktree <selector> --json`: Orca's record of a workspace, with its `path` and the ids of
 		its worker workspaces in `childWorktreeIds` (src/cli/workspaces/workspace-format.ts in github.com/stablyai/orca);
-		None when Orca does not know it or does not answer."""
+		None when Orca does not know it, refuses, or answers what cannot be read. Past CALL_TIMEOUT it raises
+		subprocess.TimeoutExpired: a caller that deletes on None must not take a hung Orca for that."""
 		try:
 			p = self.run("worktree", "show", "--worktree", selector, "--json")
 			d = self._json(p)
@@ -129,7 +153,7 @@ class Orca:
 		with its `state`: working, blocked, waiting, or done (finished its turn) (docs/site/content/docs/cli/reference.mdx
 		in github.com/stablyai/orca); None when Orca does not answer."""
 		try:
-			p = self.run("agent", "list", "--worktree", f"path:{path}", "--json")
+			p = self._call("agent", "list", "--worktree", f"path:{path}", "--json")
 			return list(self._json(p)["result"]["agents"]) if p.returncode == 0 else None
 		except (OSError, KeyError, TypeError):
 			return None
@@ -137,7 +161,7 @@ class Orca:
 	def _result_of(self, *args: str) -> tuple[dict | None, str]:
 		"""The `result` of `orca <args> --json`, or (None, why not)."""
 		try:
-			p = self.run(*args, "--json", timeout=ITEM_TIMEOUT)
+			p = self.run(*args, "--json")
 		except (OSError, subprocess.SubprocessError) as e:
 			return None, f"could not run {self.exe}: {e}"
 		d = self._json(p)
@@ -197,7 +221,7 @@ class Orca:
 		Orca would not spare a live agent either: it closes the workspace's agent sessions and refuses only when it cannot
 		confirm they stopped (src/main/runtime/workspaces/removal/worktree-teardown.ts in github.com/stablyai/orca)."""
 		try:
-			p = self.run("worktree", "rm", "--worktree", selector, "--force", "--json")
+			p = self._call("worktree", "rm", "--worktree", selector, "--force", "--json")
 		except OSError as e:
 			return f"could not run {self.exe}: {e}"
 		if p.returncode == 0:
@@ -208,10 +232,10 @@ class Orca:
 			return (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
 
 	def remove(self, id: str) -> bool:
-		return self.run("automations", "remove", "--id", id, "--json").returncode == 0
+		return self._call("automations", "remove", "--id", id, "--json").returncode == 0
 
 	def disable(self, id: str) -> Result:
-		return self._result(self.run("automations", "edit", id, "--disabled", "--json"))
+		return self._result(self._call("automations", "edit", id, "--disabled", "--json"))
 
 	def create(self, *, bot: str, name: str, agent: str, model: str, effort: str, prompt: str, timezone: str,
 			by: str = "", trigger: str = "", precheck: str = "", grace: int | None = None) -> Result:
@@ -223,13 +247,13 @@ class Orca:
 		args += ["--timezone", timezone, *self._gate(precheck, grace)]
 		if not by:
 			args.append("--enabled")
-		return self._result(self.run(*args, "--prompt", prompt, "--json"))
+		return self._result(self._call(*args, "--prompt", prompt, "--json"))
 
 	def edit(self, id: str, *, agent: str, model: str, effort: str, prompt: str, timezone: str,
 			trigger: str, precheck: str = "", grace: int | None = None) -> Result:
 		args = ["automations", "edit", id, "--prompt", prompt, "--agent", agent, "--model", model, "--effort", effort,
 			"--trigger", trigger, "--timezone", timezone, *self._gate(precheck, grace)]
-		return self._result(self.run(*args, "--json"))
+		return self._result(self._call(*args, "--json"))
 
 	@staticmethod
 	def _gate(precheck: str, grace: int | None) -> list[str]:
@@ -250,7 +274,7 @@ class Orca:
 
 	def _item_call(self, *args: str, input: str | None = None) -> dict | None:
 		try:
-			p = self.run(*args, "--json", input=input, timeout=ITEM_TIMEOUT)
+			p = self.run(*args, "--json", input=input)
 		except (OSError, subprocess.SubprocessError) as e:
 			return _say(f"could not run {self.exe}: {e}")
 		d = self._json(p)
@@ -303,8 +327,18 @@ class Orca:
 
 
 CHAT_TIMEOUT = 15  # seconds for each read of a chat's state, inside the tick's budget
-ITEM_TIMEOUT = 30  # seconds for one `orca bot ...` call; a hung Orca must not hold up the stage move
 MARK = "Raised by the factory on a move to needs-human; it closes when the work leaves needs-human."
+
+
+def _kill_tree(p: subprocess.Popen) -> None:
+	"""Kill `p` and every process it started (on POSIX, `run` makes it lead its own process group)."""
+	if host.WINDOWS:
+		subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+	else:
+		try:
+			os.killpg(p.pid, signal.SIGKILL)
+		except (ProcessLookupError, PermissionError):  # already gone; macOS may say EPERM when only a zombie is left
+			pass
 
 
 def _say(why: str) -> None:

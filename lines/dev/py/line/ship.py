@@ -75,18 +75,20 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 	base = ctx.cfg.get("FACTORY_BASE")
 	change = forge.get(id)
 	ref = f"pr#{id}"
+	named = branch_item(change.branch)
+	fix = ("Send it to rework: open-pr writes the description again" if named
+		else "A person must fix the branch or the PR: open-pr refuses a branch that names no item")
+	own_link, own_title = notify.own_work(change)
 	if not ITEM_MARK.search(change.body):  # #40: after the merge nothing would move or close the item
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:no-item-mark")
-		notify.needs_human(id, "PR has no factory:item mark; the item would be orphaned. "
-			"Send it to rework: open-pr writes the description again")
+		notify.needs_human(id, f"PR has no factory:item mark; the item would be orphaned. {fix}", link=own_link, title=own_title)
 		return f"PR={id} BLOCKED no item mark"
-	named = branch_item(change.branch)
 	if named != change.item:  # the branch names the item; a mark that names another would close the wrong one
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:item-mismatch")
 		notify.needs_human(id, f"PR's item mark names {change.item} but its branch {change.branch} names {named or 'no item'}; "
-			"not merged, so the wrong item is not closed. Send it to rework: open-pr writes the description again")
+			f"not merged, so the wrong item is not closed. {fix}", link=own_link, title=own_title)
 		return f"PR={id} BLOCKED item mark is not the branch's item"
 	others = [n for n in forge.closes(id) if n != named]
 	if others:  # a closing word in the body, or an issue linked in the sidebar
@@ -144,8 +146,16 @@ def _close(ctx: Context, tracker: Tracker, change: Change) -> None:
 	try:
 		tracker.close(change.item)
 	except (Refused, Unverified) as e:
-		runlog.append(ctx, "shipper", f"issue#{change.item}", "item-not-closed", "0", str(e))  # the PR is done; its item waits
-		notify.needs_human(change.item, f"PR #{change.id} merged, but its item {change.item} could not be closed: {e}")
+		note, flag = str(e), {}
+		try:
+			item = tracker.get(change.item)
+			tracker.set_stage(item.id, "needs-human")  # #41 lowers a flag only when work leaves needs-human
+			flag = {"link": item.url, "title": f"#{item.id}: {item.title}"}
+		except (Refused, Unverified) as unmoved:
+			note += f"; no Needs you flag, the item could not move to needs-human: {unmoved}"
+		runlog.append(ctx, "shipper", f"issue#{change.item}", "item-not-closed", "0", note)  # the PR is done; its item waits
+		why = f"PR #{change.id} merged, but its item {change.item} could not be closed: {e}"
+		notify.needs_human(change.item, why, **flag)
 
 
 def _to_review(tracker: Tracker, forge: Forge, change: Change) -> None:
