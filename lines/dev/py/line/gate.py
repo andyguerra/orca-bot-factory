@@ -30,11 +30,12 @@ GITLEAKS_LOG_OPTS = ("--text", "--no-color", "--no-ext-diff", "--no-textconv", "
 # The scan runs with the factory's own settings (GHSA-6mwg-55mf-873w): the pinned gitleaks' default rules without their list of
 # skipped paths, so every file is scanned whatever its name; not the checkout's .gitleaks.toml, and neither inline allow comments
 # nor a .gitleaksignore file, which the branch under scan controls (the last by scanning the git directory from a folder of the
-# factory's, see scan_secrets).
+# factory's, see run_gitleaks).
 GITLEAKS_DEFAULTS = Path(__file__).with_name(f"gitleaks-{gitleaks.VERSION}.toml")
 # Public values of ordinary files that the default rules match, now that those files are scanned (checked with gitleaks 8.30.1):
 # a go.sum checksum, a key id in Gradle's verification metadata, and the line of the settings file that defines a rule.
 # Gitleaks gives a "line" target with the line break before it, hence the leading \s*; the [t] keeps this file from matching.
+# Each one pins the whole line, or only the match, so that a key elsewhere on the line is still found.
 GITLEAKS_EXEMPT = """
 [[rules]]
 id = "aws-amazon-bedrock-api-key-short-lived"
@@ -49,12 +50,12 @@ id = "generic-api-key"
 condition = "AND"
 paths = ['''(?:^|/)go\\.sum$''']
 regexTarget = "line"
-regexes = ['''^\\s*\\S+ v[0-9][0-9A-Za-z.+-]*(?:/go\\.mod)? h1:[0-9A-Za-z+/]{43}=\\s*$''']
+regexes = ['''^\\s*[A-Za-z0-9._~/!+-]+ v[0-9][0-9A-Za-z.+-]*(?:/go\\.mod)? h1:[0-9A-Za-z+/]{43}=\\s*$''']
 [[rules.allowlists]]
 condition = "AND"
 paths = ['''(?:^|/)gradle/verification-metadata\\.xml$''']
-regexTarget = "line"
-regexes = ['''^\\s*<(?:trusted|ignored)-key id="[0-9A-Fa-f]{16,40}"[^>]*>\\s*$''']
+regexTarget = "match"
+regexes = ['''^(?:trusted|ignored)-key id="[0-9A-Fa-f]{16,40}"$''']
 """
 FACT_KEYS = ("RuleID", "File", "Commit")
 

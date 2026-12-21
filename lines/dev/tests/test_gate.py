@@ -483,6 +483,23 @@ class RealGitleaksEveryPath(RealGitleaksOwn, unittest.TestCase):
 				self.assertIn(f"RuleID:      generic-api-key\nFile:        {path}\nCommit:      {commit}\n", log)
 
 
+class RealGitleaksKeyOnAnExemptLine(RealGitleaksOwn, unittest.TestCase):
+	"""A key on the line of a public value that the scan lets through is still found."""
+	name = "gitleaks/key on an exempt line"
+
+	@classmethod
+	def plant(cls):
+		token = "Zx9qT4mKp7" + "LwB2vN8rJd5hYc3G"
+		RIG.commit("gradle/verification-metadata.xml", '<trusted-key id="' + "0057FBD7F284A1C1B4F1E891EE6E41E5483F557D"
+			+ f'" group="org.example" api_token="{token}"/>\n', "keys")
+		RIG.commit("go.sum", f"api_token={token} v1.0.0 h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n", "sums")
+
+	def test_both_files_are_named(self):
+		log = all_gate_logs()
+		self.assertIn("File:        gradle/verification-metadata.xml\n", log)
+		self.assertIn("File:        go.sum\n", log)
+
+
 class RealGitleaksTextconv(RealGitleaksOwn, unittest.TestCase):
 	name = "gitleaks/textconv"
 
@@ -597,7 +614,7 @@ class RealGitleaksClean(unittest.TestCase):
 		self.assertEqual((0, ["== secret scan (before push)"]), gate.scan_secrets(RIG.root, "main", real_gitleaks()))
 
 	def test_ordinary_lock_files_and_images_are_clean(self):
-		# Public values of ordinary files, in pieces so that they do not match here.
+		# Values shaped like those of ordinary files, in pieces so that they do not match here.
 		self.assert_clean({
 			"go.sum": "golang.org/x/net v0.38.0 h1:" + "vRMAPTMaeGqVhG5QyLJHqNDwecKTomGeqbnfZyKlBI8=\n"
 				"golang.org/x/oauth2 v0.37.0 h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n"
