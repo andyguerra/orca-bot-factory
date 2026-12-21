@@ -73,7 +73,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		raise Die(f"could not read the HEAD of PR #{pr} ('{change.head_sha}'): no verdict written, run again later.")
 	before = sum(v.result == "changes" for v in earlier)  # the run log's `rounds`: send-backs before this verdict
 	rounds = before + (result == "changes")
-	item = branch_item(change.branch)  # the branch names the item; a body mark can be edited by hand
+	item = branch_item(change.branch)
 
 	forge.comment(ChangeId(pr), f"<!-- factory:{station}:{result} sha={change.head_sha} -->\n### {station} · {result}\n\n{text}")
 	logged = result

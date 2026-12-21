@@ -262,9 +262,9 @@ class StageMovesTest(VerdictCase):
 		self.assertEqual([("12", "review gave needs-human on PR #7")], self.rig.alerts)
 
 	def test_a_branch_that_names_no_item_moves_no_item(self):
-		self.pr("factory:review", branch="hotfix-thing")
-		self.assertEqual(0, self.give("review", "changes")[0], self.why)
-		self.assertEqual("factory:rework", next(x for x in self.gh.items[7]["labels"] if x.startswith("factory:")))
+		self.pr("factory:review", branch="hotfix-thing", body="Closes #12\n\n<!-- factory:item=12 -->")
+		self.assertEqual(0, self.give("review", "needs-human")[0], self.why)
+		self.assertEqual("factory:needs-human", next(x for x in self.gh.items[7]["labels"] if x.startswith("factory:")))
 		self.assertEqual("factory:building", next(x for x in self.gh.items[12]["labels"] if x.startswith("factory:")))
 
 	def test_work_of_finds_the_branchs_item(self):
