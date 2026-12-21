@@ -1,5 +1,6 @@
 """post new <file> "<title>" [label ...] | post <item> <file>: what the navigator, architect and medic write to the
-tracker. `new` files the file as an issue with those labels, always at `factory:idea` (#121; bot proposals go through propose.py, #51); `<item>`
+tracker. `new` files the file as an issue with those labels, work always at `factory:idea` and a report (REPORTS) at no stage
+(#121; bot proposals go through propose.py, #51); `<item>`
 comments it on that item (an architecture note, a report). Like `open-pr` and `verdict`, it refuses a file without its
 `Needs:` line (needs.py, #47). Prints ISSUE=<id>."""
 from __future__ import annotations
@@ -12,6 +13,7 @@ from factory.ports import Forge, ItemId, Tracker
 from . import needs
 
 IDEA = STAGE_PREFIX + "idea"
+REPORTS = {"factory:compass", "factory:polish", "factory:report"}  # not work: at idea the digest asks the owner to approve them
 USAGE = 'post new <file> "<title>" [label ...] | post <item> <file>'
 
 
@@ -22,9 +24,9 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 		stages = {STAGE_PREFIX + s for s in (ctx.cfg.get("FACTORY_STAGES") or DEFAULT_STAGES).split()}
 		other = [x for x in labels if x in stages and x != IDEA]
 		if other:
-			raise Die(f"post new files at {IDEA} only, not {', '.join(other)}: work reaches ready when the owner or the Navigator "
-				f"moves it with `factory stage issue <n> <stage>`")
-		item = tracker.create(args[2], text, labels if IDEA in labels else [IDEA, *labels])
+			raise Die(f"post new files at {IDEA} only, not {', '.join(other)}: file it, then move it with "
+				f"`factory stage issue <n> <stage>` (only the owner or the Navigator moves work to ready)")
+		item = tracker.create(args[2], text, labels if IDEA in labels or REPORTS & set(labels) else [IDEA, *labels])
 	elif len(args) == 2 and args[0] and args[0] != "new" and args[1]:
 		text = needs.read(args[1])
 		item = ItemId(args[0])

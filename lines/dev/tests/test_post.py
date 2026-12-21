@@ -65,9 +65,23 @@ class PostTest(unittest.TestCase):
 	def test_labels_that_are_not_stages_file_as_before(self):
 		self.write(f"Root cause: …\n\n{NEEDS}")
 		self.post("new", "{file}", "Show the queue", "factory:idea", "from:improver", "needs:arch")
-		self.post("new", "{file}", "Compass", "factory:compass")
 		self.assertEqual({"factory:idea", "from:improver", "needs:arch"}, self.gh.labels(8))
-		self.assertEqual({"factory:idea", "factory:compass"}, self.gh.labels(9))
+
+	def test_a_report_files_at_no_stage_so_the_digest_does_not_ask_to_approve_it(self):
+		self.write(f"Report: …\n\n{NEEDS}")
+		for number, (title, label) in enumerate((("🧭 Weekly compass 2026-12-21", "factory:compass"),
+				("Polish", "factory:polish"), ("QA batch 2026-12-21", "factory:report"),
+				("🔒 Weekly security 2026-12-21", "factory:report")), start=8):
+			with self.subTest(label=label):
+				self.post("new", "{file}", title, label)
+				self.assertEqual({label}, self.gh.labels(number))
+		self.assertEqual([], self.rig.tracker.query("idea", trusted_only=False))
+
+	def test_a_report_with_another_stage_label_is_still_refused(self):
+		self.write(f"Report: …\n\n{NEEDS}")
+		with self.assertRaises(Die):
+			self.post("new", "{file}", "Compass", "factory:compass", "factory:ready")
+		self.assertEqual([7], list(self.gh.items))
 
 	def test_an_item_gets_the_record_as_a_comment(self):
 		self.write(f"## Approved architecture\n\nOne store per window.\n\n{NEEDS}")
