@@ -140,6 +140,14 @@ class StageTest(LabelStageCase):
 		link = f"https://github.com/{self.rig.settings.repo}/issues/{n}"
 		self.assertEqual([(link, f"#{n}: Pick a plan")] * 2, self.rig.flags)
 
+	def test_a_PR_that_names_no_item_is_flagged_on_its_own_link(self):
+		p = self.gh.add_pr(title="Tidy up", labels=["factory:review"], body="Tidies up.")
+		self.stage("pr", str(p), "needs-human", "why")
+		self.stage("pr", str(p), "rework", "answered")
+		link = f"https://github.com/{self.rig.settings.repo}/pull/{p}"
+		self.assertEqual([(link, f"PR #{p}: Tidy up")], self.rig.flags)
+		self.assertEqual([(link, "rework")], self.rig.lowered)
+
 	def test_leaving_needs_human_takes_the_flag_down_and_other_moves_do_not(self):
 		n = self.gh.add_issue(labels=["factory:needs-human"])
 		self.stage("issue", str(n), "ready", "answered")

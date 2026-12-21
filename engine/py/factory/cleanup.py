@@ -15,6 +15,7 @@ until then it and every workspace above it stay. A worker that stays keeps its b
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -39,7 +40,7 @@ def worktrees_dir(main: Path) -> Path:
 	return main.with_name(main.name + "-wt")
 
 
-def _bot_worktrees(main: Path) -> list[Path]:
+def bot_worktrees(main: Path) -> list[Path]:
 	"""The main checkout's bot-* worktrees, wherever they are: Orca makes them in its own workspace folder, older runs
 	made them in <main>-wt."""
 	found = []
@@ -89,7 +90,7 @@ def _remove_worktree(orca: Orca, d: Path) -> str:
 
 
 def _children(orca: Orca, d: Path) -> list[Path]:
-	"""The worker workspaces Orca lists under `d`."""
+	"""The worker workspaces Orca lists under `d`. Raises subprocess.TimeoutExpired when Orca does not answer."""
 	paths = []
 	for id in (orca.worktree(f"path:{d.as_posix()}") or {}).get("childWorktreeIds") or []:
 		child = orca.worktree(f"id:{id}")
@@ -108,7 +109,7 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 	here = (here or Path.cwd()).resolve()
 	hours = ctx.cfg.int("FACTORY_WT_MAX_AGE_HOURS", 3) if hours is None else hours
 	build = ctx.cfg.get("FACTORY_SHARED_TARGET") or "target"
-	bots = _bot_worktrees(main)
+	bots = bot_worktrees(main)
 	failed = False
 
 	def clean_one(d: Path, worker: bool = False) -> bool:
@@ -121,8 +122,12 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 			why = _working(orca, d)
 			running = bool(why)
 		if not why:  # workers before their parent, so none is left under a removed parent; a kept parent keeps them all
-			running = any([clean_one(child, worker=True) for child in _children(orca, d)])
-			why = "a worker under it has not finished" if running else ""
+			try:
+				running = any([clean_one(child, worker=True) for child in _children(orca, d)])
+				why = "a worker under it has not finished" if running else ""
+			except subprocess.TimeoutExpired as e:  # logged, so the Medic sees an Orca that hangs on lookups
+				running, why = True, "Orca does not say whether it has workers"
+				ctx.log_error(f"factory cleanup: kept {d.as_posix()}: orca worktree show timed out after {e.timeout:g}s")
 		if why and worker:  # untouched: its agent may still be building there, or its uncommitted work is not done
 			return running
 		if why:

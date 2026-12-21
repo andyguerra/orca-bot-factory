@@ -66,6 +66,11 @@ def left_needs_human(link: str, stage: str, orca=None) -> None:
 	orcas.close_needs_you(orca or orcas.Orca(), link, stage)
 
 
+def own_work(change: Change) -> tuple[str, str]:
+	"""The link and title of a change's own flag: for a change whose item is missing or not to be trusted (#104)."""
+	return change.url, f"PR #{change.id}: {change.title}"
+
+
 def work_of(tracker: Tracker, change: Change) -> tuple[str, str]:
 	"""The link and title a change's flag is keyed on: its item's (the one its branch names), when it has one, so a move of
 	the issue and a verdict on its PR find the same flag; else the change's own."""
@@ -76,4 +81,4 @@ def work_of(tracker: Tracker, change: Change) -> tuple[str, str]:
 			return item.url, f"#{item.id}: {item.title}"
 		except Unverified:
 			pass
-	return change.url, f"PR #{change.id}: {change.title}"
+	return own_work(change)

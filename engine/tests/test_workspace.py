@@ -15,10 +15,13 @@ import unittest
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from factory import brief, cleanup, host, lease, runlog, workspace
+from factory import orca as orca_mod
 from factory.config import Config
 from factory.errors import Die
+from factory.orca import Orca
 from factorytest import TempRepo
 from fake_orca import make_worktree
 from fakes import FakeOrca
@@ -337,6 +340,45 @@ class UnfinishedWorkersTest(ScenarioTest):
 		self.assertFalse((self.r.ctx().logs / "errors.log").exists())
 
 
+class LookupTimesOutTest(ScenarioTest):
+	"""Orca hangs on the lookup of a run's workspace, or of its worker's: the worker may still be working, so both stay."""
+
+	@classmethod
+	def setUpClass(cls):
+		cls.build()
+
+	def check_kept(self, hung: str, sweep: bool, state: str = "working"):
+		name = f"{hung}-{state}-{'sweep' if sweep else 'command'}"
+		run_ws, worker = add_worktree(self.r, name), self.r.tmp / "orca" / "workspaces" / name
+		self.r.git("worktree", "add", "-q", "--detach", str(worker), "main")
+		orca = FakeOrca()
+		orca.children = {run_ws.as_posix(): [FakeOrca.id_of(worker)]}
+		orca.agent_states = {worker.as_posix(): [state]}
+		orca.hung_shows = {{"run": f"path:{run_ws.as_posix()}", "worker": f"id:{FakeOrca.id_of(worker)}",
+			"worker-self": f"path:{worker.as_posix()}"}[hung]}
+		age(run_ws)
+		rc = cleanup.run(self.r.ctx(), [] if sweep else [str(run_ws)], here=self.r.tmp, out=io.StringIO(), err=io.StringIO(), orca=orca)
+		self.assertEqual((0, "kept", "kept"), (rc, self.swept(run_ws), self.swept(worker)))
+		log = (self.r.ctx().logs / "errors.log").read_text(encoding="utf-8")
+		self.assertRegex(log, rf"factory cleanup: kept \S*{name}: orca worktree show timed out after")
+
+	def test_the_runs_lookup_at_the_end_of_a_run(self):
+		self.check_kept("run", sweep=False)
+
+	def test_the_runs_lookup_in_a_sweep(self):
+		self.check_kept("run", sweep=True)
+
+	def test_the_workers_lookup_at_the_end_of_a_run(self):
+		self.check_kept("worker", sweep=False)
+
+	def test_the_workers_lookup_in_a_sweep(self):
+		self.check_kept("worker", sweep=True)
+
+	def test_a_finished_workers_own_lookup_keeps_the_run(self):
+		"""The worker's agent is done, but Orca does not say whether workers sit under it: the run above it stays too."""
+		self.check_kept("worker-self", sweep=False, state="done")
+
+
 class OrcaRefusesRemovalTest(ScenarioTest):
 	"""Orca refuses to remove a finished run's workspace: it stays, the reason goes to errors.log, the exit code says so."""
 
@@ -396,8 +438,9 @@ class StartTest(ScenarioTest):
 		lease.write(r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
 		cls.shared = r.wt / ".targets" / "test"
 		cls.out, cls.err, cls.orca = io.StringIO(), io.StringIO(), FakeOrca()
-		cls.first = workspace.start(r.ctx(), "test", "qa:1000", out=cls.out, err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
-			orca=cls.orca)
+		with mock.patch.dict(os.environ, {lease.SESSION_ENV: "chat-1"}):
+			cls.first = workspace.start(r.ctx(), "test", "qa:1000", out=cls.out, err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
+				orca=cls.orca)
 		cls.first_has_run_md = (cls.first / "factory" / "RUN.md").is_file()
 		cls.first_target_is_shared = os.path.samefile(cls.first / "target", cls.shared)
 		cls.first_target_is_link = host.is_link(cls.first / "target")
@@ -413,7 +456,7 @@ class StartTest(ScenarioTest):
 	def test_asks_orca_for_a_workspace_named_after_the_station_and_the_time(self):
 		"""workspace: finishes"""
 		self.assertEqual({"repo": self.r.root.as_posix(), "base": "origin/main", "name": "bot-test-20261209T100000",
-			"comment": "test run"}, self.orca.worktrees[0])
+			"comment": "test run · orca_session_id:chat-1"}, self.orca.worktrees[0])
 		self.assertEqual("bot-test-20261209T100000", self.first.name)
 
 	def test_run_log_lines_written_in_the_workspace_name_it(self):
@@ -457,6 +500,7 @@ class StartTest(ScenarioTest):
 
 	def test_the_lease_is_marked_started(self):
 		self.assertIn("started", lease.read(self.r.ctx().state_dir, "qa"))
+		self.assertEqual("chat-1", lease.read(self.r.ctx().state_dir, "qa")["session"])
 
 
 class LeaseStartTest(ScenarioTest):
@@ -507,6 +551,34 @@ class OrcaRefusesTest(ScenarioTest):
 	def test_nothing_is_printed_and_no_worktree_is_made(self):
 		self.assertEqual("", self.out.getvalue())
 		self.assertEqual(1, len(self.r.git("worktree", "list").splitlines()))
+
+
+class OrcaHangsTest(ScenarioTest):
+	"""#69: a create that hangs past its timeout stops the run with that message, soon after the timeout, and logs it."""
+
+	@classmethod
+	def setUpClass(cls):
+		r = cls.build()
+		orca = Orca(exe=r.fake_orca_env()["ORCA"])
+		cls.out, began = io.StringIO(), time.monotonic()
+		with mock.patch.dict(os.environ, {"FAKE_ORCA_CREATE_SLEEP": "30"}), mock.patch.object(orca_mod, "CREATE_TIMEOUT", 1):
+			try:
+				workspace.start(r.ctx(), "qa", out=cls.out, err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 0), orca=orca)
+				cls.died = ""
+			except Die as e:
+				cls.died = str(e)
+		cls.took = time.monotonic() - began
+
+	def test_the_run_stops_with_the_timeout(self):
+		self.assertEqual("orca worktree create timed out after 1s", self.died)
+		self.assertEqual("", self.out.getvalue())
+
+	def test_it_stops_soon_after_the_timeout_not_when_orca_finishes(self):
+		self.assertLess(self.took, 15)
+
+	def test_the_timeout_is_logged_for_the_medic(self):
+		log = (self.r.ctx().logs / "errors.log").read_text(encoding="utf-8")
+		self.assertIn("factory start: orca worktree create timed out after 1s", log)
 
 
 class SharedBuildLockTest(ScenarioTest):
