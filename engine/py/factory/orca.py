@@ -139,8 +139,8 @@ class Orca:
 	def worktree(self, selector: str) -> dict | None:
 		"""`orca worktree show --worktree <selector> --json`: Orca's record of a workspace, with its `path` and the ids of
 		its worker workspaces in `childWorktreeIds` (src/cli/workspaces/workspace-format.ts in github.com/stablyai/orca);
-		None when Orca does not know it, refuses, or answers what cannot be read. Past CALL_TIMEOUT it raises subprocess.TimeoutExpired: a caller that deletes on
-		None must not take a hung Orca for that."""
+		None when Orca does not know it, refuses, or answers what cannot be read. Past CALL_TIMEOUT it raises
+		subprocess.TimeoutExpired: a caller that deletes on None must not take a hung Orca for that."""
 		try:
 			p = self.run("worktree", "show", "--worktree", selector, "--json")
 			d = self._json(p)
