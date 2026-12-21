@@ -5,13 +5,15 @@ Prints PR=<id>.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from factory import runlog
 from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import CheckState, Forge, ItemId, Tracker, branch_item
 
 from . import lane as lanes
-from . import needs, worktree, ws
+from . import changelog, needs, worktree, ws
 
 
 def _summary(ctx: Context, item: str) -> str:
@@ -24,8 +26,9 @@ def _summary(ctx: Context, item: str) -> str:
 	return text
 
 
-def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, branch: str, sha: str) -> str:
-	"""Open the change for `branch`, whose HEAD is `sha` (or take the one already open), and move it and its item to review."""
+def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Path, branch: str, sha: str) -> str:
+	"""Open the change for `branch`, whose HEAD is `sha` in the checkout `repo` (or take the one already open), and move it
+	and its item to review."""
 	if forge.check(sha) != CheckState.SUCCESS:
 		raise Die(f"gate not green on {sha}; run factory gate")
 	if branch_item(branch) != item_id:  # claim names the branch; opening it for another item would close that item on merge
@@ -33,6 +36,10 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, branch: 
 	item = tracker.get(ItemId(item_id))
 	lane = lanes.lane_of(item.flags)
 	summary = _summary(ctx, item.id)
+	why = changelog.missing(repo, f"origin/{worktree.base(ctx)}", sha, summary, item.id,
+		str(ctx.state_dir / f"summary-{item.id}.md"))
+	if why:
+		raise Die(f"{why}. No PR opened.")
 	context = ctx.cfg.get("FACTORY_STATUS_CONTEXT") or "factory/checks"
 	body = f"{summary}\n\n---\nBuilder·{lane} · gate `{context}` green on {sha[:12]}"
 	found = forge.find_open(branch)
@@ -54,7 +61,7 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	if len(args) != 1 or not args[0]:
 		raise Usage("open-pr <item>")
 	repo = worktree.top()
-	pr = open_pr(ctx, tracker, forge, args[0], worktree.branch(repo), worktree.head(repo))
+	pr = open_pr(ctx, tracker, forge, args[0], repo, worktree.branch(repo), worktree.head(repo))
 	print(f"PR={pr}", flush=True)
 	ws.show(ctx, tracker, forge, "review", args[0], pr)
 	return 0
