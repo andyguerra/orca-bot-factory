@@ -146,6 +146,17 @@ class StationsModeTest(SetupCase):
 			table.write_text(TABLE, encoding="utf-8", newline="\n")
 		self.assertEqual(f'"{self.launcher}" next-pr approved', self.orca.created[0]["precheck"])
 
+	def test_an_effort_cell_with_a_rework_value_uses_its_first_value(self):
+		"""#155: no job is known when the automation is made"""
+		table = self.repo.factory / "stations.tsv"
+		table.write_text(TABLE.splitlines(True)[0] + "b\tDinesh\tBuild\topus:opus\tmedium,rework:high\t0,30 * * * *\t10\t-\tbuilder-opus\t-\n",
+			encoding="utf-8", newline="\n")
+		try:
+			self.run_setup(self.ctx('FACTORY_SCHEDULER="stations"\n'))
+		finally:
+			table.write_text(TABLE, encoding="utf-8", newline="\n")
+		self.assertEqual("medium", self.orca.created[0]["effort"])
+
 	def test_the_machine_slot_gate_goes_in_front_and_waits_for_daily_jobs(self):
 		slot = self.repo.tmp / "slot.sh"
 		slot.write_text("#!/bin/sh\nexit 0\n")

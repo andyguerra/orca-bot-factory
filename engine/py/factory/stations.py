@@ -59,7 +59,7 @@ def _effort(key: str, cell: str) -> tuple[str, tuple[tuple[str, str], ...]]:
 	"""`medium,rework:high` -> ("medium", (("rework", "high"),)); ValueError names what is wrong."""
 	first, *rest = cell.split(",")
 	pairs = [p.split(":", 1) for p in rest]
-	if not first or ":" in first or any(len(p) != 2 or not all(p) for p in pairs):
+	if not first or ":" in first or any(len(p) != 2 or not all(p) for p in pairs) or any(c.isspace() for c in cell):
 		raise ValueError(f"station {key} effort {cell!r} is not <effort> or <effort>,<word>:<effort>,...")
 	words = [w for w, _ in pairs]
 	twice = next((w for w in words if words.count(w) > 1), None)
