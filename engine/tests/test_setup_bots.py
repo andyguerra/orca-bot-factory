@@ -5,11 +5,15 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from factory import orca as orca_mod
 from factory import setup_bots, stations
+from factory.orca import CALL_TIMEOUT, Orca
 from factorytest import TempRepo
 from fakes import FakeOrca, HungOrca
 
@@ -266,9 +270,19 @@ class OrcaWrapperTest(unittest.TestCase):
 		self.assertIsNone(o.automations())
 		self.assertEqual(("", ""), o.last_run("a1"))
 		self.assertFalse(o.remove("a1"))
-		self.assertEqual((False, None, "orca automations edit timed out after 30s"), tuple(o.disable("a1")))
+		self.assertEqual((False, None, f"orca automations edit timed out after {CALL_TIMEOUT}s"), tuple(o.disable("a1")))
 		self.assertIsNone(o.agents("C:/w"))
-		self.assertEqual("orca worktree rm timed out after 30s", o.remove_worktree("path:C:/w"))
+		self.assertEqual(f"orca worktree rm timed out after {CALL_TIMEOUT}s", o.remove_worktree("path:C:/w"))
+		self.assertNotEqual("", o.set_worktree("C:/w", name="n", status="in-progress"))
+		self.assertNotEqual("", o.add_references("C:/w", ["https://github.com/o/r/issues/1"]))
+
+	def test_every_call_has_a_limit_by_default(self):
+		"""The real `run`, given no timeout, ends a command that hangs at CALL_TIMEOUT and kills it."""
+		began = time.monotonic()
+		with mock.patch.object(orca_mod, "CALL_TIMEOUT", 1), self.assertRaises(subprocess.TimeoutExpired) as e:
+			Orca(exe=sys.executable).run("-c", "import time; time.sleep(30)")
+		self.assertEqual(1, e.exception.timeout)
+		self.assertLess(time.monotonic() - began, 15)
 
 	def test_the_latest_run(self):
 		o = CannedOrca('{"result":{"runs":[{"status":"skipped_unavailable","errorCode":"botPaused"}]}}')

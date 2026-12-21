@@ -4,7 +4,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from factory.orca import Orca, Result
+from factory.orca import CALL_TIMEOUT, Orca, Result
 from fake_orca import make_worktree
 
 
@@ -15,7 +15,7 @@ class HungOrca(Orca):
 		super().__init__("orca")
 
 	def run(self, *args, **kw):
-		raise subprocess.TimeoutExpired(["orca", *args], 30)
+		raise subprocess.TimeoutExpired(["orca", *args], CALL_TIMEOUT)
 
 
 class FakeOrca:

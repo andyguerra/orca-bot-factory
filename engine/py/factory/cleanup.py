@@ -125,8 +125,9 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 			try:
 				running = any([clean_one(child, worker=True) for child in _children(orca, d)])
 				why = "a worker under it has not finished" if running else ""
-			except subprocess.TimeoutExpired:
+			except subprocess.TimeoutExpired as e:  # logged, so the Medic sees an Orca that hangs on lookups
 				running, why = True, "Orca does not say whether it has workers"
+				ctx.log_error(f"factory cleanup: kept {d.as_posix()}: orca worktree show timed out after {e.timeout:g}s")
 		if why and worker:  # untouched: its agent may still be building there, or its uncommitted work is not done
 			return running
 		if why:
