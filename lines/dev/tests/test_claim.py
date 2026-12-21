@@ -111,6 +111,13 @@ class ClaimTest(ClaimCase):
 		self.assertEqual("factory:ready", sorted(self.gh.labels(3))[1])  # the new issue waits
 		self.assertEqual(["pr#8"], [r["ref"] for r in self.results("claimed-rework")])
 
+	def test_the_rework_of_a_high_priority_issue_comes_first(self):
+		self.gh.add_issue(number=2)
+		self.gh.add_issue(number=3, labels=["priority:high"])
+		self.gh.add_pr(number=8, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old")
+		self.gh.add_pr(number=9, labels=["factory:rework", "builder:sonnet"], branch="factory/3-new")
+		self.assertEqual(["MODE=rework", "PR=9", "ISSUE=3", "BRANCH=factory/3-new"], self.claim_cmd()[1].splitlines())
+
 	def test_a_rework_whose_body_has_no_mark_takes_its_item_from_the_branch(self):
 		"""#89: ship sends such a PR to rework so open-pr writes the description again; the builder needs the item for that."""
 		self.gh.add_pr(number=8, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old", body="hand-edited, no mark")
