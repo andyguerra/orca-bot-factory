@@ -16,6 +16,9 @@ from fakegithub import Rig
 from line import mouse, verdict
 
 
+HEAD = object()  # give()'s default: the commit the run checked is the PR's HEAD at the verdict
+
+
 def mark(station: str, result: str, sha: str = "a" * 40) -> str:
 	return f"<!-- factory:{station}:{result} sha={sha} -->\n### {station} · {result}\n\nreport"
 
@@ -42,10 +45,14 @@ class VerdictCase(unittest.TestCase):
 		self.gh.add_pr(number=n, labels=list(labels), body=body, branch=branch)
 		return self.gh.items[n]["head_sha"]
 
-	def give(self, station: str, result: str, report: bool = True, pr: str = "7"):
-		"""(exit code, stdout) of `factory verdict`; a Die is exit 1, its message in `self.why`."""
+	def give(self, station: str, result: str, report: bool = True, pr: str = "7", sha: object = HEAD):
+		"""(exit code, stdout) of `factory verdict`; a Die is exit 1, its message in `self.why`. Review and QA pass the
+		commit the run checked: by default the PR's HEAD as it is now; None passes none."""
 		out = io.StringIO()
-		args = [pr, station, result] + ([str(self.report)] if report else [])
+		if sha is HEAD:
+			sha = self.gh.items[int(pr)]["head_sha"] if station in ("review", "qa") and int(pr) in self.gh.items else None
+		args = [pr, station, result, str(self.report) if report else ""] + ([sha] if sha is not None else [])
+		args = args[:3] if args[3:] == [""] else args
 		self.why = ""
 		try:
 			with contextlib.redirect_stdout(out):
@@ -493,9 +500,111 @@ class MouseReleaseTest(VerdictCase):
 		self.assertEqual([], self.results("released"))
 
 
+class ReviewedShaTest(VerdictCase):
+	"""#158: review and QA pass the commit they read when the run started; a verdict covers only that commit."""
+
+	def setUp(self):
+		super().setUp()
+		self.start = self.pr("factory:review", "builder:sonnet")
+
+	def test_a_commit_pushed_after_the_run_started_writes_nothing(self):
+		"""a push between the start and the verdict: no comment, no label change, a stale-sha line"""
+		now = self.gh.push(7)
+		self.assertEqual(1, self.give("review", "pass", sha=self.start)[0])
+		self.assertEqual([], self.gh.comments(7))
+		self.assertEqual("builder:sonnet,factory:review", self.labels(7))
+		self.assertEqual("builder:sonnet,factory:building", self.labels(12))
+		(stale,) = self.results("stale-sha")
+		self.assertEqual(("review", "pr#7", f"checked {self.start[:12]}, HEAD is now {now[:12]}"),
+			(stale["station"], stale["ref"], stale["note"]))
+		self.assertEqual(f"PR #7: this run checked {self.start[:12]} but HEAD is now {now[:12]}. No verdict written; the PR "
+			"keeps its stage and is checked again on the new HEAD. Stopping this run.", self.why)
+
+	def test_QA_is_held_to_its_commit_too(self):
+		self.gh.items[7]["labels"] = ["factory:qa"]
+		self.gh.push(7)
+		self.assertEqual(1, self.give("qa", "pass", sha=self.start)[0])
+		self.assertEqual([], self.gh.comments(7))
+		self.assertEqual(1, len(self.results("stale-sha")))
+
+	def test_the_same_commit_at_the_start_and_at_the_verdict_works_as_before(self):
+		self.assertEqual(0, self.give("review", "pass", sha=self.start)[0], self.why)
+		(got,) = verdicts_in(self.rig.forge.comments("7"))
+		self.assertEqual(("review", "pass", self.start), (got.station, got.result, got.sha))
+		self.assertEqual("builder:sonnet,factory:qa", self.labels(7))
+
+	def test_a_missing_or_malformed_SHA_writes_nothing(self):
+		for station in ("review", "qa"):
+			for sha in (None, "", "abc123", self.start.upper(), self.start + "0"):
+				with self.subTest(station=station, sha=sha):
+					self.assertEqual(1, self.give(station, "pass", sha=sha)[0])
+					self.assertIn("No verdict written", self.why)
+		self.assertEqual([], self.gh.comments(7))
+		self.assertEqual("builder:sonnet,factory:review", self.labels(7))
+		self.assertEqual([], self.rig.runs())
+
+	def test_a_design_verdict_needs_no_SHA(self):
+		self.gh.items[7]["labels"] = ["factory:design"]
+		self.assertEqual(0, self.give("design", "pass", sha=None)[0], self.why)
+
+
+class StaleShaMouseTest(VerdictCase):
+	"""A QA verdict refused because HEAD moved still ends the QA run: the mouse is released, and a used loan is told."""
+
+	def hold(self) -> str:
+		start = self.pr("factory:needs-human", "qa:needs-mouse", "qa:mouse-ok")
+		mouse.claim(self.rig.ctx, self.rig.forge, "7")
+		return start
+
+	def test_a_refused_QA_verdict_releases_the_mouse(self):
+		start = self.hold()
+		self.gh.push(7)
+		self.assertEqual(1, self.give("qa", "pass", sha=start)[0])
+		self.assertFalse(mouse.lock_dir(self.rig.ctx).is_dir())
+
+	def test_the_owner_is_told_on_the_PR_that_the_loan_is_used_up(self):
+		start = self.hold()
+		now = self.gh.push(7)
+		self.give("qa", "pass", sha=start)
+		(told,) = self.gh.comments(7)
+		self.assertEqual([], verdicts_in(self.rig.forge.comments("7")))
+		self.assertIn(f"on {start[:12]}", told)
+		self.assertIn(f"moved to {now[:12]}", told)
+		self.assertIn("add `qa:mouse-ok` again", told)
+		self.assertEqual("factory:needs-human,qa:needs-mouse", self.labels(7))
+
+	def test_without_a_loan_nobody_is_told(self):
+		start = self.pr("factory:qa")
+		self.gh.push(7)
+		self.give("qa", "pass", sha=start)
+		self.assertEqual([], self.gh.comments(7))
+
+	def test_a_missing_SHA_keeps_the_mouse_for_the_retry(self):
+		self.hold()
+		self.assertEqual(1, self.give("qa", "pass", sha=None)[0])
+		self.assertTrue(mouse.lock_dir(self.rig.ctx).is_dir())
+
+
+class QaAlreadyPassedTest(VerdictCase):
+	"""A review pass on a commit QA has already passed goes straight to approved: QA does not run twice on it."""
+
+	def test_review_passing_the_commit_QA_passed_approves_it(self):
+		head = self.pr("factory:review")
+		self.gh.add_comment(7, mark("qa", "pass", head))
+		self.assertEqual(0, self.give("review", "pass")[0], self.why)
+		self.assertEqual("factory:approved", self.labels(7))
+		self.assertIn("factory:approved", self.gh.labels(12))
+
+	def test_a_QA_pass_on_another_commit_still_goes_to_QA(self):
+		self.pr("factory:review")
+		self.gh.add_comment(7, mark("qa", "pass", self.gh.new_sha()))
+		self.give("review", "pass")
+		self.assertEqual("factory:qa", self.labels(7))
+
+
 class UsageTest(VerdictCase):
 	def test_a_wrong_command_line_is_a_usage_error(self):
-		for args in ([], ["7", "qa"], ["7", "qa", "pass", "r.md", "x"], ["7", "", "pass"]):
+		for args in ([], ["7", "qa"], ["7", "qa", "pass", "r.md", "a" * 40, "x"], ["7", "", "pass"]):
 			with self.assertRaises(Usage):
 				verdict.run(self.rig.ctx, self.rig.tracker, self.rig.forge, args)
 
