@@ -217,6 +217,14 @@ class RecoverTest(unittest.TestCase):
 		self.assertIn("factory:review", self.gh.labels(8))
 		self.assertIn("factory:review", self.gh.labels(7))
 
+	def test_has_work_recovers_a_full_lane_while_the_review_queue_is_full(self):
+		self.ctx.runs.write_text("", encoding="utf-8")
+		self.log("builder-opus", "issue#7", "claimed", self.claimed - timedelta(hours=2))
+		for _ in range(4):
+			self.gh.add_pr(labels=["factory:review", "builder:opus"])
+		self.assertEqual(1, has_work.run(self.ctx, self.rig.tracker, self.rig.forge, ["opus"]))
+		self.assertIn("factory:ready", self.gh.labels(7))
+
 	def test_has_work_recovers_a_full_lane_and_reports_the_work(self):
 		self.ctx.runs.write_text("", encoding="utf-8")
 		self.log("builder-opus", "issue#7", "claimed", self.claimed - timedelta(hours=2))
