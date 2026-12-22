@@ -192,6 +192,7 @@ class ClaimTest(ClaimCase):
 	def test_review_full_still_claims_rework(self):
 		self.queued(4)
 		self.gh.add_pr(number=20, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old", body="Closes #2")
+		self.assertEqual(0, self.has_work()[0])
 		self.assertEqual("rework", self.claim_cmd()[1].splitlines()[0].split("=")[1])
 
 	def test_review_below_the_limit_claims(self):
@@ -205,6 +206,16 @@ class ClaimTest(ClaimCase):
 		self.ready(6)
 		off = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_REVIEW_QUEUE_MAX": "0"}, {}))
 		self.assertEqual("6", claim.claim(off, self.rig.tracker, self.rig.forge, "sonnet").issue)
+
+	def test_review_queue_max_defaults_to_four(self):
+		"""an install whose config.sh predates the setting"""
+		self.queued(4)
+		self.ready(5)
+		unset = dataclasses.replace(self.rig.ctx, cfg=Config({}, {}))
+		self.assertEqual(1, has_work.run(unset, self.rig.tracker, self.rig.forge, ["sonnet"]))
+		with self.assertRaises(Die):
+			claim.claim(unset, self.rig.tracker, self.rig.forge, "sonnet")
+		self.assertEqual("builder:sonnet,factory:ready", self.labels(5))
 
 	def test_a_wip_limit_of_two_lets_a_second_run_in(self):
 		two = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_WIP_SONNET": "2"}, {}))
