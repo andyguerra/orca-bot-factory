@@ -23,7 +23,7 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	if len(building) >= limit and not (recover.recover(ctx, tracker, forge, lane, building)
 			and len(lanes.building(tracker, lane)) < limit):
 		return 1
-	for item in lanes.ready(tracker, lane):
+	for item in lanes.ready(ctx, tracker, lane):
 		try:
 			waits = tracker.open_dependencies(item.id)
 		except Unverified as e:  # this issue waits for a later run

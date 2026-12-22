@@ -158,7 +158,7 @@ class StageTest(LabelStageCase):
 		self.assertEqual({f"{repo}/issues/{a}", f"{repo}/pull/{p}"}, {link for link, _ in self.rig.lowered})
 
 	def test_leaving_needs_human_takes_the_flag_down_and_other_moves_do_not(self):
-		n = self.gh.add_issue(labels=["factory:needs-human"])
+		n = self.gh.add_issue(labels=["factory:needs-human", "size:S"])
 		self.stage("issue", str(n), "ready", "answered")
 		self.stage("issue", str(n), "building")
 		self.assertEqual([(f"https://github.com/{self.rig.settings.repo}/issues/{n}", "ready")], self.rig.lowered)
@@ -182,6 +182,34 @@ class StageTest(LabelStageCase):
 		self.assertIn("unknown stage 'shipping'", str(e.exception))
 		self.assertEqual({"factory:ready"}, self.gh.labels(n))
 		self.assertEqual([], self.rig.runs())
+
+	def test_an_issue_moves_to_ready_only_with_exactly_one_size(self):
+		"""#139: nobody guesses the size, so the move is refused and nothing changes"""
+		for sizes in ((), ("size:S", "size:M")):
+			with self.subTest(sizes=sizes):
+				n = self.gh.add_issue(labels=["factory:idea", "ui", *sizes])
+				with self.assertRaises(Die) as e:
+					self.stage("issue", str(n), "ready", "approved")
+				self.assertIn("size:S", str(e.exception))
+				self.assertIn("size:M", str(e.exception))
+				self.assertEqual({"factory:idea", "ui", *sizes}, self.gh.labels(n))
+				self.assertEqual(([], []), (self.gh.comments(n), self.rig.runs()))
+		n = self.gh.add_issue(labels=["factory:idea", "size:M"])
+		self.assertEqual(0, self.stage("issue", str(n), "ready"))
+		self.assertEqual({"factory:ready", "size:M"}, self.gh.labels(n))
+
+	def test_an_issue_that_cannot_be_read_does_not_move_to_ready(self):
+		n = self.gh.add_issue(labels=["factory:idea", "size:S"])
+		self.gh.fail("GET", f"issues/{n}", 503)
+		with self.assertRaises(Die):
+			self.stage("issue", str(n), "ready")
+		self.assertEqual({"factory:idea", "size:S"}, self.gh.labels(n))
+
+	def test_the_other_stages_need_no_size(self):
+		n = self.gh.add_issue(labels=["factory:idea"])
+		for stage_name in ("design", "arch", "building", "needs-human", "idea"):
+			self.assertEqual(0, self.stage("issue", str(n), stage_name))
+			self.assertEqual({f"factory:{stage_name}"}, self.gh.labels(n))
 
 	def test_a_write_the_tracker_refuses_is_a_clean_failure_and_not_logged(self):
 		n = self.gh.add_issue(labels=["factory:ready"])

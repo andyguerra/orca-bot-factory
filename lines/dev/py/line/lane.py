@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from typing import Iterable
 
+from factory import stations
 from factory.context import Context
 from factory.errors import Usage
 from factory.ports import Change, Forge, Item, Tracker
@@ -29,13 +30,25 @@ def building(tracker: Tracker, lane: str) -> list[Item]:
 	return tracker.query("building", [f"builder:{lane}"], trusted_only=False)
 
 
-def ready(tracker: Tracker, lane: str) -> list[Item]:
+def ready(ctx: Context, tracker: Tracker, lane: str) -> list[Item]:
 	"""The owner's issues ready for this lane in `queue_key` order. A stranger's issue never reaches a builder."""
-	return tracker.query("ready", [f"builder:{lane}"], trusted_only=True)
+	staffed = {st.section.removeprefix("builder-") for st in stations.load(ctx.factory_dir / "stations.tsv")
+		if st.section.startswith("builder-")}
+	return [i for i in tracker.query("ready", trusted_only=True) if lane_for(i.flags, staffed) == lane]
+
+
+def lane_for(flags: frozenset[str], staffed: set[str]) -> str:
+	"""The one lane a ready issue belongs to: the one its `builder:*` flag names when a station builds for it (`staffed`),
+	else sonnet, if staffed, for `size:S` without `size:M` or `ui`, and opus for everything else."""
+	named = sorted(lane for lane in staffed if f"builder:{lane}" in flags)
+	if named:
+		return named[0]
+	small = "size:S" in flags and not flags & {"size:M", "ui"}
+	return "sonnet" if small and "sonnet" in staffed else "opus"
 
 
 def lane_of(flags: Iterable[str]) -> str:
-	"""The builder lane a set of flags names (`builder:sonnet` -> sonnet); opus when none does."""
+	"""The builder lane the flags of claimed work name (`builder:sonnet` -> sonnet); opus when none does."""
 	lanes = sorted(f.removeprefix("builder:") for f in flags if f.startswith("builder:"))
 	return lanes[0] if lanes else "opus"
 

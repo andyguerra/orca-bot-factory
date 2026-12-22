@@ -31,7 +31,7 @@ Bots live in `~/.orca/bots/<name>` and work for every project. A bot's SOUL.md d
 | Jared | Dev ↔ Marketing | `jared` | Claude Sonnet |
 
 **Model routing** (by label and by outcome, never guessed up front):
-- **Builder:** Monica sets `builder:opus` for `size:M` or `ui`, otherwise `builder:sonnet`. When `factory/stations.tsv` has no `build-sonnet` row, every issue gets `builder:opus`: nobody takes `builder:sonnet` work there. When Sonnet's work is sent back by review or QA a second time, or fails the gate twice, it moves to `builder:opus` (`factory escalate`, `routed:escalated`); Opus continues on Sonnet's branch.
+- **Builder:** worked out from the labels when a builder looks for work: Opus for `size:M` or `ui`, Sonnet for `size:S`, Opus when the size is missing. A `builder:*` label overrides that. When `factory/stations.tsv` has no `build-sonnet` row, Opus takes every issue, `builder:sonnet` ones too. `factory claim` leaves the lane's `builder:*` label on the issue. When Sonnet's work is sent back by review or QA a second time, or fails the gate twice, it moves to `builder:opus` (`factory escalate`, `routed:escalated`); Opus continues on Sonnet's branch.
 - **Review and QA:** one lane each for every size, oldest PR first. A `size:S` PR gets a short review (the diff and the code it touches, no real use) and mostly a diff read or the batch queue in QA.
 - **When a model hits its limit**, `factory tick` runs the next model in the station's chain (`factory/stations.tsv`). QA deliberately uses a different model family from the Builder so they do not share blind spots.
 - Laurie watches the `routed:escalated` rate in the weekly improvement run: high means Monica is giving Sonnet work that is too hard; near zero means more work could move to Sonnet.
@@ -63,7 +63,7 @@ idea → [design] → [arch] → ready → building → review → qa → approv
 
 `design` (work with UI) and `arch` (work that adds or changes architecture) are the team's gates: Erlich closes the design (after discussing it with Gavin), Richard closes the architecture after Gavin's critique. `needs-human` means the pipeline has stopped for a decision: Monica handles it first (Richard for architecture); it goes to the owner only when it is one of the three kinds above or needs a real person.
 
-**Bot proposals wait for a person.** The Improver, the codebase health check and the Medic file issues only with `factory/bin/factory propose "<title>" <body-file>`: it always creates the issue at `factory:idea`, with no builder or size label, refuses a body without a `Needs:` line, and puts a Needs you item "Approve: <title>" on the filing bot's card, which that bot closes when the owner answers it. The digest lists the issue under "Waiting on the owner". The owner, or Monica once the owner hands this to her, approves one by moving it to `factory:ready` and adding the builder and size labels.
+**Bot proposals wait for a person.** The Improver, the codebase health check and the Medic file issues only with `factory/bin/factory propose "<title>" <body-file>`: it always creates the issue at `factory:idea`, with no builder or size label, refuses a body without a `Needs:` line, and puts a Needs you item "Approve: <title>" on the filing bot's card, which that bot closes when the owner answers it. The digest lists the issue under "Waiting on the owner". The owner, or Monica once the owner hands this to her, approves one by adding its size label and moving it to `factory:ready`.
 
 ## Navigator · Monica · `navigator` (chat with the owner)
 
@@ -71,13 +71,13 @@ Monica **does not code**: no edits to code, config or docs, no workers that edit
 
 1. Discuss: what for, for whom, whether to do it at all, and **which goal in `docs/product/GOALS.md` it serves**. Work that serves no goal is called out, and the owner is asked whether they still want it. Read `docs/product/` before recommending. Dare to say "we should not do this". Cut large work into vertical slices usable end to end.
 2. When the owner says yes, classify:
-   - `size:S` (one place, clear) or `size:M`; there is no L, large work must be split.
+   - `size:S` (one place, clear) or `size:M`, required: `factory stage issue <n> ready` refuses an issue without exactly one size. There is no L, large work must be split.
    - `ui` if the user sees a difference.
    - `needs:design` for new UI or a significant UI change.
    - `needs:arch` if it touches any of: state ownership, a protocol, a module boundary, runtime order, persistence or DB migration, a new package or service, a large dependency, money or permission flows.
    - `priority:high` or `priority:low` to move a `ready` issue ahead of or behind the rest of the queue: builders take high first, then normal (no label), then low, oldest first within each. The owner can set it too, at any time. A high issue that depends on another open issue waits for it, so label that dependency `priority:high` too.
    - `risk:*` if it touches money, auth, user data or infrastructure.
-   - `builder:opus` for `size:M` or `ui`, and for everything when `factory/stations.tsv` has no `build-sonnet` row; otherwise `builder:sonnet`.
+   - `builder:opus` or `builder:sonnet` only to override the builder the factory works out ("Model routing" above); otherwise leave it out.
    - When issues have an order: write one line `**Depends on: #N, #M (merge first).**` in the issue, with only the dependency numbers on it; `factory claim` skips the issue while any of them is open.
 3. Create the issue from `.github/ISSUE_TEMPLATE/factory.md` with `factory/bin/factory post new <file> "<title>" <label ...>` (the body ends with its `Needs:` line, `factory/roles/navigator.md`), and the labels above. Work filed this way starts at `factory:idea`; then `factory/bin/factory stage issue <n> <stage>` moves it to `design` with needs:design, otherwise `arch` with needs:arch, otherwise `ready`.
 4. Write 1–3 **hidden scenarios** for QA in `$STATE/qa/holdout-<issue>.md`. Never put them in the issue.
