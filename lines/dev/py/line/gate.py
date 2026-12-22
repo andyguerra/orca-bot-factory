@@ -88,7 +88,7 @@ def _stored_history() -> Iterator[None]:
 	"""Every git this process starts in the block, gitleaks' own included, reads the commits as they are stored
 	(GHSA-6mwg-55mf-873w). The scan and the push both run in it, so that the push sends what the scan read."""
 	with tempfile.TemporaryDirectory(prefix="factory-git-") as own:
-		# The path must name no file; an empty file or os.devnull does not do (checked with git 2.56.0 and gitleaks 8.30.1).
+		# The path names no file.
 		env = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": str(Path(own) / "none")}
 		before = {name: os.environ.get(name) for name in env}
 		os.environ.update(env)
