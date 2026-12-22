@@ -10,6 +10,7 @@ from unittest import mock
 
 from factory import label, notify, stage
 from factory.errors import Die, Usage
+from factory.orca import Orca
 from fakegithub import Rig
 
 REAL_NEEDS_HUMAN = notify.needs_human  # taken before a Rig replaces it with its recorder
@@ -121,10 +122,29 @@ class StageTest(LabelStageCase):
 		n = self.gh.add_issue(labels=["factory:building"])
 		def raises(*a, **kw):
 			raise OSError("no powershell here")
-		with mock.patch.object(notify, "needs_human", functools.partial(REAL_NEEDS_HUMAN, runner=raises)), \
-				contextlib.redirect_stderr(io.StringIO()):
+		unreachable = Orca(exe="orca")
+		unreachable.run = raises
+		err = io.StringIO()
+		with mock.patch.object(notify, "needs_human", functools.partial(REAL_NEEDS_HUMAN, runner=raises, orca=unreachable)), \
+				contextlib.redirect_stderr(err):
 			self.assertEqual(0, self.stage("issue", str(n), "needs-human", "why"))
 		self.assertEqual({"factory:needs-human"}, self.gh.labels(n))
+		self.assertIn("factory: needs-you: could not run orca: no powershell here", err.getvalue())
+
+	def test_needs_human_flags_the_work_on_the_bots_card(self):
+		"""#41: the Needs you flag, keyed on the issue, so its PR's moves find the same one"""
+		n = self.gh.add_issue(title="Pick a plan", labels=["factory:building"])
+		p = self.gh.add_pr(labels=["factory:review"], body=f"<!-- factory:item={n} -->")
+		self.stage("issue", str(n), "needs-human", "why")
+		self.stage("pr", str(p), "needs-human", "why")
+		link = f"https://github.com/{self.rig.settings.repo}/issues/{n}"
+		self.assertEqual([(link, f"#{n}: Pick a plan")] * 2, self.rig.flags)
+
+	def test_leaving_needs_human_takes_the_flag_down_and_other_moves_do_not(self):
+		n = self.gh.add_issue(labels=["factory:needs-human"])
+		self.stage("issue", str(n), "ready", "answered")
+		self.stage("issue", str(n), "building")
+		self.assertEqual([(f"https://github.com/{self.rig.settings.repo}/issues/{n}", "ready")], self.rig.lowered)
 
 	def test_a_PR_reason_is_commented_on_the_PR(self):
 		n = self.gh.add_pr(labels=["factory:review"])

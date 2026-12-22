@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from factory import orca as orcas
 from factory.errors import Die, Usage
 from fakegithub import Rig
 from line import propose
@@ -61,6 +62,13 @@ class ProposeTest(unittest.TestCase):
 		(it,) = self.cards.items
 		self.assertEqual(("Laurie", "Approve: Check the lease first", [f"https://github.com/{self.rig.settings.repo}/issues/{n}"], "needs-you"),
 			(it["bot"], it["title"], it["links"], it["status"]))
+
+	def test_the_sweep_finds_the_issue_in_the_item_propose_writes(self):
+		self.propose("Check the lease first", self.body_file(BODY))
+		(it,) = self.cards.items
+		asked = []
+		orcas.sweep_approvals(self.cards.orca(), lambda link: asked.append(link) or "Decided: the issue was closed.")
+		self.assertEqual((it["links"], "done"), (asked, it["status"]))
 
 	def test_the_issue_is_filed_when_orca_refuses_the_item(self):
 		self.cards.fail = {"add"}

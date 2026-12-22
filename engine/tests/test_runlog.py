@@ -25,6 +25,7 @@ builder-sonnet|escalated|issue#1|build handed-off build
 builder-opus|recovered|issue#1|build released ready
 builder-opus|recovered-pr|issue#1|build info review
 builder-opus|wip-full|-|build skipped -
+builder-opus|ws-warning|-|build info -
 builder-opus|review-full|-|build skipped -
 gate|fail:verify|0123456789abcdef0123456789abcdef01234567|gate failed -
 review|changes|pr#1|review changes build
