@@ -172,11 +172,11 @@ test('reads souls and the engine version the same with CRLF line endings', async
   }
 })
 
-// Orca starts the worker in its own install folder, where Windows finds the app, Orca.exe, before the CLI on PATH (#136).
+// Orca starts the worker in its own install folder (Orca's src/main/plugins/workers/parent-process/plugin-host-process.ts),
+// where Windows finds the app, Orca.exe, before the CLI on PATH (#136).
 test('runs the orca CLI on PATH, never an orca.exe in the current folder', { skip: process.platform !== 'win32' }, async () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bf-')))
   const [app, bin] = [path.join(root, 'app'), path.join(root, 'bin')]
-  // Each orca.exe is a copy of node, so it can say which file ran.
   for (const d of [app, bin]) {
     fs.mkdirSync(d)
     fs.copyFileSync(process.execPath, path.join(d, 'orca.exe'))

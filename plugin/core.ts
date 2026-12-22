@@ -18,11 +18,12 @@ export type Env = {
   src: string
 }
 
-/** The orca CLI by full path on Windows (as find_orca in engine/py/factory/host.py). Orca starts the worker in its own
- *  install folder, and Windows looks in the current folder before PATH, so a bare `orca` there is the app, Orca.exe. */
+/** Orca starts the worker in its own install folder (Orca's src/main/plugins/workers/parent-process/plugin-host-process.ts),
+ *  and Windows looks in the current folder before PATH, so a bare `orca` there is the app, Orca.exe. */
 function windowsOrca(): string {
+  const isCurrentFolder = (d: string) => path.relative(process.cwd(), d) === ''
   const onPath = (process.env.PATH ?? '').split(path.delimiter)
-    .filter((d) => path.relative(process.cwd(), d)) // '' for the current folder, however PATH spells it
+    .filter((d) => !isCurrentFolder(d))
     .map((d) => path.resolve(d, 'orca.exe'))
     .find((f) => fs.existsSync(f))
   return onPath ?? path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'orca', 'resources', 'bin', 'orca.exe')
@@ -154,11 +155,10 @@ export async function repoInfo(repo: string): Promise<RepoInfo> {
 
 export type Check = { id: string; label: string; ok: boolean; detail: string; fix?: string; optional?: boolean }
 
-/** Why an orca command failed, in its own words: the message of its JSON answer, else the line that names the error. */
 export function orcaProblem(orca: string, r: { out: string; stdout: string }): string {
   try {
-    const message = JSON.parse(r.stdout).error.message
-    if (typeof message === 'string' && message) return message
+    const answer: unknown = JSON.parse(r.stdout)
+    if (isObj(answer) && isObj(answer.error) && typeof answer.error.message === 'string') return answer.error.message
   } catch {
     /* no JSON answer */
   }
@@ -289,7 +289,8 @@ const q = (s: string) => `"${s.replace(/(["\\$`])/g, '\\$1')}"`
 export function botPrompt(env: Env, names?: string[]): string {
   const want = botStates(env).filter((b) => !b.home && (!names || names.includes(b.name)))
   if (!want.length) return ''
-  // On Windows a full path pasted into a chat breaks in Bash (backslashes); a bot's own shell finds orca on PATH.
+  // On Windows a full path pasted into a chat breaks in Bash (backslashes); a bot's own shell finds orca on PATH
+  // (Orca's src/main/cli/launchers/orca-cli-child-path.ts).
   const cmds = want.map((b) => `${WIN ? 'orca' : env.orca} bot create --offer --name ${q(b.name)} --purpose ${q(b.purpose)}`)
   return [
     `Please offer me these ${want.length} bots for my Orca Bot Factory team, one card each, by running these commands exactly as written. Do not change the names. Then stop; I will press Create bot on each card.`,
