@@ -13,6 +13,7 @@ import os
 import random
 import shutil
 import subprocess
+import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -21,7 +22,7 @@ from unittest import mock
 from factory import host
 from factory.errors import Die, Usage
 from factory.ports import CheckState
-from line import gate, gitleaks, worktree
+from line import decoded, gate, gitleaks, worktree
 from linerig import BuilderRig
 
 MARKER = "sk-" + "Q" * 24
@@ -560,6 +561,44 @@ class RealGitleaksBinaryFile(RealGitleaksOwn, unittest.TestCase):
 		RIG.commit("d.dat", f'aws_key = "{REAL_KEY}"\n\0\n', "d")
 
 
+class RealGitleaksUtf16(RealGitleaksOwn, unittest.TestCase):
+	"""Text is scanned in each of these encodings, and the log names the file and its own commit."""
+	name = "gitleaks/utf-16"
+	encoding = "utf-16"
+
+	@classmethod
+	def content(cls) -> bytes:
+		return f'first line\naws_key = "{REAL_KEY}"\n'.encode(cls.encoding)
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit("sub/d.txt", cls.content(), "d")
+		RIG.commit("sub/d.txt", "first line\n".encode(cls.encoding), "remove")
+
+	def test_the_log_names_the_file_and_commit(self):
+		self.assertIn(f"RuleID:      aws-access-token\nFile:        sub/d.txt\nCommit:      {self.sha}\n", self.out)
+
+
+class RealGitleaksUtf16BigEndian(RealGitleaksUtf16):
+	name = "gitleaks/utf-16-be"
+	encoding = "utf-16-be"
+
+
+class RealGitleaksUtf32(RealGitleaksUtf16):
+	name = "gitleaks/utf-32"
+	encoding = "utf-32"
+
+
+class RealGitleaksUtf16Appended(RealGitleaksUtf16):
+	"""Windows PowerShell 5's `>>` adds UTF-16 lines to a UTF-8 file."""
+	name = "gitleaks/utf-16 appended"
+	encoding = "utf-16-le"
+
+	@classmethod
+	def content(cls) -> bytes:
+		return b"odd\r\n" + super().content()
+
+
 class RealGitleaksRootCommit(RealGitleaksOwn, unittest.TestCase):
 	name = "gitleaks/root commit"
 
@@ -588,11 +627,20 @@ class RealGitleaksLargeHunk(unittest.TestCase):
 			key = "AKIA" + "".join(rng.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", k=16))
 			if _entropy(key) >= 3.3:
 				keys.add(key)
-		RIG.commit("go.sum", "".join(f"k = {key}\n" for key in sorted(keys)), "sums")
+		dense = [f"k = {key}\n" for key in sorted(keys)]
+		RIG.commit("go.sum", "".join(dense), "sums")
 		gitdir = Path(RIG.git("rev-parse", "--absolute-git-dir").strip())
 		r = gate.run_gitleaks(binary, gitdir, [*gate.GITLEAKS_LOG_OPTS, "origin/main..HEAD"])
 		self.assertEqual(1, r.returncode)
 		self.assertEqual(len(keys), len({f["StartLine"] for f in json.loads(r.stdout) if f["RuleID"] == "aws-access-token"}))
+		fewer = dense[:10_000]
+		RIG.commit("go.sum", "".join(fewer).encode("utf-16"), "utf-16")
+		with tempfile.TemporaryDirectory() as own:
+			copy = decoded.copy(gitdir, "HEAD~1..HEAD", Path(own))
+			r = gate.run_gitleaks(binary, copy, [*gate.GITLEAKS_LOG_OPTS, *decoded.NEW_COMMITS])
+		self.assertEqual(1, r.returncode)
+		lines = Counter(f["Commit"] for f in json.loads(r.stdout) if f["RuleID"] == "aws-access-token")
+		self.assertEqual(len(fewer), max(lines.values()))
 
 
 class RealGitleaksLinkedWorktree(unittest.TestCase):
@@ -679,6 +727,10 @@ class RealGitleaksClean(unittest.TestCase):
 			"x.png": b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 40,
 		})
 
+	def test_utf_16_and_utf_32_files_are_clean(self):
+		text = "name: d\u00e9mo\r\n\u540d\u524d = \u5024\r\nnothing to see\r\n"
+		self.assert_clean({f"{encoding}.txt": text.encode(encoding) for encoding in ("utf-16", "utf-16-be", "utf-32")})
+
 	def test_the_factory_s_own_gitleaks_settings_are_clean(self):
 		# The rig's main already holds factory/, so the copy goes elsewhere.
 		self.assert_clean({f"settings/{gate.GITLEAKS_DEFAULTS.name}": gate.GITLEAKS_DEFAULTS.read_bytes()})
@@ -703,6 +755,21 @@ class RealGitleaksClean(unittest.TestCase):
 		RIG.git("push", "-q", "origin", "main")
 		RIG.fresh_branch("factory/test")
 		RIG.commit("yarn.lock", "kept\n", "remove")
+		self.assertEqual(0, gate.scan_secrets(RIG.root, "main", binary)[0])
+
+
+	def test_a_key_on_main_in_a_utf_16_file_the_branch_adds_a_line_to_is_clean(self):
+		binary = real_gitleaks()
+		RIG.reset()
+		main = RIG.git("rev-parse", "main").strip()
+		self.addCleanup(RIG.git, "push", "-q", "-f", "origin", "main")
+		self.addCleanup(RIG.git, "checkout", "-q", "-f", "-B", "main", main)
+		RIG.git("checkout", "-q", "-f", "main")
+		text = f'aws_key = "{REAL_KEY}"\n'
+		RIG.commit("d.txt", text.encode("utf-16"), "key on main")
+		RIG.git("push", "-q", "origin", "main")
+		RIG.fresh_branch("factory/test")
+		RIG.commit("d.txt", (text + "new\n").encode("utf-16"), "add")
 		self.assertEqual(0, gate.scan_secrets(RIG.root, "main", binary)[0])
 
 

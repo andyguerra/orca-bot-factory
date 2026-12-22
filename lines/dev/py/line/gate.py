@@ -20,7 +20,7 @@ from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import CheckState, Forge, Refused, Tracker
 
-from . import gitleaks, worktree
+from . import decoded, gitleaks, worktree
 
 VERIFY = "tools/dev/verify.sh"
 KEEP_FAIL_LOGS = 20
@@ -90,16 +90,16 @@ def _plain(text: str) -> str:
 	return "".join(ch if ch.isprintable() else "?" for ch in text)
 
 
-def _findings(report: str) -> tuple[list[tuple[str, ...]], int]:
+def _findings(report: str, keys: tuple[str, ...]) -> tuple[set[tuple[str, ...]], int]:
 	"""(the distinct rule, file and commit of each finding, how many findings are not an object). A missing field reads "?"."""
 	try:
 		items = json.loads(report)
 	except ValueError:
-		return [], 0
+		return set(), 0
 	if not isinstance(items, list):
-		return [], 0
-	found = {tuple(_plain(str(f.get(k) or "?")) for k in FACT_KEYS) for f in items if isinstance(f, dict)}
-	return sorted(found), sum(not isinstance(f, dict) for f in items)
+		return set(), 0
+	found = {tuple(_plain(str(f.get(k) or "?")) for k in keys) for f in items if isinstance(f, dict)}
+	return found, sum(not isinstance(f, dict) for f in items)
 
 
 def run_gitleaks(binary: str, gitdir: Path, log_opts: list[str]) -> subprocess.CompletedProcess:
@@ -137,21 +137,37 @@ def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[s
 		return 2, [*lines, "scanner error: the git directory holds a .gitleaksignore file; remove it"]
 	if _git_bytes(gitdir, "log", "-n", "1", "--format=", *log_opts).returncode != 0:
 		return 2, [*lines, "scanner error: git does not accept the log options for gitleaks in the git directory (needs git 2.31 or newer, and a git directory git agrees to run in)"]
-	try:
-		r = run_gitleaks(binary, gitdir, log_opts)
-	except OSError as e:
-		return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__}): delete {Path(binary).parent.as_posix()} and run `{gitleaks.SETUP}`"]
-	if r.returncode == 0:
-		return 0, lines
-	if r.returncode != 1:
-		return 2, [*lines, f"scanner error: gitleaks exited {r.returncode}"]
-	# Rule, file and commit come from the JSON report on stdout (stderr is never read), not from gitleaks' verbose text:
-	# that text reprints committed lines, so a committed line could pose as a label. The report's own Match field is never
-	# logged. Each finding is read on its own, so one odd finding does not hide the others.
-	found, odd = _findings(r.stdout)
+	found: set[tuple[str, ...]] = set()
+	odd = 0
+	with tempfile.TemporaryDirectory(prefix="factory-decoded-") as own:
+		try:
+			copy = decoded.copy(gitdir, f"origin/{base}..HEAD", Path(own))
+		except (OSError, decoded.Failed) as e:
+			return 2, [*lines, f"scanner error: could not decode the branch's files ({e})"]
+		scans = [(gitdir, log_opts, FACT_KEYS)]
+		if copy:
+			# There the message is the real commit's id.
+			scans.append((copy, [*GITLEAKS_LOG_OPTS, *decoded.NEW_COMMITS], ("RuleID", "File", "Message")))
+		for source, opts, keys in scans:
+			try:
+				r = run_gitleaks(binary, source, opts)
+			except OSError as e:
+				return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__}): delete {Path(binary).parent.as_posix()} and run `{gitleaks.SETUP}`"]
+			if r.returncode == 0:
+				continue
+			if r.returncode != 1:
+				return 2, [*lines, f"scanner error: gitleaks exited {r.returncode}"]
+			# Rule, file and commit come from the JSON report on stdout (stderr is never read), not from gitleaks' verbose text:
+			# that text reprints committed lines, so a committed line could pose as a label. The report's own Match field is never
+			# logged. Each finding is read on its own, so one odd finding does not hide the others.
+			more, unreadable = _findings(r.stdout, keys)
+			if not more:
+				return 2, [*lines, "scanner error: gitleaks printed no readable report"]
+			found.update(more)
+			odd += unreadable
 	if not found:
-		return 2, [*lines, "scanner error: gitleaks printed no readable report"]
-	facts = [f"{key + ':':<13}{value}" for finding in found for key, value in zip(FACT_KEYS, finding)]
+		return 0, lines
+	facts = [f"{key + ':':<13}{value}" for finding in sorted(found) for key, value in zip(FACT_KEYS, finding)]
 	unread = [f"{odd} more finding(s) could not be read"] if odd else []
 	# The verdict comes last, so the printed tail of a long list still holds it.
 	return 1, [*lines, *facts, *unread, f"secret found (value masked): {len(found)} finding(s), rule, file and commit above"]
