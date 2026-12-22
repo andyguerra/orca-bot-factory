@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 from factory import host
+from factory.context import Context
 from factory.errors import Die, Usage
 from fakegithub import Rig
 from line import mouse
@@ -335,6 +336,15 @@ class OneRunTest(MouseCase):
 		self.assertEqual(0, self.mouse("release", "7")[0])
 		self.assertFalse(self.held())
 
+	def test_a_main_checkout_named_like_a_bot_is_still_the_owners(self):
+		self.claim(7)
+		self.ctx = as_run(self.rig.ctx, "bot-factory")
+		self.assertEqual(0, self.mouse("release", "7")[0])
+		self.assertFalse(self.held())
+		self.pr(8, "factory:qa", "qa:mouse-ok")
+		self.assertEqual(1, self.claim(8))
+		self.assertTrue(self.lent(8))
+
 	def test_a_lock_that_names_no_run_is_nobodys_and_only_the_owner_releases_it(self):
 		lock = mouse.lock_dir(self.rig.ctx)
 		lock.mkdir()
@@ -374,9 +384,10 @@ class OneRunTest(MouseCase):
 	def test_a_lock_that_changes_hands_during_give_back_does_not_stop_the_caller(self):
 		self.claim(7)
 		mine, other = mouse.holder(self.ctx), mouse.Holder("7", "2026-01-01T00:00:00Z", "bot-qa-20260101T100000")
-		with mock.patch.object(mouse, "holder", side_effect=[mine, other]):
+		with mock.patch.object(mouse, "holder", side_effect=[mine, other]), mock.patch.object(Context, "log_error") as logged:
 			mouse.give_back(self.ctx, "7")
 		self.assertTrue(self.held())
+		logged.assert_not_called()
 
 
 if __name__ == "__main__":

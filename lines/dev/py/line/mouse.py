@@ -129,7 +129,9 @@ def give_back(ctx: Context, pr: str) -> None:
 	try:
 		if holds(ctx, pr):
 			release(ctx, pr)
-	except (OSError, Die) as e:
+	except Die:  # the lock changed hands in between: nothing of this run's is left to give back
+		pass
+	except OSError as e:
 		ctx.log_error(f"mouse: could not release the lock for PR #{pr}: {e}")
 
 
