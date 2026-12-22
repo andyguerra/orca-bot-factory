@@ -77,12 +77,14 @@ class FakeGitHub:
 
 	def add_pr(self, title: str = "", labels=(), body: str = "", branch: str | None = None, sha: str | None = None,
 			author: str = "acme", state: str = "open", number: int | None = None, mergeable: bool = True,
-			merged_at: str | None = None) -> int:
+			merged_at: str | None = None, closes=()) -> int:
+		"""`closes`: GitHub's list of what the merge closes, whatever the body says: 13, or "acme/other#13" for another repository."""
 		with self._lock:
 			n = self.add_issue(title, labels, body, author, state, number)
 			self.items[n]["title"] = title or f"PR {n}"
 			branch = branch or f"factory/{n}-work"
-			self.items[n].update(pr=True, head_ref=branch, head_sha=sha or self.new_sha(n), mergeable=mergeable, merged_at=merged_at)
+			self.items[n].update(pr=True, head_ref=branch, head_sha=sha or self.new_sha(n), mergeable=mergeable, merged_at=merged_at,
+				closes=list(closes))
 			if merged_at:
 				self.items[n]["updated_at"] = merged_at  # a merge is the PR's last update
 			self.branches.add(branch)
@@ -274,6 +276,14 @@ class FakeGitHub:
 		self.graphql.append(body)
 		if self.graphql_errors:
 			return 200, {}, {"errors": [{"message": "Resource not accessible by personal access token"}]}
+		if "closingIssuesReferences" in body["query"]:
+			pr = self.items.get(body["variables"]["n"])
+			if not pr or not pr["pr"]:
+				return 200, {}, {"data": {"repository": {"nameWithOwner": self.repo, "pullRequest": None}},
+					"errors": [{"type": "NOT_FOUND", "message": "Could not resolve to a PullRequest"}]}
+			refs = [str(c).rpartition("#") for c in pr["closes"]]
+			return 200, {}, {"data": {"repository": {"nameWithOwner": self.repo, "pullRequest": {"closingIssuesReferences": {
+				"nodes": [{"number": int(n), "repository": {"nameWithOwner": repo or self.repo}} for repo, _, n in refs]}}}}}
 		if "addProjectV2ItemById" in body["query"]:
 			return 200, {}, {"data": {"addProjectV2ItemById": {"item": {"id": "PVTI_1"}}}}
 		return 200, {}, {"data": {"updateProjectV2ItemFieldValue": {"projectV2Item": {"id": "PVTI_1"}}}}
@@ -296,6 +306,12 @@ class Rig:
 		self._alerting.start()
 		self._lowering = mock.patch.object(notify, "left_needs_human", lambda link, stage: self.lowered.append((link, stage)))
 		self._lowering.start()
+		self.approved: list[tuple[str, str]] = []   # the Approve items taken down by a stage move, as (link, stage)
+		self.sweeps: list = []                      # each digest's `decided(link)`, in place of a sweep of real items
+		self._approving = mock.patch.object(notify, "left_idea", lambda link, stage: self.approved.append((link, stage)))
+		self._approving.start()
+		self._sweeping = mock.patch.object(notify, "sweep_approvals", lambda decided: self.sweeps.append(decided))
+		self._sweeping.start()
 		self.reset()
 
 	def reset(self, **fake) -> None:
@@ -306,6 +322,8 @@ class Rig:
 		self.alerts.clear()
 		self.flags.clear()
 		self.lowered.clear()
+		self.approved.clear()
+		self.sweeps.clear()
 		for f in self.ctx.state_dir.glob("*.lock"):
 			f.unlink()
 
@@ -328,4 +346,6 @@ class Rig:
 	def close(self) -> None:
 		self._alerting.stop()
 		self._lowering.stop()
+		self._approving.stop()
+		self._sweeping.stop()
 		self.repo.close()

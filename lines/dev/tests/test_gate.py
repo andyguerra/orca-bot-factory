@@ -5,18 +5,23 @@ The marker is built at run time, so this file holds no fake secret itself."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import json
+import math
 import os
+import random
 import shutil
 import subprocess
 import unittest
+from collections import Counter
+from pathlib import Path
 from unittest import mock
 
 from factory import host
 from factory.errors import Die, Usage
 from factory.ports import CheckState
-from line import gate, worktree
+from line import gate, gitleaks, worktree
 from linerig import BuilderRig
 
 MARKER = "sk-" + "Q" * 24
@@ -54,12 +59,17 @@ def fake_gitleaks(folder, code: int, report="", err=()) -> str:
 	return str(path)
 
 
-def run_gate(gitleaks: str | None = None):
-	"""(exit code, what it printed, the Die message). No scanner on the machine unless `gitleaks` names one."""
+def passing_gitleaks() -> str:
+	"""A gitleaks that finds nothing, for the cases about what the gate does after the scan."""
+	return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
+
+
+def run_gate(binary: str | None):
+	"""(exit code, what it printed, the Die message). `binary` is the pinned gitleaks the gate finds, None when it is not set up."""
 	out = io.StringIO()
 	why = ""
 	try:
-		with mock.patch.object(gate, "find_gitleaks", return_value=gitleaks), contextlib.redirect_stdout(out):
+		with mock.patch.object(gitleaks, "find", return_value=binary), contextlib.redirect_stdout(out):
 			rc = gate.gate(RIG.ctx, RIG.forge, RIG.root)
 	except Die as e:
 		rc, why = 1, str(e)
@@ -71,7 +81,7 @@ def all_gate_logs() -> str:
 
 
 class LeakMixin:
-	"""One planted secret, the gate run once. Subclasses plant it (`plant`) and may name a scanner (`gitleaks`)."""
+	"""One planted secret, the gate run once. Subclasses plant it (`plant`) and name the scanner (`gitleaks`; None: not set up)."""
 	name = ""
 	marker = MARKER  # the planted value no output may hold
 	reason = "secret"  # the word after GATE=fail: the gate must give
@@ -114,28 +124,33 @@ class LeakMixin:
 		self.assertEqual({}, RIG.gh.statuses)
 
 
-class FallbackSecret(LeakMixin, unittest.TestCase):
-	name = "fallback/secret"
+class GitleaksMissing(LeakMixin, unittest.TestCase):
+	"""Without the pinned gitleaks the gate stops and names the setup command; there is no weaker scan to fall back on (#78)."""
+	name = "gitleaks/missing"
+	reason = "scanner"
 
 	@classmethod
 	def plant(cls):
 		RIG.commit("leak.txt", LEAK, "leak")
 
-	def test_the_log_says_pattern_match_and_the_run_log_fail_secret(self):
-		self.assertIn("secret found (pattern match; content not recorded)", all_gate_logs())
-		self.assertIn("GATE=fail:secret (not pushed) LOG=", self.out)
-		(line,) = [r for r in RIG.runs() if r["result"] == "fail:secret"]
+	def test_it_names_the_setup_command(self):
+		self.assertIn(f"scanner error: gitleaks {gitleaks.VERSION} is not set up: run `factory setup-gitleaks`", self.out)
+		(line,) = [r for r in RIG.runs() if r["result"] == "fail:scanner"]
 		self.assertEqual(("gate", "failed"), (line["station"], line["outcome"]))
 
 
-class FallbackError(LeakMixin, unittest.TestCase):
-	name = "fallback/error"
+class FetchError(LeakMixin, unittest.TestCase):
+	name = "gitleaks/fetch-error"
 	reason = "scanner"
 
 	@classmethod
 	def plant(cls):
 		RIG.commit("leak.txt", LEAK, "leak")
 		RIG.git("remote", "set-url", "origin", (RIG.repo.tmp / "missing.git").as_posix())
+
+	@classmethod
+	def gitleaks(cls):
+		return passing_gitleaks()
 
 	@classmethod
 	def tearDownClass(cls):
@@ -165,6 +180,7 @@ class GitleaksSecret(LeakMixin, unittest.TestCase):
 		log = all_gate_logs()
 		self.assertIn("RuleID:      generic\nFile:        leak.txt\nCommit:      abc1234\n", log)
 		self.assertEqual(2, self.out.count("RuleID:"))
+		self.assertIn("secret found (value masked): 2 finding(s)", self.out)
 		self.assertNotIn("decoy", self.out + all_gate_logs())
 
 	def test_a_file_name_cannot_split_a_printed_line(self):
@@ -187,6 +203,63 @@ class GitleaksNoReport(LeakMixin, unittest.TestCase):
 	def test_exit_1_without_a_readable_report_is_a_scanner_error(self):
 		self.assertIn("GATE=fail:scanner (not pushed)", self.out)
 		self.assertIn("scanner error: gitleaks printed no readable report", self.out)
+
+
+class GitleaksEmptyReport(LeakMixin, unittest.TestCase):
+	"""Exit 1 says a leak was found; a report naming none is a scanner error, never a pass."""
+	name = "gitleaks/empty-report"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 1, "[]")
+
+	def test_it_is_a_scanner_error(self):
+		self.assertIn("scanner error: gitleaks printed no readable report", self.out)
+
+
+class GitleaksOddFinding(LeakMixin, unittest.TestCase):
+	"""A finding without a commit, or one that is not an object, does not hide the readable ones."""
+	name = "gitleaks/odd-finding"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+
+	@classmethod
+	def gitleaks(cls):
+		good = {"RuleID": "generic", "File": "leak.txt", "Commit": "abc1234", "Match": LEAK.strip()}
+		no_commit = {"RuleID": "aws", "File": "b.txt", "Match": LEAK.strip()}
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 1, json.dumps([good, no_commit, "odd"]))
+
+	def test_the_readable_findings_are_logged(self):
+		log = all_gate_logs()
+		self.assertIn("RuleID:      generic\nFile:        leak.txt\nCommit:      abc1234\n", log)
+		self.assertIn("RuleID:      aws\nFile:        b.txt\nCommit:      ?\n", log)
+		self.assertIn("1 more finding(s) could not be read", log)
+		self.assertIn("secret found (value masked): 2 finding(s)", self.out)
+
+
+class GitleaksManyFindings(LeakMixin, unittest.TestCase):
+	"""With more findings than the printed tail holds, what the gate prints still says a secret was found."""
+	name = "gitleaks/many-findings"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+
+	@classmethod
+	def gitleaks(cls):
+		found = [{"RuleID": "generic", "File": f"f{i:02d}.txt", "Commit": "abc1234", "Match": LEAK.strip()} for i in range(20)]
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 1, json.dumps(found))
+
+	def test_the_masked_secret_line_is_printed(self):
+		self.assertIn("secret found (value masked): 20 finding(s)", self.out)
+		self.assertIn("File:        f19.txt", self.out)
 
 
 class GitleaksError(LeakMixin, unittest.TestCase):
@@ -251,16 +324,74 @@ class GitleaksGitDirRefused(LeakMixin, unittest.TestCase):
 		self.assertIn("scanner error: git does not accept the log options", self.out)
 
 
-REAL_GITLEAKS = shutil.which("gitleaks")
+class GitleaksIgnoreFileInGitDir(LeakMixin, unittest.TestCase):
+	name = "gitleaks/ignore file in the git directory"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+		ignore = RIG.root / ".git/.gitleaksignore"
+		ignore.write_text("", encoding="utf-8")
+		cls.addClassCleanup(ignore.unlink)
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
+
+	def test_the_log_names_the_file(self):
+		self.assertIn("scanner error: the git directory holds a .gitleaksignore file", self.out)
+
+
+class GitleaksSettingsMissing(LeakMixin, unittest.TestCase):
+	"""Without the factory's settings for the pinned version (a version bump that forgot them) the gate stops."""
+	name = "gitleaks/settings missing"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+		patch = mock.patch.object(gate, "GITLEAKS_DEFAULTS", RIG.repo.tmp / f"gitleaks-{gitleaks.VERSION}.toml")
+		patch.start()
+		cls.addClassCleanup(patch.stop)
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
+
+	def test_the_log_names_the_settings(self):
+		self.assertIn(f"scanner error: the factory's settings for gitleaks {gitleaks.VERSION} are missing", self.out)
+
+
 # Built in pieces so this file holds no key-shaped literal.
 REAL_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
-
-
-# CI sets this: a missing gitleaks there is a broken install, so the real-gitleaks tests fail instead of skipping.
+# CI sets this: a missing gitleaks there is a broken install, so the real-gitleaks tests fail instead of skipping (#82).
 REQUIRE_GITLEAKS = bool(os.environ.get("FACTORY_REQUIRE_GITLEAKS"))
 
 
-@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+@functools.cache
+def _gitleaks_on_path() -> tuple[str | None, str]:
+	"""(the gitleaks on PATH when it is the pinned version, else None with why not)."""
+	found = shutil.which("gitleaks")
+	if not found:
+		return None, "gitleaks is not on PATH"
+	version = subprocess.run([found, "version"], capture_output=True, text=True).stdout.strip()
+	if version.lstrip("v") != gitleaks.VERSION:
+		return None, f"gitleaks on PATH is {version!r}, not the pinned {gitleaks.VERSION}"
+	return found, ""
+
+
+def real_gitleaks() -> str:
+	"""The rule for every test that runs real gitleaks: the pinned version on PATH. Without it the test skips, or fails when
+	FACTORY_REQUIRE_GITLEAKS is set. Call it from setUpClass."""
+	found, why = _gitleaks_on_path()
+	if found:
+		return found
+	if REQUIRE_GITLEAKS:
+		raise AssertionError(f"FACTORY_REQUIRE_GITLEAKS is set but {why}")
+	raise unittest.SkipTest(why)
+
+
 class RealGitleaksMerge(LeakMixin, unittest.TestCase):
 	"""Real gitleaks must see a secret only a merge commit adds, also when a later commit removes it (#45)."""
 	name = "gitleaks/merge-removed"
@@ -268,9 +399,7 @@ class RealGitleaksMerge(LeakMixin, unittest.TestCase):
 
 	@classmethod
 	def gitleaks(cls):
-		if not REAL_GITLEAKS:
-			raise AssertionError("FACTORY_REQUIRE_GITLEAKS is set but gitleaks is not on PATH")
-		return REAL_GITLEAKS
+		return real_gitleaks()
 
 	@classmethod
 	def plant(cls):
@@ -290,7 +419,6 @@ class RealGitleaksOwn(LeakMixin):
 	gitleaks = RealGitleaksMerge.gitleaks
 
 
-@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
 class RealGitleaksInlineAllow(RealGitleaksOwn, unittest.TestCase):
 	name = "gitleaks/inline allow"
 
@@ -299,7 +427,6 @@ class RealGitleaksInlineAllow(RealGitleaksOwn, unittest.TestCase):
 		RIG.commit("b.txt", f'aws_key = "{REAL_KEY}" # gitleaks:allow\n', "b")
 
 
-@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
 class RealGitleaksBranchConfig(RealGitleaksOwn, unittest.TestCase):
 	name = "gitleaks/branch config"
 
@@ -309,7 +436,6 @@ class RealGitleaksBranchConfig(RealGitleaksOwn, unittest.TestCase):
 		RIG.commit("c.txt", f'aws_key = "{REAL_KEY}"\n', "c")
 
 
-@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
 class RealGitleaksBranchIgnoreFile(RealGitleaksOwn, unittest.TestCase):
 	name = "gitleaks/branch ignore file"
 
@@ -319,7 +445,6 @@ class RealGitleaksBranchIgnoreFile(RealGitleaksOwn, unittest.TestCase):
 		RIG.commit(".gitleaksignore", f"{sha}:d.txt:aws-access-token:1\n", "ignore")
 
 
-@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
 class RealGitleaksUntrackedIgnoreFile(RealGitleaksOwn, unittest.TestCase):
 	name = "gitleaks/untracked ignore file"
 
@@ -331,20 +456,148 @@ class RealGitleaksUntrackedIgnoreFile(RealGitleaksOwn, unittest.TestCase):
 		ignore.write_text(f"{sha}:d.txt:aws-access-token:1\n", encoding="utf-8")
 
 
-@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
-class RealGitleaksCleanBranch(unittest.TestCase):
-	def test_a_clean_branch_is_clean(self):
-		if not REAL_GITLEAKS:
-			raise AssertionError("FACTORY_REQUIRE_GITLEAKS is set but gitleaks is not on PATH")
+class RealGitleaksBranchAttributes(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/branch attributes"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit(".gitattributes", "d.txt -diff\n", "attributes")
+		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+
+
+class RealGitleaksEveryPath(RealGitleaksOwn, unittest.TestCase):
+	"""Every file is scanned whatever its name, and the log names each one with its own commit."""
+	name = "gitleaks/every path"
+	paths = ("go.sum", "package-lock.json", "yarn.lock", "node_modules/x.txt", "x.png", "x.pdf", "gradle/verification-metadata.xml")
+
+	@classmethod
+	def plant(cls):
+		generic = "api_token = " + "Zx9qT4mKp7LwB2vN8rJd5hYc3G"
+		cls.commits = {p: RIG.commit(p, f'first line\naws_key = "{REAL_KEY}"\n{generic}\n', p) for p in cls.paths}
+
+	def test_the_log_names_each_file_and_commit(self):
+		log = all_gate_logs()
+		for path, commit in self.commits.items():
+			with self.subTest(path):
+				self.assertIn(f"RuleID:      aws-access-token\nFile:        {path}\nCommit:      {commit}\n", log)
+				self.assertIn(f"RuleID:      generic-api-key\nFile:        {path}\nCommit:      {commit}\n", log)
+
+
+class RealGitleaksKeyOnAnExemptLine(RealGitleaksOwn, unittest.TestCase):
+	"""A key on the line of a public value that the scan lets through is still found."""
+	name = "gitleaks/key on an exempt line"
+
+	@classmethod
+	def plant(cls):
+		token = "Zx9qT4mKp7" + "LwB2vN8rJd5hYc3G"
+		checksum = f"api_token={token} v1.0.0 h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n"
+		files = {
+			"gradle/verification-metadata.xml": '<trusted-key id="' + "0057FBD7F284A1C1B4F1E891EE6E41E5483F557D"
+				+ f'" group="org.example" api_token="{token}"/>\n',
+			"gradle.lockfile": 'org.slf4j:slf4j-api:2.0.17=' + f'spotbugsSlf4j api_token="{token}"\n',
+			"go.sum": checksum,
+			"go.work.sum": checksum,
+		}
+		cls.commits = {path: RIG.commit(path, text, path) for path, text in files.items()}
+
+	def test_the_log_names_each_file_and_commit(self):
+		log = all_gate_logs()
+		for path, commit in self.commits.items():
+			with self.subTest(path):
+				self.assertIn(f"RuleID:      generic-api-key\nFile:        {path}\nCommit:      {commit}\n", log)
+
+
+class RealGitleaksTokenBesideExamples(RealGitleaksOwn, unittest.TestCase):
+	"""A file whose published example tokens the scan lets through is still scanned for any other token."""
+	name = "gitleaks/token beside examples"
+	marker = "Zx9qT4mKp7LwB2vN8rJd" + "5hYc3GsF6aQe1UiX"
+	path = "@octokit/auth-token/README.md"
+
+	@classmethod
+	def plant(cls):
+		cls.commits = {rule: RIG.commit(cls.path, f"{prefix}{cls.marker}\n", rule)
+			for rule, prefix in (("github-pat", "ghp_"), ("github-app-token", "ghs_"))}
+
+	def test_the_log_names_each_rule_and_commit(self):
+		log = all_gate_logs()
+		for rule, commit in self.commits.items():
+			with self.subTest(rule):
+				self.assertIn(f"RuleID:      {rule}\nFile:        {self.path}\nCommit:      {commit}\n", log)
+
+
+class RealGitleaksNoPrefix(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/diff.noprefix"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "diff.noprefix", "true")
+		cls.addClassCleanup(RIG.git, "config", "--unset", "diff.noprefix")
+		RIG.commit("sub/d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+
+	def test_the_run_names_the_whole_path(self):
+		self.assertRegex(self.out, r"(?m)^File:\s+sub/d\.txt$")
+
+
+class RealGitleaksTextconv(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/textconv"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "diff.other.textconv", "echo other #")
+		cls.addClassCleanup(RIG.git, "config", "--remove-section", "diff.other")
+		attributes = RIG.root / ".git/info/attributes"
+		attributes.parent.mkdir(exist_ok=True)
+		attributes.write_text("d.txt diff=other\n", encoding="utf-8")
+		cls.addClassCleanup(attributes.unlink)
+		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+
+
+class RealGitleaksBinaryFile(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/binary file"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("d.dat", f'aws_key = "{REAL_KEY}"\n\0\n', "d")
+
+
+class RealGitleaksRootCommit(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/root commit"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "log.showRoot", "false")
+		cls.addClassCleanup(RIG.git, "config", "--unset", "log.showRoot")
+		RIG.git("checkout", "-q", "--orphan", "other-root")
+		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		RIG.git("checkout", "-q", "-f", "factory/test")
+		RIG.git("merge", "-q", "--allow-unrelated-histories", "-s", "ours", "-m", "merge", "other-root")
+
+
+def _entropy(text: str) -> float:
+	return -sum(n / len(text) * math.log2(n / len(text)) for n in Counter(text).values())
+
+
+class RealGitleaksLargeHunk(unittest.TestCase):
+	def test_a_key_on_any_line_of_a_large_hunk_is_found(self):
+		binary = real_gitleaks()
 		RIG.reset()
 		RIG.fresh_branch("factory/test")
-		RIG.commit("e.txt", "nothing secret here\n", "e")
-		self.assertEqual(0, gate.scan_secrets(RIG.root, "main", REAL_GITLEAKS)[0])
+		rng = random.Random(116)
+		keys = set()
+		while len(keys) < 50_000:
+			key = "AKIA" + "".join(rng.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", k=16))
+			if _entropy(key) >= 3.3:
+				keys.add(key)
+		RIG.commit("go.sum", "".join(f"k = {key}\n" for key in sorted(keys)), "sums")
+		gitdir = Path(RIG.git("rev-parse", "--absolute-git-dir").strip())
+		r = gate.run_gitleaks(binary, gitdir, [*gate.GITLEAKS_LOG_OPTS, "origin/main..HEAD"])
+		self.assertEqual(1, r.returncode)
+		self.assertEqual(len(keys), len({f["StartLine"] for f in json.loads(r.stdout) if f["RuleID"] == "aws-access-token"}))
 
 
-@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
 class RealGitleaksLinkedWorktree(unittest.TestCase):
 	def test_a_bot_run_s_linked_worktree_is_scanned(self):
+		binary = real_gitleaks()
 		RIG.reset()
 		RIG.fresh_branch("factory/test")
 		sha = RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
@@ -352,10 +605,9 @@ class RealGitleaksLinkedWorktree(unittest.TestCase):
 		linked = RIG.repo.tmp / "linked"
 		RIG.git("worktree", "add", "-q", "--detach", str(linked), "factory/test")
 		self.addCleanup(RIG.git, "worktree", "remove", "--force", str(linked))
-		self.assertEqual(1, gate.scan_secrets(linked, "main", RealGitleaksMerge.gitleaks())[0])
+		self.assertEqual(1, gate.scan_secrets(linked, "main", binary)[0])
 
 
-@unittest.skipUnless(REAL_GITLEAKS, "real gitleaks is not on PATH")
 class RealGitleaksSecret(LeakMixin, unittest.TestCase):
 	"""Real gitleaks: the log of a found secret names its rule, file and commit, never the value, even when a committed line
 	copies gitleaks' own label format and sits in the same match as the key."""
@@ -364,7 +616,7 @@ class RealGitleaksSecret(LeakMixin, unittest.TestCase):
 
 	@classmethod
 	def gitleaks(cls):
-		return REAL_GITLEAKS
+		return real_gitleaks()
 
 	@classmethod
 	def plant(cls):
@@ -379,242 +631,79 @@ class RealGitleaksSecret(LeakMixin, unittest.TestCase):
 		self.assertRegex(self.out, rf"(?m)^Commit:\s+{sha}")
 
 
-class FallbackLargeDiff(LeakMixin, unittest.TestCase):
-	"""The marker on the first line, then over 64 KB of added lines (grep -q in a pipe once missed it through SIGPIPE)."""
-	name = "fallback/large diff"
-
-	@classmethod
-	def plant(cls):
-		lines = [LEAK] + [f"added line number {i}, long enough to overflow the pipe buffer\n" for i in range(2000)]
-		RIG.commit("big.txt", "".join(lines), "big")
-
-
-class FallbackMergeCommit(LeakMixin, unittest.TestCase):
-	"""The marker only lives in a merge commit (git log -p skips merge diffs by default)."""
-	name = "fallback/merge"
-
-	@classmethod
-	def plant(cls):
-		RIG.git("checkout", "-q", "-f", "-B", "side", "main")
-		RIG.commit("side.txt", "side\n", "side")
-		RIG.git("checkout", "-q", "factory/test")
-		RIG.git("merge", "-q", "--no-ff", "--no-commit", "side")
-		RIG.commit("evil.txt", LEAK, "merge")
-
-
-class FallbackMergeThenRemoved(LeakMixin, unittest.TestCase):
-	"""The marker added in a merge commit and removed in a later commit: the combined diff with the base no longer shows it."""
-	name = "fallback/merge-removed"
-
-	@classmethod
-	def plant(cls):
-		RIG.git("checkout", "-q", "-f", "-B", "side2", "main")
-		RIG.commit("side2.txt", "side2\n", "side2")
-		RIG.git("checkout", "-q", "factory/test")
-		RIG.git("merge", "-q", "--no-ff", "--no-commit", "side2")
-		RIG.commit("evil2.txt", LEAK, "merge2")
-		RIG.git("rm", "-q", "evil2.txt")
-		RIG.git("commit", "-q", "-m", "remove")
-
-
-class FallbackOctopusMergeThenRemoved(LeakMixin, unittest.TestCase):
-	"""The marker added in a merge of two side branches at once and removed in a later commit (git prints no remerge
-	diff for a merge with three or more parents)."""
-	name = "fallback/octopus-removed"
-
-	@classmethod
-	def plant(cls):
-		RIG.git("checkout", "-q", "-f", "-B", "side3", "main")
-		RIG.commit("side3.txt", "side3\n", "side3")
-		RIG.git("checkout", "-q", "-f", "-B", "side4", "main")
-		RIG.commit("side4.txt", "side4\n", "side4")
-		RIG.git("checkout", "-q", "factory/test")
-		RIG.git("merge", "-q", "--no-ff", "--no-commit", "side3", "side4")
-		RIG.commit("evil3.txt", LEAK, "octopus")
-		RIG.git("rm", "-q", "evil3.txt")
-		RIG.git("commit", "-q", "-m", "remove")
-
-
-class FallbackMergeOfOlderHistory(unittest.TestCase):
-	"""A merge of a history that forked before main gained a pattern match (an upstream merge, #36): the merge is shown
-	as a remerge diff, so main's own match is not replayed and the gate passes."""
-
-	@classmethod
-	def setUpClass(cls):
+class RealGitleaksClean(unittest.TestCase):
+	def test_a_clean_branch_passes(self):
+		binary = real_gitleaks()
 		RIG.reset()
-		cls.main = RIG.git("rev-parse", "main").strip()
+		RIG.fresh_branch("factory/test-real-clean", pushed=True)
+		RIG.commit("clean.txt", "nothing to see\n", "clean")
+		rc, out, why = run_gate(binary)
+		self.assertEqual((0, ""), (rc, why), out)
+
+	def assert_clean(self, files: dict, commits: int = 1):
+		binary = real_gitleaks()
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		items = list(files.items())
+		size = -(-len(items) // commits)
+		for i in range(commits):
+			for path, text in items[i * size:(i + 1) * size]:
+				RIG.write(path, text)
+			RIG.git("add", "-A")
+			RIG.git("commit", "-q", "-m", f"c{i}")
+		self.assertEqual((0, ["== secret scan (before push)"]), gate.scan_secrets(RIG.root, "main", binary))
+
+	def test_ordinary_lock_files_and_images_are_clean(self):
+		# Values shaped like those of ordinary files, in pieces so that they do not match here.
+		self.assert_clean({
+			"go.sum": "golang.org/x/net v0.38.0 h1:" + "vRMAPTMaeGqVhG5QyLJHqNDwecKTomGeqbnfZyKlBI8=\n"
+				"golang.org/x/oauth2 v0.37.0 h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n"
+				"golang.org/x/oauth2 v0.37.0/go.mod h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n",
+			"go.work.sum": "golang.org/x/oauth2 v0.37.0 h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n",
+			"gradle.lockfile": "# This is a Gradle generated file for dependency locking.\n"
+				"org.apache.logging.log4j:log4j-api:2.26.1=" + "spotbugs\n"
+				"org.slf4j:slf4j-api:2.0.17=" + "compileClasspath,spotbugsSlf4j\n"
+				"org.slf4j:slf4j-api:2.0.18=" + "spotbugs\nempty=annotationProcessor\n",
+			"node_modules/@octokit/auth-token/README.md": 'createTokenAuth("ghp_' + 'PersonalAccessToken01245678900000000");\n'
+				'createTokenAuth("ghs_' + 'InstallallationOrActionToken00000000");\n'
+				'createTokenAuth("ghu_' + 'InstallationUserToServer000000000000");\n',
+			"gradle/verification-metadata.xml": "<trusted-keys>\n"
+				'  <trusted-key id="' + '0057FBD7F284A1C1B4F1E891EE6E41E5483F557D" group="org.example"/>\n'
+				'  <trusted-key id="' + '0057fbd7f284a1c1b4f1e891ee6e41e5483f557d" group="org.example"/>\n'
+				'  <ignored-key id="' + '0057FBD7F284A1C1B4F1E891EE6E41E5483F557D" reason="Key couldn\'t be downloaded"/>\n</trusted-keys>\n',
+			"package-lock.json": json.dumps({"packages": {"node_modules/js-tokens": {"version": "4.0.0",
+				"resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz", "integrity": "sha512-" + "RdJUflcE3cUzKiMqQgsCu06" * 3 + "=="}}}, indent=2),
+			"yarn.lock": 'js-tokens@^4.0.0:\n  version "4.0.0"\n  resolved "https://registry.yarnpkg.com/js-tokens/-/js-tokens-4.0.0.tgz#' + "19203fb59991df98e3a287050d4647cdeaf32499" + '"\n'
+				"  integrity sha512-" + "RdJUflcE3cUzKiMqQgsCu06" * 3 + "==\n",
+			"Pipfile.lock": json.dumps({"default": {"django": {"hashes": ["sha256:" + "4a2b6e3f" * 8], "version": "==5.0.1"}}}, indent=4),
+			"x.png": b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 40,
+		})
+
+	def test_the_factory_s_own_gitleaks_settings_are_clean(self):
+		# The rig's main already holds factory/, so the copy goes elsewhere.
+		self.assert_clean({f"settings/{gate.GITLEAKS_DEFAULTS.name}": gate.GITLEAKS_DEFAULTS.read_bytes()})
+
+	def test_a_secret_is_not_made_of_two_files(self):
+		"""The end of one file's lines and the start of another's are not read as one line, in one commit or two (git lists
+		the newer commit, with the a-files, first)."""
+		files = {"b.txt": "Kx7Qm2Lp9Rt4Vw8Yz3Bn6Cd5Fg\n", "config/b.lock": "sha512-" + "RdJUflcE3cUzKiMqQgsCu06" * 3 + "==\n",
+			"a.yml": "name: demo\n  secret:\n", "config/a.env": "HOST=example.test\nTOKEN=\n"}
+		for commits in (1, 2):
+			with self.subTest(commits=commits):
+				self.assert_clean(files, commits)
+
+	def test_a_branch_that_only_removes_a_key_is_clean(self):
+		binary = real_gitleaks()
+		RIG.reset()
+		main = RIG.git("rev-parse", "main").strip()
+		self.addCleanup(RIG.git, "push", "-q", "-f", "origin", "main")
+		self.addCleanup(RIG.git, "checkout", "-q", "-f", "-B", "main", main)
 		RIG.git("checkout", "-q", "-f", "main")
-		fork = RIG.commit("fixture.txt", "head\nmiddle\n", "fixture")
-		RIG.commit("fixture.txt", "head\nmiddle\n" + LEAK, "fixture gains a pattern match")
+		RIG.commit("yarn.lock", f'aws_key = "{REAL_KEY}"\nkept\n', "key on main")
 		RIG.git("push", "-q", "origin", "main")
-		RIG.git("checkout", "-q", "-f", "-B", "upstream", fork)
-		RIG.commit("fixture.txt", "Head\nmiddle\n", "upstream touches the fixture")
-		RIG.fresh_branch("factory/test-upstream", pushed=True)
-		RIG.git("merge", "-q", "--no-ff", "-m", "merge upstream", "upstream")
-		cls.rc, cls.out, cls.why = run_gate()
-
-	@classmethod
-	def tearDownClass(cls):
-		RIG.git("checkout", "-q", "-f", "-B", "main", cls.main)
-		RIG.git("push", "-q", "-f", "origin", "main")
-
-	def test_gate_passes_and_pushes(self):
-		self.assertEqual((0, ""), (self.rc, self.why), self.out)
-		self.assertTrue(RIG.remote_has("factory/test-upstream"))
-
-
-class FallbackMergeOfBase(unittest.TestCase):
-	"""Main gained a pattern match after the branch forked and the branch merges it in (#42): the merge brings nothing
-	of its own, so the gate passes."""
-
-	@classmethod
-	def setUpClass(cls):
-		RIG.reset()
-		cls.main = RIG.git("rev-parse", "main").strip()
-		RIG.fresh_branch("factory/test-base", pushed=True)
-		RIG.commit("mine.txt", "mine\n", "branch work")
-		RIG.git("checkout", "-q", "-f", "main")
-		RIG.commit("fixture.txt", LEAK, "main gains a pattern match")
-		RIG.git("push", "-q", "origin", "main")
-		RIG.git("checkout", "-q", "factory/test-base")
-		RIG.git("merge", "-q", "--no-ff", "-m", "merge main", "origin/main")
-		cls.rc, cls.out, cls.why = run_gate()
-
-	@classmethod
-	def tearDownClass(cls):
-		RIG.git("checkout", "-q", "-f", "-B", "main", cls.main)
-		RIG.git("push", "-q", "-f", "origin", "main")
-
-	def test_gate_passes_and_pushes(self):
-		self.assertEqual((0, ""), (self.rc, self.why), self.out)
-		self.assertTrue(RIG.remote_has("factory/test-base"))
-
-
-class FallbackRemovedLater(LeakMixin, unittest.TestCase):
-	"""The marker added in one commit and removed in the next: every commit is scanned, not only the final diff."""
-	name = "fallback/removed later"
-
-	@classmethod
-	def plant(cls):
-		RIG.commit("oops.txt", LEAK, "oops")
-		RIG.git("rm", "-q", "oops.txt")
-		RIG.git("commit", "-q", "-m", "remove it")
-
-
-class FallbackOddByte(LeakMixin, unittest.TestCase):
-	"""The marker after a non-UTF-8 byte on the same line (a scan that reads text drops the line)."""
-	name = "fallback/odd byte"
-
-	@classmethod
-	def plant(cls):
-		RIG.commit("bin.txt", b"\xff" + LEAK.encode(), "bin")
-
-
-class FallbackBinaryFile(LeakMixin, unittest.TestCase):
-	"""The marker in a file git treats as binary (a NUL byte first; plain git prints only "Binary files differ")."""
-	name = "fallback/binary file"
-
-	@classmethod
-	def plant(cls):
-		RIG.commit("blob.bin", b"x\0y\n" + LEAK.encode(), "blob")
-
-
-class FallbackForcedColour(LeakMixin, unittest.TestCase):
-	"""color.ui=always in the repo config (every added line would start with an escape, not a plus)."""
-	name = "fallback/forced colour"
-
-	@classmethod
-	def plant(cls):
-		RIG.git("config", "color.ui", "always")
-		RIG.commit("c.txt", LEAK, "c")
-
-	@classmethod
-	def tearDownClass(cls):
-		RIG.git("config", "--unset", "color.ui")
-
-
-class FallbackTextconv(LeakMixin, unittest.TestCase):
-	"""A textconv driver (prints nothing) on *.dat; the marker is added and removed, so only the history scan can see it."""
-	name = "fallback/textconv"
-
-	@classmethod
-	def plant(cls):
-		RIG.git("config", "diff.hide.textconv", "true")
-		RIG.commit(".gitattributes", "*.dat diff=hide\n", "attributes")
-		RIG.commit("k.dat", LEAK, "k")
-		RIG.git("rm", "-q", "k.dat")
-		RIG.git("commit", "-q", "-m", "remove it")
-
-	@classmethod
-	def tearDownClass(cls):
-		RIG.git("config", "--unset", "diff.hide.textconv")
-
-
-class FallbackExternalDiff(LeakMixin, unittest.TestCase):
-	"""diff.external prints nothing: `git diff` would use it, so the marker (kept in the final diff) must still be seen."""
-	name = "fallback/external diff"
-
-	@classmethod
-	def plant(cls):
-		RIG.git("config", "diff.external", "true")
-		RIG.commit("e.txt", LEAK, "e")
-
-	@classmethod
-	def tearDownClass(cls):
-		RIG.git("config", "--unset", "diff.external")
-
-
-class FallbackRootCommit(LeakMixin, unittest.TestCase):
-	"""log.showRoot=false and the marker added in an unrelated root commit, removed in its next one, the history merged in."""
-	name = "fallback/root commit"
-
-	@classmethod
-	def plant(cls):
-		RIG.git("config", "log.showRoot", "false")
-		RIG.git("checkout", "-q", "-f", "--orphan", "unrelated")
-		RIG.git("rm", "-rf", "-q", ".")
-		RIG.commit("root.txt", LEAK, "root")
-		RIG.git("rm", "-q", "root.txt")
-		RIG.git("commit", "-q", "-m", "remove it")
-		RIG.git("checkout", "-q", "-f", "factory/test")
-		RIG.git("merge", "-q", "--no-ff", "--allow-unrelated-histories", "-m", "merge unrelated", "unrelated")
-
-	@classmethod
-	def tearDownClass(cls):
-		RIG.git("config", "--unset", "log.showRoot")
-
-
-class FallbackOptionsOnBothCommands(unittest.TestCase):
-	"""Each git command of the scan (both logs and the diff) gets every pinned option: one that keeps them hides nothing from the other."""
-
-	def test_log_and_diff_both_pass_the_options(self):
-		RIG.reset()
-		RIG.fresh_branch("factory/test", pushed=True)
-		seen = []
-		real = gate._git_bytes
-		with mock.patch.object(gate, "_git_bytes", side_effect=lambda repo, *a: (seen.append(a), real(repo, *a))[1]):
-			gate.scan_secrets(RIG.root, "main", None)
-		self.assertEqual(["log", "log", "diff"], [a[0] for a in seen])
-		for a in seen:
-			for opt in ("--text", "--no-color", "--no-ext-diff", "--no-textconv"):
-				self.assertIn(opt, a)
-		self.assertIn("--root", seen[0])
-
-
-class FallbackOtherPatterns(unittest.TestCase):
-	"""The other shapes the fallback scan stops: an AWS key id, a private key block, a quoted api_key."""
-
-	def stopped(self, line: str) -> bool:
-		RIG.reset()
-		RIG.fresh_branch("factory/test-patterns", pushed=True)
-		RIG.commit("p.txt", line + "\n", "p")
-		return run_gate()[0] == 1 and not RIG.remote_has("factory/test-patterns")
-
-	def test_each_pattern(self):
-		for line in ("id = AKIA" + "A" * 16, "-----BEGIN RSA PRIVATE KEY-----", 'API_KEY: "' + "x1" * 10 + '"',
-				'password = "' + "z" * 16 + '"'):
-			with self.subTest(line=line[:12]):
-				self.assertTrue(self.stopped(line))
+		RIG.fresh_branch("factory/test")
+		RIG.commit("yarn.lock", "kept\n", "remove")
+		self.assertEqual(0, gate.scan_secrets(RIG.root, "main", binary)[0])
 
 
 class CleanBranch(unittest.TestCase):
@@ -624,9 +713,8 @@ class CleanBranch(unittest.TestCase):
 	def setUpClass(cls):
 		RIG.reset()
 		RIG.fresh_branch("factory/test-clean", pushed=True)
-		# Lines that look a little like secrets but are not: a short value and a lookup.
-		cls.sha = RIG.commit("clean.txt", 'token = "short"\napi_key = os.environ["X"]\n', "clean")
-		cls.rc, cls.out, cls.why = run_gate()
+		cls.sha = RIG.commit("clean.txt", "clean\n", "clean")
+		cls.rc, cls.out, cls.why = run_gate(passing_gitleaks())
 
 	def test_clean_branch_gate_passes(self):
 		"""7. clean branch: gate passes"""
@@ -659,7 +747,7 @@ class VerifyFailsTest(unittest.TestCase):
 		RIG.reset()
 		RIG.fresh_branch("factory/test-fail", pushed=True)
 		cls.sha = RIG.commit("tools/dev/verify.sh", "#!/bin/sh\necho verify-said-boom\necho and-on-stderr >&2\nexit 3\n", "a verify that fails")
-		cls.rc, cls.out, cls.why = run_gate()
+		cls.rc, cls.out, cls.why = run_gate(passing_gitleaks())
 
 	def test_the_gate_fails_with_the_log_name_and_the_tail(self):
 		self.assertEqual(1, self.rc, self.why)
@@ -713,7 +801,7 @@ class RefusalsTest(unittest.TestCase):
 
 	def test_not_on_the_base_branch(self):
 		RIG.git("checkout", "-q", "-f", "main")
-		rc, _, why = run_gate()
+		rc, _, why = run_gate(passing_gitleaks())
 		self.assertEqual(1, rc)
 		self.assertIn("do not run the gate on main", why)
 		self.assertEqual({}, RIG.gh.statuses)
@@ -722,7 +810,7 @@ class RefusalsTest(unittest.TestCase):
 		RIG.fresh_branch("factory/test-dirty")
 		sha = RIG.commit("d.txt", "d\n", "d")
 		RIG.write("d.txt", "changed\n")
-		rc, _, why = run_gate()
+		rc, _, why = run_gate(passing_gitleaks())
 		self.assertEqual((1, "uncommitted changes"), (rc, why))
 		self.assertFalse(RIG.remote_has("factory/test-dirty"))
 		self.assertNotIn(sha, RIG.gh.statuses)
@@ -731,7 +819,7 @@ class RefusalsTest(unittest.TestCase):
 		RIG.fresh_branch("factory/test-nopush")
 		RIG.commit("n.txt", "n\n", "n")
 		with mock.patch.object(gate.host, "git", side_effect=self.fail_push(gate.host.git)):
-			rc, _, why = run_gate()
+			rc, _, why = run_gate(passing_gitleaks())
 		self.assertEqual(1, rc)
 		self.assertIn("could not push factory/test-nopush", why)
 		self.assertEqual({}, RIG.gh.statuses)
@@ -748,7 +836,7 @@ class RefusalsTest(unittest.TestCase):
 		RIG.fresh_branch("factory/test-refused", pushed=True)
 		RIG.commit("r.txt", "r\n", "r")
 		RIG.gh.fail("POST", "statuses", 500)
-		rc, _, why = run_gate()
+		rc, _, why = run_gate(passing_gitleaks())
 		self.assertEqual(1, rc)
 		self.assertIn("could not write the gate status", why)
 

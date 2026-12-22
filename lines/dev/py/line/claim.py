@@ -16,6 +16,7 @@ from factory.errors import Die
 from factory.ports import Forge, Refused, Tracker, Unverified, branch_item
 
 from . import lane as lanes
+from . import ws
 
 
 @dataclass(frozen=True)
@@ -90,5 +91,6 @@ def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	got = claim(ctx, tracker, forge, lanes.check(args[0] if len(args) == 1 else ""))
-	print("\n".join(got.lines()))
+	print("\n".join(got.lines()), flush=True)  # before the label: a slow Orca must not hold back the claim
+	ws.show(ctx, tracker, forge, "building", got.issue, got.pr)
 	return 0
