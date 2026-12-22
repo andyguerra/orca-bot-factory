@@ -600,7 +600,6 @@ class RealGitleaksBinaryFile(RealGitleaksOwn, unittest.TestCase):
 
 
 class RealGitleaksUtf16(RealGitleaksOwn, unittest.TestCase):
-	"""Text is scanned in each of these encodings, and the log names the file and its own commit."""
 	name = "gitleaks/utf-16"
 	encoding = "utf-16"
 

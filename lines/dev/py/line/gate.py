@@ -95,7 +95,7 @@ def _plain(text: str) -> str:
 
 
 def _findings(report: str, keys: tuple[str, ...]) -> tuple[set[tuple[str, ...]], int]:
-	"""(the distinct rule, file and commit of each finding, how many findings are not an object). A missing field reads "?"."""
+	"""(the distinct values of `keys` in each finding, how many findings are not an object). A missing field reads "?"."""
 	try:
 		items = json.loads(report)
 	except ValueError:
@@ -151,11 +151,10 @@ def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[s
 			return 2, [*lines, f"scanner error: could not decode the branch's files ({e})"]
 		scans = [(gitdir, log_opts, FACT_KEYS)]
 		if copy:
-			# There the message is the real commit's id.
 			copy_opts = [*GITLEAKS_LOG_OPTS, *decoded.NEW_COMMITS]
 			if not _accepts(copy, copy_opts):
 				return 2, refused
-			scans.append((copy, copy_opts, ("RuleID", "File", "Message")))
+			scans.append((copy, copy_opts, decoded.FACT_KEYS))
 		for source, opts, keys in scans:
 			try:
 				r = run_gitleaks(binary, source, opts)
