@@ -131,7 +131,14 @@ class CloseTest(unittest.TestCase):
 		self.assertEqual("needs-you", theirs["status"])
 		(sent,) = fake.sent
 		self.assertEqual(("bot:Gilfoyle", "1"), (sent["to"], sent["item"]))
+		self.assertIn(LINK, sent["body"])
 		self.assertIn("orca bot item done 1 --force", sent["body"])
+
+	def test_without_a_link_no_item_is_taken_down(self):
+		fake = FakeItems()
+		flag = fake.item("Gilfoyle", status="needs-you")
+		orcas.close_needs_you(fake.orca(), "", "ready")
+		self.assertEqual("needs-you", flag["status"])
 
 	def test_items_the_factory_did_not_raise_stay_open(self):
 		fake = FakeItems()
@@ -140,7 +147,7 @@ class CloseTest(unittest.TestCase):
 		self.assertEqual(("in-progress", []), (own["status"], fake.sent))
 
 
-APPROVE = f"A bot proposes {LINK}. Approve it.\n\n{orcas.APPROVE_MARK}"
+APPROVE = orcas.approve_description(LINK, "Approve it.")
 
 
 class ApproveTest(unittest.TestCase):

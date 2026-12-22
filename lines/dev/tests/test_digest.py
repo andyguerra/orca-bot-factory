@@ -73,6 +73,14 @@ class ApproveSweepTest(DigestCase):
 		self.assertIn("Approve item", err.getvalue())
 		self.assertIn("stays", err.getvalue())
 
+	def test_another_projects_issue_is_not_decided_by_this_projects_issue_of_the_same_number(self):
+		for n in (20, 22):  # here: moved to ready, closed
+			link = f"https://github.com/other/repo/issues/{n}"
+			err = io.StringIO()
+			with self.subTest(link=link), contextlib.redirect_stderr(err):
+				self.assertIsNone(self.decided()(link))
+			self.assertIn(f"Approve item for {link} stays: not an issue of this project", err.getvalue())
+
 	def test_the_digest_is_posted_before_the_sweep(self):
 		self.assertEqual(1, len(self.gh.comments(151)))
 

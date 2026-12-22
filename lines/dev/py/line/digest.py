@@ -38,13 +38,17 @@ def build(ctx: Context, tracker: Tracker, forge: Forge, since: str, today: str) 
 
 
 def _decided(tracker: Tracker, link: str) -> str | None:
-	"""Why the proposal at `link` no longer waits at idea (closed, or moved on), or None while it waits or cannot be read:
-	an Approve item stays when its issue is unknown, and the run log says why (#125)."""
+	"""Why the proposal at `link` no longer waits at idea (closed, or moved on), or None while it waits, cannot be read or is
+	another project's (the bots and their cards are shared by every project on the computer): an Approve item stays when its
+	issue is unknown, and stderr says why (#125)."""
 	number = link.rstrip("/").rsplit("/", 1)[-1]
 	try:
 		item = tracker.get(ItemId(number))
 	except Unverified as e:
 		print(f"factory: digest: Approve item for {link} stays: could not read the issue: {e}", file=sys.stderr)
+		return None
+	if item.url != link:
+		print(f"factory: digest: Approve item for {link} stays: not an issue of this project", file=sys.stderr)
 		return None
 	if not item.open:
 		return "Decided: the issue was closed."

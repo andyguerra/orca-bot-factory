@@ -364,20 +364,22 @@ def raise_needs_you(orca: Orca, link: str, title: str, reason: str) -> None:
 	orca.set_item(number, "needs-you", reason)
 
 
-def _hand_down(orca: Orca, bot: str, number: str, reason: str, ask: str) -> None:
+def _hand_down(orca: Orca, bot: str, number: str, link: str, reason: str, ask: str) -> None:
 	"""Close the item, or, when Orca lets only its own bot close it, ask that bot to."""
 	if not orca.close_item(number, reason):
 		orca.ask_bot(bot, number, f"Close item {number}: {ask}",
-			f"{reason} Close your item: `orca bot item done {number} --force --reason '{reason}'`")
+			f"{link}: {reason} Close your item: `orca bot item done {number} --force --reason '{reason}'`")
 
 
 def _take_down(orca: Orca, link: str, mark: str, reason: str, ask: str) -> None:
 	"""Close, with `reason`, every bot's open item for `link` that carries `mark` in its description."""
+	if not link:  # `items` without a link lists every item
+		return
 	for bot in orca.bots() or []:
 		for item in orca.items(link, bot) or []:
 			number = str(item.get("number", ""))
 			if number and mark in str(item.get("description") or ""):
-				_hand_down(orca, bot, number, reason, ask)
+				_hand_down(orca, bot, number, link, reason, ask)
 
 
 def close_needs_you(orca: Orca, link: str, where: str) -> None:
@@ -390,7 +392,12 @@ def close_needs_you(orca: Orca, link: str, where: str) -> None:
 
 
 APPROVE_MARK = "Raised by `factory propose`; it closes when its issue is no longer open at factory:idea."
-APPROVE_LINK = re.compile(r"A bot proposes (\S+?)\. ")  # the issue's link, as `factory propose` writes it in the description
+APPROVE_LINK = re.compile(r"A bot proposes (\S+?)\. ")  # the issue's link, as `approve_description` writes it
+
+
+def approve_description(link: str, ask: str) -> str:
+	"""The description of the Approve item for the proposal at `link`, which `sweep_approvals` reads the link back from."""
+	return f"A bot proposes {link}. {ask}\n\n{APPROVE_MARK}"
 
 
 def close_approvals(orca: Orca, link: str, reason: str) -> None:
@@ -407,4 +414,4 @@ def sweep_approvals(orca: Orca, decided) -> None:
 			desc = str(item.get("description") or "")
 			found = APPROVE_LINK.search(desc)
 			if found and APPROVE_MARK in desc and "number" in item and (reason := decided(found.group(1))):
-				_hand_down(orca, bot, str(item["number"]), reason, "its proposal was decided")
+				_hand_down(orca, bot, str(item["number"]), found.group(1), reason, "its proposal was decided")
