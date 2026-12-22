@@ -22,7 +22,7 @@ from unittest import mock
 from factory import host
 from factory.errors import Die, Usage
 from factory.ports import CheckState
-from line import decoded, gate, gitleaks, worktree
+from line import gate, gitleaks, worktree
 from linerig import BuilderRig
 
 MARKER = "sk-" + "Q" * 24
@@ -364,6 +364,44 @@ class GitleaksSettingsMissing(LeakMixin, unittest.TestCase):
 		self.assertIn(f"scanner error: the factory's settings for gitleaks {gitleaks.VERSION} are missing", self.out)
 
 
+class GitleaksDecodeFails(LeakMixin, unittest.TestCase):
+	name = "gitleaks/decode fails"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+		patch = mock.patch.object(gate.decoded, "copy", side_effect=gate.decoded.Failed("git cat-file exited 1"))
+		patch.start()
+		cls.addClassCleanup(patch.stop)
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
+
+	def test_it_is_a_scanner_error(self):
+		self.assertIn("scanner error: could not decode the branch's files (git cat-file exited 1)", self.out)
+
+
+class GitleaksDecodedLogOptsRefused(LeakMixin, unittest.TestCase):
+	name = "gitleaks/decoded log-opts-refused"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK.encode("utf-16"), "leak")
+		patch = mock.patch.object(gate.decoded, "NEW_COMMITS", ("--no-such-log-option",))
+		patch.start()
+		cls.addClassCleanup(patch.stop)
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
+
+	def test_it_is_a_scanner_error(self):
+		self.assertIn("scanner error: git does not accept the log options", self.out)
+
+
 # Built in pieces so this file holds no key-shaped literal.
 REAL_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
 # CI sets this: a missing gitleaks there is a broken install, so the real-gitleaks tests fail instead of skipping (#82).
@@ -636,8 +674,8 @@ class RealGitleaksLargeHunk(unittest.TestCase):
 		fewer = dense[:10_000]
 		RIG.commit("go.sum", "".join(fewer).encode("utf-16"), "utf-16")
 		with tempfile.TemporaryDirectory() as own:
-			copy = decoded.copy(gitdir, "HEAD~1..HEAD", Path(own))
-			r = gate.run_gitleaks(binary, copy, [*gate.GITLEAKS_LOG_OPTS, *decoded.NEW_COMMITS])
+			copy = gate.decoded.copy(gitdir, "HEAD~1..HEAD", Path(own))
+			r = gate.run_gitleaks(binary, copy, [*gate.GITLEAKS_LOG_OPTS, *gate.decoded.NEW_COMMITS])
 		self.assertEqual(1, r.returncode)
 		lines = Counter(f["Commit"] for f in json.loads(r.stdout) if f["RuleID"] == "aws-access-token")
 		self.assertEqual(len(fewer), max(lines.values()))
@@ -729,7 +767,8 @@ class RealGitleaksClean(unittest.TestCase):
 
 	def test_utf_16_and_utf_32_files_are_clean(self):
 		text = "name: d\u00e9mo\r\n\u540d\u524d = \u5024\r\nnothing to see\r\n"
-		self.assert_clean({f"{encoding}.txt": text.encode(encoding) for encoding in ("utf-16", "utf-16-be", "utf-32")})
+		files = {f"{encoding}.txt": text.encode(encoding) for encoding in ("utf-16", "utf-16-be", "utf-32")}
+		self.assert_clean({**files, "appended.txt": b"odd\r\n" + text.encode("utf-16-le")})
 
 	def test_the_factory_s_own_gitleaks_settings_are_clean(self):
 		# The rig's main already holds factory/, so the copy goes elsewhere.
@@ -756,7 +795,6 @@ class RealGitleaksClean(unittest.TestCase):
 		RIG.fresh_branch("factory/test")
 		RIG.commit("yarn.lock", "kept\n", "remove")
 		self.assertEqual(0, gate.scan_secrets(RIG.root, "main", binary)[0])
-
 
 	def test_a_key_on_main_in_a_utf_16_file_the_branch_adds_a_line_to_is_clean(self):
 		binary = real_gitleaks()

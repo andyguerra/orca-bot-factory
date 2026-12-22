@@ -85,6 +85,10 @@ def _git_bytes(repo: Path, *args: str) -> subprocess.CompletedProcess:
 	return subprocess.run(["git", "-C", str(repo), *args], capture_output=True)
 
 
+def _accepts(gitdir: Path, log_opts: list[str]) -> bool:
+	return _git_bytes(gitdir, "log", "-n", "1", "--format=", *log_opts).returncode == 0
+
+
 def _plain(text: str) -> str:
 	"""A committed path may hold control characters or line separators (U+2028 and the like); they must not break a log line."""
 	return "".join(ch if ch.isprintable() else "?" for ch in text)
@@ -135,8 +139,9 @@ def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[s
 	gitdir = Path(os.fsdecode(found_dir.stdout).strip())
 	if os.path.lexists(gitdir / ".gitleaksignore"):
 		return 2, [*lines, "scanner error: the git directory holds a .gitleaksignore file; remove it"]
-	if _git_bytes(gitdir, "log", "-n", "1", "--format=", *log_opts).returncode != 0:
-		return 2, [*lines, "scanner error: git does not accept the log options for gitleaks in the git directory (needs git 2.31 or newer, and a git directory git agrees to run in)"]
+	refused = [*lines, "scanner error: git does not accept the log options for gitleaks in the git directory (needs git 2.31 or newer, and a git directory git agrees to run in)"]
+	if not _accepts(gitdir, log_opts):
+		return 2, refused
 	found: set[tuple[str, ...]] = set()
 	odd = 0
 	with tempfile.TemporaryDirectory(prefix="factory-decoded-") as own:
@@ -147,7 +152,10 @@ def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[s
 		scans = [(gitdir, log_opts, FACT_KEYS)]
 		if copy:
 			# There the message is the real commit's id.
-			scans.append((copy, [*GITLEAKS_LOG_OPTS, *decoded.NEW_COMMITS], ("RuleID", "File", "Message")))
+			copy_opts = [*GITLEAKS_LOG_OPTS, *decoded.NEW_COMMITS]
+			if not _accepts(copy, copy_opts):
+				return 2, refused
+			scans.append((copy, copy_opts, ("RuleID", "File", "Message")))
 		for source, opts, keys in scans:
 			try:
 				r = run_gitleaks(binary, source, opts)
