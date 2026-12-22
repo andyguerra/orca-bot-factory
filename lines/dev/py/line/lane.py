@@ -39,7 +39,7 @@ def ready(ctx: Context, tracker: Tracker, lane: str) -> list[Item]:
 
 def lane_for(flags: frozenset[str], staffed: set[str]) -> str:
 	"""The one lane a ready issue belongs to: the one its `builder:*` flag names when a station builds for it (`staffed`),
-	else sonnet, if staffed, for `size:S` without `ui`, and opus for everything else."""
+	else sonnet, if staffed, for `size:S` without `size:M` or `ui`, and opus for everything else."""
 	named = sorted(lane for lane in staffed if f"builder:{lane}" in flags)
 	if named:
 		return named[0]

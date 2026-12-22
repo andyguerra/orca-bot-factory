@@ -243,8 +243,7 @@ class PriorityClaimTest(ClaimCase):
 class LaneTest(ClaimCase):
 	"""#139: every ready issue belongs to exactly one lane, whatever builder label it has or lacks."""
 
-	def no_sonnet(self) -> None:
-		"""The station table without its build-sonnet row, until the test ends."""
+	def remove_sonnet_station(self) -> None:
 		table = self.rig.ctx.factory_dir / "stations.tsv"
 		shipped = table.read_bytes()
 		self.addCleanup(table.write_bytes, shipped)
@@ -285,15 +284,14 @@ class LaneTest(ClaimCase):
 		self.assert_taken_by("sonnet", "size:S", "builder:haiku")
 
 	def test_without_a_sonnet_station_everything_is_opus(self):
-		self.no_sonnet()
+		self.remove_sonnet_station()
 		self.assert_taken_by("opus", "size:S")
 		self.assert_taken_by("opus", "size:S", "builder:sonnet")
 
 	def test_a_builder_label_that_cannot_be_written_leaves_the_issue_ready(self):
 		"""an issue in building without its builder label would escape the WIP limit and recovery"""
 		self.gh.add_issue(number=3, labels=["factory:ready", "size:S"])
-		self.gh.fail("POST", "labels", 500)
-		with self.assertRaises(Refused):
+		with mock.patch.object(self.rig.tracker, "set_flags", side_effect=Refused("no")), self.assertRaises(Refused):
 			self.claim_cmd()
 		self.assertEqual({"factory:ready", "size:S"}, self.gh.labels(3))
 

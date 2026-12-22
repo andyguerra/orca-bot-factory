@@ -1,7 +1,7 @@
 """stage issue|pr <id> <stage> [reason]: move an item or a change to a stage by hand or from an agent. The reason is
 commented on it and goes in the run log; a move to needs-human also raises the owner's desktop alert with it and the
 Needs you flag on the bot's card, which a move out of needs-human takes down. An issue moves to ready only with exactly one
-`size:*` label: its size helps pick its builder, and only a person or the Navigator can judge it."""
+`size:*` label."""
 from __future__ import annotations
 
 from . import notify, runlog
