@@ -490,14 +490,52 @@ class RealGitleaksKeyOnAnExemptLine(RealGitleaksOwn, unittest.TestCase):
 	@classmethod
 	def plant(cls):
 		token = "Zx9qT4mKp7" + "LwB2vN8rJd5hYc3G"
-		RIG.commit("gradle/verification-metadata.xml", '<trusted-key id="' + "0057FBD7F284A1C1B4F1E891EE6E41E5483F557D"
-			+ f'" group="org.example" api_token="{token}"/>\n', "keys")
-		RIG.commit("go.sum", f"api_token={token} v1.0.0 h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n", "sums")
+		checksum = f"api_token={token} v1.0.0 h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n"
+		files = {
+			"gradle/verification-metadata.xml": '<trusted-key id="' + "0057FBD7F284A1C1B4F1E891EE6E41E5483F557D"
+				+ f'" group="org.example" api_token="{token}"/>\n',
+			"gradle.lockfile": 'org.slf4j:slf4j-api:2.0.17=' + f'spotbugsSlf4j api_token="{token}"\n',
+			"go.sum": checksum,
+			"go.work.sum": checksum,
+		}
+		cls.commits = {path: RIG.commit(path, text, path) for path, text in files.items()}
 
-	def test_both_files_are_named(self):
+	def test_the_log_names_each_file_and_commit(self):
 		log = all_gate_logs()
-		self.assertIn("File:        gradle/verification-metadata.xml\n", log)
-		self.assertIn("File:        go.sum\n", log)
+		for path, commit in self.commits.items():
+			with self.subTest(path):
+				self.assertIn(f"RuleID:      generic-api-key\nFile:        {path}\nCommit:      {commit}\n", log)
+
+
+class RealGitleaksTokenBesideExamples(RealGitleaksOwn, unittest.TestCase):
+	"""A file whose published example tokens the scan lets through is still scanned for any other token."""
+	name = "gitleaks/token beside examples"
+	marker = "Zx9qT4mKp7LwB2vN8rJd" + "5hYc3GsF6aQe1UiX"
+	path = "@octokit/auth-token/README.md"
+
+	@classmethod
+	def plant(cls):
+		cls.commits = {rule: RIG.commit(cls.path, f"{prefix}{cls.marker}\n", rule)
+			for rule, prefix in (("github-pat", "ghp_"), ("github-app-token", "ghs_"))}
+
+	def test_the_log_names_each_rule_and_commit(self):
+		log = all_gate_logs()
+		for rule, commit in self.commits.items():
+			with self.subTest(rule):
+				self.assertIn(f"RuleID:      {rule}\nFile:        {self.path}\nCommit:      {commit}\n", log)
+
+
+class RealGitleaksNoPrefix(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/diff.noprefix"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "diff.noprefix", "true")
+		cls.addClassCleanup(RIG.git, "config", "--unset", "diff.noprefix")
+		RIG.commit("sub/d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+
+	def test_the_run_names_the_whole_path(self):
+		self.assertRegex(self.out, r"(?m)^File:\s+sub/d\.txt$")
 
 
 class RealGitleaksTextconv(RealGitleaksOwn, unittest.TestCase):
@@ -559,6 +597,7 @@ class RealGitleaksLargeHunk(unittest.TestCase):
 
 class RealGitleaksLinkedWorktree(unittest.TestCase):
 	def test_a_bot_run_s_linked_worktree_is_scanned(self):
+		binary = real_gitleaks()
 		RIG.reset()
 		RIG.fresh_branch("factory/test")
 		sha = RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
@@ -566,7 +605,7 @@ class RealGitleaksLinkedWorktree(unittest.TestCase):
 		linked = RIG.repo.tmp / "linked"
 		RIG.git("worktree", "add", "-q", "--detach", str(linked), "factory/test")
 		self.addCleanup(RIG.git, "worktree", "remove", "--force", str(linked))
-		self.assertEqual(1, gate.scan_secrets(linked, "main", real_gitleaks())[0])
+		self.assertEqual(1, gate.scan_secrets(linked, "main", binary)[0])
 
 
 class RealGitleaksSecret(LeakMixin, unittest.TestCase):
@@ -602,6 +641,7 @@ class RealGitleaksClean(unittest.TestCase):
 		self.assertEqual((0, ""), (rc, why), out)
 
 	def assert_clean(self, files: dict, commits: int = 1):
+		binary = real_gitleaks()
 		RIG.reset()
 		RIG.fresh_branch("factory/test")
 		items = list(files.items())
@@ -611,7 +651,7 @@ class RealGitleaksClean(unittest.TestCase):
 				RIG.write(path, text)
 			RIG.git("add", "-A")
 			RIG.git("commit", "-q", "-m", f"c{i}")
-		self.assertEqual((0, ["== secret scan (before push)"]), gate.scan_secrets(RIG.root, "main", real_gitleaks()))
+		self.assertEqual((0, ["== secret scan (before push)"]), gate.scan_secrets(RIG.root, "main", binary))
 
 	def test_ordinary_lock_files_and_images_are_clean(self):
 		# Values shaped like those of ordinary files, in pieces so that they do not match here.
@@ -619,6 +659,14 @@ class RealGitleaksClean(unittest.TestCase):
 			"go.sum": "golang.org/x/net v0.38.0 h1:" + "vRMAPTMaeGqVhG5QyLJHqNDwecKTomGeqbnfZyKlBI8=\n"
 				"golang.org/x/oauth2 v0.37.0 h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n"
 				"golang.org/x/oauth2 v0.37.0/go.mod h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n",
+			"go.work.sum": "golang.org/x/oauth2 v0.37.0 h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n",
+			"gradle.lockfile": "# This is a Gradle generated file for dependency locking.\n"
+				"org.apache.logging.log4j:log4j-api:2.26.1=" + "spotbugs\n"
+				"org.slf4j:slf4j-api:2.0.17=" + "compileClasspath,spotbugsSlf4j\n"
+				"org.slf4j:slf4j-api:2.0.18=" + "spotbugs\nempty=annotationProcessor\n",
+			"node_modules/@octokit/auth-token/README.md": 'createTokenAuth("ghp_' + 'PersonalAccessToken01245678900000000");\n'
+				'createTokenAuth("ghs_' + 'InstallallationOrActionToken00000000");\n'
+				'createTokenAuth("ghu_' + 'InstallationUserToServer000000000000");\n',
 			"gradle/verification-metadata.xml": "<trusted-keys>\n"
 				'  <trusted-key id="' + '0057FBD7F284A1C1B4F1E891EE6E41E5483F557D" group="org.example"/>\n'
 				'  <trusted-key id="' + '0057fbd7f284a1c1b4f1e891ee6e41e5483f557d" group="org.example"/>\n'
@@ -645,6 +693,7 @@ class RealGitleaksClean(unittest.TestCase):
 				self.assert_clean(files, commits)
 
 	def test_a_branch_that_only_removes_a_key_is_clean(self):
+		binary = real_gitleaks()
 		RIG.reset()
 		main = RIG.git("rev-parse", "main").strip()
 		self.addCleanup(RIG.git, "push", "-q", "-f", "origin", "main")
@@ -654,7 +703,7 @@ class RealGitleaksClean(unittest.TestCase):
 		RIG.git("push", "-q", "origin", "main")
 		RIG.fresh_branch("factory/test")
 		RIG.commit("yarn.lock", "kept\n", "remove")
-		self.assertEqual(0, gate.scan_secrets(RIG.root, "main", real_gitleaks())[0])
+		self.assertEqual(0, gate.scan_secrets(RIG.root, "main", binary)[0])
 
 
 class CleanBranch(unittest.TestCase):
