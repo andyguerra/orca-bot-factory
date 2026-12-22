@@ -65,7 +65,7 @@ def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
 			raise Die(f"WIP full ({building}/{limit}) for lane {lane}")
 
 		chosen, unknown = None, []
-		for item in lanes.ready(tracker, lane):
+		for item in lanes.ready(ctx, tracker, lane):
 			try:
 				waits = tracker.open_dependencies(item.id)
 			except Unverified:
@@ -79,6 +79,10 @@ def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
 		if chosen is None:
 			raise Die(f"no work for lane {lane}" + (f" (could not verify the dependencies of {' '.join(unknown)})" if unknown else ""))
 
+		label = f"builder:{lane}"
+		others = [f for f in chosen.flags if f.startswith("builder:") and f != label]
+		if others or label not in chosen.flags:  # before the stage: the WIP limit and recovery find a building issue by it
+			tracker.set_flags(chosen.id, add=[label], remove=others)
 		tracker.set_stage(chosen.id, "building")
 		try:
 			tracker.assign_owner(chosen.id)

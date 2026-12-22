@@ -14,6 +14,7 @@ from unittest import mock
 from factory import host
 from factory.config import Config
 from factory.errors import Die, Usage
+from factory.ports import Refused
 from fakegithub import Rig
 from line import claim, has_work
 
@@ -237,6 +238,64 @@ class PriorityClaimTest(ClaimCase):
 		self.gh.add_issue(number=3, labels=["factory:ready", "builder:sonnet", "priority:high"], author="stranger")
 		self.ready_with(4)
 		self.assertEqual("4", self.issue_printed(self.claim_cmd()[1]))
+
+
+class LaneTest(ClaimCase):
+	"""#139: every ready issue belongs to exactly one lane, whatever builder label it has or lacks."""
+
+	def no_sonnet(self) -> None:
+		"""The station table without its build-sonnet row, until the test ends."""
+		table = self.rig.ctx.factory_dir / "stations.tsv"
+		shipped = table.read_bytes()
+		self.addCleanup(table.write_bytes, shipped)
+		rows = shipped.splitlines(keepends=True)
+		kept = [row for row in rows if not row.startswith(b"build-sonnet\t")]
+		self.assertEqual(len(rows) - 1, len(kept))
+		table.write_bytes(b"".join(kept))
+
+	def assert_taken_by(self, lane: str, *labels: str) -> None:
+		"""Only `lane` has work in an issue with these labels, and its claim leaves its own builder label as the only one."""
+		self.rig.reset()
+		self.gh = self.rig.gh
+		self.gh.add_issue(number=3, labels=["factory:ready", *labels])
+		other = {"opus": "sonnet", "sonnet": "opus"}[lane]
+		self.assertEqual(1, has_work.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [other]))
+		with self.assertRaises(Die):
+			self.claim_cmd(other)
+		self.assertEqual({"factory:ready", *labels}, self.gh.labels(3))
+		self.assertEqual(0, has_work.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [lane]))
+		self.assertEqual("3", self.issue_printed(self.claim_cmd(lane)[1]))
+		rest = {x for x in labels if not x.startswith("builder:")}
+		self.assertEqual({"factory:building", f"builder:{lane}", *rest}, self.gh.labels(3))
+
+	def test_without_a_builder_label_the_size_and_ui_pick_the_lane(self):
+		for lane, labels in (("sonnet", ["size:S"]), ("opus", ["size:M"]), ("opus", ["size:S", "ui"]), ("opus", []),
+				("opus", ["size:S", "size:M"])):
+			with self.subTest(labels=labels):
+				self.assert_taken_by(lane, *labels)
+
+	def test_a_builder_label_overrides_the_rule(self):
+		self.assert_taken_by("sonnet", "size:M", "builder:sonnet")
+		self.assert_taken_by("opus", "size:S", "builder:opus")
+
+	def test_an_issue_with_both_builder_labels_has_one_lane(self):
+		self.assert_taken_by("opus", "size:S", "builder:opus", "builder:sonnet")
+
+	def test_a_builder_label_no_station_builds_for_falls_back_to_the_rule(self):
+		self.assert_taken_by("sonnet", "size:S", "builder:haiku")
+
+	def test_without_a_sonnet_station_everything_is_opus(self):
+		self.no_sonnet()
+		self.assert_taken_by("opus", "size:S")
+		self.assert_taken_by("opus", "size:S", "builder:sonnet")
+
+	def test_a_builder_label_that_cannot_be_written_leaves_the_issue_ready(self):
+		"""an issue in building without its builder label would escape the WIP limit and recovery"""
+		self.gh.add_issue(number=3, labels=["factory:ready", "size:S"])
+		self.gh.fail("POST", "labels", 500)
+		with self.assertRaises(Refused):
+			self.claim_cmd()
+		self.assertEqual({"factory:ready", "size:S"}, self.gh.labels(3))
 
 
 class ParallelClaimTest(ClaimCase):
