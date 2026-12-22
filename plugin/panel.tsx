@@ -272,6 +272,8 @@ function GoLive() {
   const autos = st?.automations ?? null
   const installed = Boolean(info?.installed)
   const needPush = Boolean(info?.uncommitted || info?.notPushed)
+  const template = '.github/ISSUE_TEMPLATE/factory.md'
+  const toCommit = info?.installed?.line === 'dev' && !info.missing.includes(template) ? `factory ${template}` : 'factory'
   const on = Boolean(autos?.length && autos.every((a) => a.enabled))
   const pausable = Boolean(st && st.scheduler !== 'stations')
   const paused = pausable && st!.paused
@@ -280,7 +282,7 @@ function GoLive() {
       {installed && needPush ? (
         <Stack gap="xs">
           <Text size="sm">Station runs work from origin/{info?.base ?? 'main'}, so commit and push factory/ first:</Text>
-          <CodeView code={`git -C ${info?.path} add factory\ngit -C ${info?.path} commit -m "Add the bot factory"\ngit -C ${info?.path} push`} language="shell" label="Commit and push" />
+          <CodeView code={`git -C ${info?.path} add ${toCommit}\ngit -C ${info?.path} commit -m "Add the bot factory"\ngit -C ${info?.path} push`} language="shell" label="Commit and push" />
         </Stack>
       ) : null}
       {lv && !lv.ok ? <Callout tone="warning" title="Cannot read the scheduler">{lv.problem}</Callout> : null}
