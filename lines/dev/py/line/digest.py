@@ -39,8 +39,7 @@ def build(ctx: Context, tracker: Tracker, forge: Forge, since: str, today: str) 
 
 def _decided(tracker: Tracker, link: str) -> str | None:
 	"""Why the proposal at `link` no longer waits at idea (closed, or moved on), or None while it waits, cannot be read or is
-	another project's (the bots and their cards are shared by every project on the computer): an Approve item stays when its
-	issue is unknown, and stderr says why (#125)."""
+	another project's (the bots and their cards are shared by every project on the computer)."""
 	number = link.rstrip("/").rsplit("/", 1)[-1]
 	try:
 		item = tracker.get(ItemId(number))

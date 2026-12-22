@@ -392,7 +392,7 @@ def close_needs_you(orca: Orca, link: str, where: str) -> None:
 
 
 APPROVE_MARK = "Raised by `factory propose`; it closes when its issue is no longer open at factory:idea."
-APPROVE_LINK = re.compile(r"A bot proposes (\S+?)\. ")  # the issue's link, as `approve_description` writes it
+APPROVE_LINK = re.compile(r"A bot proposes (\S+?)\. ")
 
 
 def approve_description(link: str, ask: str) -> str:
