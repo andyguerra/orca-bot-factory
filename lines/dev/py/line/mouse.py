@@ -125,11 +125,11 @@ def release(ctx: Context, pr: str) -> None:
 
 
 def give_back(ctx: Context, pr: str) -> None:
-	"""Release the mouse if this run holds it for this PR. A lock that cannot be deleted is logged and does not stop the caller."""
+	"""Release the mouse if this run holds it for this PR. A failed release is logged and does not stop the caller."""
 	try:
 		if holds(ctx, pr):
 			release(ctx, pr)
-	except OSError as e:
+	except (OSError, Die) as e:
 		ctx.log_error(f"mouse: could not release the lock for PR #{pr}: {e}")
 
 

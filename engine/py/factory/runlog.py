@@ -6,6 +6,7 @@ the same table Bot Metrics uses for older lines. A new station or result goes he
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timezone
 from typing import Iterator
@@ -76,7 +77,12 @@ def _rounds(n: str) -> int | float:
 
 def append(ctx: Context, station: str, ref: str, result: str, rounds: str = "0", note: str = "",
 		now: datetime | None = None) -> dict:
-	"""Write one line. `ws` names the run's worktree (bot-<station>-<time>) so Bot Metrics can tie its tokens to the task."""
+	"""Write one line. `ws` names the run's worktree (bot-<station>-<time>) so Bot Metrics can tie its tokens to the task;
+	`session` is the Orca session id of the chat that ran the command, so `factory where` finds the chat (#76). Orca gives
+	ORCA_AGENT_SESSION_ID to every chat, whichever agent it runs (childIdentity in
+	src/main/runtime/agent-session/environment/structured-session-child-env.ts; a Codex chat on a shared server gets it
+	per thread, src/main/codex/app-server/shared-servers/codex-shared-server-key.ts), and keeps it out of agents in a
+	terminal (src/main/ipc/pty/host-env/spawn-env-keys.ts, all in github.com/stablyai/orca)."""
 	role, outcome, place = words(station, result, ref)
 	t = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
 	line: dict = {"schema": "bot-run-log/1", "time": t, "station": station, "ref": ref, "result": result,
@@ -87,6 +93,9 @@ def append(ctx: Context, station: str, ref: str, result: str, rounds: str = "0",
 	line["note"] = note
 	if ctx.run_name:
 		line["ws"] = ctx.run_name
+	session = os.environ.get("ORCA_AGENT_SESSION_ID")
+	if session:
+		line["session"] = session
 	with open(ctx.runs, "a", encoding="utf-8", newline="\n") as f:
 		f.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
 	return line

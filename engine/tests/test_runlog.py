@@ -4,10 +4,12 @@ Bot Metrics works out for older lines (its src/runlog.test.ts uses this table to
 from __future__ import annotations
 
 import json
+import os
 import re
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 from factory import host, runlog
 from factory.cli import FACTORY_DIR
@@ -23,6 +25,7 @@ builder-sonnet|escalated|issue#1|build handed-off build
 builder-opus|recovered|issue#1|build released ready
 builder-opus|recovered-pr|issue#1|build info review
 builder-opus|wip-full|-|build skipped -
+builder-opus|ws-warning|-|build info -
 gate|fail:verify|0123456789abcdef0123456789abcdef01234567|gate failed -
 review|changes|pr#1|review changes build
 review|pass|pr#1|review pass qa
@@ -90,6 +93,14 @@ class RunLogTest(unittest.TestCase):
 			self.assertEqual("sha=abc", got[0]["note"])
 			self.assertEqual(["-", "-", "bot-reviewer-20261202T000000"], [line.get("ws", "-") for line in got])
 			self.assertEqual("bot-run-log/1", SCHEMA["properties"]["schema"]["const"])
+
+	def test_a_line_names_the_chat_that_wrote_it(self):
+		with TempRepo() as r, mock.patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": "abc-123"}):
+			ctx = r.ctx()
+			self.assertEqual("abc-123", runlog.append(ctx, "builder-opus", "issue#1", "claimed")["session"])
+			del os.environ["ORCA_AGENT_SESSION_ID"]
+			self.assertNotIn("session", runlog.append(ctx, "builder-opus", "issue#1", "claimed"))
+			self.assertEqual([], [p for line in lines(ctx.runs) for p in schema_problems(line)])
 
 	def test_bad_rounds_become_zero(self):
 		with TempRepo() as r:

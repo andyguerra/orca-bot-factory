@@ -289,6 +289,11 @@ class GitHubTracker(_Repo):
 			pass
 
 	@writes
+	def create(self, title: str, body: str, flags: Iterable[str]) -> ItemId:
+		made = self.c.json("POST", f"{self.base}/issues", {"title": title, "body": body, "labels": list(flags)})
+		return ItemId(str(made["number"]))
+
+	@writes
 	def assign_owner(self, id) -> None:
 		self.c.json("POST", f"{self.base}/issues/{id}/assignees", {"assignees": [self.s.owner]})
 

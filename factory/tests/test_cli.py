@@ -116,7 +116,7 @@ class StatusTest(StatusCase):
 			with self.subTest(mode=mode):
 				ctx = self.ctx(f'FACTORY_SCHEDULER="{mode}"\n')
 				orca = FakeOrca()
-				setup_bots.run(ctx, orca, lambda: None, lambda _: None, self.repo.tmp / "no-slot.sh")
+				setup_bots.run(ctx, orca, lambda: None, lambda _: None, self.repo.tmp / "no-slot.sh", self.repo.tmp / "no-bots")
 				made = [c["name"] for c in orca.created]
 				orca.listing = {"result": {"automations": [{"id": f"a{i}", "name": n, "enabled": i > 0} for i, n in enumerate(made)]
 					+ [{"id": "z", "name": "other-app · Nhịp", "enabled": True}]}}

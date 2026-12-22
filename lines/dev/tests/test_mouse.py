@@ -371,6 +371,13 @@ class OneRunTest(MouseCase):
 			mouse.give_back(self.ctx, "7")
 		self.assertTrue(self.held())
 
+	def test_a_lock_that_changes_hands_during_give_back_does_not_stop_the_caller(self):
+		self.claim(7)
+		mine, other = mouse.holder(self.ctx), mouse.Holder("7", "2026-01-01T00:00:00Z", "bot-qa-20260101T100000")
+		with mock.patch.object(mouse, "holder", side_effect=[mine, other]):
+			mouse.give_back(self.ctx, "7")
+		self.assertTrue(self.held())
+
 
 if __name__ == "__main__":
 	unittest.main()
