@@ -38,6 +38,11 @@ def _owner(lock: Path) -> str:
 		return ""
 
 
+def holds(ctx: Context, pr: str) -> bool:
+	"""This PR is the one the mouse lock is held for."""
+	return _owner(lock_dir(ctx)).split()[:1] == [f"pr#{pr}"]
+
+
 def status(ctx: Context) -> str:
 	lock = lock_dir(ctx)
 	return f"held: {_owner(lock) or '?'}" if lock.is_dir() else "free"

@@ -11,7 +11,7 @@ from pathlib import Path
 from factory import host, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import Forge, ItemId, Tracker
+from factory.ports import Forge, ItemId, Tracker, branch_item
 
 from . import lane as lanes
 from . import worktree
@@ -44,15 +44,20 @@ def _change_for_branch(ctx: Context, forge: Forge, repo: Path, title: str, item:
 def escalate(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, why: str, pr: str = "", repo: Path | None = None) -> str:
 	"""Hand the item to Opus. Returns the id of the change Opus continues on, "" when there is none (the item goes back to ready)."""
 	item = tracker.get(ItemId(item_id))
-	lane = lanes.lane_of(item.flags)
-	if lane != "sonnet":
-		raise Die(f"issue {item.id} is already builder:{lane}, no higher tier")
-	tracker.set_flags(item.id, add=ESCALATED, remove=["builder:sonnet"])
 	if not pr:
 		try:
 			repo = repo or worktree.top()
 		except Die:  # no checkout to look at: nothing to push, the item goes back to ready
 			repo = None
+		branch = worktree.branch(repo) if repo else ""
+		named = branch_item(branch)
+		if named and named != item.id:  # a PR for this item from that branch would close the item the branch names
+			raise Die(f"the checked-out branch {branch} names item {named}, not {item.id}: no PR opened, nothing changed")
+	lane = lanes.lane_of(item.flags)
+	if lane != "sonnet":
+		raise Die(f"issue {item.id} is already builder:{lane}, no higher tier")
+	tracker.set_flags(item.id, add=ESCALATED, remove=["builder:sonnet"])
+	if not pr:
 		pr = _change_for_branch(ctx, forge, repo, item.title, item.id, why) if repo else ""
 	if pr:
 		size = lanes.size_of(item.flags)

@@ -134,11 +134,28 @@ class StageTest(LabelStageCase):
 	def test_needs_human_flags_the_work_on_the_bots_card(self):
 		"""#41: the Needs you flag, keyed on the issue, so its PR's moves find the same one"""
 		n = self.gh.add_issue(title="Pick a plan", labels=["factory:building"])
-		p = self.gh.add_pr(labels=["factory:review"], body=f"<!-- factory:item={n} -->")
+		p = self.gh.add_pr(labels=["factory:review"], body=f"<!-- factory:item={n} -->", branch=f"factory/{n}-work")
 		self.stage("issue", str(n), "needs-human", "why")
 		self.stage("pr", str(p), "needs-human", "why")
 		link = f"https://github.com/{self.rig.settings.repo}/issues/{n}"
 		self.assertEqual([(link, f"#{n}: Pick a plan")] * 2, self.rig.flags)
+
+	def test_a_PR_that_names_no_item_is_flagged_on_its_own_link(self):
+		p = self.gh.add_pr(title="Tidy up", labels=["factory:review"], body="Tidies up.", branch="tidy-up")
+		self.stage("pr", str(p), "needs-human", "why")
+		self.stage("pr", str(p), "rework", "answered")
+		link = f"https://github.com/{self.rig.settings.repo}/pull/{p}"
+		self.assertEqual([(link, f"PR #{p}: Tidy up")], self.rig.flags)
+		self.assertEqual([(link, "rework")], self.rig.lowered)
+
+	def test_moving_a_PR_out_of_needs_human_lowers_its_branchs_item_not_its_marks(self):
+		"""#118: PR on factory/<a>-work marked for item b; only a's flag and the PR's come down"""
+		a = self.gh.add_issue(labels=["factory:needs-human"])
+		b = self.gh.add_issue(labels=["factory:needs-human"])
+		p = self.gh.add_pr(labels=["factory:needs-human"], body=f"<!-- factory:item={b} -->", branch=f"factory/{a}-work")
+		self.stage("pr", str(p), "rework", "answered")
+		repo = f"https://github.com/{self.rig.settings.repo}"
+		self.assertEqual({f"{repo}/issues/{a}", f"{repo}/pull/{p}"}, {link for link, _ in self.rig.lowered})
 
 	def test_leaving_needs_human_takes_the_flag_down_and_other_moves_do_not(self):
 		n = self.gh.add_issue(labels=["factory:needs-human"])

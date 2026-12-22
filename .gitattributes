@@ -3,5 +3,7 @@
 *.py text eol=lf
 engine/bin/factory text eol=lf
 .shellcheckrc text eol=lf
+# This install's board ids, sourced by bash like config.sh.
+factory/project.env text eol=lf
 # cmd.exe misreads some batch files with LF endings.
 *.cmd text eol=crlf

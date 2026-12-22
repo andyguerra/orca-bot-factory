@@ -10,8 +10,8 @@ from factory.cli import FACTORY_DIR
 from factory.errors import Die
 from factory.ports import Refused, Unverified
 
-from . import (claim, digest, escalate, gate, has_liaison, has_medic, has_qa_batch, has_work, liaison_feed, liaison_post, mouse,
-	next_pr, open_pr, post, propose, ship, still_mine, verdict)
+from . import (claim, digest, escalate, gate, gitleaks, has_liaison, has_medic, has_qa_batch, has_work, liaison_feed, liaison_post, mouse,
+	next_pr, open_pr, post, propose, ship, still_mine, verdict, where)
 
 USAGE = """dev line:
   claim <lane>                                      take work for builder lane opus|sonnet: prints MODE, ISSUE, PR and BRANCH lines
@@ -21,7 +21,8 @@ USAGE = """dev line:
   has-liaison                                       exit 0 when Jared has news (a merge, marketing feedback, a comment); 1 none; 2 unreadable
   has-medic                                         exit 0 when the Medic has a blocked merge, a failed release or a Nhip error to look at
   has-qa-batch                                      print the qa:batch queue and exit 0 when it is time for a QA batch run; else exit 1
-  has-work <lane>                                   exit 0 when the lane has work to claim (the builder's precheck)
+  has-work <lane>                                   exit 0 when the lane has work to claim (the builder's precheck); with
+                                                    the WIP limit full, first recovers issues whose builder is gone
   liaison-feed                                      print Jared's data as JSON: merges since his last update, work in progress, feedback
   liaison-post <file>                               post the file as Jared's update on the liaison thread, then move his time mark
   mouse claim|release|status [pr]                   the exclusive real mouse for QA
@@ -30,9 +31,11 @@ USAGE = """dev line:
   post new <file> "<title>" [label ...]            file the file as a new issue with these labels; prints ISSUE=<id>
   post <item> <file>                                comment the file on an item; both refuse a file without its Needs: line
   propose <title> <body-file>                       file a proposal as a factory:idea issue for the owner to approve; prints ISSUE=<id>
+  setup-gitleaks                                    install the pinned gitleaks the gate runs (SHA-256 checked) in the state folder
   ship                                              merge the approved PRs whose HEAD passed review and QA and the gate; print PR=<id> lines
   still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale); 2 when unreadable
-  verdict <pr> <station> <verdict> [report.md]      a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse)"""
+  verdict <pr> <station> <verdict> [report.md]      a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse)
+  where <item>                                      what happened to an item and its run: stage, claim, workspace, gate, change, chat"""
 
 
 def _command(module):
@@ -69,7 +72,9 @@ COMMANDS = {
 	"open-pr": _command(open_pr),
 	"post": _command(post),
 	"propose": _command(propose),
+	"setup-gitleaks": _local(gitleaks),
 	"ship": _command(ship),
 	"still-mine": _command(still_mine),
 	"verdict": _command(verdict),
+	"where": _command(where),
 }

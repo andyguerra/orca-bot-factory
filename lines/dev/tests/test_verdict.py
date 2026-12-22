@@ -8,10 +8,10 @@ import dataclasses
 import io
 import unittest
 
-from factory import host
+from factory import host, notify
 from factory.config import Config
 from factory.errors import Die, Usage
-from factory.ports import verdicts_in
+from factory.ports import ChangeId, verdicts_in
 from fakegithub import Rig
 from line import mouse, verdict
 
@@ -36,10 +36,10 @@ class VerdictCase(unittest.TestCase):
 		self.report = self.rig.repo.tmp / "report.md"
 		self.report.write_text("What I found.\n\n- one\n- two\n\nNeeds: a correctness review → by hand\n\n", encoding="utf-8", newline="\n")
 
-	def pr(self, *labels: str, body: str = "Closes #12", n: int = 7) -> str:
-		"""PR 7 for issue 12, at the given labels; returns its HEAD."""
+	def pr(self, *labels: str, body: str = "Closes #12", n: int = 7, branch: str = "factory/12-work") -> str:
+		"""PR 7 on the branch of issue 12, at the given labels; returns its HEAD."""
 		self.gh.add_issue(number=12, labels=["factory:building", "builder:sonnet"])
-		self.gh.add_pr(number=n, labels=list(labels), body=body)
+		self.gh.add_pr(number=n, labels=list(labels), body=body, branch=branch)
 		return self.gh.items[n]["head_sha"]
 
 	def give(self, station: str, result: str, report: bool = True, pr: str = "7"):
@@ -246,6 +246,33 @@ class StageMovesTest(VerdictCase):
 	def test_changes_send_the_PR_to_rework_and_the_item_back_to_building(self):
 		self.moved(("factory:review",), "review", "changes", "factory:rework", "factory:building")
 
+	def test_the_branch_names_the_item_not_the_body_mark(self):
+		"""#118: a PR on factory/12-work whose mark names item 13 moves item 12 and leaves 13 alone"""
+		self.gh.add_issue(number=13, labels=["factory:ready"])
+		self.pr("factory:review", body="Closes #13\n\n<!-- factory:item=13 -->")
+		self.assertEqual(0, self.give("review", "changes")[0], self.why)
+		self.assertEqual(("factory:rework", "factory:building", "factory:ready"),
+			tuple(next(x for x in self.gh.items[n]["labels"] if x.startswith("factory:")) for n in (7, 12, 13)))
+
+	def test_the_needs_you_flag_is_keyed_on_the_branchs_item(self):
+		self.gh.add_issue(number=13, labels=["factory:ready"])
+		self.pr("factory:review", body="Closes #13\n\n<!-- factory:item=13 -->")
+		self.give("review", "needs-human")
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/12"], [link for link, _ in self.rig.flags])
+		self.assertEqual([("12", "review gave needs-human on PR #7")], self.rig.alerts)
+
+	def test_a_branch_that_names_no_item_moves_no_item(self):
+		self.pr("factory:review", branch="hotfix-thing", body="Closes #12\n\n<!-- factory:item=12 -->")
+		self.assertEqual(0, self.give("review", "needs-human")[0], self.why)
+		self.assertEqual("factory:needs-human", next(x for x in self.gh.items[7]["labels"] if x.startswith("factory:")))
+		self.assertEqual("factory:building", next(x for x in self.gh.items[12]["labels"] if x.startswith("factory:")))
+
+	def test_work_of_finds_the_branchs_item(self):
+		self.gh.add_issue(number=13, labels=["factory:ready"])
+		self.pr("factory:review", body="Closes #13\n\n<!-- factory:item=13 -->")
+		link, title = notify.work_of(self.rig.tracker, self.rig.forge.get(ChangeId("7")))
+		self.assertEqual((f"https://github.com/{self.rig.settings.repo}/issues/12", True), (link, title.startswith("#12:")))
+
 	def test_needs_human_stops_both(self):
 		self.moved(("factory:review",), "review", "needs-human", "factory:needs-human", "factory:needs-human")
 
@@ -263,7 +290,7 @@ class StageMovesTest(VerdictCase):
 			self.assertEqual([("12", f"qa gave {result} on PR #7")], self.rig.alerts)
 
 	def test_a_PR_without_an_item_alerts_with_its_own_number(self):
-		self.pr("factory:review", body="no closing line here")
+		self.pr("factory:review", body="no closing line here", branch="hotfix-thing")
 		self.give("review", "needs-human")
 		self.assertEqual([("7", "review gave needs-human on PR #7")], self.rig.alerts)
 
@@ -282,7 +309,7 @@ class StageMovesTest(VerdictCase):
 		self.assertEqual("changes", line["outcome"])  # the run log's own table words it so (runlog.py), as before
 
 	def test_a_PR_without_an_item_moves_alone(self):
-		self.pr("factory:review", body="no closing line here")
+		self.pr("factory:review", body="no closing line here", branch="hotfix-thing")
 		self.assertEqual(0, self.give("review", "pass")[0])
 		self.assertEqual("builder:sonnet,factory:building", self.labels(12))
 		self.assertIn("factory:qa", self.gh.labels(7))
@@ -380,6 +407,57 @@ class NeedsMouseTest(VerdictCase):
 		self.assertEqual(1, self.give("review", "needs-mouse")[0])
 		self.assertEqual("only QA may give needs-mouse", self.why)
 		self.assertEqual([], self.gh.comments(7))
+
+
+class MouseLoanVerdictTest(VerdictCase):
+	"""#97: the QA run that holds the mouse for a PR waiting at needs-human gives it its verdict."""
+
+	def lend(self, *labels: str, holder: int = 7) -> None:
+		self.pr("factory:needs-human", "qa:needs-mouse", *labels)
+		mouse.lock_dir(self.rig.ctx).mkdir()
+		(mouse.lock_dir(self.rig.ctx) / "owner").write_text(f"pr#{holder} 2026-01-01T00:00:00Z\n", encoding="utf-8")
+
+	def test_pass_moves_the_PR_on_and_takes_the_mark_and_the_Needs_you_flag_down(self):
+		self.lend()
+		self.assertEqual(0, self.give("qa", "pass")[0])
+		self.assertEqual("factory:approved", self.labels(7))
+		self.assertEqual([(f"https://github.com/{self.rig.settings.repo}/issues/12", "approved")], self.rig.lowered)
+
+	def test_changes_sends_it_to_rework(self):
+		self.lend()
+		self.assertEqual(0, self.give("qa", "changes")[0])
+		self.assertEqual("factory:rework", self.labels(7))
+
+	def test_noship_stops_it_and_drops_the_mark(self):
+		self.lend()
+		self.assertEqual(0, self.give("qa", "noship")[0])
+		self.assertEqual("factory:needs-human", self.labels(7))
+
+	def test_needs_mouse_again_keeps_the_mark_for_another_loan(self):
+		self.lend()
+		self.assertEqual(0, self.give("qa", "needs-mouse")[0])
+		self.assertEqual("factory:needs-human,qa:needs-mouse", self.labels(7))
+
+	def test_a_run_that_does_not_hold_the_mouse_for_it_is_refused_as_stale(self):
+		self.lend(holder=8)
+		self.assertEqual(1, self.give("qa", "pass")[0])
+		self.assertIn("no longer qa", self.why)
+		self.assertEqual("factory:needs-human,qa:needs-mouse", self.labels(7))
+		self.assertEqual([], self.gh.comments(7))
+
+	def test_after_a_real_claim_the_verdict_passes_and_frees_the_lock(self):
+		"""Step 3a in its order: the owner's mark, `mouse claim`, the verdict (no release in between)."""
+		self.pr("factory:needs-human", "qa:needs-mouse", "qa:mouse-ok")
+		mouse.claim(self.rig.ctx, self.rig.forge, "7")
+		self.assertEqual(0, self.give("qa", "pass")[0])
+		self.assertEqual("factory:approved", self.labels(7))
+		self.assertFalse(mouse.lock_dir(self.rig.ctx).is_dir())
+
+	def test_without_the_mark_it_is_refused_as_stale(self):
+		self.pr("factory:needs-human")
+		mouse.lock_dir(self.rig.ctx).mkdir()
+		(mouse.lock_dir(self.rig.ctx) / "owner").write_text("pr#7 2026-01-01T00:00:00Z\n", encoding="utf-8")
+		self.assertEqual(1, self.give("qa", "pass")[0])
 
 
 class MouseReleaseTest(VerdictCase):
