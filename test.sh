@@ -18,7 +18,7 @@ for line in "${lines[@]}"; do
 		# The failing tests' headers, then `factory test`'s summary line (#16); without one, the run crashed: show its tail.
 		{ grep -E '^(FAIL|ERROR):' "$tmp/out" | head -20; grep -E '^factory test:' "$tmp/out" || tail -3 "$tmp/out"; } | sed 's/^/     /'
 		fail=1; fi
-	if [ -f "$here/lines/$line/issue-template.md" ]; then   # #142: created when missing, the project's own copy kept
+	if [ -f "$here/lines/$line/issue-template.md" ]; then
 		template="$tmp/.github/ISSUE_TEMPLATE/factory.md"
 		if ! cmp -s "$here/lines/$line/issue-template.md" "$template"; then echo "FAIL $line/issue template: a fresh install lacks it"; fail=1
 		elif echo mine >"$template"; "$here/install.sh" --line "$line" --force "$tmp" >/dev/null && [ "$(cat "$template")" = mine ]; then echo "ok   $line/issue template"

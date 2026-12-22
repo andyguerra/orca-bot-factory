@@ -59,7 +59,7 @@ EOF
 mkdir -p "$f/spec" && cp "$here"/engine/spec/* "$f/spec/"
 cp "$here"/engine/tests/*.sh "$here"/engine/tests/*.py "$f/tests/" 2>/dev/null || true
 [ ! -d "$src/tests" ] || cp "$src"/tests/*.sh "$src"/tests/*.py "$f/tests/" 2>/dev/null || true
-# The line's shipped config.sh, stations.tsv and issue template, for the tests: they must never read the owner's edited copies (#9).
+# The line's shipped copies, for the tests: they must never read the owner's edited ones (#9).
 for name in config.sh stations.tsv issue-template.md; do [ ! -f "$src/$name" ] || cp "$src/$name" "$f/tests/shipped-$name"; done
 
 # 2. The line's own files.
