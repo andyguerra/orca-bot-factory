@@ -19,7 +19,7 @@ Every `factory` command and station step, and how to check it. `verify.sh <step>
 | `notify` | `verify.sh install notify`: watch for the toast |
 | `label`, `escalate`, `verdict`, `ship`, `open-pr`, `gate`, `post` | tests (`lines/dev/tests/`); they write to GitHub or push, so no real run |
 | `has-improve`, `has-orca-news`, `improver-mark`, `has-liaison`, `liaison-feed`, `liaison-post`, `digest`, `has-medic`, `has-qa-batch` | tests; by hand on the scratch install, the ones that read GitHub (`has-liaison`, `has-improve`, `has-orca-news`, `has-qa-batch`) fail with HTTP 401: the dummy token, never the owner's. `has-medic` reads only local state and exits 1 there |
-| `lease start/done`, `log-run`, `limited`, `lane`, `mouse` | tests; by hand on the scratch install: `factory lease start verify:1`, then `lease done verify:1` (state lives in `scratch/.git/factory/`) |
+| `lease start/done`, `log-error`, `log-run`, `limited`, `lane`, `mouse` | tests; by hand on the scratch install: `factory lease start verify:1`, then `lease done verify:1` (state lives in `scratch/.git/factory/`) |
 | `tick`, `setup-bots`, `status`, `pause`, `resume` | tests; never `tick`, `setup-bots`, `pause` or `resume` by hand against real Orca: they create, edit or pause the owner's automations (`status` only reads them) |
 | `where` | tests; by hand on the scratch install: `factory where 1` only reads, and prints the stage and change as unknown (HTTP 401: the dummy token) |
 | `test` | the gate (`tools/dev/verify.sh`) |
