@@ -55,12 +55,22 @@ class PostTest(unittest.TestCase):
 
 	def test_any_other_stage_label_is_refused_and_nothing_is_filed(self):
 		self.write(f"Root cause: …\n\n{NEEDS}")
-		for stage in ("factory:ready", "factory:design", "factory:needs-human"):
-			with self.subTest(stage=stage), self.assertRaises(Die) as e:
-				self.post("new", "{file}", "Show the queue", "size:S", stage)
-			self.assertIn(f"files at factory:idea only, not {stage}", str(e.exception))
-			self.assertIn("factory stage issue", str(e.exception))
-			self.assertEqual([7], list(self.gh.items))
+		for name in ("design", "arch", "ready", "building", "review", "rework", "qa", "approved", "needs-human"):
+			stage = f"factory:{name}"
+			for label in (stage, stage.upper(), stage.title(), f" {stage}", f"{stage} "):
+				with self.subTest(label=label):
+					with self.assertRaises(Die) as e:
+						self.post("new", "{file}", "Show the queue", "size:S", label, label)
+					self.assertIn(f"files at factory:idea only, not {stage}: ", str(e.exception))
+					self.assertIn("factory stage issue", str(e.exception))
+					self.assertEqual([7], list(self.gh.items))
+
+	def test_idea_and_report_labels_count_in_any_letter_case_or_spacing(self):
+		self.write(f"Root cause: …\n\n{NEEDS}")
+		for number, (label, filed) in enumerate(((" Factory:Idea", "factory:idea"), ("Factory:Compass ", "factory:compass")), start=8):
+			with self.subTest(label=label):
+				self.post("new", "{file}", "Show the queue", label, " Team:Core ")
+				self.assertEqual({filed, "Team:Core"}, self.gh.labels(number))
 
 	def test_labels_that_are_not_stages_file_as_before(self):
 		self.write(f"Root cause: …\n\n{NEEDS}")

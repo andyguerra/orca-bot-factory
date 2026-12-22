@@ -19,9 +19,10 @@ USAGE = 'post new <file> "<title>" [label ...] | post <item> <file>'
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	if len(args) >= 3 and args[0] == "new" and args[1] and args[2]:
 		text = needs.read(args[1])
-		labels = args[3:]
-		stages = {STAGE_PREFIX + s for s in (ctx.cfg.get("FACTORY_STAGES") or DEFAULT_STAGES).split()}
-		other = [x for x in labels if x in stages and x != IDEA]
+		# GitHub finds a label in any letter case, so `Factory:Ready` is `factory:ready`.
+		labels = [x.casefold() if x.casefold().startswith(STAGE_PREFIX) else x for x in map(str.strip, args[3:])]
+		stages = {(STAGE_PREFIX + s).casefold() for s in (ctx.cfg.get("FACTORY_STAGES") or DEFAULT_STAGES).split()}
+		other = [x for x in dict.fromkeys(labels) if x in stages and x != IDEA]
 		if other:
 			raise Die(f"post new files at {IDEA} only, not {', '.join(other)}: file it, then move it with "
 				f"`factory stage issue <n> <stage>` (only the owner or the Navigator moves work to ready)")
