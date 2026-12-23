@@ -17,6 +17,13 @@ class Context:
 	cfg: Config
 
 	@property
+	def run_name(self) -> str:
+		"""The bot run this command belongs to: its workspace's name (bot-<station>-<time>); "" outside a run's workspace."""
+		from .workspace import station_of  # here, not at the top: workspace.py imports this module
+		name = self.repo_root.name
+		return name if station_of(name) else ""
+
+	@property
 	def runs(self) -> Path:
 		return self.state_dir / "runs.jsonl"
 

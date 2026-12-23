@@ -91,9 +91,8 @@ def append(ctx: Context, station: str, ref: str, result: str, rounds: str = "0",
 		line["place"] = place
 	line["rounds"] = _rounds(rounds)
 	line["note"] = note
-	ws = ctx.repo_root.name
-	if ws.startswith("bot-"):
-		line["ws"] = ws
+	if ctx.run_name:
+		line["ws"] = ctx.run_name
 	session = os.environ.get("ORCA_AGENT_SESSION_ID")
 	if session:
 		line["session"] = session
