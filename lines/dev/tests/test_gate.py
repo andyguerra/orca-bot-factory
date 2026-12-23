@@ -13,6 +13,7 @@ import os
 import random
 import shutil
 import subprocess
+import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -363,6 +364,26 @@ class GitleaksSettingsMissing(LeakMixin, unittest.TestCase):
 		self.assertIn(f"scanner error: the factory's settings for gitleaks {gitleaks.VERSION} are missing", self.out)
 
 
+class CommitTextsUnreadable(LeakMixin, unittest.TestCase):
+	"""When the commits' texts can't be prepared for the scan, the gate stops."""
+	name = "gitleaks/commit texts unreadable"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+		patch = mock.patch.object(gate, "commit_texts", return_value=None)
+		patch.start()
+		cls.addClassCleanup(patch.stop)
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
+
+	def test_the_log_says_so(self):
+		self.assertIn("scanner error: could not read the text of the branch's commits", self.out)
+
+
 # Built in pieces so this file holds no key-shaped literal.
 REAL_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
 # CI sets this: a missing gitleaks there is a broken install, so the real-gitleaks tests fail instead of skipping (#82).
@@ -573,26 +594,83 @@ class RealGitleaksRootCommit(RealGitleaksOwn, unittest.TestCase):
 		RIG.git("merge", "-q", "--allow-unrelated-histories", "-s", "ours", "-m", "merge", "other-root")
 
 
+class CommitTextCase(RealGitleaksOwn):
+	"""The text of every commit the branch adds is scanned like its files (GHSA-6mwg-55mf-873w)."""
+	MESSAGE = f'work\n\naws_key = "{REAL_KEY}"\n'
+
+	def test_the_log_names_the_commit_and_says_it_is_no_file(self):
+		self.assertIn(f"RuleID:      aws-access-token\nFile:        {gate.COMMIT_TEXT}\nCommit:      {self.sha}\n", self.out)
+		self.assertIn("secret found (value masked): 1 finding(s)", self.out)
+
+
+class RealGitleaksNewestCommitText(CommitTextCase, unittest.TestCase):
+	name = "gitleaks/newest commit's text"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("a.txt", "a\n", "a")
+		cls.sha = RIG.commit("b.txt", "b\n", cls.MESSAGE + "# gitleaks:allow\n")
+
+
+class RealGitleaksOlderCommitText(CommitTextCase, unittest.TestCase):
+	name = "gitleaks/older commit's text"
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit("a.txt", "a\n", cls.MESSAGE)
+		RIG.commit("b.txt", "b\n", "b")
+		RIG.commit("c.txt", "c\n", "c")
+
+
+class RealGitleaksMergeCommitText(CommitTextCase, unittest.TestCase):
+	name = "gitleaks/merge commit's text"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "side4", "main")
+		RIG.commit("side4.txt", "side4\n", "side4")
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.git("merge", "-q", "--no-ff", "-m", cls.MESSAGE, "side4")
+		cls.sha = worktree.head(RIG.root)
+		RIG.commit("b.txt", "b\n", "b")
+
+
 def _entropy(text: str) -> float:
 	return -sum(n / len(text) * math.log2(n / len(text)) for n in Counter(text).values())
 
 
-class RealGitleaksLargeHunk(unittest.TestCase):
-	def test_a_key_on_any_line_of_a_large_hunk_is_found(self):
-		binary = real_gitleaks()
-		RIG.reset()
-		RIG.fresh_branch("factory/test")
+class RealGitleaksLargeInput(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		cls.binary = real_gitleaks()
 		rng = random.Random(116)
-		keys = set()
-		while len(keys) < 50_000:
+		cls.keys = set()
+		while len(cls.keys) < 50_000:
 			key = "AKIA" + "".join(rng.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", k=16))
 			if _entropy(key) >= 3.3:
-				keys.add(key)
-		RIG.commit("go.sum", "".join(f"k = {key}\n" for key in sorted(keys)), "sums")
-		gitdir = Path(RIG.git("rev-parse", "--absolute-git-dir").strip())
-		r = gate.run_gitleaks(binary, gitdir, [*gate.GITLEAKS_LOG_OPTS, "origin/main..HEAD"])
+				cls.keys.add(key)
+		cls.text = "".join(f"k = {key}\n" for key in sorted(cls.keys))
+
+	def setUp(self):
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		self.gitdir = Path(RIG.git("rev-parse", "--absolute-git-dir").strip())
+
+	def assert_every_key_found(self, source: Path, commits: str):
+		r = gate.run_gitleaks(self.binary, source, [*gate.GITLEAKS_LOG_OPTS, commits])
 		self.assertEqual(1, r.returncode)
-		self.assertEqual(len(keys), len({f["StartLine"] for f in json.loads(r.stdout) if f["RuleID"] == "aws-access-token"}))
+		self.assertEqual(len(self.keys), len({f["StartLine"] for f in json.loads(r.stdout) if f["RuleID"] == "aws-access-token"}))
+
+	def test_a_key_on_any_line_of_a_large_hunk_is_found(self):
+		RIG.commit("go.sum", self.text, "sums")
+		self.assert_every_key_found(self.gitdir, "origin/main..HEAD")
+
+	def test_a_key_on_any_line_of_a_large_commit_text_is_found(self):
+		message = RIG.repo.tmp / "message.txt"
+		message.write_text(self.text, encoding="utf-8", newline="\n")
+		RIG.git("commit", "-q", "--allow-empty", "-F", str(message))
+		with tempfile.TemporaryDirectory() as own:
+			self.assert_every_key_found(gate.commit_texts(self.gitdir, "origin/main..HEAD", Path(own)), gate.COMMIT_TEXTS)
 
 
 class RealGitleaksLinkedWorktree(unittest.TestCase):
@@ -682,6 +760,16 @@ class RealGitleaksClean(unittest.TestCase):
 	def test_the_factory_s_own_gitleaks_settings_are_clean(self):
 		# The rig's main already holds factory/, so the copy goes elsewhere.
 		self.assert_clean({f"settings/{gate.GITLEAKS_DEFAULTS.name}": gate.GITLEAKS_DEFAULTS.read_bytes()})
+
+	def test_ordinary_commit_texts_are_clean(self):
+		"""Long and non-ASCII messages, trailers, ids of other commits, and two commits whose texts would match if read as one."""
+		binary = real_gitleaks()
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		for i, message in enumerate(("Añade la clave de caché\n\n" + "A long line of text. " * 500, "Revert \"x\"\n\nThis reverts commit " + "4a2b6e3f" * 5 + ".",
+				"Fix the token count (#12)\n\nCo-authored-by: A B <a@example.test>", "Kx7Qm2Lp9Rt4Vw8Yz3Bn6Cd5Fg", "work\n\nTOKEN=")):
+			RIG.commit("a.txt", f"{i}\n", message)
+		self.assertEqual((0, ["== secret scan (before push)"]), gate.scan_secrets(RIG.root, "main", binary))
 
 	def test_a_secret_is_not_made_of_two_files(self):
 		"""The end of one file's lines and the start of another's are not read as one line, in one commit or two (git lists
