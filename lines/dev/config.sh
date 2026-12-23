@@ -9,6 +9,7 @@ FACTORY_PROJECT_TITLE="App · Product Factory"
 FACTORY_MAX_ROUNDS=2          # safety: only the owner may raise it
 FACTORY_WIP_OPUS=1
 FACTORY_WIP_SONNET=1
+FACTORY_REVIEW_QUEUE_MAX=4        # builders take no new issue while this many PRs wait at review (all lanes); rework is still claimed; 0 = off
 FACTORY_LIAISON_ISSUE=37           # the Dev ↔ Marketing liaison issue (Jared)
 FACTORY_APP=""                     # the app window QA/Reviewer record and capture (app name or pid:N), for example "MyApp"
 FACTORY_RUN_APP=""                 # run-app.sh: the command that starts the app, run at the worktree top with FACTORY_QA_DIR and TMPDIR set

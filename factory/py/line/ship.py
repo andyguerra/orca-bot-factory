@@ -12,7 +12,7 @@ from factory import host, notify, runlog
 from factory.context import Context
 from factory.errors import Usage
 from factory.ports import (ITEM_MARK, Change, CheckState, Comment, Forge, MergeResult, Refused, Tracker, Unverified,
-	verdicts_in)
+	branch_item, verdicts_in)
 
 SHA = re.compile(r"[0-9a-f]{40}")
 MAX_CARRY_STEPS = 20
@@ -81,6 +81,13 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 		notify.needs_human(id, "PR has no factory:item mark; the item would be orphaned. "
 			"Send it to rework: open-pr writes the description again")
 		return f"PR={id} BLOCKED no item mark"
+	named = branch_item(change.branch)
+	if named != change.item:  # the branch names the item; a mark that names another would close the wrong one
+		forge.set_stage(id, "needs-human")
+		runlog.append(ctx, "shipper", ref, "blocked:item-mismatch")
+		notify.needs_human(id, f"PR's item mark names {change.item} but its branch {change.branch} names {named or 'no item'}; "
+			"not merged, so the wrong item is not closed. Send it to rework: open-pr writes the description again")
+		return f"PR={id} BLOCKED item mark is not the branch's item"
 	sha = change.head_sha
 	approved = approved_sha(change, forge.comments(id))
 	if approved != sha and carried(ctx, forge, change, approved, sha):
@@ -99,7 +106,9 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 	if forge.check(sha) != CheckState.SUCCESS:
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:gate-not-green")
-		notify.needs_human(change.item, f"the gate is not green on PR #{id}'s HEAD, so it was not merged")
+		link, title = notify.work_of(tracker, change)
+		notify.needs_human(change.item or id, f"the gate is not green on PR #{id}'s HEAD, so it was not merged",
+			link=link, title=title)
 		return f"PR={id} BLOCKED gate"
 	result = forge.merge(id, sha)  # only the commit that passed the gate: if the HEAD moved, the base stays as it was
 	if result == MergeResult.MERGED:
@@ -118,7 +127,8 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 		return f"PR={id} BLOCKED head changed"
 	forge.set_stage(id, "needs-human")
 	runlog.append(ctx, "shipper", ref, "blocked:merge")
-	notify.needs_human(change.item, f"PR #{id} could not be merged (conflict?)")
+	link, title = notify.work_of(tracker, change)
+	notify.needs_human(change.item or id, f"PR #{id} could not be merged (conflict?)", link=link, title=title)
 	return f"PR={id} BLOCKED merge (conflict?)"
 
 

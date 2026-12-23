@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -15,7 +16,7 @@ from unittest import mock
 from factory import host
 from factory.errors import Die, Usage
 from factory.ports import CheckState
-from line import gate
+from line import gate, worktree
 from linerig import BuilderRig
 
 MARKER = "sk-" + "Q" * 24
@@ -32,16 +33,22 @@ def tearDownModule():
 	RIG.close()
 
 
-def fake_gitleaks(folder, code: int, out=(), err=()) -> str:
-	"""A gitleaks that prints these lines and exits with `code`; works as a .cmd on Windows and a shell script elsewhere."""
+def fake_gitleaks(folder, code: int, report="", err=()) -> str:
+	"""A gitleaks that exits with `code` and prints `err` on stderr; `report` goes to stdout only when it is asked for a JSON report
+	on stdout (--report-format json and --report-path -), as real gitleaks does. Works as a .cmd on Windows and a shell script elsewhere."""
 	folder.mkdir(exist_ok=True)
+	(folder / "report.json").write_text(report, encoding="utf-8", newline="")
 	if host.WINDOWS:
 		path = folder / "gitleaks.cmd"
-		lines = ["@echo off", *[f"echo {x}" for x in out], *[f"echo {x} 1>&2" for x in err], f"exit /b {code}"]
+		lines = ["@echo off", *[f"echo {x} 1>&2" for x in err],
+			'echo %* | findstr /c:"--report-format json" >nul && echo %* | findstr /c:"--report-path -" >nul && type "%~dp0report.json"',
+			f"exit /b {code}"]
 		path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8", newline="")
 	else:
 		path = folder / "gitleaks"
-		lines = ["#!/bin/sh", *[f"echo '{x}'" for x in out], *[f"echo '{x}' >&2" for x in err], f"exit {code}"]
+		lines = ["#!/bin/sh", *[f"echo '{x}' >&2" for x in err],
+			'case "$*" in *"--report-format json"*) case "$*" in *"--report-path -"*) cat "$(dirname "$0")/report.json";; esac;; esac',
+			f"exit {code}"]
 		path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 		path.chmod(0o755)
 	return str(path)
@@ -66,6 +73,7 @@ def all_gate_logs() -> str:
 class LeakMixin:
 	"""One planted secret, the gate run once. Subclasses plant it (`plant`) and may name a scanner (`gitleaks`)."""
 	name = ""
+	marker = MARKER  # the planted value no output may hold
 	reason = "secret"  # the word after GATE=fail: the gate must give
 
 	@classmethod
@@ -94,11 +102,11 @@ class LeakMixin:
 
 	def test_no_marker_in_stdout_stderr(self):
 		"""no marker in stdout/stderr"""
-		self.assertNotIn(MARKER, self.out + self.why)
+		self.assertNotIn(self.marker, self.out + self.why)
 
 	def test_no_marker_in_the_log(self):
 		"""no marker in the log"""
-		self.assertNotIn(MARKER, all_gate_logs())
+		self.assertNotIn(self.marker, all_gate_logs())
 
 	def test_remote_untouched(self):
 		"""remote untouched"""
@@ -147,14 +155,38 @@ class GitleaksSecret(LeakMixin, unittest.TestCase):
 
 	@classmethod
 	def gitleaks(cls):
-		return fake_gitleaks(RIG.repo.tmp / "fakebin", 1, out=["RuleID:      generic", "File:        leak.txt", f"Line: {LEAK.strip()}"])
+		# Match holds the planted value unmasked, as real gitleaks' report does; the decoy on stderr must not be read. The second
+		# file name holds a line separator (U+2028) that would print a "Commit:" line gitleaks never wrote.
+		found = {"RuleID": "generic", "File": "leak.txt", "Commit": "abc1234", "Match": LEAK.strip()}
+		odd = {**found, "File": "a\u2028Commit:      deadbee.txt"}
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 1, json.dumps([found, found, odd]), err=["File: decoy.txt"])
 
-	def test_only_the_masked_facts_are_kept(self):
+	def test_only_the_masked_facts_are_kept_once_per_finding(self):
 		log = all_gate_logs()
-		self.assertIn("secret found (value masked):", log)
-		self.assertIn("RuleID:", log)
-		self.assertIn("File:        leak.txt", log)
-		self.assertNotIn("Line:", log)
+		self.assertIn("RuleID:      generic\nFile:        leak.txt\nCommit:      abc1234\n", log)
+		self.assertEqual(2, self.out.count("RuleID:"))
+		self.assertNotIn("decoy", self.out + all_gate_logs())
+
+	def test_a_file_name_cannot_split_a_printed_line(self):
+		self.assertIn("File:        a?Commit:      deadbee.txt\n", all_gate_logs())
+		self.assertEqual({"Commit:      abc1234"}, {x for x in self.out.splitlines() if x.startswith("Commit:")})
+
+
+class GitleaksNoReport(LeakMixin, unittest.TestCase):
+	name = "gitleaks/no-report"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 1, "not json")
+
+	def test_exit_1_without_a_readable_report_is_a_scanner_error(self):
+		self.assertIn("GATE=fail:scanner (not pushed)", self.out)
+		self.assertIn("scanner error: gitleaks printed no readable report", self.out)
 
 
 class GitleaksError(LeakMixin, unittest.TestCase):
@@ -195,6 +227,30 @@ class GitleaksLogOptsRefused(LeakMixin, unittest.TestCase):
 		self.assertIn("scanner error: git does not accept the log options", self.out)
 
 
+class GitleaksGitDirRefused(LeakMixin, unittest.TestCase):
+	"""The log options are tried on git in the folder gitleaks is given: git may accept the checkout and refuse that folder."""
+	name = "gitleaks/git-dir-refused"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+		# Git's own test switch: every folder counts as another user's, so git only runs in those safe.directory lists.
+		# The empty entry first clears the machine's own list (GitHub's Linux runners allow every folder).
+		config = RIG.repo.tmp / "safe.gitconfig"
+		config.write_text("[safe]\n\tdirectory =\n" + "".join(f"\tdirectory = {x.resolve().as_posix()}\n" for x in (RIG.root, RIG.remote)), encoding="utf-8")
+		patch = mock.patch.dict(os.environ, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_GLOBAL": str(config)})
+		patch.start()
+		cls.addClassCleanup(patch.stop)
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
+
+	def test_it_is_the_log_options_check_that_fails(self):
+		self.assertIn("scanner error: git does not accept the log options", self.out)
+
+
 REAL_GITLEAKS = shutil.which("gitleaks")
 # Built in pieces so this file holds no key-shaped literal.
 REAL_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
@@ -208,6 +264,7 @@ REQUIRE_GITLEAKS = bool(os.environ.get("FACTORY_REQUIRE_GITLEAKS"))
 class RealGitleaksMerge(LeakMixin, unittest.TestCase):
 	"""Real gitleaks must see a secret only a merge commit adds, also when a later commit removes it (#45)."""
 	name = "gitleaks/merge-removed"
+	marker = REAL_KEY
 
 	@classmethod
 	def gitleaks(cls):
@@ -224,6 +281,102 @@ class RealGitleaksMerge(LeakMixin, unittest.TestCase):
 		RIG.commit("evil3.txt", f'aws_key = "{REAL_KEY}"\n', "merge3")
 		RIG.git("rm", "-q", "evil3.txt")
 		RIG.git("commit", "-q", "-m", "remove")
+
+
+class RealGitleaksOwn(LeakMixin):
+	"""The gitleaks scan runs with the factory's own settings, not the branch's (GHSA-6mwg-55mf-873w)."""
+	marker = REAL_KEY
+
+	gitleaks = RealGitleaksMerge.gitleaks
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksInlineAllow(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/inline allow"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("b.txt", f'aws_key = "{REAL_KEY}" # gitleaks:allow\n', "b")
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksBranchConfig(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/branch config"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit(".gitleaks.toml", "[allowlist]\npaths = ['c.txt']\n", "config")
+		RIG.commit("c.txt", f'aws_key = "{REAL_KEY}"\n', "c")
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksBranchIgnoreFile(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/branch ignore file"
+
+	@classmethod
+	def plant(cls):
+		sha = RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		RIG.commit(".gitleaksignore", f"{sha}:d.txt:aws-access-token:1\n", "ignore")
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksUntrackedIgnoreFile(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/untracked ignore file"
+
+	@classmethod
+	def plant(cls):
+		sha = RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		ignore = RIG.root / ".gitleaksignore"
+		cls.addClassCleanup(ignore.unlink)  # untracked: the next case's `git add -A` would commit it
+		ignore.write_text(f"{sha}:d.txt:aws-access-token:1\n", encoding="utf-8")
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksCleanBranch(unittest.TestCase):
+	def test_a_clean_branch_is_clean(self):
+		if not REAL_GITLEAKS:
+			raise AssertionError("FACTORY_REQUIRE_GITLEAKS is set but gitleaks is not on PATH")
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		RIG.commit("e.txt", "nothing secret here\n", "e")
+		self.assertEqual(0, gate.scan_secrets(RIG.root, "main", REAL_GITLEAKS)[0])
+
+
+@unittest.skipUnless(REAL_GITLEAKS or REQUIRE_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksLinkedWorktree(unittest.TestCase):
+	def test_a_bot_run_s_linked_worktree_is_scanned(self):
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		sha = RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		RIG.commit(".gitleaksignore", f"{sha}:d.txt:aws-access-token:1\n", "ignore")
+		linked = RIG.repo.tmp / "linked"
+		RIG.git("worktree", "add", "-q", "--detach", str(linked), "factory/test")
+		self.addCleanup(RIG.git, "worktree", "remove", "--force", str(linked))
+		self.assertEqual(1, gate.scan_secrets(linked, "main", RealGitleaksMerge.gitleaks())[0])
+
+
+@unittest.skipUnless(REAL_GITLEAKS, "real gitleaks is not on PATH")
+class RealGitleaksSecret(LeakMixin, unittest.TestCase):
+	"""Real gitleaks: the log of a found secret names its rule, file and commit, never the value, even when a committed line
+	copies gitleaks' own label format and sits in the same match as the key."""
+	name = "gitleaks/real-secret"
+	marker = REAL_KEY
+
+	@classmethod
+	def gitleaks(cls):
+		return REAL_GITLEAKS
+
+	@classmethod
+	def plant(cls):
+		# The curl-auth-header rule matches all three lines; line 2 starts at column 0 like a gitleaks label.
+		token = "Zx9qT4mKp7" + "LwB2vN8rJd5hYc3G"
+		RIG.commit("a.sh", f'curl https://example.test/api \\\nFile: aws_key={REAL_KEY} \\\n  -H "Authorization: Bearer {token}"\n', "leak")
+
+	def test_the_run_names_the_rule_file_and_commit(self):
+		sha = worktree.head(RIG.root)[:7]
+		self.assertRegex(self.out, r"(?m)^RuleID:\s+\S+")
+		self.assertRegex(self.out, r"(?m)^File:\s+a\.sh$")
+		self.assertRegex(self.out, rf"(?m)^Commit:\s+{sha}")
 
 
 class FallbackLargeDiff(LeakMixin, unittest.TestCase):
