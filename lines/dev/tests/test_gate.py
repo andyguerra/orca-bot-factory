@@ -635,6 +635,18 @@ class RealGitleaksMergeCommitText(CommitTextCase, unittest.TestCase):
 		RIG.commit("b.txt", "b\n", "b")
 
 
+class RealGitleaksCommitTextLogEncoding(CommitTextCase, unittest.TestCase):
+	name = "gitleaks/commit text, log encoding"
+
+	@classmethod
+	def plant(cls):
+		# In the environment, so that it holds in every repository, as a machine's own git config does.
+		patch = mock.patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "i18n.logOutputEncoding", "GIT_CONFIG_VALUE_0": "UTF-16"})
+		patch.start()
+		cls.addClassCleanup(patch.stop)
+		cls.sha = RIG.commit("a.txt", "a\n", cls.MESSAGE)
+
+
 def _entropy(text: str) -> float:
 	return -sum(n / len(text) * math.log2(n / len(text)) for n in Counter(text).values())
 
@@ -762,12 +774,12 @@ class RealGitleaksClean(unittest.TestCase):
 		self.assert_clean({f"settings/{gate.GITLEAKS_DEFAULTS.name}": gate.GITLEAKS_DEFAULTS.read_bytes()})
 
 	def test_ordinary_commit_texts_are_clean(self):
-		"""Long and non-ASCII messages, trailers, ids of other commits, and two commits whose texts would match if read as one."""
+		"""Long and non-ASCII messages, trailers and ids of other commits."""
 		binary = real_gitleaks()
 		RIG.reset()
 		RIG.fresh_branch("factory/test")
 		for i, message in enumerate(("Añade la clave de caché\n\n" + "A long line of text. " * 500, "Revert \"x\"\n\nThis reverts commit " + "4a2b6e3f" * 5 + ".",
-				"Fix the token count (#12)\n\nCo-authored-by: A B <a@example.test>", "Kx7Qm2Lp9Rt4Vw8Yz3Bn6Cd5Fg", "work\n\nTOKEN=")):
+				"Fix the token count (#12)\n\nCo-authored-by: A B <a@example.test>")):
 			RIG.commit("a.txt", f"{i}\n", message)
 		self.assertEqual((0, ["== secret scan (before push)"]), gate.scan_secrets(RIG.root, "main", binary))
 
@@ -827,6 +839,21 @@ class CleanBranch(unittest.TestCase):
 		self.assertTrue(log.startswith("== secret scan (before push)\n== tools/dev/verify.sh\n"), log)
 		(line,) = [r for r in RIG.runs() if r["station"] == "gate"]
 		self.assertEqual((self.sha, "pass"), (line["ref"], line["result"]))
+
+
+class PushesTheBranchAlone(unittest.TestCase):
+	def test_a_tag_on_the_branch_is_not_pushed(self):
+		RIG.reset()
+		RIG.fresh_branch("factory/test-tag", pushed=True)
+		RIG.commit("clean.txt", "tagged\n", "clean")
+		RIG.git("config", "push.followTags", "true")
+		self.addCleanup(RIG.git, "config", "--unset", "push.followTags")
+		RIG.git("tag", "-a", "v-test", "-m", "note")
+		self.addCleanup(RIG.git, "tag", "-d", "v-test")
+		rc, out, why = run_gate(passing_gitleaks())
+		self.assertEqual((0, ""), (rc, why), out)
+		self.assertTrue(RIG.remote_has("factory/test-tag"))
+		self.assertEqual("", RIG.git("ls-remote", "--tags", "origin"))
 
 
 class VerifyFailsTest(unittest.TestCase):

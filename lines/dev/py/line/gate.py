@@ -25,10 +25,11 @@ from . import gitleaks, worktree
 
 VERIFY = "tools/dev/verify.sh"
 KEEP_FAIL_LOGS = 20
-# Git prints each file's own lines and whole path whatever attributes, drivers and settings this machine's git config holds, and a
-# root commit's diff even with log.showRoot=false (an unrelated history merged in).
-GITLEAKS_LOG_OPTS = ("--text", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--root",
-	"--diff-merges=first-parent")  # git 2.31 or newer
+# Git prints each file's own lines and whole path whatever attributes, drivers and settings this machine's git config holds, a
+# commit's message in UTF-8 (COMMIT_TEXT_KEYS reads it), and a root commit's diff even with log.showRoot=false (an unrelated history
+# merged in).
+GITLEAKS_LOG_OPTS = ("--text", "--encoding=UTF-8", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/",
+	"--dst-prefix=b/", "--root", "--diff-merges=first-parent")  # git 2.31 or newer
 # The scan runs with the factory's own settings (GHSA-6mwg-55mf-873w): the pinned gitleaks' default rules without their lists of
 # skipped paths, so no file is skipped for its name alone; not the checkout's .gitleaks.toml, and neither inline allow comments
 # nor a .gitleaksignore file, which the branch under scan controls (the last by scanning the git directory from a folder of the
@@ -236,7 +237,7 @@ def gate(ctx: Context, forge: Forge, repo: Path) -> int:
 		_tail(log)
 		return 1
 
-	pushed = host.git(repo, "push", "-q", "-u", "origin", branch)
+	pushed = host.git(repo, "push", "-q", "--no-follow-tags", "-u", "origin", branch)
 	if pushed.returncode != 0:
 		raise Die(f"could not push {branch}: {(pushed.stderr or pushed.stdout).strip()}")
 	_post(forge, sha, CheckState.PENDING, "verify.sh running on the machine")
