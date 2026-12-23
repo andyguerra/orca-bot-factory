@@ -8,6 +8,7 @@ import unittest
 from factory.cli import FACTORY_DIR
 
 LEFTOVERS = ("acme/app", "Puff", "Godot", "TOBI_")
+FILLED_IN_BY_INSTALL = "FACTORY_REPO="
 
 
 def agent_files():
@@ -17,8 +18,7 @@ def agent_files():
 class AgentFilesTest(unittest.TestCase):
 	def test_no_placeholder_or_leftover_from_another_project(self):
 		for path in agent_files():
-			# the shipped config.sh keeps the FACTORY_REPO placeholder that install.sh fills in
-			text = "\n".join(l for l in path.read_text(encoding="utf-8").splitlines() if not l.startswith("FACTORY_REPO="))
+			text = "\n".join(l for l in path.read_text(encoding="utf-8").splitlines() if not l.startswith(FILLED_IN_BY_INSTALL))
 			for word in LEFTOVERS:
 				with self.subTest(file=path.name, word=word):
 					self.assertNotIn(word, text)
