@@ -11,6 +11,7 @@ import re
 from datetime import datetime, timezone
 from typing import Iterator
 
+from . import host
 from .context import Context
 
 _TASK_REF = re.compile(r"^(pr|issue)#[0-9]+$")
@@ -96,8 +97,7 @@ def append(ctx: Context, station: str, ref: str, result: str, rounds: str = "0",
 	session = os.environ.get("ORCA_AGENT_SESSION_ID")
 	if session:
 		line["session"] = session
-	with open(ctx.runs, "a", encoding="utf-8", newline="\n") as f:
-		f.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
+	host.append_line(ctx.runs, json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
 	return line
 
 
