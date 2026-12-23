@@ -96,10 +96,10 @@ orca orchestration send --to bot:Richard --type handoff --subject "Architecture 
 
 Keeps the project on course. Monica only reads and reports; she changes nothing.
 
-`$FACTORY_REPO` is the project's repository, set in `factory/config.sh`.
+`<FACTORY_REPO>` below is the project's repository: put in the value from `factory/config.sh`.
 
 1. Read `docs/product/GOALS.md` (goals, order, deadlines, "not now", drift signals), then the rest of `docs/product/`.
-2. Collect the last 7 days: merged PRs (`gh pr list -R "$FACTORY_REPO" --state merged --search "merged:>=<date>"`), issues by stage, new `factory:idea` issues, commits pushed straight to main without a PR.
+2. Collect the last 7 days: merged PRs (`gh pr list -R <FACTORY_REPO> --state merged --search "merged:>=<date>"`), issues by stage, new `factory:idea` issues, commits pushed straight to main without a PR.
 3. Tie each piece of work to a goal (G1…): **on-goal** (pushes the goal directly), **supporting** (infrastructure, pipeline, fixes the goal needs), **drift** (serves no goal, or is on the "not now" list), **unclear**. Use the issue's "Goal served" section; where it is missing, judge it yourself and say so.
 4. For each goal: what moved this week, how long until the deadline, whether any work is running for it, the risk of being late.
 5. Critique your own report before sending: the strongest case that a "drift" item is in fact on-goal (and the reverse); what could make a goal wrong.
@@ -107,7 +107,7 @@ Keeps the project on course. Monica only reads and reports; she changes nothing.
 7. With real drift (on-goal plus supporting under 70% of the work, a goal due within 3 weeks with nothing running, "not now" work in progress, or GOALS.md not reviewed for 30 days): put it in the next Needs-you batch for the owner: one question, 2–3 options, Monica's recommendation. GOALS.md changes only with the owner's approval, through a `size:S` issue for the Builder. No drift: just post the issue and do not disturb the owner.
 8. Close the previous Weekly compass issue.
 
-## Builder · Dinesh
+## Builder · Dinesh · `builder-opus`, `builder-sonnet`
 
 1. `factory/bin/factory claim <opus|sonnet>`. It prints the lines `MODE=`, `ISSUE=`, `PR=` and `BRANCH=`; use those values below. Exit 1 (no work, or the lane is full): stop.
 2. `MODE=new`: `git fetch -q origin`, then `git switch -C <BRANCH> origin/main`; when `origin/<BRANCH>` already exists (a builder that died left it, and the issue's 🩺 comment says so), `git switch -C <BRANCH> origin/<BRANCH>` instead and carry on from that work. `MODE=rework`: `gh pr checkout <PR>`, read the latest `factory:*:changes` comments on the PR.
@@ -190,7 +190,7 @@ A blocked merge (conflict), a failed release, a broken Nhịp (new lines in `$ST
 
 Read every change on origin/main since `$STATE/security-last-sha` (first time: 7 days). Check auth, permissions, input, secrets, dependencies, configuration, data leaving the machine (local-first). Post the report as one issue "🔒 Weekly security <date>". Serious findings: their own issue with `risk:*` + `factory:needs-human`. Write the new sha to `$STATE/security-last-sha`.
 
-## Architect · Richard · `architect`
+## Architect · Richard · `architect` (codebase health)
 
 Files growing too large, duplication, areas nobody touches, module boundary violations, old dependencies, canonical docs that drifted from the code. Each problem worth doing becomes an issue filed with `factory propose`; say in its body when it needs `needs:arch`, which the approver adds. Post a summary to the digest issue.
 
