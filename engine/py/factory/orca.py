@@ -8,9 +8,7 @@ Tests replace this class with a fake that has the same methods (engine/tests/fak
 from __future__ import annotations
 
 import json
-import os
 import re
-import signal
 import subprocess
 import sys
 from typing import Iterator, NamedTuple
@@ -69,7 +67,7 @@ class Orca:
 			try:
 				out, err = p.communicate(input, timeout=timeout or CALL_TIMEOUT)
 			except BaseException:  # the timeout, and Ctrl-C, which does not reach the command's own session on POSIX
-				_kill_tree(p)
+				host.kill_tree(p.pid)
 				p.communicate()
 				raise
 		return subprocess.CompletedProcess(cmd, p.returncode, out, err)
@@ -329,17 +327,6 @@ class Orca:
 
 CHAT_TIMEOUT = 15  # seconds for each read of a chat's state, inside the tick's budget
 MARK = "Raised by the factory on a move to needs-human; it closes when the work leaves needs-human."
-
-
-def _kill_tree(p: subprocess.Popen) -> None:
-	"""Kill `p` and every process it started (on POSIX, `run` makes it lead its own process group)."""
-	if host.WINDOWS:
-		subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
-	else:
-		try:
-			os.killpg(p.pid, signal.SIGKILL)
-		except (ProcessLookupError, PermissionError):  # already gone; macOS may say EPERM when only a zombie is left
-			pass
 
 
 def _say(why: str) -> None:

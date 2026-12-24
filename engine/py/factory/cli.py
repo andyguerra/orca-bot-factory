@@ -11,10 +11,9 @@ import sys
 import tempfile
 import time
 import traceback
-import unittest
 from pathlib import Path
 
-from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, runlog, setup_bots, stage, status, tick, workspace
+from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, runlog, setup_bots, stage, status, testrun, tick, workspace
 from .config import Config
 from .errors import Die, Usage
 from .orca import Orca
@@ -230,23 +229,10 @@ def _improver_mark(args: list[str]) -> int:
 	return improver_mark.run(context.load(FACTORY_DIR), args)
 
 
-def run_tests(tests: Path, pattern: str, stream=None) -> int:
-	"""Runs the tests; the last line names every failed one, so a caller keeping only the tail still knows which (#16)."""
-	stream = stream or sys.stderr
-	stdout = sys.stdout
-	suite = unittest.defaultTestLoader.discover(str(tests), pattern=pattern, top_level_dir=str(tests))
-	result = unittest.TextTestRunner(stream=stream, verbosity=2).run(suite)
-	failed = [t.id() for t, _ in result.failures + result.errors]
-	if sys.stdout is not stdout:  # a redirect left behind, as #55's racing threads did, would swallow later output
-		sys.stdout = stdout
-		failed.append("a test left sys.stdout replaced")
-	if failed:
-		print(f"factory test: {len(failed)} failed: {', '.join(failed)}", file=stream)
-	return 0 if not failed and result.wasSuccessful() and result.testsRun > 0 else 1
-
-
 def _test(args: list[str]) -> int:
-	return run_tests(FACTORY_DIR / "tests", args[0] if args else "test_*.py")
+	if args[:1] == ["--file"]:  # how testrun starts the process of one file
+		return testrun.run_file(Path(args[1]), args[2], Path(args[3]), int(args[4]))
+	return testrun.run(FACTORY_DIR / "tests", args[0] if args else "test_*.py")
 
 
 COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "has-improve": _ported(has_improve),

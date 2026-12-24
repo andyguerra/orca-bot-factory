@@ -12,8 +12,8 @@ Each rule exists because an agent got it wrong. When the owner corrects a mistak
 
 | Rule | Enforced by |
 |---|---|
-| A test run's failures can be read from its last line alone. | `factory test` ends with `factory test: N failed: <ids>` (`run_tests` in `engine/py/factory/cli.py`, tested in `engine/tests/test_cli.py`); `run.py` can't crash after it; `test.sh`, which the gate logs, prints that line on failure. #16, #55 |
-| A test leaves `sys.stdout` as it found it (a redirect in a thread leaks process-wide). | `run_tests` restores it and fails the run with `a test left sys.stdout replaced` (`engine/tests/test_cli.py`). #55 |
+| A test run's failures can be read from its last line alone. | `factory test` ends with `factory test: N failed: <ids>` (`run` in `engine/py/factory/testrun.py`, tested in `engine/tests/test_testrun.py`); `run.py` can't crash after it; `test.sh`, which the gate logs, prints that line on failure. #16, #55 |
+| A test leaves `sys.stdout` as it found it (a redirect in a thread leaks process-wide). | `run_file` in `engine/py/factory/testrun.py` fails the run with `<file>: a test left sys.stdout replaced` (`engine/tests/test_testrun.py`). #55 |
 | Every PR to `main`, the owner's included, is judged by `tools/dev/verify.sh`'s exit code, not by a line read in its output. | The `verify` job (`.github/workflows/verify.yml`), a required check on `main`. #58 |
 | Tests never read the install's own `factory/config.sh` or `stations.tsv`. | `install.sh` ships the line's copies as `factory/tests/shipped-*`, and `TempRepo` (`engine/tests/factorytest.py`) starts from them; `engine/tests/test_factorytest.py` fails if a temp repo sees an owner's edit. #9 |
 | The plugin reads and writes engine state only through `factory` commands (`status --json`, `pause`, `resume`, `stations check`). | A test in `plugin/core.test.ts` fails if a shipped `plugin/*.ts(x)` names `nhip`, `Nhịp` or `git-common-dir`. ADR 0001, #29 |
