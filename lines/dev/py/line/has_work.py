@@ -1,5 +1,6 @@
 """has-work <lane>: the builder's precheck. Exit 0 when the lane has work (a PR sent back, or room under its WIP limit and in
-the review queue and a ready issue with no open dependency), else exit 1. With the WIP limit full it first recovers issues
+the review queue and a ready issue with no open dependency), else exit 1. With work it prints the next job, `rework` or `new`,
+in claim's order; the scheduler picks the run's effort by that word (#155). With the WIP limit full it first recovers issues
 whose builder is gone (recover.py), which can free the room."""
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	lane = lanes.check(args[0] if len(args) == 1 else "")
 	host.git(ctx.repo_root, "fetch", "-q", "origin")  # best effort: the builder's branch starts from a fresh origin
 	if lanes.rework(forge, lane):
+		print("rework")
 		return 0
 	limit = lanes.wip_limit(ctx, lane)
 	building = lanes.building(tracker, lane)
@@ -32,5 +34,6 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 			print(f"factory: {e}", file=sys.stderr)
 			continue
 		if not waits:
+			print("new")
 			return 0
 	return 1
