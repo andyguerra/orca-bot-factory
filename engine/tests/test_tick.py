@@ -809,6 +809,7 @@ class WrapperTest(unittest.TestCase):
 		with TempRepo() as r:
 			table = r.tmp / "stations.tsv"
 			table.write_text(HEADER, encoding="utf-8")
+			r.install_code()
 			line = setup_bots.precheck_command(str(r.factory / "bin"))
 			env = {"TICK_NOW": str(at("2026-11-30 10:01")), "FACTORY_STATIONS": str(table)}
 			self.assertEqual(1, run_shell(line, env))

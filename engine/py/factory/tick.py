@@ -7,8 +7,8 @@ at most once an hour. The automation wraps it (setup_bots.precheck_command), so 
 other than 1) also becomes an alarm. Any exception during a tick is written to error.log and becomes an alarm too.
   factory tick --seed   writes .slot = the latest slot for each station that has none (setup-bots calls it when switching
                         to Nhịp, so a job the old schedule just ran is not dispatched again).
-State in <state>/nhip/ (not committed): <key>.slot, <key>.lease, <key>.wait, last, begin, alarm-last, error.log, paused,
-tick.lock. Tests: engine/tests/test_tick.py runs a Tick in-process with the clock, the table, Orca, the prechecks, the machine
+State in <state>/nhip/ (not committed): <key>.slot, <key>.lease, <key>.wait, last, begin, alarm-last, error.log, error.log.lock,
+paused, tick.lock. Tests: engine/tests/test_tick.py runs a Tick in-process with the clock, the table, Orca, the prechecks, the machine
 slot and the limit checks replaced by fakes. In a real run the environment can replace some too: TICK_NOW=<epoch>,
 FACTORY_STATIONS=<table>, ORCA=<orca command>, SLOT=<slot.sh>, TICK_BUDGET=<seconds>.
 """
@@ -111,8 +111,7 @@ class Tick:
 
 	def err(self, msg: str) -> None:
 		t = datetime.fromtimestamp(self.d.wall(), timezone.utc)
-		with open(self.N / "error.log", "a", encoding="utf-8", newline="\n") as f:
-			f.write(f"{t:%Y-%m-%dT%H:%M:%SZ} {msg}\n")
+		host.append_line(self.N / "error.log", f"{t:%Y-%m-%dT%H:%M:%SZ} {msg}\n")
 
 	def alarm(self, reason: str) -> None:
 		"""Reason -> error.log; this tick becomes an alarm if none was raised in the last hour."""

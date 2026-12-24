@@ -6,9 +6,11 @@ import contextlib
 import io
 import unittest
 
+from factory import host
 from factory.errors import Die, Usage
 from fakegithub import Rig
-from line import next_pr
+from line import mouse, next_pr
+from linerig import as_run
 
 
 class NextPrTest(unittest.TestCase):
@@ -21,6 +23,7 @@ class NextPrTest(unittest.TestCase):
 		cls.rig.close()
 
 	def setUp(self):
+		self.addCleanup(host.remove_tree, mouse.lock_dir(self.rig.ctx))  # Rig.reset cannot remove a lock directory
 		self.rig.reset()
 		self.gh = self.rig.gh
 
@@ -51,6 +54,18 @@ class NextPrTest(unittest.TestCase):
 		"""needs-human waiting for the mouse goes first"""
 		self.mouse_fixture()
 		self.assertEqual("5", self.next_pr("qa")[1])
+
+	def test_while_a_run_holds_the_mouse_the_waiting_PR_is_not_picked(self):
+		self.mouse_fixture()
+		self.pr(8, "factory:needs-human", "qa:needs-mouse", "qa:mouse-ok")
+		run = as_run(self.rig.ctx)
+		mouse.claim(run, self.rig.forge, "8")
+		self.assertEqual((0, "6"), self.next_pr("qa"))
+		self.gh.items[6]["labels"] = ["factory:approved"]
+		self.assertEqual((1, ""), self.next_pr("qa"))
+		mouse.release(run, "8")
+		self.assertEqual((0, "5"), self.next_pr("qa"))
+		self.assertIn("qa:mouse-ok", self.gh.labels(5))
 
 	def test_size_filter_still_applies_S(self):
 		"""size filter still applies (S)"""

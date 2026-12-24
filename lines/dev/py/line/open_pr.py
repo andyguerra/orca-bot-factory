@@ -5,6 +5,8 @@ Prints PR=<id>.
 """
 from __future__ import annotations
 
+import re
+
 from factory import runlog
 from factory.context import Context
 from factory.errors import Die, Usage
@@ -12,6 +14,9 @@ from factory.ports import CheckState, Forge, ItemId, Tracker, branch_item
 
 from . import lane as lanes
 from . import needs, worktree, ws
+
+# A closing word and the issue numbers after it: GitHub also closes the later ones of a comma list ("fixes #3, #13").
+CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s*(#\d+(?:\s*,\s*#\d+)*)", re.IGNORECASE)
 
 
 def _summary(ctx: Context, item: str) -> str:
@@ -21,6 +26,10 @@ def _summary(ctx: Context, item: str) -> str:
 	except OSError:
 		text = ""
 	needs.require(text, str(path))
+	others = [n for n in dict.fromkeys(re.findall(r"\d+", " ".join(CLOSING.findall(text)))) if n != item]
+	if others:  # ship asks GitHub for the real list; refusing here spares a review and QA round
+		raise Die(f"{path} has a closing word before {', '.join('#' + n for n in others)}, which GitHub would close with item {item} "
+			f"on merge: use other words, such as \"issue {others[0]}\". Nothing written.")
 	return text
 
 

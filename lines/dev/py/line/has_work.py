@@ -1,7 +1,7 @@
-"""has-work <lane>: the builder's precheck. Exit 0 when the lane has work (a PR sent back, or room under its WIP limit and a
-ready issue with no open dependency), else exit 1. With work it prints the next job, `rework` or `new`, in claim's order;
-the scheduler picks the run's effort by that word (#155). With the WIP limit full it first recovers issues whose builder is gone
-(recover.py), which can free the room."""
+"""has-work <lane>: the builder's precheck. Exit 0 when the lane has work (a PR sent back, or room under its WIP limit and in
+the review queue and a ready issue with no open dependency), else exit 1. With work it prints the next job, `rework` or `new`,
+in claim's order; the scheduler picks the run's effort by that word (#155). With the WIP limit full it first recovers issues
+whose builder is gone (recover.py), which can free the room."""
 from __future__ import annotations
 
 import sys
@@ -24,6 +24,8 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	building = lanes.building(tracker, lane)
 	if len(building) >= limit and not (recover.recover(ctx, tracker, forge, lane, building)
 			and len(lanes.building(tracker, lane)) < limit):
+		return 1
+	if lanes.review_full(ctx, forge) is not None:  # after the recovery, which must not wait for the queue to drain
 		return 1
 	for item in lanes.ready(tracker, lane):
 		try:

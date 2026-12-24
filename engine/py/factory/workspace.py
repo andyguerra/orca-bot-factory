@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -119,8 +120,13 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 		ctx.log_error(f"factory start: cleanup failed ({why})")
 
 	host.git(main, "fetch", "-q", "origin", check=True)
-	path, why = orca.create_worktree(repo=main.as_posix(), base=f"origin/{base}",
-		name=run_name(station, now or datetime.now()), comment=_comment(station))
+	try:
+		path, why = orca.create_worktree(repo=main.as_posix(), base=f"origin/{base}",
+			name=run_name(station, now or datetime.now()), comment=_comment(station))
+	except subprocess.TimeoutExpired as e:  # logged: Die is not, and the Medic should see a hung Orca
+		msg = f"orca worktree create timed out after {e.timeout:g}s"
+		ctx.log_error(f"factory start: {msg}")
+		raise Die(msg) from None
 	if not path:
 		raise Die(f"orca worktree create failed: {why}")
 	worktree = Path(host.native_path(path))
