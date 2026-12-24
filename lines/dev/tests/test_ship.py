@@ -451,8 +451,10 @@ class CarriedTest(ShipCase):
 		evil = h.commit("evil", "merge main (hand edit)", {"m.txt": "1\n", "p.txt": "p\nevil\n"}, p, m1)
 		s = h.commit("side", "other branch", {"s.txt": "s\n"}, m1)
 		side = h.commit("pr2", "merge other branch", {"m.txt": "1\n", "s.txt": "s\n"}, p, s)
+		m2 = h.commit("main", "M2", {"n.txt": "2\n"}, m1)
+		other = h.commit("pr3", "merge a later main", {"m.txt": "1\n", "n.txt": "2\n"}, p, m2)
 		sha = h.write(cls.rig.repo.root)
-		cls.P, cls.MG, cls.X, cls.EVIL, cls.SIDE = (sha[m] for m in (p, mg, x, evil, side))
+		cls.P, cls.MG, cls.X, cls.EVIL, cls.SIDE, cls.OTHER = (sha[m] for m in (p, mg, x, evil, side, other))
 
 	def decide(self, head: str, approved: str | None = None) -> str:
 		self.pr(head, comments=[*passed(approved or self.P)])
@@ -508,6 +510,11 @@ class CarriedTest(ShipCase):
 				sha = getattr(self, name)
 				self.pr(sha, comments=[mark("review", "pass", self.P), mark("qa", "pass", sha)])
 				self.assertEqual("PR=7 BLOCKED head not approved", self.only())
+
+	def test_a_clean_main_merge_QA_did_not_pass_needs_re_review(self):
+		"""#158: HEAD carries review's commit but not the one QA passed (a force-push after QA)"""
+		self.pr(self.OTHER, comments=[mark("review", "pass", self.P), mark("qa", "pass", self.MG)])
+		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 
 
 class CarriedLimitTest(ShipCase):

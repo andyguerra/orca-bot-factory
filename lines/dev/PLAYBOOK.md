@@ -149,7 +149,7 @@ How to use it for real (QA and the Reviewer, each in its own run):
 
 ## Reviewer · Gilfoyle · `reviewer`
 
-1. `factory/bin/factory next-pr review` prints the number of the next PR waiting for review (any size; `priority:*` order); that is `$n` below, and no output (exit 1) means no PR: stop. Right away read the commit you will check, `<sha>` below (`factory/RUN-line.md`, "the commit you check"), and check that one (`git diff origin/main...<sha>` after `gh pr checkout $n`). `factory still-mine` before each heavy step (`factory/RUN-line.md`); exit 1 means stop with `NO_REPLY`.
+1. `factory/bin/factory next-pr review` prints the number of the next PR waiting for review (any size; `priority:*` order); that is `$n` below, and no output (exit 1) means no PR: stop. Right away read the commit you will check, `<sha>` below (`factory/RUN-line.md`, "the commit you check"), and check that one (`git fetch -q origin <sha>`, then `git diff origin/main...<sha>`). `factory still-mine` before each heavy step (`factory/RUN-line.md`); exit 1 means stop with `NO_REPLY`.
 2. Read the issue (scenarios, approved architecture: see Builder step 4 for where it is), `gh pr diff $n`, the files involved.
 3. Check: wrong logic, edge cases, scope drifting from the spec, dead code, data deletion, violations of AGENTS.md. **Architecture drift**: the diff touches anything on the `needs:arch` list (§Navigator step 2) while the issue has no `needs:arch`, or differs from the approved note → `needs-human`.
 4. Tests: require them only where §Builder step 5 asks for them. Do not argue style, do not audit security (Gilfoyle does that in the weekly `security` run).
