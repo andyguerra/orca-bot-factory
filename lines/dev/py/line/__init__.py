@@ -26,7 +26,7 @@ USAGE = """dev line:
   liaison-feed                                      print Jared's data as JSON: merges since his last update, work in progress, feedback
   liaison-post <file>                               post the file as Jared's update on the liaison thread, then move his time mark
   mouse claim|release|status [pr]                   the exclusive real mouse for QA, held by one run; a run releases only its own lock
-  next-pr <stage> [S|M]                             print the oldest open PR at the stage (size S, or not S); exit 1 when none.
+  next-pr <stage> [S|M]                             print the next open PR at the stage, in `in_queue_order` (size S, or not S); exit 1 when none.
                                                     qa: a PR lent the mouse goes first while no run holds the mouse
   open-pr <item>                                    open the PR for this branch (the gate must be green on HEAD); prints PR=<id>
   post new <file> "<title>" [label ...]            file it as a new issue at factory:idea (a report: no stage); prints ISSUE=<id>
