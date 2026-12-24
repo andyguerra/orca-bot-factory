@@ -26,7 +26,6 @@ from factory.ports import ChangeId, Forge, ItemId, Refused, Tracker, Unverified,
 
 from . import escalate, mouse, needs
 from .mouse import waits_for_mouse
-from .ship import last_pass
 from . import lane as lanes
 
 RESULTS = ("pass", "changes", "needs-human", "noship", "needs-mouse")
@@ -80,7 +79,8 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		raise Die("only QA may give needs-mouse")
 	if station in CHECKED and not FULL_SHA.fullmatch(reviewed):
 		raise Die(f"a {station} verdict needs the commit the run checked (the PR's HEAD read when the run started) as its "
-			f"5th argument, a full SHA; got '{reviewed}'. No verdict written.")
+			f"5th argument, a full SHA; got '{reviewed}'. No verdict written. Do not read HEAD again now: "
+			"without the value read at the start, end the run without a verdict.")
 	text = _report(report)
 	if station in NEEDS_LINE:
 		needs.require(text, "the report")
@@ -115,7 +115,8 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 	alert = ""  # the reason for the owner's alert when the PR moves to needs-human
 	if result == "pass":
 		nxt = NEXT_STAGE.get(station, "approved")
-		if station == "review" and last_pass(earlier, "qa") == change.head_sha:
+		qa = [(v.result, v.sha) for v in earlier if v.station == "qa"]
+		if station == "review" and qa[-1:] == [("pass", change.head_sha)]:
 			nxt = "approved"  # QA already passed this commit (ship sent it back for review's): no second QA run
 		_stage(tracker, forge, pr, item, nxt, nxt)
 	elif result == "changes":

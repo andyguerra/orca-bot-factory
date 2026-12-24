@@ -635,6 +635,13 @@ class QaAlreadyPassedTest(VerdictCase):
 		self.assertEqual("factory:approved", self.labels(7))
 		self.assertIn("factory:approved", self.gh.labels(12))
 
+	def test_a_commit_QA_rejected_after_passing_it_still_goes_to_QA(self):
+		head = self.pr("factory:review")
+		self.gh.add_comment(7, mark("qa", "pass", head))
+		self.gh.add_comment(7, mark("qa", "noship", head))
+		self.give("review", "pass")
+		self.assertEqual("factory:qa", self.labels(7))
+
 	def test_a_QA_pass_on_another_commit_still_goes_to_QA(self):
 		self.pr("factory:review")
 		self.gh.add_comment(7, mark("qa", "pass", self.gh.new_sha()))

@@ -149,16 +149,16 @@ How to use it for real (QA and the Reviewer, each in its own run):
 
 ## Reviewer · Gilfoyle · `reviewer`
 
-1. `factory/bin/factory next-pr review` prints the number of the oldest PR waiting for review (any size); that is `$n` below, and no output (exit 1) means no PR: stop. **Right away, before reading anything, record the commit you will check:** `sha=$(gh pr view $n -R <repo> --json headRefOid --jq .headRefOid)` (`<repo>` is `FACTORY_REPO` in `factory/config.sh`), and check that commit (`git diff origin/main...$sha` after `gh pr checkout $n`). The verdict covers only `$sha`: when the PR's HEAD has moved by then, `factory verdict` writes nothing, logs `stale-sha`, and the PR keeps its stage to be checked again on the new HEAD (#158). `factory still-mine` before each heavy step (`factory/RUN-line.md`); exit 1 means stop with `NO_REPLY`.
+1. `factory/bin/factory next-pr review` prints the number of the oldest PR waiting for review (any size); that is `$n` below, and no output (exit 1) means no PR: stop. Right away read the commit you will check, `<sha>` below (`factory/RUN-line.md`, "the commit you check"), and check that one (`git diff origin/main...<sha>` after `gh pr checkout $n`). `factory still-mine` before each heavy step (`factory/RUN-line.md`); exit 1 means stop with `NO_REPLY`.
 2. Read the issue (scenarios, approved architecture: see Builder step 4 for where it is), `gh pr diff $n`, the files involved.
 3. Check: wrong logic, edge cases, scope drifting from the spec, dead code, data deletion, violations of AGENTS.md. **Architecture drift**: the diff touches anything on the `needs:arch` list (§Navigator step 2) while the issue has no `needs:arch`, or differs from the approved note → `needs-human`.
 4. Tests: require them only where §Builder step 5 asks for them. Do not argue style, do not audit security (Gilfoyle does that in the weekly `security` run).
 5. Only when the PR is in the **use it now** tier (section above; batch-tier work is left to QA batch): `gh pr checkout $n` and use it for real from an engineer's eye: does it behave as the code intends, are there errors in the logs, jank or slowness, edge cases the code leaves open. Record and comment as in the section above.
-6. Write the report to a temporary file: each defect with `file:line`, why it is wrong, how to fix it; the real-use part (if any) with images or clips and comments. Then `factory/bin/factory verdict $n review pass|changes|needs-human <file> $sha`. A pass on a commit QA has already passed goes straight to `approved`.
+6. Write the report to a temporary file: each defect with `file:line`, why it is wrong, how to fix it; the real-use part (if any) with images or clips and comments. Then `factory/bin/factory verdict $n review pass|changes|needs-human <file> <sha>`. A pass on a commit QA has already passed goes straight to `approved`.
 
 ## QA · Big Head · `qa`
 
-1. `factory/bin/factory next-pr qa` prints the number of the oldest PR waiting for QA (any size); that is `$n` below, and no output (exit 1) means no PR: stop. Right away record the commit you will check, `$sha`, as in §Reviewer step 1, and check that commit. Put the PR in one of the three tiers (section above) and write the tier and the reason at the top of the report. `factory still-mine` before each heavy step (`factory/RUN-line.md`); exit 1 means stop with `NO_REPLY`.
+1. `factory/bin/factory next-pr qa` prints the number of the oldest PR waiting for QA (any size); that is `$n` below, and no output (exit 1) means no PR: stop. Right away read the commit you will check, `<sha>` below (`factory/RUN-line.md`, "the commit you check"), and check that one. Put the PR in one of the three tiers (section above) and write the tier and the reason at the top of the report. `factory still-mine` before each heavy step (`factory/RUN-line.md`); exit 1 means stop with `NO_REPLY`.
 2. **Batch** or **not needed:** read the diff and the issue, check each criterion, look at the gate, conclude. Do not run the app. Batch tier: label the PR `qa:batch`.
 3. **Use it now:** `gh pr checkout $n`, run the app isolated, and use it like a user as described above: each scenario in the issue, then the hidden scenarios in `$STATE/qa/holdout-<issue>.md`, then explore like a newcomer (first encounter, wrong input, rapid clicking, hide/show, restart, no network). Record each scenario, capture the moments worth noting, comment under every image or clip.
 3a. **The real mouse, only with the owner's consent for each run.** A scenario that only works with the real mouse (the window reports `background_unavailable`, a real pointer hover is needed) must not pass on a headless test.
@@ -179,7 +179,7 @@ One real-use run for all the small work in the `qa:batch` queue, on the latest `
 
 ## Shipper · Laurie · `shipper`
 
-- At :25 and :55: `factory ship` (merges a PR only when its HEAD is the SHA that review's and QA's last `pass` verdicts both name, or review's alone with `qa:skip`, or that SHA plus clean merges of main, and the gate is green on that HEAD; `factory/py/line/ship.py`).
+- At :25 and :55: `factory ship` (merges a PR only when its HEAD is the commit QA's last `pass` names and review's last `pass` covers, or review's alone with `qa:skip`; clean merges of main on top of a passed commit keep its pass, and the gate is green on that HEAD; `factory/py/line/ship.py`).
 - 21:00 every day: `factory digest` (posts the digest to the digest issue).
 - 21:30 every day: `factory/bin/release.sh` runs `FACTORY_RELEASE` (`factory/config.sh`); empty means no release (`factory/roles/shipper.md`).
 
