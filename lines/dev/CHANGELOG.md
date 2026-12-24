@@ -1,5 +1,5 @@
 # Factory changelog
-Each change is recorded by its builder: date · why (which run/feedback) · what changed · how it is measured · result after 5 runs (written in by a builder, from the Improver's results issue).
+Each change is recorded by its builder: date · why (which run/feedback) · what changed · how it is measured. The result after 5 runs is not in the entry: the Improver posts it as a comment headed `### Result after 5 runs` on the issue the entry names (`(#<issue>)`).
 
 **New entries (since 2026-11-29) live in `factory/changelog/`, one file per change `<YYYY-MM-DD>-<issue>.md`** (file name order is the right order). This file only keeps the history up to 2026-11-29, written in Vietnamese at the time; no PR adds entries to it any more.
 
