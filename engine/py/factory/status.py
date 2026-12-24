@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import datetime
+import sys
 from pathlib import Path
 from typing import Callable
 
@@ -27,7 +28,8 @@ def status(ctx: Context, orca: Orca) -> dict:
 	automations = None
 	try:
 		listing = orca.automations() if main else None
-	except OSError:  # no orca on this machine
+	except OSError as e:  # no orca on this machine, or one the engine does not start
+		print(f"factory: status: could not run Orca: {e}", file=sys.stderr)
 		listing = None
 	if listing is not None:
 		found = {o["name"]: o for o in walk(listing) if isinstance(o.get("name"), str) and o.get("id") is not None}
