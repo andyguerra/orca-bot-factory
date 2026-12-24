@@ -38,6 +38,7 @@ shipper|merged|pr#1|ship merged done
 shipper|blocked:merge|pr#1|ship blocked ship
 shipper|item-not-closed|issue#3|ship needs-human human
 nhip|lease-skipped|review|schedule skipped -
+nhip|failed|ship|schedule failed -
 jared|posted|issue#3|ops info -
 propose|proposed|issue#4|ops opened -
 """

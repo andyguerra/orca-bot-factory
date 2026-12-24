@@ -38,10 +38,10 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 		raise Die(f"could not move {kind} {id} to {stage}: {e}") from e
 	runlog.append(ctx, "stage", f"{kind}#{id}", stage, "0", why)
 	if stage == "needs-human":
-		notify.needs_human(id, why, **({"link": work[0], "title": work[1]} if work else {}))
+		notify.needs_human(ctx, f"{kind}#{id}", id, why, **({"link": work[0], "title": work[1]} if work else {}))
 	elif work and "needs-human" in work[3]:
 		for link in dict.fromkeys((work[0], work[2])):  # ship flags a change on its own link when its item mark is wrong (#104)
-			notify.left_needs_human(link, stage)
+			notify.left_needs_human(ctx, link, stage)
 	if kind == "issue" and work and "idea" in work[3] and stage != "idea":
 		notify.left_idea(work[0], stage)
 	return 0

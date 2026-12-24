@@ -15,6 +15,9 @@ from . import host
 LAUNCHER = "factory.cmd" if host.WINDOWS else "factory"  # what a run types: Codex on Windows runs PowerShell, which cannot run `factory`
 
 
+SCRIPT = "script"  # the chain `script:-`: no model; the task column is the `factory` command that does the whole job (#163)
+
+
 @dataclass(frozen=True)
 class Link:
 	"""One model of a station's fallback chain: `label:model`. The labels fable and codex are checked for limits."""
@@ -34,6 +37,10 @@ class Station:
 	precheck: tuple[str, ...]  # a script in factory/bin, or `factory <command>`, with its arguments; empty = always work
 	section: str
 	task: str  # "" = none
+
+	@property
+	def script(self) -> bool:
+		return self.chain[0].label == SCRIPT
 
 
 def _dash(s: str) -> str:
@@ -56,6 +63,8 @@ def _station(line: str) -> Station:
 	chain = tuple(Link(*p.split(":", 1)) if ":" in p else Link(p, p) for p in f[3].split(",") if p)
 	if not chain:
 		raise ValueError(f"station {f[0]} has an empty model chain")
+	if any(c.label == SCRIPT for c in chain) and chain != (Link(SCRIPT, "-"),):
+		raise ValueError(f"station {f[0]} chain {f[3]!r}: a script station's chain is exactly script:-")
 	try:
 		grace = int(f[6])
 	except ValueError:
@@ -74,7 +83,7 @@ def load(path: Path) -> list[Station]:
 	return out
 
 
-def check(path: Path, known_precheck: Callable[[tuple[str, ...]], bool]) -> list[str]:
+def check(path: Path, known_precheck: Callable[[tuple[str, ...]], bool], known_command: Callable[[str], bool]) -> list[str]:
 	"""Every problem of the table, one `line N: problem` each; [] when the scheduler and setup-bots can use it."""
 	out: list[str] = []
 	keys: set[str] = set()
@@ -91,6 +100,8 @@ def check(path: Path, known_precheck: Callable[[tuple[str, ...]], bool]) -> list
 			out.append(f"line {n}: station {st.key} schedule {st.cron!r} is not a 5-field cron expression")
 		if st.precheck and not known_precheck(st.precheck):
 			out.append(f"line {n}: station {st.key} precheck {' '.join(st.precheck)!r} is neither a script in factory/bin nor a factory command")
+		if st.script and not known_command(st.task.partition(" ")[0]):
+			out.append(f"line {n}: station {st.key} task {st.task!r} is not a factory command, which a script station runs")
 	return out
 
 

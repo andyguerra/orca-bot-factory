@@ -123,7 +123,8 @@ Every scheduled job is one row of `factory/stations.tsv`: which bot runs it, on 
 which models, and which script decides whether there is work at all. The `chain` column lists models
 in order of preference: `fable:claude-fable-5-2,codex:gpt-6.2-astra,opus:opus` means Fable, then GPT
 through Codex when Fable is out of limit, then Opus. **Without Codex, remove the `codex:` entries.**
-A chain may be a single model.
+A chain may be a single model. The chain `script:-` means no model at all: the `task` column is the
+`factory` command to run (`ship`, `digest`).
 
 ## 6. Adapt it to your project
 
