@@ -1,8 +1,9 @@
 """ship: the Shipper merges the changes at `approved` when the gate is green on that exact HEAD. It never merges any other change.
 
-The approved commit is the SHA that review's last `pass` verdict and QA's last `pass` verdict both name (#158), or review's
-alone for a change labeled `qa:skip`. Setting `approved` by hand cannot merge a HEAD that has no such verdicts. The merge
-itself is pinned to the commit that was checked: if the HEAD moves midway, nothing merges.
+The approved commit is the one QA's last `pass` verdict names, when review's last `pass` names it too, or names a commit it
+only adds clean merges of the base to (`carried`) (#158); for a change labeled `qa:skip`, the one review's names. Setting
+`approved` by hand cannot merge a HEAD that has no such verdicts. The merge itself is pinned to the commit that was checked:
+if the HEAD moves midway, nothing merges.
 """
 from __future__ import annotations
 
@@ -25,14 +26,15 @@ def last_pass(verdicts: list[Verdict], station: str) -> str:
 	return passes[-1].sha or "" if passes else ""
 
 
-def approved_sha(change: Change, comments: list[Comment]) -> str:
-	"""The commit review and QA both passed last, review's alone with `qa:skip`; "" when there is none. Only a comment that
-	opens with the mark counts."""
+def approved_sha(ctx: Context, forge: Forge, change: Change, comments: list[Comment]) -> str:
+	"""The commit QA passed last, if review's last pass covers it (the same commit, or `carried` to it); review's alone with
+	`qa:skip`; "" when there is none. Only a comment that opens with the mark counts."""
 	verdicts = verdicts_in(comments)
 	review = last_pass(verdicts, "review")
 	if "qa:skip" in change.flags:
 		return review
-	return review if review == last_pass(verdicts, "qa") else ""
+	qa = last_pass(verdicts, "qa")
+	return qa if review == qa or (qa and carried(ctx, forge, change, review, qa)) else ""
 
 
 def carried(ctx: Context, forge: Forge, change: Change, approved: str, head: str) -> bool:
@@ -108,7 +110,7 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 			link=own_link, title=own_title)
 		return f"PR={id} BLOCKED merge would close another issue"
 	sha = change.head_sha
-	approved = approved_sha(change, forge.comments(id))
+	approved = approved_sha(ctx, forge, change, forge.comments(id))
 	if approved != sha and carried(ctx, forge, change, approved, sha):
 		forge.comment(id, f"HEAD {_twelve(sha)} is the approved commit {_twelve(approved)} plus clean merges of `{base}` only "
 			"(merged by git, no hand edits): the approval stands; only the gate must be green on this HEAD.")

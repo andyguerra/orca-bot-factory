@@ -232,7 +232,7 @@ class DecidingStationTest(ShipCase):
 
 	def test_an_old_verdict_without_sha_does_not_merge(self):
 		"""(d) old verdict without sha=: no merge | ...back to review"""
-		self.pr(A, comments=[mark("qa", "pass")])
+		self.pr(A, comments=[mark("review", "pass", A), mark("qa", "pass")])
 		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 		self.assertIn("factory:review", self.labels())
 		self.assertIn("no SHA found in the verdict", self.review_comments()[0])
@@ -489,6 +489,19 @@ class CarriedTest(ShipCase):
 
 	def test_a_commit_the_repository_does_not_have_needs_re_review(self):
 		self.assertEqual("PR=7 BLOCKED head not approved", self.decide(B, approved=A))
+
+	def test_a_clean_main_merge_between_the_review_pass_and_the_QA_pass_merges(self):
+		"""#158: review passed P, main was merged cleanly while the PR waited at qa, QA passed the merge"""
+		self.pr(self.MG, comments=[mark("review", "pass", self.P), mark("qa", "pass", self.MG)])
+		self.assertEqual("PR=7 MERGED", self.only())
+
+	def test_any_other_commit_between_the_review_pass_and_the_QA_pass_needs_re_review(self):
+		for name in ("X", "EVIL", "SIDE"):
+			with self.subTest(name):
+				self.setUp()
+				sha = getattr(self, name)
+				self.pr(sha, comments=[mark("review", "pass", self.P), mark("qa", "pass", sha)])
+				self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 
 
 class CarriedLimitTest(ShipCase):
