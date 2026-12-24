@@ -90,6 +90,14 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 		notify.needs_human(id, f"PR's item mark names {change.item} but its branch {change.branch} names {named or 'no item'}; "
 			f"not merged, so the wrong item is not closed. {fix}", link=own_link, title=own_title)
 		return f"PR={id} BLOCKED item mark is not the branch's item"
+	others = [n for n in forge.closes(id) if n != named]
+	if others:  # a closing word in the body, or an issue linked in the sidebar
+		forge.set_stage(id, "needs-human")
+		runlog.append(ctx, "shipper", ref, "blocked:closes-other")
+		notify.needs_human(id, f"merging this PR would also close {', '.join('#' + n for n in others)}, not only its item {named}; "
+			"not merged, so no other issue is closed. Send it to rework: reword the summary, or unlink the issue in the PR's sidebar",
+			link=own_link, title=own_title)
+		return f"PR={id} BLOCKED merge would close another issue"
 	sha = change.head_sha
 	approved = approved_sha(change, forge.comments(id))
 	if approved != sha and carried(ctx, forge, change, approved, sha):

@@ -8,10 +8,14 @@ import contextlib
 import functools
 import io
 import json
+import math
 import os
+import random
 import shutil
 import subprocess
 import unittest
+from collections import Counter
+from pathlib import Path
 from unittest import mock
 
 from factory import host
@@ -320,6 +324,45 @@ class GitleaksGitDirRefused(LeakMixin, unittest.TestCase):
 		self.assertIn("scanner error: git does not accept the log options", self.out)
 
 
+class GitleaksIgnoreFileInGitDir(LeakMixin, unittest.TestCase):
+	name = "gitleaks/ignore file in the git directory"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+		ignore = RIG.root / ".git/.gitleaksignore"
+		ignore.write_text("", encoding="utf-8")
+		cls.addClassCleanup(ignore.unlink)
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
+
+	def test_the_log_names_the_file(self):
+		self.assertIn("scanner error: the git directory holds a .gitleaksignore file", self.out)
+
+
+class GitleaksSettingsMissing(LeakMixin, unittest.TestCase):
+	"""Without the factory's settings for the pinned version (a version bump that forgot them) the gate stops."""
+	name = "gitleaks/settings missing"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+		patch = mock.patch.object(gate, "GITLEAKS_DEFAULTS", RIG.repo.tmp / f"gitleaks-{gitleaks.VERSION}.toml")
+		patch.start()
+		cls.addClassCleanup(patch.stop)
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
+
+	def test_the_log_names_the_settings(self):
+		self.assertIn(f"scanner error: the factory's settings for gitleaks {gitleaks.VERSION} are missing", self.out)
+
+
 # Built in pieces so this file holds no key-shaped literal.
 REAL_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
 # CI sets this: a missing gitleaks there is a broken install, so the real-gitleaks tests fail instead of skipping (#82).
@@ -413,8 +456,148 @@ class RealGitleaksUntrackedIgnoreFile(RealGitleaksOwn, unittest.TestCase):
 		ignore.write_text(f"{sha}:d.txt:aws-access-token:1\n", encoding="utf-8")
 
 
+class RealGitleaksBranchAttributes(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/branch attributes"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit(".gitattributes", "d.txt -diff\n", "attributes")
+		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+
+
+class RealGitleaksEveryPath(RealGitleaksOwn, unittest.TestCase):
+	"""Every file is scanned whatever its name, and the log names each one with its own commit."""
+	name = "gitleaks/every path"
+	paths = ("go.sum", "package-lock.json", "yarn.lock", "node_modules/x.txt", "x.png", "x.pdf", "gradle/verification-metadata.xml")
+
+	@classmethod
+	def plant(cls):
+		generic = "api_token = " + "Zx9qT4mKp7LwB2vN8rJd5hYc3G"
+		cls.commits = {p: RIG.commit(p, f'first line\naws_key = "{REAL_KEY}"\n{generic}\n', p) for p in cls.paths}
+
+	def test_the_log_names_each_file_and_commit(self):
+		log = all_gate_logs()
+		for path, commit in self.commits.items():
+			with self.subTest(path):
+				self.assertIn(f"RuleID:      aws-access-token\nFile:        {path}\nCommit:      {commit}\n", log)
+				self.assertIn(f"RuleID:      generic-api-key\nFile:        {path}\nCommit:      {commit}\n", log)
+
+
+class RealGitleaksKeyOnAnExemptLine(RealGitleaksOwn, unittest.TestCase):
+	"""A key on the line of a public value that the scan lets through is still found."""
+	name = "gitleaks/key on an exempt line"
+
+	@classmethod
+	def plant(cls):
+		token = "Zx9qT4mKp7" + "LwB2vN8rJd5hYc3G"
+		checksum = f"api_token={token} v1.0.0 h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n"
+		files = {
+			"gradle/verification-metadata.xml": '<trusted-key id="' + "0057FBD7F284A1C1B4F1E891EE6E41E5483F557D"
+				+ f'" group="org.example" api_token="{token}"/>\n',
+			"gradle.lockfile": 'org.slf4j:slf4j-api:2.0.17=' + f'spotbugsSlf4j api_token="{token}"\n',
+			"go.sum": checksum,
+			"go.work.sum": checksum,
+		}
+		cls.commits = {path: RIG.commit(path, text, path) for path, text in files.items()}
+
+	def test_the_log_names_each_file_and_commit(self):
+		log = all_gate_logs()
+		for path, commit in self.commits.items():
+			with self.subTest(path):
+				self.assertIn(f"RuleID:      generic-api-key\nFile:        {path}\nCommit:      {commit}\n", log)
+
+
+class RealGitleaksTokenBesideExamples(RealGitleaksOwn, unittest.TestCase):
+	"""A file whose published example tokens the scan lets through is still scanned for any other token."""
+	name = "gitleaks/token beside examples"
+	marker = "Zx9qT4mKp7LwB2vN8rJd" + "5hYc3GsF6aQe1UiX"
+	path = "@octokit/auth-token/README.md"
+
+	@classmethod
+	def plant(cls):
+		cls.commits = {rule: RIG.commit(cls.path, f"{prefix}{cls.marker}\n", rule)
+			for rule, prefix in (("github-pat", "ghp_"), ("github-app-token", "ghs_"))}
+
+	def test_the_log_names_each_rule_and_commit(self):
+		log = all_gate_logs()
+		for rule, commit in self.commits.items():
+			with self.subTest(rule):
+				self.assertIn(f"RuleID:      {rule}\nFile:        {self.path}\nCommit:      {commit}\n", log)
+
+
+class RealGitleaksNoPrefix(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/diff.noprefix"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "diff.noprefix", "true")
+		cls.addClassCleanup(RIG.git, "config", "--unset", "diff.noprefix")
+		RIG.commit("sub/d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+
+	def test_the_run_names_the_whole_path(self):
+		self.assertRegex(self.out, r"(?m)^File:\s+sub/d\.txt$")
+
+
+class RealGitleaksTextconv(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/textconv"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "diff.other.textconv", "echo other #")
+		cls.addClassCleanup(RIG.git, "config", "--remove-section", "diff.other")
+		attributes = RIG.root / ".git/info/attributes"
+		attributes.parent.mkdir(exist_ok=True)
+		attributes.write_text("d.txt diff=other\n", encoding="utf-8")
+		cls.addClassCleanup(attributes.unlink)
+		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+
+
+class RealGitleaksBinaryFile(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/binary file"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("d.dat", f'aws_key = "{REAL_KEY}"\n\0\n', "d")
+
+
+class RealGitleaksRootCommit(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/root commit"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "log.showRoot", "false")
+		cls.addClassCleanup(RIG.git, "config", "--unset", "log.showRoot")
+		RIG.git("checkout", "-q", "--orphan", "other-root")
+		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		RIG.git("checkout", "-q", "-f", "factory/test")
+		RIG.git("merge", "-q", "--allow-unrelated-histories", "-s", "ours", "-m", "merge", "other-root")
+
+
+def _entropy(text: str) -> float:
+	return -sum(n / len(text) * math.log2(n / len(text)) for n in Counter(text).values())
+
+
+class RealGitleaksLargeHunk(unittest.TestCase):
+	def test_a_key_on_any_line_of_a_large_hunk_is_found(self):
+		binary = real_gitleaks()
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		rng = random.Random(116)
+		keys = set()
+		while len(keys) < 50_000:
+			key = "AKIA" + "".join(rng.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", k=16))
+			if _entropy(key) >= 3.3:
+				keys.add(key)
+		RIG.commit("go.sum", "".join(f"k = {key}\n" for key in sorted(keys)), "sums")
+		gitdir = Path(RIG.git("rev-parse", "--absolute-git-dir").strip())
+		r = gate.run_gitleaks(binary, gitdir, [*gate.GITLEAKS_LOG_OPTS, "origin/main..HEAD"])
+		self.assertEqual(1, r.returncode)
+		self.assertEqual(len(keys), len({f["StartLine"] for f in json.loads(r.stdout) if f["RuleID"] == "aws-access-token"}))
+
+
 class RealGitleaksLinkedWorktree(unittest.TestCase):
 	def test_a_bot_run_s_linked_worktree_is_scanned(self):
+		binary = real_gitleaks()
 		RIG.reset()
 		RIG.fresh_branch("factory/test")
 		sha = RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
@@ -422,7 +605,7 @@ class RealGitleaksLinkedWorktree(unittest.TestCase):
 		linked = RIG.repo.tmp / "linked"
 		RIG.git("worktree", "add", "-q", "--detach", str(linked), "factory/test")
 		self.addCleanup(RIG.git, "worktree", "remove", "--force", str(linked))
-		self.assertEqual(1, gate.scan_secrets(linked, "main", real_gitleaks())[0])
+		self.assertEqual(1, gate.scan_secrets(linked, "main", binary)[0])
 
 
 class RealGitleaksSecret(LeakMixin, unittest.TestCase):
@@ -456,6 +639,71 @@ class RealGitleaksClean(unittest.TestCase):
 		RIG.commit("clean.txt", "nothing to see\n", "clean")
 		rc, out, why = run_gate(binary)
 		self.assertEqual((0, ""), (rc, why), out)
+
+	def assert_clean(self, files: dict, commits: int = 1):
+		binary = real_gitleaks()
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		items = list(files.items())
+		size = -(-len(items) // commits)
+		for i in range(commits):
+			for path, text in items[i * size:(i + 1) * size]:
+				RIG.write(path, text)
+			RIG.git("add", "-A")
+			RIG.git("commit", "-q", "-m", f"c{i}")
+		self.assertEqual((0, ["== secret scan (before push)"]), gate.scan_secrets(RIG.root, "main", binary))
+
+	def test_ordinary_lock_files_and_images_are_clean(self):
+		# Values shaped like those of ordinary files, in pieces so that they do not match here.
+		self.assert_clean({
+			"go.sum": "golang.org/x/net v0.38.0 h1:" + "vRMAPTMaeGqVhG5QyLJHqNDwecKTomGeqbnfZyKlBI8=\n"
+				"golang.org/x/oauth2 v0.37.0 h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n"
+				"golang.org/x/oauth2 v0.37.0/go.mod h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n",
+			"go.work.sum": "golang.org/x/oauth2 v0.37.0 h1:" + "JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=\n",
+			"gradle.lockfile": "# This is a Gradle generated file for dependency locking.\n"
+				"org.apache.logging.log4j:log4j-api:2.26.1=" + "spotbugs\n"
+				"org.slf4j:slf4j-api:2.0.17=" + "compileClasspath,spotbugsSlf4j\n"
+				"org.slf4j:slf4j-api:2.0.18=" + "spotbugs\nempty=annotationProcessor\n",
+			"node_modules/@octokit/auth-token/README.md": 'createTokenAuth("ghp_' + 'PersonalAccessToken01245678900000000");\n'
+				'createTokenAuth("ghs_' + 'InstallallationOrActionToken00000000");\n'
+				'createTokenAuth("ghu_' + 'InstallationUserToServer000000000000");\n',
+			"gradle/verification-metadata.xml": "<trusted-keys>\n"
+				'  <trusted-key id="' + '0057FBD7F284A1C1B4F1E891EE6E41E5483F557D" group="org.example"/>\n'
+				'  <trusted-key id="' + '0057fbd7f284a1c1b4f1e891ee6e41e5483f557d" group="org.example"/>\n'
+				'  <ignored-key id="' + '0057FBD7F284A1C1B4F1E891EE6E41E5483F557D" reason="Key couldn\'t be downloaded"/>\n</trusted-keys>\n',
+			"package-lock.json": json.dumps({"packages": {"node_modules/js-tokens": {"version": "4.0.0",
+				"resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz", "integrity": "sha512-" + "RdJUflcE3cUzKiMqQgsCu06" * 3 + "=="}}}, indent=2),
+			"yarn.lock": 'js-tokens@^4.0.0:\n  version "4.0.0"\n  resolved "https://registry.yarnpkg.com/js-tokens/-/js-tokens-4.0.0.tgz#' + "19203fb59991df98e3a287050d4647cdeaf32499" + '"\n'
+				"  integrity sha512-" + "RdJUflcE3cUzKiMqQgsCu06" * 3 + "==\n",
+			"Pipfile.lock": json.dumps({"default": {"django": {"hashes": ["sha256:" + "4a2b6e3f" * 8], "version": "==5.0.1"}}}, indent=4),
+			"x.png": b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 40,
+		})
+
+	def test_the_factory_s_own_gitleaks_settings_are_clean(self):
+		# The rig's main already holds factory/, so the copy goes elsewhere.
+		self.assert_clean({f"settings/{gate.GITLEAKS_DEFAULTS.name}": gate.GITLEAKS_DEFAULTS.read_bytes()})
+
+	def test_a_secret_is_not_made_of_two_files(self):
+		"""The end of one file's lines and the start of another's are not read as one line, in one commit or two (git lists
+		the newer commit, with the a-files, first)."""
+		files = {"b.txt": "Kx7Qm2Lp9Rt4Vw8Yz3Bn6Cd5Fg\n", "config/b.lock": "sha512-" + "RdJUflcE3cUzKiMqQgsCu06" * 3 + "==\n",
+			"a.yml": "name: demo\n  secret:\n", "config/a.env": "HOST=example.test\nTOKEN=\n"}
+		for commits in (1, 2):
+			with self.subTest(commits=commits):
+				self.assert_clean(files, commits)
+
+	def test_a_branch_that_only_removes_a_key_is_clean(self):
+		binary = real_gitleaks()
+		RIG.reset()
+		main = RIG.git("rev-parse", "main").strip()
+		self.addCleanup(RIG.git, "push", "-q", "-f", "origin", "main")
+		self.addCleanup(RIG.git, "checkout", "-q", "-f", "-B", "main", main)
+		RIG.git("checkout", "-q", "-f", "main")
+		RIG.commit("yarn.lock", f'aws_key = "{REAL_KEY}"\nkept\n', "key on main")
+		RIG.git("push", "-q", "origin", "main")
+		RIG.fresh_branch("factory/test")
+		RIG.commit("yarn.lock", "kept\n", "remove")
+		self.assertEqual(0, gate.scan_secrets(RIG.root, "main", binary)[0])
 
 
 class CleanBranch(unittest.TestCase):
