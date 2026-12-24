@@ -315,6 +315,12 @@ class GateAndMergeTest(ShipCase):
 		self.assertEqual(["PR=9 MERGED", "PR=4 MERGED"], self.ship())
 		self.assertFalse(self.merged(5))
 
+	def test_the_newer_PR_of_a_high_priority_issue_merges_first(self):
+		self.gh.add_issue(number=5, labels=["factory:approved", "priority:high"])
+		self.pr(A, comments=passed(A), number=10)
+		self.pr(B, comments=passed(B), number=20, branch="factory/5-work", body=NAMED.replace("3", "5"))
+		self.assertEqual(["PR=20 MERGED", "PR=10 MERGED"], self.ship())
+
 	def test_nothing_approved_prints_nothing(self):
 		self.assertEqual([], self.ship())
 

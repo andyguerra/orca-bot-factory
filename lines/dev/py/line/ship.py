@@ -15,6 +15,8 @@ from factory.errors import Usage
 from factory.ports import (ITEM_MARK, Change, CheckState, Comment, Forge, MergeResult, Refused, Tracker, Unverified,
 	Verdict, branch_item, verdicts_in)
 
+from .next_pr import in_queue_order
+
 SHA = re.compile(r"[0-9a-f]{40}")
 MAX_CARRY_STEPS = 20
 
@@ -178,7 +180,7 @@ def _to_review(tracker: Tracker, forge: Forge, change: Change) -> None:
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	if args:
 		raise Usage("ship")
-	for listed in forge.query("approved"):
+	for listed in in_queue_order(tracker, forge.query("approved")):
 		print(ship_one(ctx, tracker, forge, listed.id), flush=True)
 	checkout = host.native_path(ctx.cfg.get("FACTORY_MAIN_CHECKOUT"))
 	if checkout:

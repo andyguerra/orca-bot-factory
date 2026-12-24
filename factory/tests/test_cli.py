@@ -205,6 +205,20 @@ class StationsCheckTest(unittest.TestCase):
 			"line 6: key qa is used twice",
 			"line 6: station qa precheck 'factory no-such-command x y' is neither a script in factory/bin nor a factory command"], self.check(bad))
 
+	def test_names_a_malformed_effort_cell(self):
+		rows = TABLE.splitlines()
+		good = rows[1].replace("\thigh\t", "\tmedium,rework:high\t")
+		bad = "\n".join([rows[0], good, *(good.replace("medium,rework:high", e).replace("qa\t", f"q{i}\t", 1)
+			for i, e in enumerate(["medium,high", "medium,rework:", ",rework:high", "medium, rework:high", "medium,rework:high,rework:max", "medium,rework:high:x"], 3))]) + "\n"
+		form = "is not <effort> or <effort>,<word>:<effort>,..."
+		self.assertEqual([
+			f"line 3: station q3 effort 'medium,high' {form}",
+			f"line 4: station q4 effort 'medium,rework:' {form}",
+			f"line 5: station q5 effort ',rework:high' {form}",
+			f"line 6: station q6 effort 'medium, rework:high' {form}",
+			"line 7: station q7 effort 'medium,rework:high,rework:max' names rework twice",
+			f"line 8: station q8 effort 'medium,rework:high:x' {form}"], self.check(bad))
+
 	def test_the_command_exits_1_with_the_problems_on_stdout(self):
 		import subprocess
 		import sys
@@ -243,6 +257,7 @@ class ReaderLeavesEarlyTest(unittest.TestCase):
 		from factory import host
 		with TempRepo() as r:
 			r.publish()
+			r.install_code()
 			launcher = r.factory / "bin" / ("factory.cmd" if host.WINDOWS else "factory")
 			p = subprocess.Popen([str(launcher), "start", "review"], cwd=r.tmp, env=r.fake_orca_env(), stdout=subprocess.PIPE,
 				stderr=subprocess.PIPE)
