@@ -31,10 +31,10 @@ class LeaseTest(unittest.TestCase):
 			st = r.ctx().state_dir
 			self.assertEqual(set(), lease.workspaces(st))
 			lease.write(st, "qa", 1000, 900, "auto-1", "codex")
-			lease.write(st, "ship", 1000, 900, "auto-2", "sonnet")  # not started: it names no workspace
+			lease.write(st, "ship", 1000, 900, "auto-2", "sonnet")
 			lease.start(st, lease.Token("qa", 1000), ws="bot-qa-1")
 			self.assertEqual({"bot-qa-1"}, lease.workspaces(st))
-			lease.start(st, lease.Token("qa", 1000))  # `factory lease start` by hand keeps the name
+			lease.start(st, lease.Token("qa", 1000))
 			self.assertEqual({"bot-qa-1"}, lease.workspaces(st))
 			lease.path(st, "ship").write_text("not json", encoding="utf-8")
 			self.assertIsNone(lease.workspaces(st))

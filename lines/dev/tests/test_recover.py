@@ -83,12 +83,10 @@ class RecoverTest(unittest.TestCase):
 		self.assertEqual([], self.gh.comments(7))
 
 	def beat(self, *after: timedelta) -> None:
-		"""A heartbeat of the scheduler at each time after the claim."""
 		for t in after:
 			awake.beat(self.ctx.state_dir, int((self.claimed + t).timestamp()), self.fail)
 
 	def test_after_the_computer_was_off_the_quiet_time_counts_from_the_return(self):
-		"""#228: off from 5 minutes after the claim until a day later"""
 		self.push_work()
 		day = timedelta(days=1)
 		self.beat(timedelta(minutes=5), day)

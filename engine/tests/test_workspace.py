@@ -225,7 +225,7 @@ class SweepTest(ScenarioTest):
 
 
 class HeldWorkspaceTest(ScenarioTest):
-	"""#228: the sweep leaves the workspace a lease names, however old; `factory cleanup <path>` does not ask."""
+	"""#228: the sweep leaves the workspace a lease names, however old."""
 
 	@classmethod
 	def setUpClass(cls):
@@ -233,7 +233,7 @@ class HeldWorkspaceTest(ScenarioTest):
 		state = r.ctx().state_dir
 		cls.held, cls.unnamed = add_worktree(r, "held"), add_worktree(r, "unnamed")
 		host.link_dir(fill(r.wt / ".targets" / "qa").parent, cls.held / "target")
-		for key, ws in (("qa", cls.held.name), ("ship", "")):  # ship's lease is older than the `ws` field
+		for key, ws in (("qa", cls.held.name), ("ship", "")):
 			lease.write(state, key, 1000, 900, "auto-1", "codex")
 			lease.start(state, lease.Token(key, 1000), ws=ws)
 		age(cls.held)

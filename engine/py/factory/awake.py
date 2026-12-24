@@ -1,7 +1,7 @@
 """The scheduler's heartbeat, <state>/nhip/awake: {"last", "back"}, epoch seconds. Every tick writes it, so a long gap
-between two ticks means nothing ran in between: the computer was off or asleep, or Orca was closed (#228). `back` is the
+between two ticks means the computer was off or asleep, or Orca was closed (#228). `back` is the
 first tick after the latest such gap. A limit on a scheduled run counts from the later of its own start and `back`, so a
-run that Orca brings back is not taken for dead. Only this module knows the file.
+run that Orca brings back is not taken for dead.
 """
 from __future__ import annotations
 

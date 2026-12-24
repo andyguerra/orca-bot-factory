@@ -1,5 +1,4 @@
-"""The scheduler's heartbeat, <state>/nhip/awake: when a gap between two ticks counts as the computer having been off (#228).
-What the lease limits do with it is in test_tick.py, recovery in the dev line's test_recover.py."""
+"""The scheduler's heartbeat, <state>/nhip/awake: when a gap between two ticks counts as the computer having been off (#228)."""
 from __future__ import annotations
 
 import json

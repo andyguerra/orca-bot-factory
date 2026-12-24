@@ -102,7 +102,7 @@ class Tick:
 		self.M = stations.native_main(cfg.get("FACTORY_MAIN_CHECKOUT"))
 		self.P = stations.project_name(self.M)
 		self.alarmed = False
-		self.back = 0  # when the computer was last back (awake.py), set by run()
+		self.back = 0
 		self._tz = None
 		self.table: dict[str, stations.Station] = {}  # every station of the table by key, set by slots()
 
@@ -162,7 +162,7 @@ class Tick:
 			try:
 				if seed:
 					return self._seed()
-				self.back = awake.beat(self.ctx.state_dir, self.now, self.err)  # first: a paused or failing tick beats too
+				self.back = awake.beat(self.ctx.state_dir, self.now, self.err)
 				return self._tick()
 			except TickError as e:
 				self.alarm(str(e))
@@ -311,7 +311,7 @@ class Tick:
 						self.err(f"could not remove run {id_} of {key}")
 			elif lim.get(model):
 				why = "limited"
-			elif started and st and d.get("session") and ran > CHAT_QUIET:  # so the quiet counts from `back` too
+			elif started and st and d.get("session") and ran > CHAT_QUIET:
 				idle = self.d.orca.chat_idle_since(st.bot, str(d["session"]))
 				if idle is not None and self.now - idle > CHAT_QUIET:
 					why = "ended"

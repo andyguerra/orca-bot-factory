@@ -86,7 +86,6 @@ class Rig:
 		return tick.Tick(self.ctx, self.deps(when, **over)).run(seed=seed)
 
 	def ticks(self, first: str, last: str, minutes: int = 5) -> None:
-		"""A tick every `minutes` from `first` to `last`: the computer stays on."""
 		for now in range(at(first), at(last) + 1, minutes * 60):
 			tick.Tick(self.ctx, self.deps(first, now=now)).run()
 
@@ -491,7 +490,7 @@ class LeaseTest(TickCase):
 
 
 class ComputerOffTest(TickCase):
-	"""#228: the computer is off from 09:20 to 10:00 the next day. Every limit on a run counts from the return."""
+	"""#228: the computer is off from 09:20 to 10:00 the next day."""
 
 	def setUp(self):
 		super().setUp()
@@ -499,7 +498,6 @@ class ComputerOffTest(TickCase):
 		self.r.orca.listing = {"result": {"automations": [{"id": "auto-old"}]}}
 
 	def off(self, started: bool = True) -> None:
-		"""A run dispatched at 09:10, ticks until 09:20, then nothing. A started run's chat was last active at 09:20."""
 		r = self.r
 		r.lease("qa", "2026-11-30 09:10", "codex")
 		if started:
@@ -511,12 +509,11 @@ class ComputerOffTest(TickCase):
 		self.assertEqual((True, 0, []), (self.r.has_lease("qa"), self.r.creates(), self.r.runs()))
 
 	def test_a_run_that_comes_back_between_the_first_and_the_second_tick_keeps_its_lease(self):
-		"""At the first tick its chat has been quiet for a day: with only the TTL counting from the return, `lease-ended`."""
 		r = self.r
 		self.off()
 		r.tick("2026-12-01 10:00")
 		self.assert_kept()
-		r.orca.idle_since = {}  # Orca resumed the chat: its turn runs
+		r.orca.idle_since = {}
 		r.ticks("2026-12-01 10:05", "2026-12-01 12:00")
 		self.assert_kept()
 
@@ -556,7 +553,6 @@ class ComputerOffTest(TickCase):
 		self.assertEqual(1, len(r.runs("lease-skipped")))
 
 	def test_a_pause_of_a_day_is_not_the_computer_being_off(self):
-		"""Paused ticks beat too, so the limit is the run's own: past it when the pause ends."""
 		r = self.r
 		self.off()
 		(r.N / "paused").touch()
