@@ -4,8 +4,6 @@ status `factory/checks` through the forge. Only this command writes that status.
 The secret scan runs BEFORE the first push, so no Git object leaves the machine while in doubt; a scanner error also stops it.
 It runs only the pinned gitleaks that `factory setup-gitleaks` installs (line/gitleaks.py); without it the gate stops (#78).
 Only masked facts are written (rule name, file, commit); never the matching line itself.
-
-One gate runs in a workspace at a time, and each run writes a log of its own (#196).
 """
 from __future__ import annotations
 
@@ -171,13 +169,6 @@ def _new_log(ctx: Context, sha: str) -> Path:
 			pass
 
 
-def _workspace_gone(repo: Path) -> bool:
-	"""Whether the workspace was deleted under the gate. On Windows the emptied folder stays while a gate runs in it (#138), so
-	this looks for the files Git tracks there, all present when the gate started."""
-	missing = host.git(repo, "ls-files", "--deleted")
-	return not (repo / ".git").exists() or missing.returncode != 0 or bool(missing.stdout.strip())
-
-
 def keep_fail_log(ctx: Context, log: Path) -> Path:
 	"""Copy a failed run's (masked) log to its own file named by SHA and failure time, so a rerun does not overwrite it. Keeps the newest 20."""
 	kept = log.with_name(f"{log.stem}-fail-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.log")
@@ -236,10 +227,10 @@ def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
 	if pushed.returncode != 0:
 		raise Die(f"could not push {branch}: {(pushed.stderr or pushed.stdout).strip()}")
 	try:
-		green = forge.check(sha) == CheckState.SUCCESS
+		already_passed = forge.check(sha) == CheckState.SUCCESS
 	except Unverified as e:
 		raise Die(f"could not read the gate status on {sha}: {e}") from e
-	if not green:  # a commit that passed stays green unless this run fails it
+	if not already_passed:  # it stays green unless this run fails it
 		_post(forge, sha, CheckState.PENDING, "verify.sh running on the machine")
 	with open(log, "ab") as out:
 		out.write(f"== {VERIFY}\n".encode())
@@ -251,7 +242,7 @@ def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
 		runlog.append(ctx, "gate", sha, "pass")
 		print(f"GATE=pass LOG={log.as_posix()}")
 		return 0
-	if _workspace_gone(repo):
+	if not (repo / ".git").exists():  # deleted by cleanup; on Windows the emptied folder itself stays while a gate runs in it (#138)
 		with open(log, "ab") as out:
 			out.write(f"the workspace is gone: {repo} was deleted while verify.sh ran, so this run says nothing about the commit\n".encode())
 		kept = keep_fail_log(ctx, log)

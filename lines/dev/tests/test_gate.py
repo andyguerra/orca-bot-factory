@@ -824,8 +824,7 @@ class OverlappingGatesTest(unittest.TestCase):
 		self.sha = RIG.commit("tools/dev/verify.sh", WAITING_VERIFY + f"# {self._testMethodName}\n", self._testMethodName)
 		self.gitleaks = passing_gitleaks()
 
-	def second_workspace(self) -> Path:
-		"""Another workspace on the same commit."""
+	def second_workspace_on_the_commit(self) -> Path:
 		path = RIG.repo.tmp / "other-workspace"
 		RIG.quietly("push", "-q", "origin", "--delete", "factory/test-other")
 		RIG.git("worktree", "add", "-q", "-B", "factory/test-other", str(path), self.sha)
@@ -867,7 +866,6 @@ class OverlappingGatesTest(unittest.TestCase):
 		return (self.signals / f"{who}.out").read_text(encoding="utf-8", errors="replace")
 
 	def reported_log(self, who: str) -> Path:
-		"""The log the gate's result line names."""
 		return Path(re.findall(r"^GATE=(?:pass|fail:\S+) LOG=(.+)$", self.out(who), re.M)[-1])
 
 	def states(self) -> list[str]:
@@ -879,7 +877,7 @@ class OverlappingGatesTest(unittest.TestCase):
 	def test_two_workspaces_on_one_commit_each_keep_their_own_log(self):
 		a = self.start("a")
 		self.wait_for("a", "up")
-		b = self.start("b", self.second_workspace())
+		b = self.start("b", self.second_workspace_on_the_commit())
 		self.wait_for("b", "up")
 		self.assertEqual(0, self.finish("a", a), self.out("a"))
 		self.assertEqual(1, self.finish("b", b, "bad"), self.out("b"))
@@ -892,7 +890,7 @@ class OverlappingGatesTest(unittest.TestCase):
 	def test_a_second_gate_in_a_workspace_is_refused_and_touches_nothing(self):
 		a = self.start("a")
 		self.wait_for("a", "up")
-		started = re.fullmatch(rf"GATE=started {self.sha[:12]} LOG=(.+)\n", self.out("a"))  # in the file while the gate still runs
+		started = re.fullmatch(rf"GATE=started {self.sha[:12]} LOG=(.+)\n", self.out("a"))
 		self.assertTrue(started, self.out("a"))
 		before = (all_gate_logs(), self.states(), self.results())
 		b = self.start("b")
@@ -915,7 +913,7 @@ class OverlappingGatesTest(unittest.TestCase):
 	def test_a_gate_whose_workspace_is_deleted_leaves_the_check_green(self):
 		"""Cleanup empties the folder and cannot remove it while the gate runs in it (#138)."""
 		self.assertEqual(0, self.finish("a", self.start("a")), self.out("a"))
-		other = self.second_workspace()
+		other = self.second_workspace_on_the_commit()
 		b = self.start("b", other)
 		self.wait_for("b", "up")
 		for child in other.iterdir():
