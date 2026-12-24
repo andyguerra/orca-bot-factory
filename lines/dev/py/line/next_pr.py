@@ -2,6 +2,8 @@
 given (S: `size:S`, M: any other); exit 1 when there is none. The precheck of the Reviewer, QA and the Shipper."""
 from __future__ import annotations
 
+import sys
+
 from factory import workspace
 from factory.context import Context
 from factory.errors import Die, Usage
@@ -27,7 +29,8 @@ def in_queue_order(tracker: Tracker, changes: list[Change]) -> list[Change]:
 		return changes
 	try:
 		priority = {i.id: i.priority for i in tracker.query(trusted_only=False)}
-	except Unverified:
+	except Unverified as e:
+		print(f"factory: {e}", file=sys.stderr)
 		priority = {}
 	return sorted(changes, key=lambda c: change_queue_key(c, priority.get(branch_item(c.branch) or c.item, Priority.NORMAL)))
 

@@ -134,6 +134,20 @@ class NextPrTest(unittest.TestCase):
 		self.gh.items[10]["state"] = "closed"
 		self.assertEqual("11", self.next_pr("review")[1])
 
+	def test_a_pr_with_no_issue_waits_behind_a_newer_high_priority_one_but_not_behind_a_newer_normal_one(self):
+		for priority, first in (("priority:high", "20"), ("", "10")):
+			with self.subTest(priority=priority):
+				self.rig.reset()
+				self.gh = self.rig.gh
+				self.gh.add_pr(number=10, labels=["factory:review"], branch="owner/hand-made", body="no mark")
+				self.waiting("review", (20, 2, priority))
+				self.assertEqual(first, self.next_pr("review")[1])
+
+	def test_the_priority_of_an_issue_someone_else_filed_counts(self):
+		self.waiting("review", (10, 1, ""), (20, 2, "priority:high"))
+		self.gh.items[2]["user"] = "stranger"
+		self.assertEqual("20", self.next_pr("review")[1])
+
 	def test_issues_that_cannot_be_read_stop_nothing_and_leave_the_oldest_first(self):
 		self.waiting("review", (10, 1, ""), (20, 2, "priority:high"))
 		self.gh.fail("GET", "/issues")
@@ -143,6 +157,11 @@ class NextPrTest(unittest.TestCase):
 		self.waiting("review", (10, 1, ""), (20, 2, "priority:high"), (30, 3, "priority:low"))
 		self.next_pr("review")
 		self.assertEqual(1, len(self.gh.called("GET", "/issues")))
+
+	def test_a_single_waiting_pr_needs_no_issue_read(self):
+		self.waiting("review", (10, 1, "priority:high"))
+		self.assertEqual("10", self.next_pr("review")[1])
+		self.assertEqual([], self.gh.called("GET", "/issues"))
 
 	def test_the_pr_lent_the_mouse_still_comes_first_in_qa(self):
 		self.waiting("qa", (10, 1, ""), flags=("qa:mouse-ok",))
