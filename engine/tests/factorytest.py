@@ -31,11 +31,16 @@ class TempRepo:
 			shipped = FACTORY_DIR / "tests" / f"shipped-{name}"
 			if shipped.is_file():
 				shutil.copyfile(shipped, self.factory / name)
+		# Until install_code, the launcher runs this stub, and close() fails the test: one that expects a failure would pass
+		# without it. The marker's path is absolute because a worktree of this repo gets a copy of the stub.
+		self._stub_ran = self.tmp / "launcher-stub-ran"
+		(self.factory / "py").mkdir()
+		(self.factory / "py" / "run.py").write_text(f"open({str(self._stub_ran)!r}, 'w').close()\nraise SystemExit(2)\n", encoding="utf-8")
 
 	def install_code(self) -> None:
-		"""Add the engine's factory/py, for a test that starts this copy's launcher."""
-		if not (self.factory / "py").is_dir():
-			shutil.copytree(FACTORY_DIR / "py", self.factory / "py", ignore=shutil.ignore_patterns("__pycache__"))
+		"""Put the engine's factory/py in place of the stub, for a test that starts this copy's launcher."""
+		if not (self.factory / "py" / "factory").is_dir():
+			shutil.copytree(FACTORY_DIR / "py", self.factory / "py", ignore=shutil.ignore_patterns("__pycache__"), dirs_exist_ok=True)
 
 	def append_config(self, text: str) -> None:
 		with open(self.factory / "config.sh", "a", encoding="utf-8", newline="\n") as f:
@@ -90,7 +95,10 @@ class TempRepo:
 		return subprocess.run([str(launcher), *args], cwd=cwd, env=self.fake_orca_env(env), capture_output=True)
 
 	def close(self) -> None:
+		stub_ran = self._stub_ran.exists()
 		self._tmp.cleanup()
+		if stub_ran:
+			raise AssertionError("a test started this copy's launcher without TempRepo.install_code()")
 
 	def __enter__(self) -> "TempRepo":
 		return self

@@ -121,12 +121,10 @@ class UpstreamTest(Case):
 
 	def setUp(self):
 		self.repo = factory_repo()
+		self.addCleanup(self.repo.close)
 		self.ctx = self.repo.ctx()
 		self.mark("orca-last-version", "v1.4.310")
 		self.repo.publish()
-
-	def tearDown(self):
-		self.repo.close()
 
 	def add_upstream(self) -> None:
 		upstream = self.repo.tmp / "upstream.git"
