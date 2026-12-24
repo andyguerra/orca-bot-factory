@@ -119,10 +119,11 @@ step_start() {
 	echo "$wt" >"$out/worktree"
 	[ -d "$wt/factory" ] || { fail "factory start printed WORKTREE=$wt but no workspace with factory/ is there" "read engine/py/factory/workspace.py start()"; return; }
 	# Orca shows any git worktree of a registered project, so knowing it is no proof Orca made it. Only orca worktree create
-	# records the comment workspace.py start() passes ("<station> run"); a plain git worktree has an empty one.
+	# records the comment workspace.py start() passes ("<station> run", then the chat's session id when an Orca chat runs it);
+	# a plain git worktree has an empty one.
 	"$orca" worktree show --worktree "path:$wt" --json >"$out/start.show" 2>&1; cat "$out/start.show" >>"$out/start.log"
-	grep -q '"comment": *"verify run"' "$out/start.show" ||
-		{ fail "Orca's record of $wt lacks the comment \"verify run\" that factory start gives orca worktree create (see $out/start.show)" "the workspace must come from orca worktree create; read engine/py/factory/workspace.py start()"; return; }
+	grep -q '"comment": *"verify run[" ]' "$out/start.show" ||
+		{ fail "Orca's record of $wt has no comment starting with \"verify run\", which factory start gives orca worktree create (see $out/start.show)" "the workspace must come from orca worktree create; read engine/py/factory/workspace.py start()"; return; }
 	grep -q '^===== factory/RUN.md' "$out/start.brief" ||
 		{ fail "factory start printed no brief after WORKTREE= (see $out/start.brief)" "read engine/py/factory/brief.py"; return; }
 	echo "ok   start (Orca workspace $wt)"

@@ -20,6 +20,8 @@ stage|needs-human|issue#1|board needs-human human
 builder-opus|claimed-rework|pr#1|build claimed build
 builder-sonnet|opened|pr#1|build opened review
 builder-sonnet|escalated|issue#1|build handed-off build
+builder-opus|recovered|issue#1|build released ready
+builder-opus|recovered-pr|issue#1|build info review
 builder-opus|wip-full|-|build skipped -
 gate|fail:verify|0123456789abcdef0123456789abcdef01234567|gate failed -
 review|changes|pr#1|review changes build
@@ -31,6 +33,7 @@ shipper|blocked:merge|pr#1|ship blocked ship
 shipper|item-not-closed|issue#3|ship needs-human human
 nhip|lease-skipped|review|schedule skipped -
 jared|posted|issue#3|ops info -
+propose|proposed|issue#4|ops opened -
 """
 
 SCHEMA = json.loads((FACTORY_DIR / "spec" / "bot-run-log-v1.schema.json").read_text(encoding="utf-8"))

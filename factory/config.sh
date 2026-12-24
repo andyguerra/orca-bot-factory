@@ -9,9 +9,9 @@ FACTORY_MAX_ROUNDS=2          # safety: only the owner may raise it
 FACTORY_WIP_OPUS=1
 FACTORY_WIP_SONNET=1
 FACTORY_LIAISON_ISSUE=37           # the Dev ↔ Marketing liaison issue (Jared)
-FACTORY_APP=""                     # the app window QA/Reviewer record and capture (app name or pid:N); Puff: "Godot"
+FACTORY_APP=""                     # the app window QA/Reviewer record and capture (app name or pid:N), for example "MyApp"
 FACTORY_RUN_APP=""                 # run-app.sh: the command that starts the app, run at the worktree top with FACTORY_QA_DIR and TMPDIR set
-                                   #   Puff: 'TOBI_DATA_DIR="$FACTORY_QA_DIR/data" TOBI_SUPERVISOR_START_FULL=1 ./tools/dev/run-desktop.sh'
+                                   #   for example: 'MYAPP_DATA_DIR="$FACTORY_QA_DIR/data" ./tools/dev/run-app.sh'
 FACTORY_RELEASE=""                 # release.sh: the command that builds and installs origin/<base> after verify.sh passes (FACTORY_RELEASE_SHA set); empty = no releases
 FACTORY_EVIDENCE_BRANCH="factory-evidence"   # orphan branch holding evidence images/videos, embedded in PR comments
 FACTORY_QA_BATCH_SIZE=5            # small user-visible work: with this many PRs queued, QA uses them all for real in one run
