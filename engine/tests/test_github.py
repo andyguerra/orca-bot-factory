@@ -476,7 +476,12 @@ class ForgeListsTest(GitHubCase):
 			self.gh.add_comment(n, "hello", who)
 		for port in (self.forge, self.rig.tracker):
 			self.assertEqual([True, True, True, True, False, False], [c.trusted for c in port.comments(str(n))])
-		self.assertEqual(1, len([p for _, p in self.gh.calls if p == "user"]))  # one read serves both
+
+	def test_both_ports_share_one_read_of_the_factorys_account(self):
+		n = self.gh.add_pr()
+		for port in (self.forge, self.rig.tracker):
+			port.comments(str(n))
+		self.assertEqual(1, len([p for _, p in self.gh.calls if p == "user"]))
 
 	def test_comments_are_unverified_until_the_factorys_account_can_be_read(self):
 		n = self.gh.add_pr()
