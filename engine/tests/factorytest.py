@@ -82,7 +82,7 @@ class TempRepo:
 		if host.WINDOWS:
 			wrapper = self.tmp / "bin" / "Scripts" / "orca.exe"
 			if not wrapper.is_file():
-				windows_exe.make(wrapper, [sys.executable, str(script)])
+				windows_exe.make(self.tmp / "bin", "orca", [sys.executable, str(script)])
 		else:
 			wrapper = self.tmp / "bin" / "orca"
 			wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")

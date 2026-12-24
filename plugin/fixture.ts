@@ -35,8 +35,9 @@ if (a[0] === 'automations' && a[1] === 'list') console.log(JSON.stringify({ id: 
 else console.log('fake orca ' + a.join(' '))
 `)
   const windows = process.platform === 'win32'
-  const orca = windows ? path.join(root, 'orca', 'Scripts', 'orca.exe') : path.join(root, 'orca')
-  if (windows) execFileSync('py', ['-3', '-I', path.join(SRC, 'engine', 'tests', 'windows_exe.py'), orca, process.execPath, fake], { stdio: 'pipe' })
-  else fs.writeFileSync(orca, `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 })
+  const orca = windows
+    ? execFileSync('py', ['-3', '-I', path.join(SRC, 'engine', 'tests', 'windows_exe.py'), path.join(root, 'orca'), 'orca', process.execPath, fake]).toString().trim()
+    : path.join(root, 'orca')
+  if (!windows) fs.writeFileSync(orca, `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 })
   return { env: { home, orca, src: SRC }, repo, root }
 }

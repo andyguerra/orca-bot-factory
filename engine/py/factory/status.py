@@ -28,7 +28,7 @@ def status(ctx: Context, orca: Orca) -> dict:
 	automations = None
 	try:
 		listing = orca.automations() if main else None
-	except OSError as e:  # no orca on this machine, or one the engine does not start
+	except OSError as e:
 		print(f"factory: status: could not run Orca: {e}", file=sys.stderr)
 		listing = None
 	if listing is not None:

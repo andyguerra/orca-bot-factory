@@ -14,6 +14,9 @@ from factory.orca import Orca
 from factorytest import TempRepo
 
 
+BATCH_FILES = ("orca.cmd", "orca.bat", "orca.CMD", "orca.cmd ", "orca.cmd.", "orca.cmd . ")
+
+
 class OrcaProgramTest(unittest.TestCase):
 	def setUp(self):
 		tmp = tempfile.TemporaryDirectory()
@@ -32,12 +35,12 @@ class OrcaProgramTest(unittest.TestCase):
 
 	def test_a_batch_file_stands_for_the_exe_beside_it(self):
 		exe = self.add("orca.exe")
-		for name in ("orca.cmd", "orca.bat", "orca.CMD", "orca.cmd ", "orca.cmd.", "orca.cmd . "):
+		for name in BATCH_FILES:
 			with self.subTest(name=name):
 				self.assertEqual(exe, self.program(str(self.bin / name)))
 
 	def test_a_batch_file_alone_is_refused_with_what_to_change(self):
-		for name in ("orca.cmd", "orca.bat", "orca.CMD", "orca.cmd ", "orca.cmd.", "orca.cmd . "):
+		for name in BATCH_FILES:
 			with self.subTest(name=name), self.assertRaisesRegex(OSError, r"set ORCA to the full path of orca\.exe"):
 				self.program(str(self.bin / name))
 
@@ -49,8 +52,6 @@ class OrcaProgramTest(unittest.TestCase):
 
 @unittest.skipUnless(host.WINDOWS, "batch files run on Windows only")
 class EveryWayInTest(unittest.TestCase):
-	"""However the engine comes by a batch file, no call starts it."""
-
 	def setUp(self):
 		repo = TempRepo()
 		self.addCleanup(repo.close)

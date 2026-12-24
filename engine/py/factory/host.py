@@ -62,7 +62,8 @@ def find_orca() -> str:
 
 def orca_program(exe: str) -> str:
 	"""The program to start for the Orca command `exe`. On Windows a batch file stands for the .exe of the same name beside
-	it, where Orca installs one, and without one it is refused with an OSError (GHSA-wmhx-9932-mp65)."""
+	it, where Orca installs one (config/electron-builder.config.cjs in github.com/stablyai/orca), and without one it is
+	refused with an OSError (GHSA-wmhx-9932-mp65)."""
 	name = exe.rstrip(". ")  # Windows drops these from the end of a file name
 	if not WINDOWS or not name.lower().endswith((".cmd", ".bat")):
 		return exe
