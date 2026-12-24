@@ -36,8 +36,9 @@ USAGE = """dev line:
   ship                                              merge the approved PRs whose HEAD passed review and QA and the gate; print PR=<id> lines
   still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale; a QA run's
                                                     mouse is given back); 2 when unreadable
-  verdict <pr> <station> <verdict> [report.md]      a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse);
-                                                    a QA verdict gives back the mouse this run holds for the PR
+  verdict <pr> <station> <verdict> [report] [sha]   a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse);
+                                                    review and QA pass the PR HEAD read when the run started; a QA verdict
+                                                    gives back the mouse this run holds for the PR
   where <item>                                      what happened to an item and its run: stage, claim, workspace, gate, change, chat"""
 
 
