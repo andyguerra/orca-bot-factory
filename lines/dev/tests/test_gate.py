@@ -11,8 +11,11 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import subprocess
+import sys
+import time
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -719,7 +722,8 @@ class CleanBranch(unittest.TestCase):
 	def test_clean_branch_gate_passes(self):
 		"""7. clean branch: gate passes"""
 		self.assertEqual((0, ""), (self.rc, self.why))
-		self.assertTrue(self.out.startswith("GATE=pass LOG="), self.out)
+		log = (RIG.ctx.logs / f"gate-{self.sha[:12]}.log").as_posix()
+		self.assertEqual(f"GATE=started {self.sha[:12]} LOG={log}\nGATE=pass LOG={log}\n", self.out)
 
 	def test_clean_branch_remote_has_the_branch(self):
 		"""7. clean branch: remote has the branch"""
@@ -769,6 +773,158 @@ class VerifyFailsTest(unittest.TestCase):
 		(line,) = [r for r in RIG.runs() if r["station"] == "gate"]
 		self.assertEqual(("fail:verify", "failed"), (line["result"], line["outcome"]))
 		self.assertIn("-fail-", line["note"])
+
+
+# One gate as its own process, for the cases where gates overlap, die, or write to a real file. Its forge keeps each check as a
+# line of a file the gates share, so a gate sees what another one posted. argv: factory/, workspace, gitleaks, checks file.
+GATE_PROCESS = """
+import json, sys
+from pathlib import Path
+from unittest import mock
+from factory import context
+from factory.errors import Die
+from factory.ports import CheckState
+from line import gate, gitleaks
+factory, workspace, binary, checks = sys.argv[1:]
+class Forge:
+	def set_check(self, sha, state, description):
+		with open(checks, "a", encoding="utf-8") as f:
+			f.write(json.dumps([sha, state.value, description]) + "\\n")
+	def check(self, sha):
+		rows = [json.loads(x) for x in open(checks, encoding="utf-8")]
+		return CheckState(next((r[1] for r in reversed(rows) if r[0] == sha), CheckState.NONE))
+try:
+	with mock.patch.object(gitleaks, "find", return_value=binary):
+		sys.exit(gate.gate(context.load(Path(factory)), Forge(), Path(workspace)))
+except Die as e:
+	print(f"factory: {e}", file=sys.stderr)
+	sys.exit(1)
+"""
+# Says who runs it, then waits for the test's go: <who>.go to pass, <who>.bad to fail.
+WAITING_VERIFY = """#!/bin/sh
+echo "begin $WHO"
+: > "$SIGNALS/$WHO.up"
+until [ -e "$SIGNALS/$WHO.go" ] || [ -e "$SIGNALS/$WHO.bad" ]; do sleep 0.1; done
+if [ -e "$SIGNALS/$WHO.bad" ]; then echo "boom $WHO"; code=3; else echo "end $WHO"; code=0; fi
+: > "$SIGNALS/$WHO.done"
+exit $code
+"""
+
+
+class OverlappingGatesTest(unittest.TestCase):
+	"""Two gates at once (#196): one per workspace, a log of its own for each, and no verdict from a workspace that is gone."""
+
+	def setUp(self):
+		RIG.reset()
+		self.signals = RIG.repo.tmp / f"signals-{self._testMethodName}"
+		self.signals.mkdir()
+		self.checks = self.signals / "checks.jsonl"
+		self.checks.touch()
+		RIG.fresh_branch("factory/test-overlap", pushed=True)
+		self.sha = RIG.commit("tools/dev/verify.sh", WAITING_VERIFY + f"# {self._testMethodName}\n", self._testMethodName)
+		self.gitleaks = passing_gitleaks()
+
+	def second_workspace(self) -> Path:
+		"""Another workspace on the same commit."""
+		path = RIG.repo.tmp / "other-workspace"
+		RIG.quietly("push", "-q", "origin", "--delete", "factory/test-other")
+		RIG.git("worktree", "add", "-q", "-B", "factory/test-other", str(path), self.sha)
+		self.addCleanup(RIG.quietly, "worktree", "prune")
+		self.addCleanup(shutil.rmtree, path, True)
+		return path
+
+	def start(self, who: str, workspace: Path | None = None) -> subprocess.Popen:
+		"""A gate whose output goes to <who>.out, as a builder starts it in the background."""
+		env = {**os.environ, "WHO": who, "SIGNALS": self.signals.as_posix(),
+			"PYTHONPATH": os.pathsep.join([str(Path(host.__file__).parent.parent), os.environ.get("PYTHONPATH", "")])}
+		with open(self.signals / f"{who}.out", "wb") as out:
+			p = subprocess.Popen([sys.executable, "-c", GATE_PROCESS, str(RIG.repo.factory), str(workspace or RIG.root), self.gitleaks,
+				str(self.checks)], cwd=RIG.repo.tmp, env=env, stdout=out, stderr=subprocess.STDOUT)
+		self.addCleanup(self.end, who, p)
+		return p
+
+	def end(self, who: str, p: subprocess.Popen) -> None:
+		self.signal(who, "go")
+		if (self.signals / f"{who}.up").exists():
+			self.wait_for(who, "done")  # a killed gate's verify.sh lives on, in the folder the next test uses
+		p.kill()
+		p.wait()
+
+	def signal(self, who: str, what: str) -> None:
+		(self.signals / f"{who}.{what}").touch()
+
+	def wait_for(self, who: str, what: str) -> None:
+		deadline = time.monotonic() + 60
+		while not (self.signals / f"{who}.{what}").exists():
+			self.assertLess(time.monotonic(), deadline, f"no {who}.{what}; the gate said: {self.out(who)}")
+			time.sleep(0.05)
+
+	def finish(self, who: str, p: subprocess.Popen, what: str = "go") -> int:
+		self.signal(who, what)
+		return p.wait(timeout=60)
+
+	def out(self, who: str) -> str:
+		return (self.signals / f"{who}.out").read_text(encoding="utf-8", errors="replace")
+
+	def reported_log(self, who: str) -> Path:
+		"""The log the gate's result line names."""
+		return Path(re.findall(r"^GATE=(?:pass|fail:\S+) LOG=(.+)$", self.out(who), re.M)[-1])
+
+	def states(self) -> list[str]:
+		return [json.loads(x)[1] for x in self.checks.read_text(encoding="utf-8").splitlines()]
+
+	def results(self) -> list[str]:
+		return [r["result"] for r in RIG.runs() if r["station"] == "gate"]
+
+	def test_two_workspaces_on_one_commit_each_keep_their_own_log(self):
+		a = self.start("a")
+		self.wait_for("a", "up")
+		b = self.start("b", self.second_workspace())
+		self.wait_for("b", "up")
+		self.assertEqual(0, self.finish("a", a), self.out("a"))
+		self.assertEqual(1, self.finish("b", b, "bad"), self.out("b"))
+		head = "== secret scan (before push)\n== tools/dev/verify.sh\n"
+		self.assertEqual(head + "begin a\nend a\n", self.reported_log("a").read_text(encoding="utf-8"))
+		failed = self.reported_log("b").read_text(encoding="utf-8")
+		self.assertEqual(head + "begin b\nboom b\n", failed)
+		self.assertTrue(self.out("b").endswith(failed), self.out("b"))
+
+	def test_a_second_gate_in_a_workspace_is_refused_and_touches_nothing(self):
+		a = self.start("a")
+		self.wait_for("a", "up")
+		started = re.fullmatch(rf"GATE=started {self.sha[:12]} LOG=(.+)\n", self.out("a"))  # in the file while the gate still runs
+		self.assertTrue(started, self.out("a"))
+		before = (all_gate_logs(), self.states(), self.results())
+		b = self.start("b")
+		self.signal("b", "go")
+		self.assertEqual(1, b.wait(timeout=60))
+		self.assertRegex(self.out("b"), r"\Afactory: another gate has been running in this workspace since \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ.*GATE=")
+		self.assertEqual(before, (all_gate_logs(), self.states(), self.results()))
+		self.assertEqual(0, self.finish("a", a), self.out("a"))
+		self.assertEqual(Path(started[1]), self.reported_log("a"))
+		self.assertEqual((["pending", "success"], ["pass"]), (self.states(), self.results()))
+
+	def test_a_killed_gate_does_not_block_the_next(self):
+		a = self.start("a")
+		self.wait_for("a", "up")
+		a.kill()
+		a.wait()
+		b = self.start("b")
+		self.assertEqual(0, self.finish("b", b), self.out("b"))
+
+	def test_a_gate_whose_workspace_is_deleted_leaves_the_check_green(self):
+		"""Cleanup empties the folder and cannot remove it while the gate runs in it (#138)."""
+		self.assertEqual(0, self.finish("a", self.start("a")), self.out("a"))
+		other = self.second_workspace()
+		b = self.start("b", other)
+		self.wait_for("b", "up")
+		for child in other.iterdir():
+			shutil.rmtree(child) if child.is_dir() else child.unlink()
+		self.assertEqual(1, self.finish("b", b, "bad"), self.out("b"))
+		self.assertEqual("success", self.states()[-1])
+		self.assertIn("GATE=fail:workspace-gone LOG=", self.out("b"))
+		self.assertIn(f"the workspace is gone: {other}", self.reported_log("b").read_text(encoding="utf-8"))
+		self.assertEqual(["pass", "fail:workspace-gone"], self.results())
 
 
 class KeepFailLogsTest(unittest.TestCase):
