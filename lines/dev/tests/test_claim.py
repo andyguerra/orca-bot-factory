@@ -55,10 +55,10 @@ class ClaimCase(unittest.TestCase):
 		return rc, out.getvalue()
 
 	def has_work(self, lane: str = "sonnet"):
-		err = io.StringIO()
-		with contextlib.redirect_stderr(err):
+		out, err = io.StringIO(), io.StringIO()
+		with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
 			rc = has_work.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [lane])
-		return rc, err.getvalue()
+		return rc, err.getvalue(), out.getvalue()
 
 	def issue_printed(self, out: str) -> str:
 		return next((x.split("=", 1)[1] for x in out.splitlines() if x.startswith("ISSUE=")), "")
@@ -463,10 +463,9 @@ class DependencyClaimTest(ClaimCase):
 
 	def reports(self, lane: str = "sonnet") -> str:
 		"""what has-work prints, the word the scheduler picks the run's effort by (#155)"""
-		out = io.StringIO()
-		with contextlib.redirect_stdout(out):
-			self.assertEqual(0, self.has_work(lane)[0])
-		return out.getvalue()
+		rc, _, out = self.has_work(lane)
+		self.assertEqual(0, rc)
+		return out
 
 	def test_has_work_reports_rework_first_even_with_ready_issues(self):
 		self.gh.add_issue(number=5, labels=["factory:ready", "builder:sonnet", "size:S"])

@@ -39,9 +39,9 @@ class Station:
 	effort_when: tuple[tuple[str, str], ...] = ()  # (word, effort) from the effort cell's `<word>:<effort>` pairs
 
 	def effort_for(self, report: str) -> str:
-		"""The run's effort: the pair whose word the precheck printed, else the first value."""
-		words = report.split()
-		return next((e for w, e in self.effort_when if w in words), self.effort)
+		"""The run's effort: the pair whose word the precheck printed as a whole line, else the first value."""
+		lines = report.splitlines()
+		return next((e for w, e in self.effort_when if w in lines), self.effort)
 
 
 def _dash(s: str) -> str:
@@ -58,7 +58,7 @@ def _rows(path: Path):
 def _effort(key: str, cell: str) -> tuple[str, tuple[tuple[str, str], ...]]:
 	"""`medium,rework:high` -> ("medium", (("rework", "high"),)); ValueError names what is wrong."""
 	first, *rest = cell.split(",")
-	pairs = [p.split(":", 1) for p in rest]
+	pairs = [p.split(":") for p in rest]
 	if not first or ":" in first or any(len(p) != 2 or not all(p) for p in pairs) or any(c.isspace() for c in cell):
 		raise ValueError(f"station {key} effort {cell!r} is not <effort> or <effort>,<word>:<effort>,...")
 	words = [w for w, _ in pairs]

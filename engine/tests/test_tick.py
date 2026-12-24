@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -686,6 +687,12 @@ class AlarmTest(TickCase):
 			self.assertIsNone(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "review"]))
 		self.assertEqual("", out.getvalue())
 
+	def test_a_script_precheck_hands_back_what_it_prints(self):
+		with tempfile.TemporaryDirectory() as d:
+			Path(d, "pre.sh").write_text('echo rework; exit "$1"\n', encoding="utf-8", newline="\n")
+			self.assertEqual("rework\n", tick.run_precheck(Path(d), ["pre.sh", "0"]))
+			self.assertIsNone(tick.run_precheck(Path(d), ["pre.sh", "1"]))
+
 
 class SeedTest(TickCase):
 	def test_seed_fills_only_missing_slots(self):
@@ -848,6 +855,9 @@ class EffortTest(TickCase):
 
 	def test_new_work_gets_the_first_value(self):
 		self.assertEqual("medium", self.effort("medium,rework:high", "new\n"))
+
+	def test_the_word_inside_a_longer_line_is_not_a_report(self):
+		self.assertEqual("medium", self.effort("medium,rework:high", "#12 rework login\n"))
 
 	def test_a_precheck_that_reports_nothing_gets_the_first_value(self):
 		self.assertEqual("medium", self.effort("medium,rework:high", ""))
