@@ -55,10 +55,10 @@ class ClaimCase(unittest.TestCase):
 		return rc, out.getvalue()
 
 	def has_work(self, lane: str = "sonnet"):
-		err = io.StringIO()
-		with contextlib.redirect_stderr(err):
+		out, err = io.StringIO(), io.StringIO()
+		with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
 			rc = has_work.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [lane])
-		return rc, err.getvalue()
+		return rc, err.getvalue(), out.getvalue()
 
 	def issue_printed(self, out: str) -> str:
 		return next((x.split("=", 1)[1] for x in out.splitlines() if x.startswith("ISSUE=")), "")
@@ -116,6 +116,13 @@ class ClaimTest(ClaimCase):
 		self.assertEqual({"factory:building", "builder:sonnet"}, self.gh.labels(8))
 		self.assertEqual("factory:ready", sorted(self.gh.labels(3))[1])  # the new issue waits
 		self.assertEqual(["pr#8"], [r["ref"] for r in self.results("claimed-rework")])
+
+	def test_the_rework_of_a_high_priority_issue_comes_first(self):
+		self.gh.add_issue(number=2)
+		self.gh.add_issue(number=3, labels=["priority:high"])
+		self.gh.add_pr(number=8, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old")
+		self.gh.add_pr(number=9, labels=["factory:rework", "builder:sonnet"], branch="factory/3-new")
+		self.assertEqual(["MODE=rework", "PR=9", "ISSUE=3", "BRANCH=factory/3-new"], self.claim_cmd()[1].splitlines())
 
 	def test_a_rework_whose_body_has_no_mark_takes_its_item_from_the_branch(self):
 		"""#89: ship sends such a PR to rework so open-pr writes the description again; the builder needs the item for that."""
@@ -460,6 +467,23 @@ class DependencyClaimTest(ClaimCase):
 		self.ready(5)
 		self.assertEqual(0, self.has_work()[0])
 		self.assertEqual(1, self.has_work("opus")[0])
+
+	def reports(self, lane: str = "sonnet") -> str:
+		"""what has-work prints, the word the scheduler picks the run's effort by (#155)"""
+		rc, _, out = self.has_work(lane)
+		self.assertEqual(0, rc)
+		return out
+
+	def test_has_work_reports_rework_first_even_with_ready_issues(self):
+		self.gh.add_issue(number=5, labels=["factory:ready", "builder:sonnet", "size:S"])
+		self.gh.add_pr(number=8, labels=["factory:rework", "builder:sonnet"])
+		self.assertEqual("rework\n", self.reports())
+
+	def test_has_work_reports_new_for_a_ready_issue_of_either_size(self):
+		self.gh.add_issue(number=5, labels=["factory:ready", "builder:sonnet", "size:S"])
+		self.gh.add_issue(number=6, labels=["factory:ready", "builder:opus", "size:M"])
+		self.assertEqual("new\n", self.reports())
+		self.assertEqual("new\n", self.reports("opus"))
 
 
 if __name__ == "__main__":

@@ -92,6 +92,14 @@ def write_atomic(path: Path, text: str) -> None:
 			time.sleep(0.01)
 
 
+def append_line(path: Path, text: str) -> None:
+	"""Append `text` to a log file under a lock on `<path>.lock`: on Windows an append is two steps (seek to the end, then
+	write), so two writers at once can overwrite each other's line. If the lock stays busy for 5 seconds, write anyway."""
+	with lock(path.with_name(path.name + ".lock"), wait=5):
+		with open(path, "a", encoding="utf-8", newline="\n") as f:
+			f.write(text)
+
+
 @contextlib.contextmanager
 def lock(path: Path, wait: float = 0) -> Iterator[bool]:
 	"""Hold an exclusive lock on `path` for the block; yields False when another process still holds it after `wait`
