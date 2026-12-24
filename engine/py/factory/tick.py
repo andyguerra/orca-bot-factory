@@ -7,7 +7,7 @@ at most once an hour. The automation wraps it (setup_bots.precheck_command), so 
 other than 1) also becomes an alarm. Any exception during a tick is written to error.log and becomes an alarm too.
   factory tick --seed   writes .slot = the latest slot for each station that has none (setup-bots calls it when switching
                         to Nhịp, so a job the old schedule just ran is not dispatched again).
-State in <state>/nhip/ (not committed): <key>.slot, <key>.lease, <key>.wait, last, begin, alarm-last, error.log, error.log.lock,
+State in <state>/nhip/ (not committed): <key>.slot, <key>.lease, <key>.wait, last, begin, awake (awake.py), alarm-last, error.log, error.log.lock,
 paused, tick.lock. Tests: engine/tests/test_tick.py runs a Tick in-process with the clock, the table, Orca, the prechecks, the machine
 slot and the limit checks replaced by fakes. In a real run the environment can replace some too: TICK_NOW=<epoch>,
 FACTORY_STATIONS=<table>, ORCA=<orca command>, SLOT=<slot.sh>, TICK_BUDGET=<seconds>.
@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Mapping
 
-from . import host, lease, limits, runlog, stations
+from . import awake, host, lease, limits, runlog, stations
 from .context import Context
 from .orca import Orca, last_run_at
 
@@ -102,6 +102,7 @@ class Tick:
 		self.M = stations.native_main(cfg.get("FACTORY_MAIN_CHECKOUT"))
 		self.P = stations.project_name(self.M)
 		self.alarmed = False
+		self.back = 0  # when the computer was last back (awake.py), set by run()
 		self._tz = None
 		self.table: dict[str, stations.Station] = {}  # every station of the table by key, set by slots()
 
@@ -159,7 +160,10 @@ class Tick:
 			if not held:
 				return 1
 			try:
-				return self._seed() if seed else self._tick()
+				if seed:
+					return self._seed()
+				self.back = awake.beat(self.ctx.state_dir, self.now, self.err)  # first: a paused or failing tick beats too
+				return self._tick()
 			except TickError as e:
 				self.alarm(str(e))
 			except Exception as e:
@@ -267,7 +271,9 @@ class Tick:
 		of it: Orca calls a run `completed` when its turn ends (src/main/bots/bot-run-results.ts in github.com/stablyai/orca)
 		and then removes it (removeFinishedWait in src/main/automations/automation-due-runs.ts), while a run waiting on a
 		background command ends its turn and wakes again. No session in the lease, or no clear answer: kept until the TTL.
-		(a) is `factory lease done`."""
+		(a) is `factory lease done`.
+		Every limit counts from the later of its own start and `back`, when the computer was last back (awake.py, #228): a run
+		cannot start, work or end while it is off, and Orca may resume its chat some minutes after the first tick."""
 		listing = _UNREAD  # id -> lastRunAt from automations list, read once; None means the read failed (no release under rule c)
 		for f in sorted(self.N.glob("*.lease")):
 			key = f.name[:-len(".lease")]
@@ -280,10 +286,11 @@ class Tick:
 			at, id_, model, started = d["at"], str(d.get("automation_id") or ""), str(d.get("model") or ""), d.get("started")
 			st = self.table.get(key)
 			ttl = self.ttl_minutes(st.section if st else "")
+			ran = self.now - max(at, self.back)
 			why, note = "", ""
-			if self.now - at > ttl * 60:
+			if ran > ttl * 60:
 				why = "ttl"
-			elif not started and self.now - at > 300:
+			elif not started and ran > 300:
 				if listing is _UNREAD:
 					raw = self.d.orca.automations()
 					listing = last_run_at(raw) if raw is not None else None
@@ -298,13 +305,13 @@ class Tick:
 						why, note = "skipped", f"{status} {code}".strip()
 						if not self.d.orca.remove(id_):
 							self.err(f"could not remove run {id_} of {key}")
-				elif self.now - at > 900:
+				elif ran > 900:
 					why = "unstarted"
 					if listing.get(id_) == "" and not self.d.orca.remove(id_):  # listed, never fired: remove it
 						self.err(f"could not remove run {id_} of {key}")
 			elif lim.get(model):
 				why = "limited"
-			elif started and st and d.get("session") and self.now - at > CHAT_QUIET:
+			elif started and st and d.get("session") and ran > CHAT_QUIET:  # so the quiet counts from `back` too
 				idle = self.d.orca.chat_idle_since(st.bot, str(d["session"]))
 				if idle is not None and self.now - idle > CHAT_QUIET:
 					why = "ended"

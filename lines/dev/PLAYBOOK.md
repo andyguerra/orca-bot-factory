@@ -185,7 +185,7 @@ One real-use run for all the small work in the `qa:batch` queue, on the latest `
 
 ## Medic · Laurie · `medic`
 
-A blocked merge (conflict), a failed release, a broken Nhịp (new lines in `$STATE/nhip/error.log`, or `lease-ttl`/`lease-unstarted`/`lease-ended` entries of `station=nhip` in `runs.jsonl`; also `$STATE/nhip/last` and the `<key>.lease` files). Stop the bleeding first: **merge** `origin/main` into the PR branch (`git merge`, not rebase) and rerun the gate. A clean merge (done by git, no hand edits) keeps the PR's stage and verdicts; `factory ship` accepts it. Conflicts fixed by hand, a rebase, or extra commits: send the PR back to `review`. Or file an issue describing the release failure with `factory propose`. No large fixes. When done: `date -u +%Y-%m-%dT%H:%M:%SZ > $STATE/medic-last`.
+A blocked merge (conflict), a failed release, a broken Nhịp (new lines in `$STATE/nhip/error.log`, or `lease-ttl`/`lease-unstarted`/`lease-ended` entries of `station=nhip` in `runs.jsonl`; also `$STATE/nhip/last` and the `<key>.lease` files). After the computer was off, every limit on a run counts from its return (`back` in `$STATE/nhip/awake`), so a lease held longer than its limit is not a fault then. Stop the bleeding first: **merge** `origin/main` into the PR branch (`git merge`, not rebase) and rerun the gate. A clean merge (done by git, no hand edits) keeps the PR's stage and verdicts; `factory ship` accepts it. Conflicts fixed by hand, a rebase, or extra commits: send the PR back to `review`. Or file an issue describing the release failure with `factory propose`. No large fixes. When done: `date -u +%Y-%m-%dT%H:%M:%SZ > $STATE/medic-last`.
 
 ## Security · Gilfoyle · `security`
 

@@ -85,6 +85,11 @@ class Rig:
 	def tick(self, when: str, seed: bool = False, **over) -> int:
 		return tick.Tick(self.ctx, self.deps(when, **over)).run(seed=seed)
 
+	def ticks(self, first: str, last: str, minutes: int = 5) -> None:
+		"""A tick every `minutes` from `first` to `last`: the computer stays on."""
+		for now in range(at(first), at(last) + 1, minutes * 60):
+			tick.Tick(self.ctx, self.deps(first, now=now)).run()
+
 	# --- the state folder, as a test reads and sets it ---
 	def setslot(self, key: str, when: str) -> None:
 		(self.N / f"{key}.slot").write_text(f"{at(when)}\n")
@@ -301,7 +306,7 @@ class LeaseTest(TickCase):
 		r.table("bs|Dinesh|Build|opus:opus|high|15,45 * * * *|10|pre-yes.sh|builder-sonnet|-")
 		r.setslot("bs", "2026-12-15 16:15")
 		self.started("bs", "2026-12-15 16:15")
-		for now, idle in (("16:25", None), ("16:30", "16:26"), ("16:34", "16:26"), ("16:40", None), ("17:05", "16:43")):
+		for now, idle in (("16:25", None), ("16:30", "16:26"), ("16:34", "16:26"), ("16:40", None), ("16:55", "16:43"), ("17:05", "16:43")):
 			r.orca.idle_since = {("Dinesh", "chat-1"): at(f"2026-12-15 {idle}")} if idle else {}
 			r.tick(f"2026-12-15 {now}")
 		self.assertIn(("chat", "Dinesh", "chat-1"), r.orca.events)
@@ -461,6 +466,7 @@ class LeaseTest(TickCase):
 		r.setslot("qa", "2026-11-30 09:45")
 		r.tick("2026-11-30 10:00")
 		lease.start(r.state, lease.Token("qa", at("2026-11-30 10:00")))
+		r.ticks("2026-11-30 10:15", "2026-11-30 12:00", minutes=15)
 		r.tick("2026-11-30 12:05")
 		self.assertEqual((1, 2), (len(r.runs("lease-ttl")), r.creates()))
 		self.assertFalse(lease.done(r.state, lease.Token("qa", at("2026-11-30 10:00"))))
@@ -482,6 +488,101 @@ class LeaseTest(TickCase):
 		self.assertFalse(lease.done(r.state, lease.Token("rv", at("2026-11-30 10:00"))))
 		r.tick("2026-11-30 10:20")
 		self.assertEqual(2, r.creates())
+
+
+class ComputerOffTest(TickCase):
+	"""#228: the computer is off from 09:20 to 10:00 the next day. Every limit on a run counts from the return."""
+
+	def setUp(self):
+		super().setUp()
+		self.r.table(QA)
+		self.r.orca.listing = {"result": {"automations": [{"id": "auto-old"}]}}
+
+	def off(self, started: bool = True) -> None:
+		"""A run dispatched at 09:10, ticks until 09:20, then nothing. A started run's chat was last active at 09:20."""
+		r = self.r
+		r.lease("qa", "2026-11-30 09:10", "codex")
+		if started:
+			lease.start(r.state, lease.Token("qa", at("2026-11-30 09:10")), session="chat-1")
+			r.orca.idle_since = {("Big Head", "chat-1"): at("2026-11-30 09:20")}
+		r.ticks("2026-11-30 09:10", "2026-11-30 09:20")
+
+	def assert_kept(self) -> None:
+		self.assertEqual((True, 0, []), (self.r.has_lease("qa"), self.r.creates(), self.r.runs()))
+
+	def test_a_run_that_comes_back_between_the_first_and_the_second_tick_keeps_its_lease(self):
+		"""At the first tick its chat has been quiet for a day: with only the TTL counting from the return, `lease-ended`."""
+		r = self.r
+		self.off()
+		r.tick("2026-12-01 10:00")
+		self.assert_kept()
+		r.orca.idle_since = {}  # Orca resumed the chat: its turn runs
+		r.ticks("2026-12-01 10:05", "2026-12-01 12:00")
+		self.assert_kept()
+
+	def test_a_run_that_stays_away_with_its_chat_over_is_released_45_minutes_after_the_return(self):
+		r = self.r
+		self.off()
+		r.ticks("2026-12-01 10:00", "2026-12-01 10:45")
+		self.assert_kept()
+		r.tick("2026-12-01 10:50")
+		self.assertEqual((1, 1), (len(r.runs("lease-ended")), r.creates()))
+
+	def test_a_run_that_stays_away_without_an_answer_is_released_at_its_limit_from_the_return(self):
+		r = self.r
+		self.off()
+		r.orca.idle_since = {}
+		r.ticks("2026-12-01 10:00", "2026-12-01 12:00")
+		self.assert_kept()
+		r.tick("2026-12-01 12:01")
+		self.assertEqual((1, 1), (len(r.runs("lease-ttl")), r.creates()))
+
+	def test_a_run_not_started_yet_gets_its_15_minutes_again(self):
+		r = self.r
+		self.off(started=False)
+		r.ticks("2026-12-01 10:00", "2026-12-01 10:15")
+		self.assert_kept()
+		r.tick("2026-12-01 10:16")
+		self.assertEqual((1, 1), (len(r.runs("lease-unstarted")), r.creates()))
+
+	def test_a_run_orca_skipped_is_released_5_minutes_after_the_return(self):
+		r = self.r
+		r.orca.listing = {"result": {"automations": [{"id": "auto-old", "lastRunAt": "2026-11-30T02:11:00Z"}]}}
+		self.off(started=False)
+		r.orca.runs["auto-old"] = ("skipped_unavailable", "botPaused")
+		r.ticks("2026-12-01 10:00", "2026-12-01 10:05")
+		self.assert_kept()
+		r.tick("2026-12-01 10:06")
+		self.assertEqual(1, len(r.runs("lease-skipped")))
+
+	def test_a_pause_of_a_day_is_not_the_computer_being_off(self):
+		"""Paused ticks beat too, so the limit is the run's own: past it when the pause ends."""
+		r = self.r
+		self.off()
+		(r.N / "paused").touch()
+		r.ticks("2026-11-30 09:25", "2026-12-01 09:55", minutes=15)
+		(r.N / "paused").unlink()
+		r.tick("2026-12-01 10:00")
+		self.assertEqual(1, len(r.runs("lease-ttl")))
+
+	def test_a_tick_that_cannot_read_the_station_table_still_beats(self):
+		r = self.r
+		self.off()
+		for now in range(at("2026-11-30 09:35"), at("2026-11-30 12:00"), 900):
+			r.tick("2026-11-30 09:35", now=now, table=r.repo.tmp / "missing.tsv")
+		r.tick("2026-11-30 12:00")
+		self.assertEqual(1, len(r.runs("lease-ttl")))
+
+	def test_a_heartbeat_that_cannot_be_written_is_logged_and_the_tick_goes_on(self):
+		r = self.r
+		(r.N / "awake").mkdir()
+		self.assertEqual(1, r.tick("2026-11-30 10:03"))
+		self.assertEqual(1, r.creates())
+		self.assertIn("awake", r.error_log())
+
+	def test_seed_does_not_beat(self):
+		self.r.tick("2026-11-30 10:03", seed=True)
+		self.assertFalse((self.r.N / "awake").exists())
 
 
 class QueueTest(TickCase):

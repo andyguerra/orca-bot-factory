@@ -224,6 +224,45 @@ class SweepTest(ScenarioTest):
 		self.assertEqual("gone", self.swept(d))
 
 
+class HeldWorkspaceTest(ScenarioTest):
+	"""#228: the sweep leaves the workspace a lease names, however old; `factory cleanup <path>` does not ask."""
+
+	@classmethod
+	def setUpClass(cls):
+		r = cls.build()
+		state = r.ctx().state_dir
+		cls.held, cls.unnamed = add_worktree(r, "held"), add_worktree(r, "unnamed")
+		host.link_dir(fill(r.wt / ".targets" / "qa").parent, cls.held / "target")
+		for key, ws in (("qa", cls.held.name), ("ship", "")):  # ship's lease is older than the `ws` field
+			lease.write(state, key, 1000, 900, "auto-1", "codex")
+			lease.start(state, lease.Token(key, 1000), ws=ws)
+		age(cls.held)
+		age(cls.unnamed)
+
+		def clean(*paths: str) -> dict[str, bool]:
+			cleanup.run(r.ctx(), list(paths), here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
+			return {"held": cls.held.exists(), "unnamed": cls.unnamed.exists()}
+		good = lease.path(state, "ship").read_text(encoding="utf-8")
+		lease.path(state, "ship").write_text("not json", encoding="utf-8")
+		cls.unreadable = clean()
+		lease.path(state, "ship").write_text(good, encoding="utf-8")
+		cls.after_sweep = clean()
+		cls.held_target = host.is_link(cls.held / "target")
+		cls.after_own_cleanup = clean(str(cls.held))
+
+	def test_a_lease_that_cannot_be_read_keeps_every_workspace(self):
+		self.assertEqual({"held": True, "unnamed": True}, self.unreadable)
+
+	def test_the_sweep_removes_only_the_workspace_no_lease_names(self):
+		self.assertEqual({"held": True, "unnamed": False}, self.after_sweep)
+
+	def test_the_held_workspace_keeps_its_build_folder(self):
+		self.assertTrue(self.held_target)
+
+	def test_a_run_removes_its_own_workspace_while_it_holds_its_lease(self):
+		self.assertFalse(self.after_own_cleanup["held"])
+
+
 class EndOfRunTest(ScenarioTest):
 	"""RUN.md step 5: remove the finished run's worktree at once, even if young; a dirty one stays but loses target/."""
 
@@ -502,6 +541,9 @@ class StartTest(ScenarioTest):
 		self.assertIn("started", lease.read(self.r.ctx().state_dir, "qa"))
 		self.assertEqual("chat-1", lease.read(self.r.ctx().state_dir, "qa")["session"])
 
+	def test_the_lease_names_the_workspace(self):
+		self.assertEqual(self.first.name, lease.read(self.r.ctx().state_dir, "qa")["ws"])
+
 
 class LeaseStartTest(ScenarioTest):
 	"""The token on the command line: a foreign <at> changes nothing, a malformed one warns, and the run goes on either way."""
@@ -529,6 +571,18 @@ class LeaseStartTest(ScenarioTest):
 	def test_without_a_shared_target_setting_no_link_is_made(self):
 		self.assertFalse(os.path.lexists(self.bad_worktree / "target"))
 		self.assertFalse((self.r.wt / ".targets").exists())
+
+
+class OrcaRenamesTest(ScenarioTest):
+	def test_the_lease_names_the_workspace_orca_made(self):
+		class Renames(FakeOrca):
+			def create_worktree(self, **kw):
+				return super().create_worktree(**{**kw, "name": kw["name"] + "-2"})
+		r = self.build(shared_target="")
+		state = r.ctx().state_dir
+		lease.write(state, "qa", 1000, 900, "auto-1", "codex")
+		workspace.start(r.ctx(), "qa", "qa:1000", out=io.StringIO(), err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 0), orca=Renames())
+		self.assertEqual("bot-qa-20261209T100000-2", lease.read(state, "qa")["ws"])
 
 
 class OrcaRefusesTest(ScenarioTest):
