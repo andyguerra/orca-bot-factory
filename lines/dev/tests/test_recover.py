@@ -2,6 +2,7 @@
 over the GitHub fake, a real checkout with an origin and the fake Orca."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import subprocess
@@ -10,6 +11,7 @@ from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 from factory import lease
+from factory.config import Config
 from fakes import FakeOrca
 from line import has_work, recover
 from linerig import BuilderRig
@@ -222,7 +224,8 @@ class RecoverTest(unittest.TestCase):
 		self.log("builder-opus", "issue#7", "claimed", self.claimed - timedelta(hours=2))
 		for _ in range(4):
 			self.gh.add_pr(labels=["factory:review", "builder:opus"])
-		self.assertEqual(1, has_work.run(self.ctx, self.rig.tracker, self.rig.forge, ["opus"]))
+		limited = dataclasses.replace(self.ctx, cfg=Config({"FACTORY_REVIEW_QUEUE_MAX": "4"}, {}))
+		self.assertEqual(1, has_work.run(limited, self.rig.tracker, self.rig.forge, ["opus"]))
 		self.assertIn("factory:ready", self.gh.labels(7))
 
 	def test_has_work_recovers_a_full_lane_and_reports_the_work(self):
