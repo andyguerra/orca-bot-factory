@@ -629,7 +629,6 @@ class RealGitleaksUnfinishedScan(RealGitleaksOwn):
 		self.assertNotEqual("", r.stderr)
 
 	def test_a_branch_without_a_key_is_a_scanner_error_too(self):
-		RIG.quietly("push", "-q", "origin", "--delete", "factory/test")
 		RIG.repo.git("reset", "-q", "--hard", self.start, cwd=self.root)
 		_, out, why = self.run_with("nothing to see\n")
 		self.assertIn("GATE=fail:scanner (not pushed)", out, why)

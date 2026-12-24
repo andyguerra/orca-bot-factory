@@ -143,9 +143,9 @@ def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[s
 		r = run_gitleaks(binary, gitdir, log_opts)
 	except OSError as e:
 		return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__}): delete {Path(binary).parent.as_posix()} and run `{gitleaks.SETUP}`"]
-	# Gitleaks logs an ERR line when git reports a problem during the scan, whatever its exit code; its result then does not
-	# cover the whole branch (checked with gitleaks 8.30.1, GHSA-gx6x-c6f5-p47q). Its stderr can quote anything git printed, so
-	# none of it is logged: the person runs git's part of the scan by hand, with the commits themselves left out.
+	# Gitleaks logs an ERR line when git reports a problem during the scan; the gate then stops, whatever gitleaks' exit code
+	# (checked with gitleaks 8.30.1, GHSA-gx6x-c6f5-p47q). Its stderr can quote anything git printed, so none of it is logged:
+	# the person runs git's part of the scan by hand, with the commits themselves left out.
 	if "ERR" in r.stderr:
 		by_hand = shlex.join(["git", "-C", gitdir.as_posix(), "log", "-p", "-U0", "--output=/dev/null", *log_opts])
 		return 2, [*lines, "scanner error: git reported a problem while gitleaks read the commits, so the branch is not fully checked: "
