@@ -21,7 +21,8 @@ from factory.context import Context
 from factory.errors import Die, Usage
 
 # 8.22.0 or newer: 8.21 writes `--report-path -` to a file named "-" instead of stdout (#78). CI pins the same version in
-# .github/workflows/verify.yml; bump both together. Hashes from the release's gitleaks_<version>_checksums.txt.
+# .github/workflows/verify.yml; bump both together, and replace gitleaks-<version>.toml next to gate.py with the new
+# version's default settings. Hashes from the release's gitleaks_<version>_checksums.txt.
 VERSION = "8.30.1"
 SHA256 = {
 	"darwin_arm64.tar.gz": "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5",

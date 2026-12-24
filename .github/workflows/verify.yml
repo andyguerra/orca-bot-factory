@@ -28,7 +28,7 @@ jobs:
       # To bump gitleaks: pick a release at https://github.com/gitleaks/gitleaks/releases, set GITLEAKS_VERSION, and
       # set GITLEAKS_SHA256 to the SHA-256 of gitleaks_<version>_linux_x64.tar.gz (from that release's
       # gitleaks_<version>_checksums.txt, or `sha256sum` of the downloaded file). A mismatch stops the job.
-      # The gate pins the same version for every machine in lines/dev/py/line/gitleaks.py: bump both together.
+      # The gate pins the same version for every machine: the comment on VERSION in lines/dev/py/line/gitleaks.py says what else to bump.
       - name: install pinned gitleaks
         env:
           GITLEAKS_VERSION: "8.30.1"

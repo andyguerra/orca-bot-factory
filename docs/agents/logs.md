@@ -4,6 +4,8 @@
 UTC time beside it. Read a log by hand only for what it does not show. `<state>` is `<git common dir>/factory/`, shared by every worktree of the repo
 (`git rev-parse --git-common-dir`); on this install that is `D:/SPT/orca-bot-factory/.git/factory/`.
 
+The empty `runs.jsonl.lock`, `errors.log.lock` and `error.log.lock` beside three of these logs are what writers lock while they append (#19).
+
 | What | Where | Clock |
 |---|---|---|
 | Run log: claims, gates, verdicts, stage moves, dispatches | `<state>/runs.jsonl`, one JSON line per event (`engine/spec/bot-run-log-v1.schema.json`); `ws` names the run's worktree, `session` its Orca chat (lines before #76 have none) | UTC, `2026-12-14T14:24:19Z` |
