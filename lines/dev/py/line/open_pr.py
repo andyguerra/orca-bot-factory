@@ -44,8 +44,7 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Pa
 	item = tracker.get(ItemId(item_id))
 	lane = lanes.lane_of(item.flags)
 	summary = _summary(ctx, item.id)
-	why = changelog.missing(repo, f"origin/{worktree.base(ctx)}", sha, summary, item.id,
-		str(ctx.state_dir / f"summary-{item.id}.md"))
+	why = changelog.missing(repo, f"origin/{worktree.base(ctx)}", sha, summary, item.id)
 	if why:
 		raise Die(f"{why}. No PR opened.")
 	context = ctx.cfg.get("FACTORY_STATUS_CONTEXT") or "factory/checks"

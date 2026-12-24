@@ -211,7 +211,7 @@ class OpenPrTest(unittest.TestCase):
 
 REFUSED = ("the branch changes lines/dev/py/line/thing.py but adds no file under lines/dev/changelog/: add "
 	"lines/dev/changelog/<YYYY-MM-DD>-7.md with the one line PLAYBOOK §Builder step 7 gives, or, for a pure test or doc fix, "
-	"a line `Changelog: none (<reason>)` in {where}")
+	"a line `Changelog: none (<reason>)` in both the PR summary (for open-pr) and the last commit message (for verify.sh)")
 
 
 class ChangelogTest(unittest.TestCase):
@@ -249,7 +249,7 @@ class ChangelogTest(unittest.TestCase):
 		sha = self.build("lines/dev/py/line/thing.py")
 		with self.assertRaises(Die) as caught:
 			self.open(sha)
-		self.assertEqual(REFUSED.format(where=self.summary) + ". No PR opened.", str(caught.exception))
+		self.assertEqual(REFUSED + ". No PR opened.", str(caught.exception))
 		self.assertEqual([], self.gh.called("POST"))
 		self.assertEqual({"factory:building", "builder:opus", "size:S"}, self.gh.labels(7))
 
@@ -264,10 +264,21 @@ class ChangelogTest(unittest.TestCase):
 		sha = self.build("lines/dev/tests/test_thing.py", "engine/tests/test_thing.py", "lines/dev/changelog/2026-01-01-1.md")
 		self.assertEqual("8", self.open(sha))
 
+	def test_editing_an_existing_changelog_file_does_not_count_as_adding_one(self):
+		sha = self.build("lines/dev/py/line/thing.py", "lines/dev/changelog/2026-01-01-1.md")
+		with self.assertRaises(Die) as caught:
+			self.open(sha)
+		self.assertEqual(REFUSED + ". No PR opened.", str(caught.exception))
+
+	def test_changelog_none_without_a_reason_is_refused(self):
+		self.summary.write_text(SUMMARY + "Changelog: none\n", encoding="utf-8", newline="\n")
+		with self.assertRaises(Die):
+			self.open(self.build("lines/dev/py/line/thing.py"))
+
 	def test_verify_refuses_the_branch_unless_its_last_commit_says_changelog_none(self):
 		self.build("engine/py/factory/thing.py")
-		self.assertEqual(REFUSED.replace("lines/dev/py/line/thing.py", "engine/py/factory/thing.py").replace("-7.md", "-<issue>.md")
-			.format(where="the branch's last commit message"), changelog.on_branch(self.rig.root, "origin/main"))
+		self.assertEqual(REFUSED.replace("lines/dev/py/line/thing.py", "engine/py/factory/thing.py").replace("-7.md", "-<issue>.md"),
+			changelog.on_branch(self.rig.root, "origin/main"))
 		self.rig.git("commit", "-q", "--allow-empty", "-m", "test: rename a helper\n\nChangelog: none (a test helper rename)")
 		self.assertEqual("", changelog.on_branch(self.rig.root, "origin/main"))
 

@@ -30,9 +30,9 @@ def _is_factory_repo(repo: Path, commit: str) -> bool:
 	return _git(repo, "cat-file", "-e", f"{commit}:{FOLDER}").returncode == 0
 
 
-def missing(repo: Path, base: str, head: str, exempt: str, item: str, where: str) -> str:
+def missing(repo: Path, base: str, head: str, exempt: str, item: str) -> str:
 	"""Why `head` needs a changelog file it lacks, compared with its merge base with `base`; "" when it needs none or has
-	one. `exempt` is the text that may carry the `Changelog: none (...)` line, `where` names that text in the message."""
+	one. `exempt` is the text that may carry the `Changelog: none (...)` line."""
 	mb = _git(repo, "merge-base", base, head)
 	if mb.returncode != 0:
 		return f"cannot check the changelog file: no merge base of {base} and {head} ({(mb.stderr or mb.stdout).strip()})"
@@ -45,14 +45,15 @@ def missing(repo: Path, base: str, head: str, exempt: str, item: str, where: str
 		return ""
 	return (f"the branch changes {changed[0]}" + (f" and {len(changed) - 1} more factory file(s)" if len(changed) > 1 else "")
 		+ f" but adds no file under {FOLDER}/: add {FOLDER}/<YYYY-MM-DD>-{item}.md with the one line PLAYBOOK §Builder step 7"
-		f" gives, or, for a pure test or doc fix, a line `Changelog: none (<reason>)` in {where}")
+		f" gives, or, for a pure test or doc fix, a line `Changelog: none (<reason>)` in both the PR summary (for open-pr) and"
+		" the last commit message (for verify.sh)")
 
 
 def on_branch(repo: Path, base: str) -> str:
 	"""verify.sh's check of HEAD. The exception line is read from the last commit that is not a merge: in CI, HEAD is
 	GitHub's merge of the PR into the base, whose message never has it."""
 	last = _git(repo, "log", "--no-merges", "-1", "--format=%B", f"{base}..HEAD").stdout
-	return missing(repo, base, "HEAD", last, "<issue>", "the branch's last commit message")
+	return missing(repo, base, "HEAD", last, "<issue>")
 
 
 def main(base: str) -> int:
