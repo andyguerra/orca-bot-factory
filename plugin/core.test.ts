@@ -43,6 +43,10 @@ test('looks at a repository before and after installing the dev line', async () 
     // The engine writes no bytecode, so a repo that does not ignore __pycache__/ stays committed after a factory command.
     git(repo, 'add', 'factory')
     git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'factory')
+    // The issue template install.sh created is outside factory/, and station runs need it on the base branch too.
+    assert.equal((await repoInfo(repo)).uncommitted, true)
+    git(repo, 'add', '.github/ISSUE_TEMPLATE/factory.md')
+    git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'template')
     let l = await live(env, repo)
     if (!l.ok) throw new Error(l.problem)
     assert.deepEqual([l.scheduler, l.automations, l.paused, l.lastTick], ['nhip', [{ id: 'a1', name: 'app · Nhịp', enabled: true }], false, null])

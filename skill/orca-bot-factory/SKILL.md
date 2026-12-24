@@ -37,7 +37,8 @@ The `orca` command ships inside the app: `/Applications/Orca.app/Contents/Resour
    clone; `factory gate` stops without it.
 8. Bots: every bot named in `stations.tsv` must exist in Orca (`orca bot list`). The owner creates missing ones;
    their souls are in `~/orca-bot-factory/bots/<name>/SOUL.md`. Never press Create or approve anything for the owner.
-9. Commit `factory/` to the base branch and push. Station runs work in fresh worktrees of `origin/<base>`.
+9. Commit `factory/` (dev line: also `.github/ISSUE_TEMPLATE/factory.md`) to the base branch and push. Station runs work
+   in fresh worktrees of `origin/<base>`.
 10. `factory/bin/factory setup-bots`, then `orca automations list` shows `<project> · Nhịp`.
 
 Update later with the same `install.sh` command. It replaces scripts and tests, and keeps `config.sh` and the
