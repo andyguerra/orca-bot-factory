@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -295,8 +296,8 @@ class Orca:
 			return None
 
 	def items(self, link: str, bot: str = "") -> list[dict] | None:
-		"""The open items of `bot` (default: the calling bot) that link `link`."""
-		d = self._item_call("bot", "item", "list", "--link", link, "--limit", "100", *(["--bot", bot] if bot else []))
+		"""The open items of `bot` (default: the calling bot) that link `link`; with no `link`, all its open items."""
+		d = self._item_call("bot", "item", "list", *(["--link", link] if link else []), "--limit", "100", *(["--bot", bot] if bot else []))
 		try:
 			return [i for i in d["result"]["items"] if isinstance(i, dict)]
 		except (KeyError, TypeError):
@@ -363,18 +364,54 @@ def raise_needs_you(orca: Orca, link: str, title: str, reason: str) -> None:
 	orca.set_item(number, "needs-you", reason)
 
 
+def _hand_down(orca: Orca, bot: str, number: str, link: str, reason: str, ask: str) -> None:
+	"""Close the item, or, when Orca lets only its own bot close it, ask that bot to."""
+	if not orca.close_item(number, reason):
+		orca.ask_bot(bot, number, f"Close item {number}: {ask}",
+			f"{link}: {reason} Close your item: `orca bot item done {number} --force --reason '{reason}'`")
+
+
+def _take_down(orca: Orca, link: str, mark: str, reason: str, ask: str) -> None:
+	"""Close, with `reason`, every bot's open item for `link` that carries `mark` in its description."""
+	if not link:  # `items` without a link lists every item
+		return
+	for bot in orca.bots() or []:
+		for item in orca.items(link, bot) or []:
+			number = str(item.get("number", ""))
+			if number and mark in str(item.get("description") or ""):
+				_hand_down(orca, bot, number, link, reason, ask)
+
+
 def close_needs_you(orca: Orca, link: str, where: str) -> None:
 	"""Take the flag down when the work at `link` leaves needs-human. The bot that raised it is usually not the one moving the
 	work on (Monica answers what Gilfoyle raised), and Orca lets only an item's own bot close it: so every bot's factory
 	items for `link` are looked up, the caller's own are closed, and any other bot is asked to close its own. Item numbers
 	are one series per computer (src/main/bots/bot-item-numbers.ts), so a number read from another bot's list names that
 	item and no other."""
-	reason = f"Left needs-human: moved to {where}."
+	_take_down(orca, link, MARK, f"Left needs-human: moved to {where}.", "its work left needs-human")
+
+
+APPROVE_MARK = "Raised by `factory propose`; it closes when its issue is no longer open at factory:idea."
+APPROVE_LINK = re.compile(r"A bot proposes (\S+?)\. ")
+
+
+def approve_description(link: str, ask: str) -> str:
+	"""The description of the Approve item for the proposal at `link`, which `sweep_approvals` reads the link back from."""
+	return f"A bot proposes {link}. {ask}\n\n{APPROVE_MARK}"
+
+
+def close_approvals(orca: Orca, link: str, reason: str) -> None:
+	"""The proposal at `link` was decided: take down its Approve item, whichever bot's card it is on (as close_needs_you).
+	A bot's own item about the same issue, or a needs-human flag for it, has another mark and stays."""
+	_take_down(orca, link, APPROVE_MARK, reason, "its proposal was decided")
+
+
+def sweep_approvals(orca: Orca, decided) -> None:
+	"""Take down every open Approve item whose proposal `decided(issue link)` answers with a reason (None: still waiting, or
+	not known). This catches a decision made on GitHub, where `factory stage` never runs."""
 	for bot in orca.bots() or []:
-		for item in orca.items(link, bot) or []:
-			number = str(item.get("number", ""))
-			if not number or MARK not in str(item.get("description") or ""):
-				continue
-			if not orca.close_item(number, reason):
-				orca.ask_bot(bot, number, f"Close item {number}: its work left needs-human",
-					f"{link} moved to {where}. Close your item: `orca bot item done {number} --force --reason '{reason}'`")
+		for item in orca.items("", bot) or []:
+			desc = str(item.get("description") or "")
+			found = APPROVE_LINK.search(desc)
+			if found and APPROVE_MARK in desc and "number" in item and (reason := decided(found.group(1))):
+				_hand_down(orca, bot, str(item["number"]), found.group(1), reason, "its proposal was decided")

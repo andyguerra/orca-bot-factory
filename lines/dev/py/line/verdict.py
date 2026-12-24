@@ -9,8 +9,9 @@ moved since, nobody checked the new commit: nothing is written, the PR keeps its
 
 The verdict is a comment that opens with `<!-- factory:<station>:<verdict> sha=<HEAD> -->`. The mark records the commit the
 verdict covers, so the Shipper merges only the approved commit. Everything that can fail is read before the first write: a
-verdict is never written without its SHA, for a PR that left the station's stage (QA holding the mouse for a PR that waits
-at `needs-human` for it counts as at `qa`), for a commit the station did not check, or for a verdict that does not exist.
+verdict is never written without its SHA, for a PR that left the station's stage (a PR that waits at `needs-human` for the
+mouse counts as at `qa` for the run holding the mouse for it), for a commit the station did not check, or for a verdict that
+does not exist. A QA verdict, or its refusal as stale, ends that run's hold on the mouse; another run's lock stays.
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ from factory.errors import Die, Usage
 from factory.ports import ChangeId, Forge, ItemId, Refused, Tracker, Unverified, branch_item, verdicts_in
 
 from . import escalate, mouse, needs
-from .next_pr import waits_for_mouse
+from .mouse import waits_for_mouse
 from .ship import last_pass
 from . import lane as lanes
 
@@ -50,21 +51,13 @@ def _stage(tracker: Tracker, forge: Forge, pr: str, item: str | None, pr_stage: 
 		tracker.set_stage(ItemId(item), item_stage)
 
 
-def _release_mouse(ctx: Context, pr: str) -> None:
-	"""A QA verdict ends the QA run: release the mouse if that run still holds it for this PR."""
-	try:
-		mouse.release(ctx, pr)
-	except Die:
-		pass
-
-
 def _refuse_stale_sha(ctx: Context, forge: Forge, pr: str, station: str, checked: str, head: str) -> NoReturn:
 	"""HEAD moved after the run started: log it, end a QA run's mouse loan, and refuse the verdict."""
 	runlog.append(ctx, station, f"pr#{pr}", "stale-sha", "", f"checked {checked[:12]}, HEAD is now {head[:12]}")
 	untold = ""
 	if station == "qa":
 		loaned = mouse.holds(ctx, pr)  # only a `mouse claim` that took the owner's `qa:mouse-ok` leaves the lock
-		_release_mouse(ctx, pr)
+		mouse.give_back(ctx, pr)
 		if loaned:
 			try:
 				forge.comment(ChangeId(pr), f"QA used the owner's mouse loan (`{mouse.FLAG}`) on {checked[:12]}, but the PR's HEAD "
@@ -98,9 +91,11 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		raise Die(f"could not read PR #{pr}: {e}. No verdict written, run again later.") from e
 	# A run that hung (Codex out of limit, resumed by Orca later) may wake up after the other lane finished the PR;
 	# then it must not change the stage.
-	# QA holding the mouse for a PR that waits at needs-human (`qa:needs-mouse`) gives that PR its verdict as if it were at qa.
+	# The run holding the mouse for a PR that waits at needs-human (`qa:needs-mouse`) gives that PR its verdict as if it were at qa.
 	lent = station == "qa" and waits_for_mouse(change) and mouse.holds(ctx, pr)
 	if station in STAGED and station not in change.stages and not lent:
+		if station == "qa":
+			mouse.give_back(ctx, pr)
 		have = ",".join(sorted(change.stages))
 		runlog.append(ctx, station, f"pr#{pr}", "stale", "", f"PR is at '{have}', no longer {station}")
 		raise Die(f"PR #{pr} is at '{have or 'no stage'}', no longer {station}: another run already finished it. "
@@ -114,6 +109,8 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 	item = branch_item(change.branch)
 
 	forge.comment(ChangeId(pr), f"<!-- factory:{station}:{result} sha={change.head_sha} -->\n### {station} · {result}\n\n{text}")
+	if station == "qa":  # the verdict is recorded, so this run is done with the mouse, whatever fails below
+		mouse.give_back(ctx, pr)
 	logged = result
 	alert = ""  # the reason for the owner's alert when the PR moves to needs-human
 	if result == "pass":
@@ -144,8 +141,6 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		forge.set_flags(ChangeId(pr), remove=["qa:needs-mouse"])
 		if not alert:  # the PR left needs-human: take its Needs you flag down (#41)
 			notify.left_needs_human(notify.work_of(tracker, change)[0], "rework" if result == "changes" else "approved")
-	if station == "qa":
-		_release_mouse(ctx, pr)
 	runlog.append(ctx, station, f"pr#{pr}", logged, str(before))
 	if alert:
 		link, title = notify.work_of(tracker, change)

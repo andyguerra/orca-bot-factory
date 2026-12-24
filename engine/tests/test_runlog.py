@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
+import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -26,6 +28,7 @@ builder-opus|recovered|issue#1|build released ready
 builder-opus|recovered-pr|issue#1|build info review
 builder-opus|wip-full|-|build skipped -
 builder-opus|ws-warning|-|build info -
+builder-opus|review-full|-|build skipped -
 gate|fail:verify|0123456789abcdef0123456789abcdef01234567|gate failed -
 review|changes|pr#1|review changes build
 review|pass|pr#1|review pass qa
@@ -126,11 +129,54 @@ class RunLogTest(unittest.TestCase):
 			script = r.tmp / "call.sh"
 			script.write_text('gh() { :; }; export -f gh\n. factory/bin/lib.sh\nlog_run review pr#4 pass 1 "from bash"\n',
 				encoding="utf-8", newline="\n")
+			r.install_code()
 			out = host.run_bash(script, cwd=r.root)
 			self.assertEqual(0, out.returncode, out.stderr)
 			got = lines(r.ctx().runs)
 			self.assertEqual([("review", "pr#4", "pass", "qa", 1, "from bash")],
 				[(x["station"], x["ref"], x["result"], x["place"], x["rounds"], x["note"]) for x in got])
+
+	def test_the_shell_error_trap_waits_for_the_lock(self):
+		"""A failing script that sources lib.sh writes errors.log under the same lock as `Context.log_error` (#19)."""
+		with TempRepo() as r:
+			script = r.tmp / "fail.sh"
+			script.write_text("gh() { :; }; export -f gh\n. factory/bin/lib.sh\nfalse\n", encoding="utf-8", newline="\n")
+			r.install_code()
+			log = r.ctx().logs / "errors.log"
+			with host.lock(log.with_name("errors.log.lock")) as held:
+				self.assertTrue(held)
+				p = subprocess.Popen([host.find_bash(), str(script)], cwd=r.root, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+				try:
+					message = p.stderr.readline().strip()  # the trap prints it just before it writes the log
+					with self.assertRaises(subprocess.TimeoutExpired):
+						p.wait(timeout=2)
+					self.assertFalse(log.exists())
+				except BaseException:
+					p.kill()
+					raise
+			p.communicate(timeout=60)
+			self.assertEqual(1, p.returncode)
+			self.assertIn("fail.sh:3: false", message)
+			self.assertRegex(log.read_text(encoding="utf-8"), rf"\A\d{{4}}-\d\d-\d\dT\d\d:\d\d:\d\dZ {re.escape(message)}\n\Z")
+
+	def test_two_processes_appending_lose_no_line(self):
+		"""On Windows a plain append can overwrite another writer's line (#19); `host.append_line` must not."""
+		with TempRepo() as r:
+			target = r.tmp / "race.log"
+			code = ("import sys; from pathlib import Path; from factory import host\n"
+				"for i in range(500): host.append_line(Path(sys.argv[1]), sys.argv[2] + str(i) + '\\n')")
+			env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(host.__file__).parent.parent), os.environ.get("PYTHONPATH", "")])}
+			procs = [subprocess.Popen([sys.executable, "-c", code, str(target), tag], env=env) for tag in ("a", "b")]
+			try:
+				for p in procs:
+					self.assertEqual(0, p.wait(timeout=120))
+			finally:
+				for p in procs:
+					p.kill()
+					p.wait()
+			got = target.read_text(encoding="utf-8").splitlines()
+			self.assertEqual(1000, len(got))
+			self.assertEqual({f"{t}{i}" for t in "ab" for i in range(500)}, set(got))
 
 
 if __name__ == "__main__":

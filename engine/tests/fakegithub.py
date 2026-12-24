@@ -306,6 +306,12 @@ class Rig:
 		self._alerting.start()
 		self._lowering = mock.patch.object(notify, "left_needs_human", lambda link, stage: self.lowered.append((link, stage)))
 		self._lowering.start()
+		self.approved: list[tuple[str, str]] = []   # the Approve items taken down by a stage move, as (link, stage)
+		self.sweeps: list = []                      # each digest's `decided(link)`, in place of a sweep of real items
+		self._approving = mock.patch.object(notify, "left_idea", lambda link, stage: self.approved.append((link, stage)))
+		self._approving.start()
+		self._sweeping = mock.patch.object(notify, "sweep_approvals", lambda decided: self.sweeps.append(decided))
+		self._sweeping.start()
 		self.reset()
 
 	def reset(self, **fake) -> None:
@@ -316,6 +322,8 @@ class Rig:
 		self.alerts.clear()
 		self.flags.clear()
 		self.lowered.clear()
+		self.approved.clear()
+		self.sweeps.clear()
 		for f in self.ctx.state_dir.glob("*.lock"):
 			f.unlink()
 
@@ -338,4 +346,6 @@ class Rig:
 	def close(self) -> None:
 		self._alerting.stop()
 		self._lowering.stop()
+		self._approving.stop()
+		self._sweeping.stop()
 		self.repo.close()

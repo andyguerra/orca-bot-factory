@@ -21,21 +21,24 @@ USAGE = """dev line:
   has-liaison                                       exit 0 when Jared has news (a merge, marketing feedback, a comment); 1 none; 2 unreadable
   has-medic                                         exit 0 when the Medic has a blocked merge, a failed release or a Nhip error to look at
   has-qa-batch                                      print the qa:batch queue and exit 0 when it is time for a QA batch run; else exit 1
-  has-work <lane>                                   exit 0 when the lane has work to claim (the builder's precheck); with
+  has-work <lane>                                   exit 0 and print `rework` or `new` when the lane has work to claim (the builder's precheck); with
                                                     the WIP limit full, first recovers issues whose builder is gone
   liaison-feed                                      print Jared's data as JSON: merges since his last update, work in progress, feedback
   liaison-post <file>                               post the file as Jared's update on the liaison thread, then move his time mark
-  mouse claim|release|status [pr]                   the exclusive real mouse for QA
-  next-pr <stage> [S|M]                             print the oldest open PR at the stage (size S, or not S); exit 1 when none
+  mouse claim|release|status [pr]                   the exclusive real mouse for QA, held by one run; a run releases only its own lock
+  next-pr <stage> [S|M]                             print the oldest open PR at the stage (size S, or not S); exit 1 when none.
+                                                    qa: a PR lent the mouse goes first while no run holds the mouse
   open-pr <item>                                    open the PR for this branch (the gate must be green on HEAD); prints PR=<id>
-  post new <file> "<title>" [label ...]            file the file as a new issue with these labels; prints ISSUE=<id>
+  post new <file> "<title>" [label ...]            file it as a new issue at factory:idea (a report: no stage); prints ISSUE=<id>
   post <item> <file>                                comment the file on an item; both refuse a file without its Needs: line
   propose <title> <body-file>                       file a proposal as a factory:idea issue for the owner to approve; prints ISSUE=<id>
   setup-gitleaks                                    install the pinned gitleaks the gate runs (SHA-256 checked) in the state folder
   ship                                              merge the approved PRs whose HEAD passed review and QA and the gate; print PR=<id> lines
-  still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale); 2 when unreadable
+  still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale; a QA run's
+                                                    mouse is given back); 2 when unreadable
   verdict <pr> <station> <verdict> [report] [sha]   a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse);
-                                                    review and QA pass the PR HEAD read when the run started
+                                                    review and QA pass the PR HEAD read when the run started; a QA verdict
+                                                    gives back the mouse this run holds for the PR
   where <item>                                      what happened to an item and its run: stage, claim, workspace, gate, change, chat"""
 
 
