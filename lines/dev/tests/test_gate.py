@@ -996,6 +996,14 @@ class RefusalsTest(unittest.TestCase):
 		self.assertEqual(1, rc)
 		self.assertIn("could not write the gate status", why)
 
+	def test_a_status_that_cannot_be_read_is_an_error_not_a_pass(self):
+		RIG.fresh_branch("factory/test-unread", pushed=True)
+		RIG.commit("u.txt", "u\n", "u")
+		RIG.gh.fail("GET", "statuses", 500)
+		rc, _, why = run_gate(passing_gitleaks())
+		self.assertEqual(1, rc)
+		self.assertIn("could not read the gate status", why)
+
 	def test_a_gate_command_takes_no_arguments(self):
 		with self.assertRaises(Usage):
 			gate.run(RIG.ctx, RIG.tracker, RIG.forge, ["x"])

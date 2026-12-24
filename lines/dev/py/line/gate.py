@@ -21,7 +21,7 @@ from pathlib import Path
 from factory import host, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import CheckState, Forge, Refused, Tracker
+from factory.ports import CheckState, Forge, Refused, Tracker, Unverified
 
 from . import gitleaks, worktree
 
@@ -235,7 +235,11 @@ def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
 	pushed = host.git(repo, "push", "-q", "-u", "origin", branch)
 	if pushed.returncode != 0:
 		raise Die(f"could not push {branch}: {(pushed.stderr or pushed.stdout).strip()}")
-	if forge.check(sha) != CheckState.SUCCESS:  # a commit that passed stays green unless this run fails it
+	try:
+		green = forge.check(sha) == CheckState.SUCCESS
+	except Unverified as e:
+		raise Die(f"could not read the gate status on {sha}: {e}") from e
+	if not green:  # a commit that passed stays green unless this run fails it
 		_post(forge, sha, CheckState.PENDING, "verify.sh running on the machine")
 	with open(log, "ab") as out:
 		out.write(f"== {VERIFY}\n".encode())
