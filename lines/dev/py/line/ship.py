@@ -30,7 +30,7 @@ def last_pass(verdicts: list[Verdict], station: str) -> str:
 
 def approved_sha(ctx: Context, forge: Forge, change: Change, comments: list[Comment]) -> str:
 	"""The commit QA passed last, if review's last pass covers it (the same commit, or `carried` to it); review's alone with
-	`qa:skip`; "" when there is none. Only a comment that opens with the mark counts."""
+	`qa:skip`; "" when there is none. `verdicts_in` says which comments count."""
 	verdicts = verdicts_in(comments)
 	review = last_pass(verdicts, "review")
 	if "qa:skip" in change.flags:
