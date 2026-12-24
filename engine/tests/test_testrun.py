@@ -1,5 +1,4 @@
-"""testrun: `factory test` runs each test file in a process of its own, several at a time (#247), and its last line names
-every failed test, so a caller keeping only the tail still knows which (#16)."""
+"""testrun: what `factory test` runs, shows and leaves behind (#247)."""
 from __future__ import annotations
 
 import io
@@ -7,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -126,8 +126,6 @@ class SideBySideTest(RunCase):
 
 
 class InterruptedTest(RunCase):
-	"""No test process, and nothing a test started, outlives the run."""
-
 	def assert_nothing_left(self) -> None:
 		for name in ("file.lock", "child.lock"):
 			with host.lock(self.dir / name, wait=30) as free:
@@ -139,7 +137,7 @@ class InterruptedTest(RunCase):
 		def sleep(_seconds):
 			if (self.dir / "hanging").exists():
 				raise KeyboardInterrupt
-		with mock.patch.object(testrun.time, "sleep", sleep), self.assertRaises(KeyboardInterrupt):
+		with mock.patch.object(time, "sleep", sleep), self.assertRaises(KeyboardInterrupt):
 			testrun.run(self.dir, "test_*.py", io.StringIO())
 		self.assert_nothing_left()
 
@@ -153,7 +151,7 @@ class InterruptedTest(RunCase):
 		try:
 			while not (self.dir / "hanging").exists():
 				self.assertIsNone(p.poll(), "the run ended before its test hung")
-				testrun.time.sleep(0.05)
+				time.sleep(0.05)
 		finally:
 			p.kill()
 			p.wait()

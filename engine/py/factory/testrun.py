@@ -86,20 +86,19 @@ def _report(name: str, p: subprocess.Popen | OSError, tmp: Path, stream) -> tupl
 	return ran, failed
 
 
-def run_file(tests: Path, name: str, result_file: Path, runner: int) -> int:
-	"""The process of one file: runs its tests and writes how many ran and what failed to `result_file`. `runner` is the
-	process id of the `factory test` that started it; when that one is gone, this one ends too."""
-	threading.Thread(target=_end_with, args=(runner,), daemon=True).start()
+def run_file(tests: Path, name: str, result_file: Path, runner_pid: int) -> int:
+	"""The process of one file: writes how many tests ran and what failed to `result_file`, and ends when `runner_pid` does."""
+	threading.Thread(target=_end_with, args=(runner_pid,), daemon=True).start()
 	stdout = sys.stdout
 	suite = unittest.defaultTestLoader.discover(str(tests), pattern=name, top_level_dir=str(tests))
 	result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2).run(suite)
 	failed = [t.id() for t, _ in result.failures + result.errors]
-	if sys.stdout is not stdout:  # a redirect left behind, as #55's racing threads did, swallows later output
+	if sys.stdout is not stdout:
 		failed.append(f"{name}: a test left sys.stdout replaced")
 	result_file.write_text(json.dumps([result.testsRun, failed]), encoding="utf-8")
 	return 0 if not failed and result.wasSuccessful() else 1
 
 
-def _end_with(runner: int) -> None:
-	host.wait_for_exit_of_parent(runner)
+def _end_with(runner_pid: int) -> None:
+	host.wait_for_exit_of_parent(runner_pid)
 	host.kill_tree(os.getpid())
