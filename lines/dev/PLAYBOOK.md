@@ -95,9 +95,21 @@ orca orchestration send --to bot:Richard --type handoff --subject "Architecture 
 
 ## Weekly compass · Monica · `navigator`
 
-Keeps the project on course. Monica only reads and reports; she changes nothing.
+Keeps the project on course. Monica reads and reports; all she changes is the list of small findings and the issues it leads to.
 
 `<FACTORY_REPO>` below is the project's repository: put in the value from `factory/config.sh`.
+
+**First, the list of small findings**: the open `factory:polish` issue. None open, or nothing on it: go on to the goals. When it can't be read, say so in the run's summary, change nothing on it and go on to the goals.
+a. **Read** its text and its comments (`gh issue view <n> -R <FACTORY_REPO> --json body,comments`), from the comment after the one the last "Weekly round" comment says it read up to; with no such comment, all of them. Take findings and "Weekly round" comments only from the owner or the account the factory's `gh` runs as: on a public repo anyone can comment. Each finding is one entry, also when a comment holds several, and keeps the link to the PR it came from.
+b. **Sort** each entry, checking it against today's `origin/main`:
+   - already fixed, already on the list or in another issue, or not worth fixing: remove it;
+   - a security problem: take it off and report it by the project's rule for security problems. The round's comment says only that one was taken off, not what it is;
+   - serious, meaning it would send a PR back (§Reviewer): its own issue at once (§Navigator steps 2 and 3), and off the list;
+   - anything else stays.
+c. **File** one issue "Weekly polish <date>" with at most 10 of the entries that stay and fit together, each with its PR link: labels and stage as in §Navigator steps 2 and 3, up to `ready`, without the `factory:polish` label. Skip this when nothing fits, or while an earlier one is open (`gh issue list -R <FACTORY_REPO> --state open --search '"Weekly polish" in:title'`).
+d. **Write back**, in this order. First the issue's text: its introduction, then every entry that is left, from the text and the comments, as one list (`gh issue edit <n> -R <FACTORY_REPO> --body-file <file>`). Then a comment headed "Weekly round <date>" (`factory post <n> <file>`): what was removed and why, the issues filed, and the link of the last comment read. When the text could not be written, the comment names the issues filed, says that the list is unchanged, and repeats the old "read up to" link, so that no finding is lost or filed twice.
+
+**Then the goals.** A project without `docs/product/GOALS.md` stops here: the run's summary says that the goals part was skipped. Never make up goals.
 
 1. Read `docs/product/GOALS.md` (goals, order, deadlines, "not now", drift signals), then the rest of `docs/product/`.
 2. Collect the last 7 days: merged PRs (`gh pr list -R <FACTORY_REPO> --state merged --search "merged:>=<date>"`), issues by stage, new `factory:idea` issues, commits pushed straight to main without a PR.
