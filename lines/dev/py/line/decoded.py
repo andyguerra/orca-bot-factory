@@ -32,7 +32,7 @@ def _git(folder: Path, *args: str, stdin: bytes | IO[bytes] = b"") -> bytes:
 
 
 def _encodings(data: bytes) -> list[tuple[str, int]]:
-	if b"\0" not in data:  # far quicker than the search on a large text file
+	if b"\0" not in data:
 		return []
 	found = set()
 	for run in WIDE_TEXT.finditer(data):
@@ -98,7 +98,7 @@ def copy(gitdir: Path, commits: str, own: Path) -> Path | None:
 				count += 1
 	if not count:
 		return None
-	# Not a bare repository: git refuses to run in one with safe.bareRepository=explicit.
+	# Not --bare: with safe.bareRepository=explicit git refuses a bare repository, but runs in a .git folder (git 2.44 or newer).
 	_git(own, "init", "-q", "--template=", "decoded")
 	repo = own / "decoded" / ".git"
 	with open(stream, "rb") as lines:
