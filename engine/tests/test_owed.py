@@ -101,7 +101,7 @@ class FileErrorTest(OwedCase):
 			self.needs_human(laurie)
 			LEFT(self.ctx, self.link, "rework", orca=laurie.orca())
 		self.assertEqual("done", laurie.items[0]["status"])
-		self.assertIn("in use", self.errors())
+		self.assertIn("could not be removed: in use", self.errors())
 
 	def test_a_flag_that_cannot_be_kept_does_not_stop_the_caller(self):
 		with mock.patch.object(owed.host, "write_atomic", side_effect=PermissionError("disk is read-only")):

@@ -61,9 +61,9 @@ def flags(ctx: Context) -> list[dict]:
 			out.append(flag)
 		except OSError as e:
 			ctx.log_error(f"owed flag {p} could not be read: {e}")
-		except ValueError as e:  # not one of ours: say it once, not on every tick
+		except ValueError as e:  # not one of ours: removed, or every tick would say it again
+			ctx.log_error(f"removing owed flag {p}, which is not one: {e}")
 			_remove(ctx, p)
-			ctx.log_error(f"owed flag {p} was not one, removed: {e}")
 	return sorted(out, key=lambda f: f["at"])
 
 
