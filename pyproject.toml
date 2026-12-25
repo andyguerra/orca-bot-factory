@@ -1,0 +1,7 @@
+# The settings of the tools that check this repo's Python code (tools/dev/design_checks.py runs them). The factory isn't a
+# Python package: an installed factory gets none of this.
+[tool.ruff.lint]
+select = ["C901", "RUF100"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15

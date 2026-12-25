@@ -99,7 +99,7 @@ def _children(orca: Orca, d: Path) -> list[Path]:
 	return paths
 
 
-def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: Path | None = None,
+def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: Path | None = None,  # noqa: C901 older than the limit (#177)
 		hours: int | None = None, out: TextIO | None = None, err: TextIO | None = None, orca: Orca | None = None) -> int:
 	"""Clean the given worktrees, or sweep when none are given. Returns the exit code: 1 when a worktree that should
 	have gone could not be removed (logged to errors.log for the Medic, and the rest still go), else 0."""

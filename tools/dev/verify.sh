@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The factory gate's check for this repo: ShellCheck every tracked shell script outside factory/ (any finding fails,
-# since an unquoted $var is only a note), then the changelog file a factory change must add (#59), then install every
+# since an unquoted $var is only a note), then the changelog file a factory change must add (#59), then the design checks
+# of the Python code (design_checks.py, which needs the Ruff that setup_ruff.py installs) and their tests, then install every
 # line fresh and run all its tests (test.sh), then check the verification map against stations.tsv (test_verify_map.py),
 # then the Bot Factory plugin's tests, so a change to the engine cannot break the panel unnoticed.
 cd "$(dirname "$0")/../.." || exit 1
@@ -17,6 +18,10 @@ python() { # the interpreter engine/bin/factory picks, in its order: on Windows 
 }
 if why="$(python lines/dev/py/line/changelog.py origin/main 2>&1)"; then echo "ok   changelog file"
 else echo "FAIL changelog file: $why"; fail=1; fi
+if out=$(python tools/dev/design_checks.py origin/main 2>&1); then echo "ok   design checks"
+else echo "FAIL design checks"; echo "$out"; fail=1; fi
+if out=$(python tools/dev/test_design_checks.py 2>&1); then echo "ok   design checks' tests"
+else echo "FAIL design checks' tests"; echo "$out"; fail=1; fi
 bash test.sh || fail=1
 if out=$(python tools/dev/test_verify_map.py 2>&1); then echo "ok   verification map"
 else echo "FAIL verification map"; echo "$out"; fail=1; fi

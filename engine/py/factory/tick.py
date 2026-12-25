@@ -257,7 +257,7 @@ class Tick:
 			return False
 
 	# --- leases ---
-	def _release_leases(self, lim: dict[str, bool]) -> None:
+	def _release_leases(self, lim: dict[str, bool]) -> None:  # noqa: C901 older than the limit (#177)
 		"""Release a lease: (b) past the station's TTL, (c') after 5 minutes, the run fired but Orca skipped it
 		(skipped_*/dispatch_failed, e.g. bot paused): release with `lease-skipped`. (c) the run has not started after 15
 		minutes: not fired (still listed, lastRunAt empty: remove it) or no longer listed; fired but not marked started is
