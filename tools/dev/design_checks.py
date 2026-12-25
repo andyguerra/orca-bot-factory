@@ -30,7 +30,7 @@ class Unreadable(Exception):
 
 
 def run_ruff(ruff: Path, tree: Path, *args: str) -> subprocess.CompletedProcess:
-	"""Ruff over the factory's code in `tree`, with that tree's settings. No cache: it would leave a folder in the workspace."""
+	"""No cache: it would leave a folder in the workspace."""
 	code = [p.relative_to(tree).as_posix() for p in (tree / "engine/py", *sorted(tree.glob("lines/*/py")))]
 	r = subprocess.run([str(ruff), "check", "--no-cache", "--config", SETTINGS, *args, *code], cwd=tree,
 		capture_output=True, text=True, encoding="utf-8")
@@ -44,7 +44,6 @@ def findings(ruff: Path, tree: Path, *args: str) -> Counter[str]:
 
 
 def exceptions(ruff: Path, tree: Path) -> Counter[str]:
-	"""How many findings of each rule are excepted: those Ruff has only when it ignores the exceptions."""
 	return findings(ruff, tree, *NO_EXCEPTIONS) - findings(ruff, tree)
 
 
@@ -76,7 +75,6 @@ def allowed(ruff: Path, repo: Path, base: str) -> dict[str, int]:
 
 
 def grown(now: Counter[str], limit: dict[str, int]) -> list[str]:
-	"""A message for each rule with more exceptions than its limit. Any tool's rules: it only compares numbers."""
 	return [f"{rule}: {n} exception{'s' if n > 1 else ''}, but main has {limit[rule]}. They can only shrink: simplify the code instead"
 		for rule, n in sorted(now.items()) if n > limit.get(rule, n)]
 

@@ -51,7 +51,6 @@ def download(url: str) -> bytes:
 
 
 def binary(name: str, data: bytes) -> bytes:
-	"""The Ruff binary inside the archive; nothing else is extracted."""
 	if name.endswith(".zip"):
 		with zipfile.ZipFile(io.BytesIO(data)) as z:
 			return z.read(EXE)

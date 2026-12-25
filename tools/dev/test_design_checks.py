@@ -48,7 +48,6 @@ class Repo(unittest.TestCase):
 		p.write_text(text, encoding="utf-8")
 
 	def on_main(self, code: str, settings: str | None = SETTINGS) -> None:
-		"""Commit `code` as main's, then leave the work tree on a branch."""
 		self.write(MODULE, code)
 		if settings is not None:
 			self.write("pyproject.toml", settings)
@@ -123,7 +122,6 @@ class ExceptionsOnlyShrink(Repo):
 		self.assertPasses()
 
 	def test_main_s_exceptions_are_counted_where_the_branch_left_it(self):
-		"""main dropping one after the branch started is not the branch's growth."""
 		self.on_main(excepted("old"))
 		self.git("switch", "-q", "main")
 		self.write(MODULE, "")
