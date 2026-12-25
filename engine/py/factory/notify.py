@@ -66,6 +66,11 @@ def left_needs_human(link: str, stage: str, orca=None) -> None:
 	orcas.close_needs_you(orca or orcas.Orca(), link, stage)
 
 
+def hand_over(bot: str, subject: str, body: str, orca=None) -> str:
+	"""Hand `bot` a job by message; "" when it was sent, else why not, for the caller to log and to alert the owner instead."""
+	return (orca or orcas.Orca()).hand_over(bot, subject, body)
+
+
 def left_idea(link: str, stage: str, orca=None) -> None:
 	"""The proposal at `link` moved out of idea to `stage`: take its Approve item down (#125)."""
 	orcas.close_approvals(orca or orcas.Orca(), link, f"Decided: the issue moved to {stage}.")

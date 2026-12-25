@@ -64,7 +64,8 @@ repository. Check them, and edit the rest of `factory/config.sh`:
 | `FACTORY_APP` | the app window QA records (an app name, or `pid:N`); empty for none |
 | `FACTORY_RUN_APP` | the command that starts your app for QA and review, run at the worktree's top folder with `FACTORY_QA_DIR` and `TMPDIR` set |
 | `FACTORY_RELEASE` | the command that builds and installs `origin/<base>` after `verify.sh` passes; empty for no releases |
-| `FACTORY_MAX_ROUNDS` | how many times a PR may be sent back before it needs you (default 2) |
+| `FACTORY_MAX_ROUNDS` | how many times a PR may go back to its builder; the next return stops it and hands it to the Navigator (default 1) |
+| `FACTORY_NAVIGATOR_BOT` | the Orca bot that is told about such a PR (default `Monica`); you are alerted only when it can't be told |
 | `FACTORY_LIAISON_ISSUE` | the issue Jared uses to talk with a marketing team; ignore it if you have none |
 | `FACTORY_TZ` | the time zone of the schedule in `stations.tsv` (default `UTC`) |
 | `FACTORY_CHAT_LANGUAGE` | the language of the bots' chat summaries; everything in the repo stays English |
@@ -174,7 +175,8 @@ labels them, and routes UI work through design and bigger changes through archit
 idea → [design] → [arch] → ready → building → review → qa → approved → merged
 ```
 
-You only step in when an issue or PR gets `factory:needs-human`. Every evening the digest issue sums up
+You only step in when an issue or PR gets `factory:needs-human`, except a PR that came back twice: the
+Navigator takes that one. Every evening the digest issue sums up
 the day.
 
 ## 9. Watch it and see what it costs
