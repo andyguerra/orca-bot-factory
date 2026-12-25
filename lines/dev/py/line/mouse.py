@@ -2,63 +2,95 @@
 
   mouse claim <pr>    exit 0: this run holds the mouse and took the flag; exit 1: no mouse for this run.
   mouse release <pr>  give the mouse back when done (even if the run fails midway). `verdict ... qa` releases it too.
-  mouse status        who holds the mouse, and since when.
+                      A bot run can release only its own lock; from the main checkout the owner can release any.
+  mouse status        the PR the mouse is held for, the run holding it, and since when.
 
 The lock is a folder in the state folder: `os.mkdir` is atomic on every system, so of two overlapping runs only one makes
 it. The run with the lock takes the flag with `Forge.take_flag`, which is True only for the caller that removed it; that run
-alone gets the mouse, so one approval cannot be reused. The lock never expires by itself: a QA run can be long, and there is
-no sure way to know it has stopped. It is released by the run holding it, when QA gives that PR a verdict, or by the owner
-by hand (`release <pr>`).
+alone gets the mouse, so one approval cannot be reused. The lock names that run (`Context.run_name`), and only that run counts
+as the holder. The lock never expires by itself: a QA run can be long, and there is no sure way to know it has stopped. The
+run holding it releases it: by hand, with its verdict on the PR, or when it is told to stop because the PR left QA's hands.
+For a run that has stopped, the owner does (`release <pr>` from the main checkout).
 """
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
 from factory import host, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import ChangeId, Forge, Refused, Tracker, Unverified
-
-from .next_pr import mouse_ready
+from factory.ports import Change, ChangeId, Forge, Refused, Tracker, Unverified
 
 FLAG = "qa:mouse-ok"
+
+
+def waits_for_mouse(c: Change) -> bool:
+	"""At `needs-human` with the `qa:needs-mouse` mark QA itself wrote: the PR waits for a mouse loan. The one definition of that state."""
+	return "needs-human" in c.stages and "qa:needs-mouse" in c.flags
+
+
+def mouse_ready(c: Change) -> bool:
+	"""The owner lent QA the real mouse (`qa:mouse-ok`) and the PR is at `qa`, or waits for the mouse (`waits_for_mouse`).
+	Anywhere else the label has no effect. `mouse claim` applies the same rule."""
+	return "qa:mouse-ok" in c.flags and ("qa" in c.stages or waits_for_mouse(c))
 
 
 def lock_dir(ctx: Context) -> Path:
 	return ctx.state_dir / "mouse.lock"
 
 
-def _owner(lock: Path) -> str:
-	"""`pr#<n> <time>` as the holder wrote it; "" when the file is missing (a holder that died between mkdir and the write)."""
+@dataclass(frozen=True)
+class Holder:
+	"""Who has the mouse, as the lock's `owner` file says: `pr#<n> <time> <run>`."""
+	pr: str = "unknown"  # when the file is missing (a holder that died between mkdir and the write)
+	since: str = "unknown"
+	run: str = ""        # "" in a lock that names no run (written before #132)
+
+	def __str__(self) -> str:
+		return f"pr#{self.pr} by {self.run or 'an unnamed run'} since {self.since}"
+
+
+def holder(ctx: Context) -> Holder | None:
+	"""Who has the mouse; None when it is free."""
+	lock = lock_dir(ctx)
+	if not lock.is_dir():
+		return None
 	try:
-		return (lock / "owner").read_text(encoding="utf-8").strip()
+		pr, since, run, *_ = [*(lock / "owner").read_text(encoding="utf-8").split(), "", "", ""]
 	except OSError:
-		return ""
+		return Holder()
+	return Holder(pr.removeprefix("pr#") or "unknown", since or "unknown", run)
 
 
 def holds(ctx: Context, pr: str) -> bool:
-	"""This PR is the one the mouse lock is held for."""
-	return _owner(lock_dir(ctx)).split()[:1] == [f"pr#{pr}"]
+	"""This run is the one holding the mouse for this PR. A lock that names no run is nobody's here."""
+	held = holder(ctx)
+	return held is not None and held.pr == pr and held.run != "" and held.run == ctx.run_name
 
 
 def status(ctx: Context) -> str:
-	lock = lock_dir(ctx)
-	return f"held: {_owner(lock) or '?'}" if lock.is_dir() else "free"
+	held = holder(ctx)
+	return f"held: {held}" if held else "free"
 
 
 def claim(ctx: Context, forge: Forge, pr: str) -> None:
 	"""Take the mouse for this PR, or raise Die. A failure at any step leaves no lock behind and the flag where it was."""
+	if not ctx.run_name:
+		raise Die("only a bot run can claim the mouse, since the lock names the run: use the factory/bin/factory of the run's own "
+			"workspace (bot-<station>-<time>)")
 	lock = lock_dir(ctx)
 	try:
 		os.mkdir(lock)
 	except FileExistsError:
-		owner = _owner(lock) or "?"
-		raise Die(f"another run holds the mouse ({owner}); this run does the background part only. If that run has fully "
-			f"stopped, release the lock with: factory mouse release {owner.split()[0]}") from None
+		held = holder(ctx) or Holder()
+		raise Die(f"the mouse is taken ({held}). PR #{pr} at qa: do the background part only. At needs-human: end this run "
+			"without a verdict. If the run holding it has fully stopped, the owner releases the lock from the main checkout with: "
+			f"factory mouse release pr#{held.pr}") from None
 	try:
-		(lock / "owner").write_text(f"pr#{pr} {datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}\n", encoding="utf-8", newline="\n")
+		(lock / "owner").write_text(f"pr#{pr} {datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} {ctx.run_name}\n", encoding="utf-8", newline="\n")
 		try:
 			change = forge.get(ChangeId(pr))
 			lent = change.state == "open" and mouse_ready(change)
@@ -79,16 +111,28 @@ def claim(ctx: Context, forge: Forge, pr: str) -> None:
 
 
 def release(ctx: Context, pr: str) -> None:
-	"""Give the mouse back. Nothing to do when it is free; Die when it is held for another PR."""
+	"""Give the mouse back. Nothing to do when it is free; Die when it is held for another PR or, for a bot run, by another run."""
 	pr = pr.removeprefix("pr#")
-	lock = lock_dir(ctx)
-	if not lock.is_dir():
+	held = holder(ctx)
+	if held is None:
 		return
-	owner = _owner(lock)
-	if owner.split()[:1] != [f"pr#{pr}"]:
-		raise Die(f"the mouse lock belongs to {owner or '?'}, not PR #{pr}")
-	host.remove_tree(lock)
+	if held.pr != pr:
+		raise Die(f"the mouse lock belongs to {held}, not PR #{pr}")
+	if ctx.run_name and held.run != ctx.run_name:
+		raise Die(f"the mouse lock belongs to {held}, not this run. If that run has fully stopped, the owner releases it from the main checkout")
+	host.remove_tree(lock_dir(ctx))
 	runlog.append(ctx, "qa-mouse", f"pr#{pr}", "released")
+
+
+def give_back(ctx: Context, pr: str) -> None:
+	"""Release the mouse if this run holds it for this PR. A failed release is logged and does not stop the caller."""
+	try:
+		if holds(ctx, pr):
+			release(ctx, pr)
+	except Die:  # the lock changed hands in between: nothing of this run's is left to give back
+		pass
+	except OSError as e:
+		ctx.log_error(f"mouse: could not release the lock for PR #{pr}: {e}")
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:

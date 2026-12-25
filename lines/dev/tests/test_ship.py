@@ -1,4 +1,4 @@
-"""ship (the Shipper merges approved changes) over the GitHub fake: merges only the commit the deciding station approved,
+"""ship (the Shipper merges approved changes) over the GitHub fake: merges only the commit review and QA both approved,
 and the merge is pinned to the SHA that passed the gate. Ported from the old ship-test.sh; each test names its check.
 The `carried` rule (an approved commit plus clean merges of the base) runs against a real git repository."""
 from __future__ import annotations
@@ -22,6 +22,11 @@ NAMED = "Closes #3\n\nAdds the thing.\n\n<!-- factory:item=3 -->"  # a body as o
 def mark(station: str, verdict: str, sha: str | None = None) -> str:
 	"""A verdict comment the way verdict.sh writes it: the hidden mark first, then the report."""
 	return f"<!-- factory:{station}:{verdict}{f' sha={sha}' if sha else ''} -->\n### {station} · {verdict}\n\nreport\n"
+
+
+def passed(sha: str) -> list[str]:
+	"""Review, then QA, passed this commit: what an ordinary PR needs to merge."""
+	return [mark("review", "pass", sha), mark("qa", "pass", sha)]
 
 
 class History:
@@ -113,14 +118,14 @@ class ApprovedHeadTest(ShipCase):
 
 	def test_the_merge_always_passes_the_checked_SHA(self):
 		"""merge always passes --match-head-commit with the checked SHA"""
-		self.pr(A, comments=[mark("qa", "pass", A)])
+		self.pr(A, comments=[*passed(A)])
 		with mock.patch.object(self.rig.forge, "merge", wraps=self.rig.forge.merge) as merge:
 			self.ship()
 		merge.assert_called_once_with("7", A)
 
 	def test_a_HEAD_that_changes_midway_is_not_merged(self):
 		"""HEAD changes midway: no merge"""
-		self.pr(A, comments=[mark("qa", "pass", A)])
+		self.pr(A, comments=[*passed(A)])
 		self.race_to(B)
 		self.assertEqual("PR=7 BLOCKED head changed", self.only())
 		self.assertFalse(self.merged())
@@ -138,7 +143,7 @@ class ApprovedHeadTest(ShipCase):
 
 	def test_a_midway_HEAD_change_moves_the_PR_to_review_not_needs_human(self):
 		"""HEAD changes midway: ...moves the PR to review to check the new HEAD | ...and not to needs-human"""
-		self.pr(A, comments=[mark("qa", "pass", A)])
+		self.pr(A, comments=[*passed(A)])
 		self.race_to(B)
 		self.ship()
 		self.assertIn("factory:review", self.labels())
@@ -146,7 +151,7 @@ class ApprovedHeadTest(ShipCase):
 
 	def test_a_midway_HEAD_change_leaves_one_comment_naming_both_SHAs(self):
 		"""HEAD changes midway: ...with exactly one comment naming both SHAs"""
-		self.pr(A, comments=[mark("qa", "pass", A)])
+		self.pr(A, comments=[*passed(A)])
 		self.race_to(B)
 		self.ship()
 		(comment,) = self.review_comments()
@@ -156,7 +161,7 @@ class ApprovedHeadTest(ShipCase):
 
 	def test_a_new_HEAD_after_approval_is_not_merged_even_with_the_gate_green(self):
 		"""(b) new HEAD after approval, gate green: no merge | ...pr merge not called"""
-		self.pr(B, comments=[mark("qa", "pass", A)])
+		self.pr(B, comments=[*passed(A)])
 		with mock.patch.object(self.rig.forge, "merge") as merge:
 			self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 		merge.assert_not_called()
@@ -164,14 +169,14 @@ class ApprovedHeadTest(ShipCase):
 
 	def test_a_new_HEAD_goes_back_to_review_not_needs_human(self):
 		"""(b) ...back to review, not needs-human"""
-		self.pr(B, comments=[mark("qa", "pass", A)])
+		self.pr(B, comments=[*passed(A)])
 		self.ship()
 		self.assertIn("factory:review", self.labels())
 		self.assertNotIn("factory:needs-human", self.labels())
 
 	def test_the_comment_names_both_SHAs_and_prints_the_approved_one_in_12_characters(self):
 		"""(b) ...comment names both SHAs, the approved SHA printed once as 12 characters"""
-		self.pr(B, comments=[mark("qa", "pass", A)])
+		self.pr(B, comments=[*passed(A)])
 		self.ship()
 		(comment,) = self.review_comments()
 		self.assertEqual(1, comment.count(B[:12]))
@@ -180,13 +185,13 @@ class ApprovedHeadTest(ShipCase):
 
 	def test_no_verdict_is_written_when_a_new_HEAD_is_sent_back(self):
 		"""(b) ...no changes mark written"""
-		self.pr(B, comments=[mark("qa", "pass", A)])
+		self.pr(B, comments=[*passed(A)])
 		self.ship()
-		self.assertEqual([], [c for c in self.gh.comments(7)[1:] if c.startswith("<!-- factory:")])
+		self.assertEqual([], [c for c in self.gh.comments(7)[2:] if c.startswith("<!-- factory:")])
 		self.assertEqual([("pr#7", "blocked:unapproved-head")], self.results())
 
 	def test_a_new_HEAD_sends_the_PRs_item_back_to_review_too(self):
-		self.pr(B, comments=[mark("qa", "pass", A)])
+		self.pr(B, comments=[*passed(A)])
 		self.ship()
 		self.assertEqual({"factory:review"}, self.labels(3))
 
@@ -207,37 +212,55 @@ class DecidingStationTest(ShipCase):
 		self.pr(B, comments=[mark("qa", "pass", A), mark("review", "pass", B)])
 		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 
+	def test_review_and_QA_passing_different_commits_does_not_merge(self):
+		"""#158: QA passed the HEAD, review an earlier commit: nobody reviewed the HEAD"""
+		self.pr(B, comments=[mark("review", "pass", A), mark("qa", "pass", B)])
+		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
+		self.assertFalse(self.merged())
+		self.assertIn("factory:review", self.labels())
+		self.assertIn("review and QA passed different commits", self.review_comments()[0])
+
+	def test_a_review_pass_on_the_commit_QA_passed_merges(self):
+		"""...and once review passes QA's commit too, it merges"""
+		self.pr(B, comments=[mark("review", "pass", A), mark("qa", "pass", B), mark("review", "pass", B)])
+		self.assertEqual("PR=7 MERGED", self.only())
+
+	def test_a_qa_skip_PR_needs_no_QA_pass_on_its_commit(self):
+		"""qa:skip: the review's commit alone decides, whatever QA passed"""
+		self.pr(B, "qa:skip", comments=[mark("qa", "pass", A), mark("review", "pass", B)])
+		self.assertEqual("PR=7 MERGED", self.only())
+
 	def test_an_old_verdict_without_sha_does_not_merge(self):
 		"""(d) old verdict without sha=: no merge | ...back to review"""
-		self.pr(A, comments=[mark("qa", "pass")])
+		self.pr(A, comments=[mark("review", "pass", A), mark("qa", "pass")])
 		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 		self.assertIn("factory:review", self.labels())
 		self.assertIn("no SHA found in the verdict", self.review_comments()[0])
 
 	def test_the_last_QA_pass_without_sha_does_not_fall_back_to_an_earlier_one(self):
 		"""last QA pass without sha=: no fallback to an earlier pass's SHA"""
-		self.pr(A, comments=[mark("qa", "pass", A), mark("qa", "pass")])
+		self.pr(A, comments=[*passed(A), mark("qa", "pass")])
 		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 
 	def test_a_mark_inside_another_comment_does_not_count(self):
 		"""a mark inside another comment: does not count"""
-		self.pr(A, comments=[f"quoting:\n{mark('qa', 'pass', A)}"])
+		self.pr(A, comments=[mark("review", "pass", A), f"quoting:\n{mark('qa', 'pass', A)}"])
 		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 
 	def test_the_mark_verdict_sh_writes_is_read_back(self):
 		"""K1 ship accepts verdict's mark: merge (the mark's shape: `<!-- factory:qa:pass sha=<HEAD> -->` then `### qa · pass`)"""
-		self.pr(A, comments=[f"<!-- factory:qa:pass sha={A} -->\n### qa · pass\n\n(no report)\n"])
+		self.pr(A, comments=[mark("review", "pass", A), f"<!-- factory:qa:pass sha={A} -->\n### qa · pass\n\n(no report)\n"])
 		self.assertEqual("PR=7 MERGED", self.only())
 
 	def test_a_later_changes_verdict_does_not_cancel_an_earlier_pass(self):
 		"""only the last `pass` of the station counts: a changes verdict in between is not a pass"""
-		self.pr(A, comments=[mark("qa", "pass", A), mark("qa", "changes", A)])
+		self.pr(A, comments=[*passed(A), mark("qa", "changes", A)])
 		self.assertEqual("PR=7 MERGED", self.only())
 
 
 class GateAndMergeTest(ShipCase):
 	def test_a_PR_without_a_green_gate_on_its_HEAD_goes_to_needs_human(self):
-		self.pr(A, comments=[mark("qa", "pass", A)], gate=False)
+		self.pr(A, comments=[*passed(A)], gate=False)
 		self.assertEqual("PR=7 BLOCKED gate", self.only())
 		self.assertIn("factory:needs-human", self.labels())
 		self.assertFalse(self.merged())
@@ -246,12 +269,12 @@ class GateAndMergeTest(ShipCase):
 		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/3"], [link for link, _ in self.rig.flags])
 
 	def test_a_gate_that_is_green_on_another_commit_does_not_count(self):
-		self.pr(A, comments=[mark("qa", "pass", A)], gate=False)
+		self.pr(A, comments=[*passed(A)], gate=False)
 		self.gh.add_status(B, "success")
 		self.assertEqual("PR=7 BLOCKED gate", self.only())
 
 	def test_a_merge_the_forge_refuses_goes_to_needs_human(self):
-		self.pr(A, comments=[mark("qa", "pass", A)], mergeable=False)
+		self.pr(A, comments=[*passed(A)], mergeable=False)
 		self.assertEqual("PR=7 BLOCKED merge (conflict?)", self.only())
 		self.assertIn("factory:needs-human", self.labels())
 		self.assertEqual([("pr#7", "blocked:merge")], self.results())
@@ -260,12 +283,12 @@ class GateAndMergeTest(ShipCase):
 
 	def test_a_merge_closes_the_item_the_forge_left_open(self):
 		"""#40: GitHub closes the item only through `Closes #N`, which a hand-edited body can lose; a Jira-like tracker has no such keyword."""
-		self.pr(A, comments=[mark("qa", "pass", A)])
+		self.pr(A, comments=[*passed(A)])
 		self.assertEqual("PR=7 MERGED", self.only())
 		self.assertEqual("closed", self.gh.items[3]["state"])
 
 	def test_an_item_that_cannot_be_closed_leaves_the_merge_and_alerts(self):
-		self.pr(A, comments=[mark("qa", "pass", A)])
+		self.pr(A, comments=[*passed(A)])
 		self.gh.fail("PATCH", "issues/3")
 		self.assertEqual("PR=7 MERGED", self.only())
 		self.assertTrue(self.merged())
@@ -275,7 +298,7 @@ class GateAndMergeTest(ShipCase):
 		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/3"], [link for link, _ in self.rig.flags])
 
 	def test_an_item_that_cannot_be_closed_nor_moved_alerts_without_a_flag(self):
-		self.pr(A, comments=[mark("qa", "pass", A)])
+		self.pr(A, comments=[*passed(A)])
 		self.gh.fail("PATCH", "issues/3")
 		self.gh.fail("POST", "issues/3/labels")
 		self.assertEqual("PR=7 MERGED", self.only())
@@ -285,12 +308,18 @@ class GateAndMergeTest(ShipCase):
 		self.assertIn("no Needs you flag, the item could not move to needs-human", row["note"])
 
 	def test_only_approved_PRs_are_looked_at_oldest_first(self):
-		self.pr(A, comments=[mark("qa", "pass", A)], number=9)
-		self.pr(B, comments=[mark("qa", "pass", B)], number=4)
+		self.pr(A, comments=[*passed(A)], number=9)
+		self.pr(B, comments=[*passed(B)], number=4)
 		self.gh.add_pr(number=5, labels=["factory:qa"], sha=C)
 		self.gh.items[9]["created_at"] = "2019-01-01T00:00:00Z"  # older than PR 4, though its number is higher
 		self.assertEqual(["PR=9 MERGED", "PR=4 MERGED"], self.ship())
 		self.assertFalse(self.merged(5))
+
+	def test_the_newer_PR_of_a_high_priority_issue_merges_first(self):
+		self.gh.add_issue(number=5, labels=["factory:approved", "priority:high"])
+		self.pr(A, comments=passed(A), number=10)
+		self.pr(B, comments=passed(B), number=20, branch="factory/5-work", body=NAMED.replace("3", "5"))
+		self.assertEqual(["PR=20 MERGED", "PR=10 MERGED"], self.ship())
 
 	def test_nothing_approved_prints_nothing(self):
 		self.assertEqual([], self.ship())
@@ -307,7 +336,7 @@ class ItemMarkTest(ShipCase):
 		for head in (A, B):  # B: a HEAD nobody approved is refused too, rather than sent through review again
 			with self.subTest(head=head):
 				self.setUp()
-				self.pr(head, comments=[mark("qa", "pass", A)], body="Closes #3")
+				self.pr(head, comments=[*passed(A)], body="Closes #3")
 				self.assertEqual("PR=7 BLOCKED no item mark", self.only())
 				self.assertEqual([], self.ship())
 				self.assertFalse(self.merged())
@@ -321,7 +350,7 @@ class ItemMarkTest(ShipCase):
 	def test_a_mark_that_is_not_the_branchs_item_merges_nothing_goes_to_needs_human_and_alerts_once(self):
 		"""#89: a hand-edited body that lost its own mark but quotes item 13's would close 13."""
 		self.gh.add_issue(number=13, labels=["factory:building"])
-		self.pr(A, comments=[mark("qa", "pass", A)], body="Closes #3\n\n<!-- factory:item=13 -->")
+		self.pr(A, comments=[*passed(A)], body="Closes #3\n\n<!-- factory:item=13 -->")
 		self.assertEqual("PR=7 BLOCKED item mark is not the branch's item", self.only())
 		self.assertEqual([], self.ship())
 		self.assertFalse(self.merged())
@@ -333,7 +362,7 @@ class ItemMarkTest(ShipCase):
 		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/pull/7"], [link for link, _ in self.rig.flags])  # never item 13, which the wrong mark names
 
 	def test_a_branch_that_names_no_item_merges_nothing(self):
-		self.pr(A, comments=[mark("qa", "pass", A)], branch="feature/x")
+		self.pr(A, comments=[*passed(A)], branch="feature/x")
 		self.assertEqual("PR=7 BLOCKED item mark is not the branch's item", self.only())
 		self.assertFalse(self.merged())
 		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/pull/7"], [link for link, _ in self.rig.flags])
@@ -341,7 +370,7 @@ class ItemMarkTest(ShipCase):
 		self.assertIn("A person must fix the branch or the PR", self.rig.alerts[0][1])
 
 	def test_no_mark_on_a_branch_that_names_no_item_does_not_advise_rework(self):
-		self.pr(A, comments=[mark("qa", "pass", A)], branch="feature/x", body="Adds the thing.")
+		self.pr(A, comments=[*passed(A)], branch="feature/x", body="Adds the thing.")
 		self.assertEqual("PR=7 BLOCKED no item mark", self.only())
 		self.assertNotIn("rework", self.rig.alerts[0][1])
 		self.assertIn("A person must fix the branch or the PR", self.rig.alerts[0][1])
@@ -356,7 +385,7 @@ class ItemMarkTest(ShipCase):
 			with self.subTest(case):
 				self.setUp()
 				self.gh.add_issue(number=13, labels=["factory:building"])
-				self.pr(A, comments=[mark("qa", "pass", A)], body=body, branch=branch, **extra)
+				self.pr(A, comments=[*passed(A)], body=body, branch=branch, **extra)
 				self.ship()
 				stage.run(self.rig.ctx, self.rig.tracker, self.rig.forge, ["pr", "7", "rework", "fixed"])
 				own = f"https://github.com/{self.rig.settings.repo}/pull/7"
@@ -366,7 +395,7 @@ class ItemMarkTest(ShipCase):
 	def test_a_mark_the_summary_quotes_is_not_the_item_that_closes(self):
 		"""#40 review: the summary for item 3 quotes the mark of 13; the merge closes 3 and leaves 13 alone."""
 		self.gh.add_issue(number=13, labels=["factory:building"])
-		self.pr(A, comments=[mark("qa", "pass", A)],
+		self.pr(A, comments=[*passed(A)],
 			body="Closes #3\n\nSame failure as #13, whose body lost `<!-- factory:item=13 -->`.\n\n<!-- factory:item=3 -->")
 		self.assertEqual("PR=7 MERGED", self.only())
 		self.assertEqual(("closed", "open"), (self.gh.items[3]["state"], self.gh.items[13]["state"]))
@@ -377,7 +406,7 @@ class ItemMarkTest(ShipCase):
 			with self.subTest(closes=closes):
 				self.setUp()
 				self.gh.add_issue(number=13, labels=["factory:building"])
-				self.pr(A, comments=[mark("qa", "pass", A)], closes=closes)
+				self.pr(A, comments=[*passed(A)], closes=closes)
 				self.assertEqual("PR=7 BLOCKED merge would close another issue", self.only())
 				self.assertEqual([], self.ship())
 				self.assertFalse(self.merged())
@@ -390,13 +419,13 @@ class ItemMarkTest(ShipCase):
 
 	def test_a_PR_GitHub_would_close_only_the_item_with_merges_whatever_the_body_says(self):
 		self.gh.add_issue(number=13, labels=["factory:building"])
-		self.pr(A, comments=[mark("qa", "pass", A)], closes=[3, "acme/other#13"],
+		self.pr(A, comments=[*passed(A)], closes=[3, "acme/other#13"],
 			body="Closes #3\n\nA stray `fixes #13` in a code span.\n\n<!-- factory:item=3 -->")
 		self.assertEqual("PR=7 MERGED", self.only())
 		self.assertEqual(("closed", "open"), (self.gh.items[3]["state"], self.gh.items[13]["state"]))
 
 	def test_without_GitHubs_list_nothing_merges_and_the_PR_stays_approved(self):
-		self.pr(A, comments=[mark("qa", "pass", A)], closes=[3])
+		self.pr(A, comments=[*passed(A)], closes=[3])
 		self.gh.graphql_errors = True
 		with self.assertRaises(Unverified):
 			self.ship()
@@ -422,11 +451,13 @@ class CarriedTest(ShipCase):
 		evil = h.commit("evil", "merge main (hand edit)", {"m.txt": "1\n", "p.txt": "p\nevil\n"}, p, m1)
 		s = h.commit("side", "other branch", {"s.txt": "s\n"}, m1)
 		side = h.commit("pr2", "merge other branch", {"m.txt": "1\n", "s.txt": "s\n"}, p, s)
+		m2 = h.commit("main", "M2", {"n.txt": "2\n"}, m1)
+		other = h.commit("pr3", "merge a later main", {"m.txt": "1\n", "n.txt": "2\n"}, p, m2)
 		sha = h.write(cls.rig.repo.root)
-		cls.P, cls.MG, cls.X, cls.EVIL, cls.SIDE = (sha[m] for m in (p, mg, x, evil, side))
+		cls.P, cls.MG, cls.X, cls.EVIL, cls.SIDE, cls.OTHER = (sha[m] for m in (p, mg, x, evil, side, other))
 
 	def decide(self, head: str, approved: str | None = None) -> str:
-		self.pr(head, comments=[mark("qa", "pass", approved or self.P)])
+		self.pr(head, comments=[*passed(approved or self.P)])
 		return self.only()
 
 	def test_HEAD_is_the_approved_commit_plus_a_clean_main_merge(self):
@@ -445,7 +476,7 @@ class CarriedTest(ShipCase):
 		self.assertEqual(f"approved {self.P[:12]} → HEAD {self.MG[:12]} (clean merge of main)", carried["note"])
 
 	def test_the_gate_must_still_be_green_on_the_new_HEAD(self):
-		self.pr(self.MG, comments=[mark("qa", "pass", self.P)], gate=False)
+		self.pr(self.MG, comments=[*passed(self.P)], gate=False)
 		self.gh.add_status(self.P, "success")
 		self.assertEqual("PR=7 BLOCKED gate", self.only())
 
@@ -466,6 +497,24 @@ class CarriedTest(ShipCase):
 
 	def test_a_commit_the_repository_does_not_have_needs_re_review(self):
 		self.assertEqual("PR=7 BLOCKED head not approved", self.decide(B, approved=A))
+
+	def test_a_clean_main_merge_between_the_review_pass_and_the_QA_pass_merges(self):
+		"""#158: review passed P, main was merged cleanly while the PR waited at qa, QA passed the merge"""
+		self.pr(self.MG, comments=[mark("review", "pass", self.P), mark("qa", "pass", self.MG)])
+		self.assertEqual("PR=7 MERGED", self.only())
+
+	def test_any_other_commit_between_the_review_pass_and_the_QA_pass_needs_re_review(self):
+		for name in ("X", "EVIL", "SIDE"):
+			with self.subTest(name):
+				self.setUp()
+				sha = getattr(self, name)
+				self.pr(sha, comments=[mark("review", "pass", self.P), mark("qa", "pass", sha)])
+				self.assertEqual("PR=7 BLOCKED head not approved", self.only())
+
+	def test_a_clean_main_merge_QA_did_not_pass_needs_re_review(self):
+		"""#158: HEAD carries review's commit but not the one QA passed (a force-push after QA)"""
+		self.pr(self.OTHER, comments=[mark("review", "pass", self.P), mark("qa", "pass", self.MG)])
+		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 
 
 class CarriedLimitTest(ShipCase):
@@ -492,13 +541,13 @@ class CarriedLimitTest(ShipCase):
 
 	def test_merges_up_to_the_limit_keep_the_approval(self):
 		"""at most 20 steps: 20 are carried (here: the limit is 2)"""
-		self.pr(self.chain[2], comments=[mark("qa", "pass", self.chain[0])])
+		self.pr(self.chain[2], comments=[*passed(self.chain[0])])
 		with mock.patch.object(ship, "MAX_CARRY_STEPS", 2):
 			self.assertEqual("PR=7 MERGED", self.only())
 
 	def test_one_merge_more_does_not(self):
 		"""at most 20 steps: 21 are not (here: 3 with the limit 2)"""
-		self.pr(self.chain[3], comments=[mark("qa", "pass", self.chain[0])])
+		self.pr(self.chain[3], comments=[*passed(self.chain[0])])
 		with mock.patch.object(ship, "MAX_CARRY_STEPS", 2):
 			self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 

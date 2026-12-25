@@ -136,9 +136,9 @@ These parts are specific to each project. Fill them in for your repo:
   not install releases on the factory's machine.
 - **The comments in `factory/config.sh`**: each setting says what it is for; set the ones that apply.
 - **`factory/roles/`**: each role's project notes. Some are empty slots for your project to fill in.
-- **Files the playbook expects in your repo:** an `AGENTS.md` at the root (bots read it first), an
-  issue template at `.github/ISSUE_TEMPLATE/factory.md`, and your product goals in
-  `docs/product/GOALS.md`.
+- **Files the playbook expects in your repo:** an `AGENTS.md` at the root (bots read it first) and
+  your product goals in `docs/product/GOALS.md`. `install.sh` creates the issue template,
+  `.github/ISSUE_TEMPLATE/factory.md`, when it is missing; edit it to suit your project.
 
 Then check the scripts:
 

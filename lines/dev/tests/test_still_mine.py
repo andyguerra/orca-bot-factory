@@ -10,6 +10,7 @@ from factory import host
 from factory.errors import Die, Usage
 from fakegithub import Rig
 from line import mouse, still_mine
+from linerig import as_run
 
 
 class StillMineTest(unittest.TestCase):
@@ -25,13 +26,14 @@ class StillMineTest(unittest.TestCase):
 		self.addCleanup(host.remove_tree, mouse.lock_dir(self.rig.ctx))  # Rig.reset cannot remove a lock directory
 		self.rig.reset()
 		self.gh = self.rig.gh
+		self.ctx = as_run(self.rig.ctx)
 
 	def run_cmd(self, *args: str):
 		"""(exit code or the Die it raised, stdout, stderr)"""
 		out, err = io.StringIO(), io.StringIO()
 		with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
 			try:
-				rc = still_mine.run(self.rig.ctx, self.rig.tracker, self.rig.forge, list(args))
+				rc = still_mine.run(self.ctx, self.rig.tracker, self.rig.forge, list(args))
 			except Die as e:
 				rc = e
 		return rc, out.getvalue(), err.getvalue()
@@ -82,8 +84,36 @@ class StillMineTest(unittest.TestCase):
 
 	def test_a_mouse_loan_claimed_by_this_run_counts_as_qa(self):
 		self.gh.add_pr(number=7, labels=["factory:needs-human", "qa:needs-mouse", "qa:mouse-ok"])
-		mouse.claim(self.rig.ctx, self.rig.forge, "7")
+		mouse.claim(self.ctx, self.rig.forge, "7")
 		self.assertEqual(0, self.run_cmd("7", "qa", "qa")[0])
+		self.assertTrue(mouse.holds(self.ctx, "7"))
+
+	def claimed_then_moved(self) -> None:
+		self.gh.add_pr(number=7, labels=["factory:needs-human", "qa:needs-mouse", "qa:mouse-ok"])
+		mouse.claim(self.ctx, self.rig.forge, "7")
+		self.gh.items[7]["labels"] = ["factory:rework"]
+
+	def test_a_run_told_to_stop_gives_the_mouse_back(self):
+		self.claimed_then_moved()
+		self.assertIsInstance(self.run_cmd("7", "qa", "qa")[0], Die)
+		self.assertIsNone(mouse.holder(self.ctx))
+
+	def test_another_run_told_to_stop_leaves_the_lock(self):
+		self.claimed_then_moved()
+		holder, self.ctx = self.ctx, as_run(self.rig.ctx, "bot-qa-20260101T090000")
+		self.assertIsInstance(self.run_cmd("7", "qa", "qa")[0], Die)
+		self.assertTrue(mouse.holds(holder, "7"))
+
+	def test_a_stage_that_cannot_be_read_leaves_the_lock(self):
+		self.claimed_then_moved()
+		self.gh.signed_out = True
+		self.assertEqual(2, self.run_cmd("7", "qa", "qa")[0])
+		self.assertTrue(mouse.holds(self.ctx, "7"))
+
+	def test_a_loan_claimed_by_another_run_is_stale(self):
+		self.gh.add_pr(number=7, labels=["factory:needs-human", "qa:needs-mouse", "qa:mouse-ok"])
+		mouse.claim(as_run(self.rig.ctx, "bot-qa-20260101T090000"), self.rig.forge, "7")
+		self.assertIsInstance(self.run_cmd("7", "qa", "qa")[0], Die)
 
 	def test_needs_human_without_the_mark_is_stale_for_qa(self):
 		self.gh.add_pr(number=7, labels=["factory:needs-human", "qa:mouse-ok"])
