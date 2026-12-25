@@ -81,12 +81,12 @@ def _tell_navigator(ctx: Context, tracker: Tracker, forge: Forge, change: Change
 	return notify.hand_over(bot, f"PR {change.id} came back {rounds} times",
 		f"Project {ctx.cfg.get('FACTORY_REPO')}. This PR came back {rounds} times and waits at needs-human for you, the Navigator.\n\n"
 		f"PR: {change.url}\n{issue}Last report: {report}\n\n"
-		"What to do: factory/PLAYBOOK.md, Navigator, step 9. The owner was not alerted.\n")
+		"What to do: factory/PLAYBOOK.md, Navigator, \"A PR that came back twice\". The owner was not alerted.\n")
 
 
 def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str, result: str, report: str = "",
 		reviewed: str = "") -> tuple[str, int]:
-	"""Give the verdict. Returns the verdict as logged (`stuck` when a send-back passed the round limit) and the rounds so far."""
+	"""Give the verdict. Returns the verdict (`stuck` when a send-back passed the round limit) and the rounds so far."""
 	if not re.fullmatch(r"[a-z]+", station):
 		raise Die(f"invalid station: {station}")
 	if result not in RESULTS:
@@ -127,7 +127,8 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 	forge.comment(ChangeId(pr), f"<!-- factory:{station}:{result} sha={change.head_sha} -->\n### {station} · {result}\n\n{text}")
 	if station == "qa":  # the verdict is recorded, so this run is done with the mouse, whatever fails below
 		mouse.give_back(ctx, pr)
-	logged, entry, note = result, result, ""  # `entry` and `note` go in the run log
+	given = entry = result  # what the caller is told, and the run log's result
+	note = ""  # the run log's note
 	alert = ""  # the reason for the owner's alert when the PR moves to needs-human
 	if result == "pass":
 		nxt = NEXT_STAGE.get(station, "approved")
@@ -138,11 +139,11 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 	elif result == "changes":
 		if rounds > ctx.cfg.int("FACTORY_MAX_ROUNDS", 1):
 			_stage(tracker, forge, pr, item, "needs-human", "needs-human")
-			logged = "stuck"
+			given = "stuck"
 			bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT", "Monica")
 			untold = _tell_navigator(ctx, tracker, forge, change, bot, rounds)
 			if untold:
-				entry, note = logged, f"could not tell {bot}: {untold}"
+				entry, note = given, f"could not tell {bot}: {untold}"
 				alert = f"{station} sent PR #{pr} back {rounds} times, past the round limit; {note}"
 			else:
 				entry, note = WITH_NAVIGATOR, f"told {bot}"
@@ -162,7 +163,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 	if alert:
 		link, title = notify.work_of(tracker, change)
 		notify.needs_human(item or pr, alert, link=link, title=title)
-	return logged, rounds
+	return given, rounds
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
@@ -170,6 +171,6 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 		raise Usage("verdict <pr> <station> <verdict> [report.md] [reviewed-sha]")
 	pr, station, result = args[:3]
 	report, reviewed = (args[3:] + ["", ""])[:2]
-	logged, rounds = verdict(ctx, tracker, forge, pr, station, result, report, reviewed)
-	print(f"PR={pr} STATION={station} VERDICT={logged} ROUNDS={rounds}")
+	given, rounds = verdict(ctx, tracker, forge, pr, station, result, report, reviewed)
+	print(f"PR={pr} STATION={station} VERDICT={given} ROUNDS={rounds}")
 	return 0

@@ -332,10 +332,8 @@ class Orca:
 			"--subject", subject, "--body-file", "-", input=body) is not None
 
 	def hand_over(self, bot: str, subject: str, body: str) -> str:
-		"""A handoff to `bot`'s Home Chat; "" when Orca took it, else why not. In github.com/stablyai/orca: a bot that does
-		not exist or is paused is refused (src/main/bots/requests/bot-request-policy.ts), and so is a caller that is neither
-		a chat nor in an Orca terminal (src/cli/orchestration/identity/terminal-identity.ts). The same text sent twice in one
-		turn arrives once (src/main/runtime/rpc/methods/orchestration/messaging/bot-request-chain.ts)."""
+		"""A handoff to `bot`'s Home Chat; "" when Orca took it, else why not. Orca refuses a bot that does not exist or is
+		paused (src/main/bots/requests/bot-request-policy.ts in github.com/stablyai/orca)."""
 		return self._answer("orchestration", "send", "--to", f"bot:{bot}", "--type", "handoff", "--subject", subject,
 			"--body-file", "-", input=body)[1]
 

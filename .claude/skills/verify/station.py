@@ -47,7 +47,6 @@ fake = lambda ctx: github.pair(github.Settings.from_config(ctx.cfg), gh.transpor
 with mock.patch.object(trackers, "load", fake), mock.patch.object(notify, "needs_human", lambda *a, **k: None), \
 		mock.patch.object(notify, "left_needs_human", lambda *a, **k: None), \
 		mock.patch.object(notify, "left_idea", lambda *a, **k: None), \
-		mock.patch.object(notify, "hand_over", lambda *a, **k: ""), \
 		mock.patch.object(notify, "sweep_approvals", lambda *a, **k: None):
 	issue = gh.add_issue("verify: a ready task", ["factory:ready", "builder:opus", "size:M"], author=owner)
 	command("has-work opus", 0)
