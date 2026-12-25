@@ -59,7 +59,7 @@ Allowed(mishap) == mishap \in Mishaps
 May(mishap) == ~calm /\ Allowed(mishap)
 
 NoLease == [run |-> NoRun, started |-> FALSE, age |-> 0]
-Idle == [pc |-> "idle", s |-> CHOOSE s \in Stations : TRUE, run |-> NoRun, started |-> FALSE, late |-> FALSE]
+Idle == [pc |-> "idle", s |-> CHOOSE s \in Stations : TRUE, run |-> NoRun, started |-> FALSE, paused |-> FALSE]
 NewRun == [pc |-> "none", s |-> CHOOSE s \in Stations : TRUE, job |-> NoJob, round |-> 0, up |-> 0, idle |-> 0]
 Unclaimed == [stage |-> "ready", round |-> 1, owner |-> NoRun, line |-> FALSE, age |-> 0, results |-> 0]
 
@@ -105,7 +105,7 @@ Over(r) ==
 	\/ At(r, "background") /\ run[r].idle >= Quiet
 	\/ At(r, "question") /\ ~On("question-is-alive")
 
-(* recover.gone. The last sign of life is taken as the claim: a run may work for long without one. *)
+(* recover.gone. The last sign of life is taken to be the claim: a run may work for long without another. *)
 Gone(j) ==
 	LET c == job[j] IN
 	/\ c.stage = "building" /\ c.line
@@ -128,9 +128,9 @@ CountResult(n) == IF CountResults THEN Min(n + 1, 2) ELSE 0
 goes through them all. What a tick only reads is one step with what it does about it, unless another part can come between:
 the lease it read and the one it deletes, and the run it asked for and the lease it writes.
 
-Tick._tick reads the pause once, at the start, and the owner can pause at any moment: so `late`, the pause as this tick read
-it, is any value. A tick that began before the pause may still start a run after it. *)
-Begins(next) == \E late \in BOOLEAN : (On("pause") => ~late) /\ tick' = [next EXCEPT !.late = late]
+Tick._tick reads the pause once, at the start, and the owner can pause at any moment: so what this tick
+reads is either value. A tick that began before the pause may still start a run after it. *)
+Begins(next) == \E paused \in BOOLEAN : (On("pause") => ~paused) /\ tick' = [next EXCEPT !.paused = paused]
 
 (* Tick._release_leases reads the lease and asks Orca; it acts on the answer in the next step. A run that is over before it
 marked its lease is mostly gone from Orca's list; where it is not, the lease stays, as when Orca does not answer. *)
@@ -322,8 +322,8 @@ JobReturns(j) ==
 	/\ UNCHANGED <<calm, lease, tick, run>>
 
 -----------------------------------------------------------------------------
-(* Once calm, a live run stays below its limit again: a lease that counts from the start has the run's own age.
-Time. Ages stop just past their last limit. `up`, the time since a run started, only serves the assumption (b). *)
+(* Time. Ages stop just past their last limit, and every limit that is a whole number of units still allows each order of
+events. `up`, the time since a run started, only serves the assumption (b). *)
 
 Older(a) == Min(a + 1, Limit)
 CountsUp(r) == At(r, "start") \/ (~Allowed("late") /\ run[r].pc \in Started)
@@ -335,7 +335,8 @@ AgesAre(leaseAge(_), up(_), idle(_), claimAge(_)) ==
 
 TimePasses ==
 	/\ Allowed("late") \/ \A r \in Runs : run[r].pc \in Started => run[r].up + 1 < Limit
-	/\ calm => \A s \in Stations : LET l == lease[s] IN l.started /\ run[l.run].pc \in Started => l.age + 1 < Limit
+	/\ calm => \A s \in Stations :   \* once calm, a live run stays below its limit again
+		LET l == lease[s] IN l.started /\ run[l.run].pc \in Started => l.age + 1 < Limit
 	/\ May("slow-wake") \/ \A r \in Runs : At(r, "background") => run[r].idle + 1 < Quiet
 	/\ AgesAre(Older, Older, LAMBDA a : Min(a + 1, Quiet), Older)
 	/\ <<lease, run, job>>' /= <<lease, run, job>>
@@ -396,7 +397,7 @@ PickedUp(j) == job[j].stage = "away" \/ \E r \in Runs : OnJob(r, j)
 DeadIsPickedUp == \A j \in Jobs : []<>PickedUp(j)
 
 (* 5. No tick that begins after the pause starts a run. *)
-PausedStartsNothing == tick.pc \in {"write", "create"} => ~tick.late
+PausedStartsNothing == tick.pc \in {"write", "create"} => ~tick.paused
 
 (* 6. A run whose station (for a build: whose issue) another run holds at its check writes nothing. *)
 Passes(r) == At(r, "work") /\ run'[r].pc = "write"
