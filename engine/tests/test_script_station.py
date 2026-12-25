@@ -26,6 +26,7 @@ class ScriptStationTest(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
 		cls.rig = Rig()
+		cls.rig.repo.install_code()
 		with open(cls.rig.repo.factory / "py" / "factory" / "cli.py", "a", encoding="utf-8", newline="\n") as f:
 			f.write(NAP)
 
