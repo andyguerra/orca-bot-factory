@@ -3,6 +3,7 @@ written as UTF-8 to a repository of its own, which gitleaks then scans as it sca
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -17,15 +18,23 @@ HISTORY = ("--root", "--diff-merges=first-parent")
 NEW_COMMITS = ("--glob=refs/new/*", "--not", "--glob=refs/old/*")
 FACT_KEYS = ("RuleID", "File", "Message")
 NO_FILE = (b"000000", b"160000")  # the modes of a missing file and a submodule
+# Each of these makes git use a repository, or a part of one, other than the one it is started in.
+OTHER_REPOSITORY = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
 
 
 class Failed(Exception):
 	"""Git could not read the branch's files or write the repository."""
 
 
-def _git(folder: Path, *args: str, stdin: bytes | IO[bytes] = b"") -> bytes:
+def copy_env() -> dict[str, str]:
+	"""The environment for every git that works on the copy. Git gives a hook or an alias in a linked worktree a GIT_DIR, with
+	which git would write to and read the checkout's repository instead."""
+	return {name: value for name, value in os.environ.items() if name not in OTHER_REPOSITORY}
+
+
+def _git(folder: Path, *args: str, stdin: bytes | IO[bytes] = b"", env: dict[str, str] | None = None) -> bytes:
 	source = {"input": stdin} if isinstance(stdin, bytes) else {"stdin": stdin}
-	r = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, **source)
+	r = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, env=env, **source)
 	if r.returncode != 0:
 		raise Failed(f"git {' '.join(args)} exited {r.returncode}")
 	return r.stdout
@@ -99,10 +108,10 @@ def copy(gitdir: Path, commits: str, own: Path) -> Path | None:
 	if not count:
 		return None
 	# Not --bare: with safe.bareRepository=explicit git refuses a bare repository, but runs in a .git folder (git 2.44 or newer).
-	_git(own, "init", "-q", "--template=", "decoded")
+	_git(own, "init", "-q", "--template=", "decoded", env=copy_env())
 	repo = own / "decoded" / ".git"
 	with open(stream, "rb") as lines:
 		# Any name a commit can hold: on Windows `git init` sets core.ignorecase, and fast-import would then keep one of two names
 		# that differ only in case; with core.protectNTFS it refuses a name with a backslash.
-		_git(repo, "-c", "core.ignorecase=false", "-c", "core.protectNTFS=false", "fast-import", "--quiet", stdin=lines)
+		_git(repo, "-c", "core.ignorecase=false", "-c", "core.protectNTFS=false", "fast-import", "--quiet", stdin=lines, env=copy_env())
 	return repo

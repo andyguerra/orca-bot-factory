@@ -403,6 +403,21 @@ class GitleaksDecodedLogOptsRefused(LeakMixin, unittest.TestCase):
 		self.assertIn("scanner error: git does not accept the log options for gitleaks in the decoded copy", self.out)
 
 
+class DecodedLogOptsWithGitDirSet(unittest.TestCase):
+	def test_the_options_are_tried_on_the_copy(self):
+		"""A ref that only the checkout has is refused, though GIT_DIR names the checkout."""
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		RIG.commit("d.txt", "nothing to see\n".encode("utf-16"), "d")
+		config = RIG.root / ".git" / "config"
+		self.addCleanup(config.write_bytes, config.read_bytes())
+		with (mock.patch.object(gate.decoded, "NEW_COMMITS", ("factory/test",)),
+				mock.patch.dict(os.environ, {"GIT_DIR": str(RIG.root / ".git")})):
+			rc, lines = gate.scan_secrets(RIG.root, "main", passing_gitleaks())
+		self.assertEqual(2, rc)
+		self.assertIn("scanner error: git does not accept the log options for gitleaks in the decoded copy", lines[-1])
+
+
 # Built in pieces so this file holds no key-shaped literal.
 REAL_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
 # CI sets this: a missing gitleaks there is a broken install, so the real-gitleaks tests fail instead of skipping (#82).
@@ -779,6 +794,21 @@ class RealGitleaksLinkedWorktree(unittest.TestCase):
 		self.assertEqual(1, gate.scan_secrets(linked, "main", binary)[0])
 
 
+class RealGitleaksSeparateGitDir(unittest.TestCase):
+	def test_the_scan_of_the_branch_keeps_git_dir(self):
+		"""With safe.bareRepository=explicit git reads a git directory of another name only when GIT_DIR names it."""
+		binary = real_gitleaks()
+		RIG.reset()
+		with tempfile.TemporaryDirectory() as tmp:
+			checkout, gitdir = Path(tmp) / "checkout", Path(tmp) / "store"
+			RIG.git("clone", "-q", f"--separate-git-dir={gitdir}", RIG.git("remote", "get-url", "origin").strip(), str(checkout))
+			(checkout / "d.txt").write_text(f'aws_key = "{REAL_KEY}"\n', encoding="utf-8")
+			RIG.repo.git("add", "d.txt", cwd=checkout)
+			RIG.repo.git("-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "d", cwd=checkout)
+			with mock.patch.dict(os.environ, {**SAFE_BARE, "GIT_DIR": str(gitdir)}):
+				self.assertEqual(1, gate.scan_secrets(checkout, "main", binary)[0])
+
+
 class RealGitleaksSecret(LeakMixin, unittest.TestCase):
 	"""Real gitleaks: the log of a found secret names its rule, file and commit, never the value, even when a committed line
 	copies gitleaks' own label format and sits in the same match as the key."""
@@ -858,6 +888,26 @@ class RealGitleaksClean(unittest.TestCase):
 	def test_a_utf_16_file_is_clean_with_safe_bare_repository(self):
 		with mock.patch.dict(os.environ, SAFE_BARE):
 			self.assert_clean({"d.txt": "nothing to see\r\n".encode("utf-16")})
+
+	def test_a_utf_16_file_is_scanned_with_git_dir_set(self):
+		"""In a linked worktree, where git gives a hook or an alias an absolute GIT_DIR."""
+		binary = real_gitleaks()
+		config = RIG.root / ".git" / "config"
+		for text, code in (("nothing to see\r\n", 0), (f'aws_key = "{REAL_KEY}"\r\n', 1)):
+			with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp:
+				RIG.reset()
+				RIG.fresh_branch("factory/test")
+				RIG.commit("d.txt", text.encode("utf-16"), "d")
+				linked = Path(tmp) / "linked"
+				RIG.git("worktree", "add", "-q", "--detach", str(linked))
+				self.addCleanup(RIG.git, "worktree", "prune")
+				before = config.read_bytes()
+				self.addCleanup(config.write_bytes, before)
+				with mock.patch.dict(os.environ, {"GIT_DIR": RIG.repo.git("rev-parse", "--absolute-git-dir", cwd=linked).strip()}):
+					got = gate.scan_secrets(linked, "main", binary)[0]
+				after = config.read_bytes()
+				config.write_bytes(before)
+				self.assertEqual((code, before), (got, after))
 
 	def test_the_factory_s_own_gitleaks_settings_are_clean(self):
 		# The rig's main already holds factory/, so the copy goes elsewhere.

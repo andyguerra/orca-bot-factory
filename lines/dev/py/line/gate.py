@@ -101,12 +101,12 @@ def _stored_history() -> Iterator[None]:
 					os.environ[name] = value
 
 
-def _git_bytes(repo: Path, *args: str) -> subprocess.CompletedProcess:
-	return subprocess.run(["git", "-C", str(repo), *args], capture_output=True)
+def _git_bytes(repo: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+	return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env=env)
 
 
-def _accepts(gitdir: Path, log_opts: list[str]) -> bool:
-	return _git_bytes(gitdir, "log", "-n", "1", "--format=", *log_opts).returncode == 0
+def _accepts(gitdir: Path, log_opts: list[str], env: dict[str, str] | None = None) -> bool:
+	return _git_bytes(gitdir, "log", "-n", "1", "--format=", *log_opts, env=env).returncode == 0
 
 
 def _plain(text: str) -> str:
@@ -126,7 +126,7 @@ def _findings(report: str, keys: tuple[str, ...]) -> tuple[set[tuple[str, ...]],
 	return found, sum(not isinstance(f, dict) for f in items)
 
 
-def run_gitleaks(binary: str, gitdir: Path, log_opts: list[str]) -> subprocess.CompletedProcess:
+def run_gitleaks(binary: str, gitdir: Path, log_opts: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
 	"""Gitleaks' scan of the commits `log_opts` names in `gitdir`, with the factory's settings, from a folder of the factory's.
 	Its JSON report is on stdout."""
 	with tempfile.TemporaryDirectory(prefix="factory-gitleaks-") as own:
@@ -136,7 +136,7 @@ def run_gitleaks(binary: str, gitdir: Path, log_opts: list[str]) -> subprocess.C
 		# so a source inside the checkout would read the branch's file (checked with gitleaks 8.30.1, GHSA-6mwg-55mf-873w).
 		# `--report-path -` writes the JSON report to stdout (checked with gitleaks 8.30.1, #66).
 		return subprocess.run([binary, "git", f"--log-opts={' '.join(log_opts)}", f"--config={config}", "--ignore-gitleaks-allow",
-			"--redact", "--report-format", "json", "--report-path", "-", "--no-banner", str(gitdir)], cwd=own,
+			"--redact", "--report-format", "json", "--report-path", "-", "--no-banner", str(gitdir)], cwd=own, env=env,
 			capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
@@ -169,15 +169,15 @@ def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[s
 			copy = decoded.copy(gitdir, commits, Path(own))
 		except (OSError, decoded.Failed) as e:
 			return 2, [*lines, f"scanner error: could not decode the branch's files ({e})"]
-		scans = [(gitdir, log_opts, FACT_KEYS)]
+		scans = [(gitdir, log_opts, FACT_KEYS, None)]
 		if copy:
-			copy_opts = [*GITLEAKS_LOG_OPTS, *decoded.NEW_COMMITS]
-			if not _accepts(copy, copy_opts):
-				return 2, [*lines, "scanner error: git does not accept the log options for gitleaks in the decoded copy of the branch's files (needs git 2.31 or newer)"]
-			scans.append((copy, copy_opts, decoded.FACT_KEYS))
-		for source, opts, keys in scans:
+			copy_opts, copy_env = [*GITLEAKS_LOG_OPTS, *decoded.NEW_COMMITS], decoded.copy_env()
+			if not _accepts(copy, copy_opts, copy_env):
+				return 2, [*lines, "scanner error: git does not accept the log options for gitleaks in the decoded copy of the branch's files"]
+			scans.append((copy, copy_opts, decoded.FACT_KEYS, copy_env))
+		for source, opts, keys, env in scans:
 			try:
-				r = run_gitleaks(binary, source, opts)
+				r = run_gitleaks(binary, source, opts, env)
 			except OSError as e:
 				return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__}): delete {Path(binary).parent.as_posix()} and run `{gitleaks.SETUP}`"]
 			if r.returncode == 0:
