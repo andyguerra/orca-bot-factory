@@ -5,12 +5,13 @@ UTC time beside it. Read a log by hand only for what it does not show. `<state>`
 (`git rev-parse --git-common-dir`); on this install that is `D:/SPT/orca-bot-factory/.git/factory/`.
 
 The empty `runs.jsonl.lock`, `errors.log.lock` and `error.log.lock` beside three of these logs are what writers lock while they append (#19).
+The empty `<state>/gate-<workspace>.lock` is what a gate holds while it runs there; its modified time is when the last gate started (#196).
 
 | What | Where | Clock |
 |---|---|---|
 | Run log: claims, gates, verdicts, stage moves, dispatches | `<state>/runs.jsonl`, one JSON line per event (`engine/spec/bot-run-log-v1.schema.json`); `ws` names the run's worktree, `session` its Orca chat (lines before #76 have none) | UTC, `2026-12-14T14:24:19Z` |
 | Errors the Medic reads | `<state>/logs/errors.log` | UTC, `2026-12-14T15:09:31Z` at the line's start |
-| Gate output | `<state>/logs/gate-<sha12>.log`; a failure is also kept as `gate-<sha12>-fail-<time>.log` | UTC in the failure file's name, `20261214T142419Z` |
+| Gate output | `<state>/logs/gate-<sha12>.log`, and `gate-<sha12>-2.log` and so on for more runs on the commit; a failure is also kept as `<that name>-fail-<time>.log` | UTC in the failure file's name, `20261214T142419Z` |
 | Scheduler (Nhịp) | `<state>/nhip/last` and `<station>.slot`: epoch seconds; `<station>.lease`: JSON, its fields in `engine/py/factory/lease.py`; `error.log`: tick errors | UTC: epoch, `2026-12-14T15:09:31Z` in `error.log` |
 | Issue and PR labels, comments, checks | GitHub (`gh issue view -R <repo>`, `gh pr view`) | UTC |
 | A run's Orca chat | `orca agent show orca_session_id:<id> --json` (state, title, last reply, `updatedAt`), `orca agent read <id>` | epoch milliseconds (UTC) |
