@@ -1055,6 +1055,14 @@ class RealGitleaksClean(unittest.TestCase):
 			self.assertEqual(0, gate.scan_secrets(RIG.root, "main", passing_gitleaks())[0])
 		self.assertEqual(before, sorted(objects.rglob("*")))
 
+	def test_a_key_in_an_ordinary_file_is_found_beside_clean_utf_16_text(self):
+		binary = real_gitleaks()
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		RIG.commit("a.txt", f'aws_key = "{REAL_KEY}"\n', "a")
+		RIG.commit("d.txt", "nothing to see\r\n".encode("utf-16"), "d")
+		self.assertEqual(1, gate.scan_secrets(RIG.root, "main", binary)[0])
+
 	def test_the_factory_s_own_gitleaks_settings_are_clean(self):
 		# The rig's main already holds factory/, so the copy goes elsewhere.
 		self.assert_clean({f"settings/{gate.GITLEAKS_DEFAULTS.name}": gate.GITLEAKS_DEFAULTS.read_bytes()})
