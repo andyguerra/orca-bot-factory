@@ -75,6 +75,32 @@ def git(repo: str | Path, *args: str, check: bool = False) -> subprocess.Complet
 	return r
 
 
+def fetch_base(repo: str | Path, base: str) -> str:
+	"""Fetch `base` from origin and return the commit origin/<base> is at. Git refuses a fetch while another one moves the same
+	ref: with four at once 18 of 24 failed, none with up to three more tries (#159). Raises GitError when the last try fails."""
+	for pause in (0.2, 0.4, 0.8, None):
+		try:
+			git(repo, "fetch", "-q", "origin", base, check=True)
+			break
+		except GitError:
+			if pause is None:
+				raise
+			time.sleep(pause)
+	return git(repo, "rev-parse", "--verify", f"refs/remotes/origin/{base}^{{commit}}", check=True).stdout.strip()
+
+
+def read_base(repo: str | Path, base: str, path: str) -> tuple[str, bytes | None]:
+	"""(the commit, the file's bytes there) for `path` on origin/<base> as just fetched; None for a file the base does not have.
+	Raises GitError when git cannot tell, so a caller never takes an error for a missing file."""
+	commit = fetch_base(repo, base)
+	if not git(repo, "ls-tree", "--full-tree", commit, "--", path, check=True).stdout:
+		return commit, None
+	r = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{commit}:{path}"], capture_output=True)
+	if r.returncode != 0:
+		raise GitError(f"git cat-file failed in {repo}: {r.stderr.decode('utf-8', 'replace').strip()}")
+	return commit, r.stdout
+
+
 def write_atomic(path: Path, text: str) -> None:
 	"""Write a whole file so a reader never sees half of it: a temporary file, then a rename over the old one. Windows refuses
 	the rename while another process (a virus scanner, an indexer) has the old file open: try again for up to 2 seconds. The

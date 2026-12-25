@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from factory import host
+from factorytest import TempRepo
 
 
 class WriteAtomicTest(unittest.TestCase):
@@ -47,6 +48,47 @@ class WriteAtomicTest(unittest.TestCase):
 	def test_elsewhere_a_refusal_is_final(self):
 		with self.assertRaises(PermissionError):
 			self.write(refusals=1, windows=False)
+
+
+class ReadBaseTest(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		cls.repo = TempRepo()
+		cls.addClassCleanup(cls.repo.close)
+		cls.repo.publish()
+		(cls.repo.root / "f.txt").write_bytes(b"new\r\n\xff\n")
+		cls.repo.git("-c", "core.autocrlf=false", "add", "f.txt")
+		cls.repo.git("commit", "-qm", "f")
+		cls.sha = cls.repo.git("rev-parse", "HEAD").strip()
+		cls.repo.git("push", "-q", "origin", "main")
+
+	def setUp(self):
+		self.repo.git("update-ref", "refs/remotes/origin/main", "main~1")  # as before another clone's push: only a fetch moves it
+
+	def read(self, path: str, refusals: int = 0):
+		left, real = [refusals], host.git
+
+		def git(repo, *args, **kw):
+			if args[0] == "fetch" and left[0] > 0:
+				left[0] -= 1
+				return real(repo, "fetch", "-q", "no-such-remote", **kw)
+			return real(repo, *args, **kw)
+
+		with mock.patch.object(host, "git", git), mock.patch.object(host.time, "sleep"):
+			return host.read_base(self.repo.root, "main", path)
+
+	def test_the_file_comes_byte_for_byte_from_the_commit_just_fetched(self):
+		self.assertEqual((self.sha, b"new\r\n\xff\n"), self.read("f.txt"))
+
+	def test_a_file_the_base_lacks_is_none_not_an_error(self):
+		self.assertEqual((self.sha, None), self.read("no such file.txt"))
+
+	def test_three_refused_fetches_are_tried_again(self):
+		self.assertEqual(self.sha, self.read("f.txt", refusals=3)[0])
+
+	def test_a_fourth_refusal_stops_with_git_s_reason(self):
+		with self.assertRaisesRegex(host.GitError, "no-such-remote"):
+			self.read("f.txt", refusals=4)
 
 
 if __name__ == "__main__":

@@ -14,11 +14,12 @@ def as_run(ctx: Context, name: str = "bot-qa-20260101T000000") -> Context:
 
 
 class BuilderRig(Rig):
-	def __init__(self, verify: str = "exit 0"):
+	def __init__(self, verify: str | None = "exit 0"):
 		super().__init__()
 		self.root = self.repo.root
 		self.remote = self.repo.tmp / "remote.git"
-		self.write("tools/dev/verify.sh", f"#!/bin/sh\n{verify}\n")
+		if verify is not None:
+			self.write("tools/dev/verify.sh", f"#!/bin/sh\n{verify}\n")
 		self.repo.publish()
 
 	def write(self, path: str, text: str | bytes) -> None:

@@ -64,13 +64,14 @@ def passing_gitleaks() -> str:
 	return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
 
 
-def run_gate(binary: str | None):
+def run_gate(binary: str | None, rig: BuilderRig | None = None):
 	"""(exit code, what it printed, the Die message). `binary` is the pinned gitleaks the gate finds, None when it is not set up."""
+	rig = rig or RIG
 	out = io.StringIO()
 	why = ""
 	try:
 		with mock.patch.object(gitleaks, "find", return_value=binary), contextlib.redirect_stdout(out):
-			rc = gate.gate(RIG.ctx, RIG.forge, RIG.root)
+			rc = gate.gate(rig.ctx, rig.forge, rig.root)
 	except Die as e:
 		rc, why = 1, str(e)
 	return rc, out.getvalue(), why
@@ -736,7 +737,8 @@ class CleanBranch(unittest.TestCase):
 
 	def test_the_log_holds_the_scan_then_the_verify_run_and_the_run_log_says_pass(self):
 		log = (RIG.ctx.logs / f"gate-{self.sha[:12]}.log").read_text(encoding="utf-8")
-		self.assertTrue(log.startswith("== secret scan (before push)\n== tools/dev/verify.sh\n"), log)
+		main = RIG.git("rev-parse", "origin/main").strip()
+		self.assertTrue(log.startswith(f"== secret scan (before push)\n== tools/dev/verify.sh from origin/main at {main}\n"), log)
 		(line,) = [r for r in RIG.runs() if r["station"] == "gate"]
 		self.assertEqual((self.sha, "pass"), (line["ref"], line["result"]))
 
@@ -744,10 +746,11 @@ class CleanBranch(unittest.TestCase):
 class VerifyFailsTest(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
-		RIG.reset()
-		RIG.fresh_branch("factory/test-fail", pushed=True)
-		cls.sha = RIG.commit("tools/dev/verify.sh", "#!/bin/sh\necho verify-said-boom\necho and-on-stderr >&2\nexit 3\n", "a verify that fails")
-		cls.rc, cls.out, cls.why = run_gate(passing_gitleaks())
+		cls.rig = BuilderRig(verify="echo verify-said-boom\necho and-on-stderr >&2\nexit 3")
+		cls.addClassCleanup(cls.rig.close)
+		cls.rig.fresh_branch("factory/test-fail")
+		cls.sha = cls.rig.commit()
+		cls.rc, cls.out, cls.why = run_gate(passing_gitleaks(), cls.rig)
 
 	def test_the_gate_fails_with_the_log_name_and_the_tail(self):
 		self.assertEqual(1, self.rc, self.why)
@@ -755,20 +758,86 @@ class VerifyFailsTest(unittest.TestCase):
 		self.assertIn("verify-said-boom", self.out)
 
 	def test_both_streams_are_in_the_log_in_order(self):
-		log = next(RIG.ctx.logs.glob(f"gate-{self.sha[:12]}-fail-*.log")).read_text(encoding="utf-8")
+		log = next(self.rig.ctx.logs.glob(f"gate-{self.sha[:12]}-fail-*.log")).read_text(encoding="utf-8")
 		self.assertLess(log.index("verify-said-boom"), log.index("and-on-stderr"))
 
 	def test_the_branch_was_pushed_and_the_status_is_failure_naming_the_kept_log(self):
-		self.assertTrue(RIG.remote_has("factory/test-fail"))
-		rows = RIG.gh.statuses[self.sha]
+		self.assertTrue(self.rig.remote_has("factory/test-fail"))
+		rows = self.rig.gh.statuses[self.sha]
 		self.assertEqual(["pending", "failure"], [s["state"] for s in rows])
-		kept = next(RIG.ctx.logs.glob(f"gate-{self.sha[:12]}-fail-*.log"))
+		kept = next(self.rig.ctx.logs.glob(f"gate-{self.sha[:12]}-fail-*.log"))
 		self.assertEqual(f"failed: verify · log {kept.name}", rows[1]["description"])
 
 	def test_the_run_log_says_fail_verify_with_the_kept_log(self):
-		(line,) = [r for r in RIG.runs() if r["station"] == "gate"]
+		(line,) = [r for r in self.rig.runs() if r["station"] == "gate"]
 		self.assertEqual(("fail:verify", "failed"), (line["result"], line["outcome"]))
 		self.assertIn("-fail-", line["note"])
+
+
+class BaseScriptTest(unittest.TestCase):
+	"""The gate judges the branch's files with the base branch's verify.sh, never with the branch's own copy (#159)."""
+	AFTER_MERGE = "this branch changes tools/dev/verify.sh: the change takes effect only after it merges"
+
+	def rig(self, verify: str | None) -> BuilderRig:
+		rig = BuilderRig(verify=verify)
+		self.addCleanup(rig.close)
+		rig.fresh_branch("factory/test-base")
+		return rig
+
+	def log(self, rig: BuilderRig) -> str:
+		return "".join(p.read_text(encoding="utf-8") for p in rig.ctx.logs.glob("gate-*.log"))
+
+	def test_a_branch_that_weakens_the_script_is_judged_by_the_base_s(self):
+		rig = self.rig("echo base-says-no; exit 1")
+		rig.commit("tools/dev/verify.sh", "#!/bin/sh\nexit 0\n", "always green")
+		rc, out, why = run_gate(passing_gitleaks(), rig)
+		self.assertEqual((1, ""), (rc, why), out)
+		self.assertIn("GATE=fail:verify LOG=", out)
+		self.assertIn("base-says-no", out)
+		self.assertIn(self.AFTER_MERGE, out)
+
+	def test_the_script_finds_the_branch_s_files_from_its_own_path(self):
+		rig = self.rig('cd "$(dirname "$0")/../.." && echo "args=$# $(cat "only on branch.txt")"')
+		rig.commit("only on branch.txt", "the branch's file\n")
+		rc, out, why = run_gate(passing_gitleaks(), rig)
+		self.assertEqual((0, ""), (rc, why), out)
+		self.assertIn("args=0 the branch's file", self.log(rig))
+		self.assertNotIn(self.AFTER_MERGE, out)
+		self.assertEqual("", rig.git("status", "--porcelain", "--", "tools"))
+
+	def test_the_script_is_the_one_just_merged_and_the_log_names_its_commit(self):
+		rig = self.rig("exit 1")
+		rig.git("checkout", "-q", "-f", "main")
+		merged = rig.commit("tools/dev/verify.sh", "#!/bin/sh\necho just-merged\n", "a new script on main")
+		rig.git("push", "-q", "origin", "main")
+		rig.git("update-ref", "refs/remotes/origin/main", "main~1")  # as before another clone's push: only a fetch moves it
+		rig.git("checkout", "-q", "-f", "factory/test-base")
+		rig.commit()
+		rc, out, why = run_gate(passing_gitleaks(), rig)
+		self.assertEqual((0, ""), (rc, why), out)
+		self.assertIn(f"== tools/dev/verify.sh from origin/main at {merged}\njust-merged\n", self.log(rig))
+		self.assertNotIn(self.AFTER_MERGE, out)
+
+	def test_a_base_without_the_script_fails_and_the_branch_s_copy_does_not_run(self):
+		rig = self.rig(None)
+		sha = rig.commit("tools/dev/verify.sh", "#!/bin/sh\necho branch-copy-ran\n", "the first script")
+		rc, out, why = run_gate(passing_gitleaks(), rig)
+		self.assertEqual((1, ""), (rc, why), out)
+		self.assertIn("GATE=fail:verify-source (not pushed) LOG=", out)
+		self.assertIn("origin/main has no tools/dev/verify.sh", out)
+		self.assertNotIn("branch-copy-ran", self.log(rig))
+		self.assertNotIn(sha, rig.gh.statuses)
+
+	def test_a_base_that_cannot_be_read_fails_with_git_s_reason(self):
+		RIG.reset()
+		RIG.fresh_branch("factory/test-unread", pushed=True)
+		sha = RIG.commit()
+		with mock.patch.object(gate.host, "read_base", side_effect=host.GitError("git fetch failed: cannot lock ref")):
+			rc, out, why = run_gate(passing_gitleaks())
+		self.assertEqual((1, ""), (rc, why), out)
+		self.assertIn("GATE=fail:verify-source (not pushed) LOG=", out)
+		self.assertIn("cannot lock ref", out)
+		self.assertNotIn(sha, RIG.gh.statuses)
 
 
 class KeepFailLogsTest(unittest.TestCase):

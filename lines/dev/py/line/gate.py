@@ -1,5 +1,5 @@
-"""gate: the machine gate (instead of CI). Scan for secrets, push the branch, run tools/dev/verify.sh, and write the commit
-status `factory/checks` through the forge. Only this command writes that status.
+"""gate: the machine gate (instead of CI). Scan for secrets, push the branch, run the base branch's tools/dev/verify.sh on the
+branch's files, and write the commit status `factory/checks` through the forge. Only this command writes that status.
 
 The secret scan runs BEFORE the first push, so no Git object leaves the machine while in doubt; a scanner error also stops it.
 It runs only the pinned gitleaks that `factory setup-gitleaks` installs (line/gitleaks.py); without it the gate stops (#78).
@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import BinaryIO
 
 from factory import host, runlog
 from factory.context import Context
@@ -123,7 +124,9 @@ def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[s
 		return 2, [*lines, f"scanner error: gitleaks {gitleaks.VERSION} is not set up: run `{gitleaks.SETUP}`"]
 	if not GITLEAKS_DEFAULTS.is_file():
 		return 2, [*lines, f"scanner error: the factory's settings for gitleaks {gitleaks.VERSION} are missing ({GITLEAKS_DEFAULTS.name})"]
-	if host.git(repo, "fetch", "-q", "origin", base).returncode != 0:
+	try:
+		host.fetch_base(repo, base)
+	except host.GitError:
 		return 2, [*lines, f"scanner error: could not fetch origin/{base}"]
 	# Without --diff-merges, git log -p prints no diff for a merge, so gitleaks would never see what only a merge adds
 	# (checked with gitleaks 8.30.1, #45). Gitleaks' own result says nothing if git refused these options, so the same
@@ -167,6 +170,25 @@ def keep_fail_log(ctx: Context, log: Path) -> Path:
 	return kept
 
 
+def _stop_before_push(ctx: Context, sha: str, log: Path, why: str) -> int:
+	kept = keep_fail_log(ctx, log)
+	runlog.append(ctx, "gate", sha, f"fail:{why}", "0", kept.as_posix())
+	print(f"GATE=fail:{why} (not pushed) LOG={kept.as_posix()}")
+	_tail(log)
+	return 1
+
+
+def _run_script(script: bytes, repo: Path, out: BinaryIO) -> int:
+	"""Run the base's VERIFY in `repo` and return its exit code. Bash sources a copy kept outside the checkout, with $0 set to
+	VERIFY: the script finds the branch's files from its own path, and the checkout gets no extra file."""
+	with tempfile.TemporaryDirectory(prefix="factory-verify-") as own:
+		copy = Path(own) / "verify.sh"
+		copy.write_bytes(script)
+		# One file for both streams, as the script wrote them, and growing while it runs.
+		return subprocess.run([host.find_bash(), "-c", 'copy=$1; shift; . "$copy"', VERIFY, copy.as_posix()], cwd=repo,
+			stdout=out, stderr=subprocess.STDOUT).returncode
+
+
 def _tail(log: Path, n: int = 40) -> None:
 	print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-n:]))
 
@@ -191,31 +213,37 @@ def gate(ctx: Context, forge: Forge, repo: Path) -> int:
 	found, facts = scan_secrets(repo, base, gitleaks.find(ctx))
 	log.write_text("\n".join(facts) + "\n", encoding="utf-8", newline="\n")
 	if found:
-		why = "secret" if found == 1 else "scanner"
-		kept = keep_fail_log(ctx, log)
-		runlog.append(ctx, "gate", sha, f"fail:{why}", "0", kept.as_posix())
-		print(f"GATE=fail:{why} (not pushed) LOG={kept.as_posix()}")
-		_tail(log)
-		return 1
+		return _stop_before_push(ctx, sha, log, "secret" if found == 1 else "scanner")
+
+	try:
+		commit, script = host.read_base(repo, base, VERIFY)
+		unread = "" if script is not None else f"origin/{base} has no {VERIFY}: it has to be merged there first"
+	except host.GitError as e:
+		unread = f"could not read {VERIFY} from origin/{base}: {e}"
+	if unread:
+		with open(log, "a", encoding="utf-8", newline="\n") as out:
+			out.write(f"{unread}. The branch's own copy is never run instead.\n")
+		return _stop_before_push(ctx, sha, log, "verify-source")
+	changed = host.git(repo, "diff", "--quiet", f"{commit}...HEAD", "--", VERIFY).returncode == 1
+	note = f"this branch changes {VERIFY}: the change takes effect only after it merges\n" if changed else ""
 
 	pushed = host.git(repo, "push", "-q", "-u", "origin", branch)
 	if pushed.returncode != 0:
 		raise Die(f"could not push {branch}: {(pushed.stderr or pushed.stdout).strip()}")
 	_post(forge, sha, CheckState.PENDING, "verify.sh running on the machine")
 	with open(log, "ab") as out:
-		out.write(f"== {VERIFY}\n".encode())
+		out.write(f"== {VERIFY} from origin/{base} at {commit}\n{note}".encode())
 		out.flush()
-		# One file for both streams, as the script wrote them, and growing while it runs.
-		verify = subprocess.run([host.find_bash(), VERIFY], cwd=repo, stdout=out, stderr=subprocess.STDOUT)
-	if verify.returncode == 0:
+		passed = _run_script(script, repo, out) == 0
+	if passed:
 		_post(forge, sha, CheckState.SUCCESS, f"verify.sh green · log {log.name}")
 		runlog.append(ctx, "gate", sha, "pass")
-		print(f"GATE=pass LOG={log.as_posix()}")
+		print(f"GATE=pass LOG={log.as_posix()}\n{note}", end="")
 		return 0
 	kept = keep_fail_log(ctx, log)
 	_post(forge, sha, CheckState.FAILURE, f"failed: verify · log {kept.name}")
 	runlog.append(ctx, "gate", sha, "fail:verify", "0", kept.as_posix())
-	print(f"GATE=fail:verify LOG={kept.as_posix()}")
+	print(f"GATE=fail:verify LOG={kept.as_posix()}\n{note}", end="")
 	_tail(log)
 	return 1
 
