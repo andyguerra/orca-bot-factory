@@ -84,10 +84,15 @@ class OpenPrTest(unittest.TestCase):
 				with self.assertRaises(Die) as caught:
 					self.open()
 				self.assertEqual(f"{self.rig.ctx.state_dir / 'summary-7.md'} has no `Checked: <what the helper found> → <what was done>` line "
-					"(or `Checked: nothing found`): add it after a fresh helper has read the diff, PLAYBOOK §Builder step 7a. Nothing written.",
+					"(or `Checked: nothing found`; when the helper failed, `Checked: no helper (<why>), read it myself: …`): "
+					"PLAYBOOK §Builder step 7a. Nothing written.",
 					str(caught.exception))
 				self.assertEqual([], self.gh.called("POST"))
 				self.assertEqual({"factory:building", "builder:sonnet", "size:S"}, self.gh.labels(7))
+
+	def test_a_builder_whose_helper_failed_can_say_so_and_that_it_found_nothing(self):
+		self.summary("Adds the thing.\n\nNeeds: a cleanup pass → deslop\nChecked: no helper (timeout), read it myself: nothing found\n")
+		self.assertEqual("8", self.open())
 
 	def test_a_rework_without_the_checked_line_changes_nothing(self):
 		self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework", "builder:sonnet"], body="Closes #7")

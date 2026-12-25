@@ -20,7 +20,7 @@ from . import changelog, needs, worktree, ws
 # A closing word and the issue numbers after it: GitHub also closes the later ones of a comma list ("fixes #3, #13").
 CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s*(#\d+(?:\s*,\s*#\d+)*)", re.IGNORECASE)
 CHECKED_FORMAT = "Checked: <what the helper found> → <what was done>"
-CHECKED = re.compile(r"^Checked: (?:nothing found\b|[^\s→].* → \S)", re.M)
+CHECKED = re.compile(r"^Checked: (?:(?:no helper \(\S.*\), read it myself: )?nothing found\b|[^\s→].* → \S)", re.M)
 
 
 def _summary(ctx: Context, item: str) -> str:
@@ -31,8 +31,8 @@ def _summary(ctx: Context, item: str) -> str:
 		text = ""
 	needs.require(text, str(path))
 	if not CHECKED.search(text):
-		raise Die(f"{path} has no `{CHECKED_FORMAT}` line (or `Checked: nothing found`): add it after a fresh helper has read the "
-			"diff, PLAYBOOK §Builder step 7a. Nothing written.")
+		raise Die(f"{path} has no `{CHECKED_FORMAT}` line (or `Checked: nothing found`; when the helper failed, "
+			"`Checked: no helper (<why>), read it myself: …`): PLAYBOOK §Builder step 7a. Nothing written.")
 	others = [n for n in dict.fromkeys(re.findall(r"\d+", " ".join(CLOSING.findall(text)))) if n != item]
 	if others:  # ship asks GitHub for the real list; refusing here spares a review and QA round
 		raise Die(f"{path} has a closing word before {', '.join('#' + n for n in others)}, which GitHub would close with item {item} "
