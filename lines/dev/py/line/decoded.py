@@ -11,6 +11,9 @@ from typing import IO
 # 8 ASCII characters or more, each with the NUL bytes that follow it in UTF-16 or UTF-32. Big-endian text matches too, from its
 # first character's last byte. No BOM is needed, and the text may start anywhere: PowerShell 5's `>>` adds UTF-16 to a UTF-8 file.
 WIDE_TEXT = re.compile(rb"(?P<utf16>(?:[\x01-\x7f]\0){8,})|(?:[\x01-\x7f]\0\0\0){8,}")
+# What both scans read of the branch's commits: a root commit's files even with log.showRoot=false (an unrelated history merged
+# in), and what only a merge adds, for which git otherwise prints no diff (#45). Git 2.31 or newer.
+HISTORY = ("--root", "--diff-merges=first-parent")
 NEW_COMMITS = ("--glob=refs/new/*", "--not", "--glob=refs/old/*")
 FACT_KEYS = ("RuleID", "File", "Message")
 NO_FILE = (b"000000", b"160000")  # the modes of a missing file and a submodule
@@ -29,6 +32,8 @@ def _git(folder: Path, *args: str, stdin: bytes | IO[bytes] = b"") -> bytes:
 
 
 def _encodings(data: bytes) -> list[tuple[str, int]]:
+	if b"\0" not in data:  # far quicker than the search on a large text file
+		return []
 	found = set()
 	for run in WIDE_TEXT.finditer(data):
 		size = 2 if run["utf16"] else 4
@@ -37,8 +42,7 @@ def _encodings(data: bytes) -> list[tuple[str, int]]:
 
 
 def _changes(gitdir: Path, commits: str) -> dict[bytes, list[tuple[bytes, bytes | None, bytes]]]:
-	fields = iter(_git(gitdir, "diff-tree", "--stdin", "-r", "-z", "--root", "--diff-merges=first-parent",
-		stdin=_git(gitdir, "rev-list", commits)).split(b"\0"))
+	fields = iter(_git(gitdir, "diff-tree", "--stdin", "-r", "-z", *HISTORY, stdin=_git(gitdir, "rev-list", commits)).split(b"\0"))
 	by_commit: dict[bytes, list[tuple[bytes, bytes | None, bytes]]] = {}
 	commit = b""
 	for field in fields:
@@ -94,8 +98,9 @@ def copy(gitdir: Path, commits: str, own: Path) -> Path | None:
 				count += 1
 	if not count:
 		return None
-	repo = own / "decoded.git"
-	_git(own, "init", "-q", "--bare", "--template=", str(repo))
+	# Not a bare repository: git refuses to run in one with safe.bareRepository=explicit.
+	_git(own, "init", "-q", "--template=", "decoded")
+	repo = own / "decoded" / ".git"
 	with open(stream, "rb") as lines:
 		# Any name a commit can hold: on Windows `git init` sets core.ignorecase, and fast-import would then keep one of two names
 		# that differ only in case; with core.protectNTFS it refuses a name with a backslash.

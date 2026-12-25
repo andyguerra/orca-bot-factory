@@ -26,6 +26,7 @@ from line import gate, gitleaks, worktree
 from linerig import BuilderRig
 
 MARKER = "sk-" + "Q" * 24
+SAFE_BARE = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.bareRepository", "GIT_CONFIG_VALUE_0": "explicit"}
 LEAK = f'token = "{MARKER}"\n'
 RIG: BuilderRig
 
@@ -399,7 +400,7 @@ class GitleaksDecodedLogOptsRefused(LeakMixin, unittest.TestCase):
 		return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
 
 	def test_it_is_a_scanner_error(self):
-		self.assertIn("scanner error: git does not accept the log options", self.out)
+		self.assertIn("scanner error: git does not accept the log options for gitleaks in the decoded copy", self.out)
 
 
 # Built in pieces so this file holds no key-shaped literal.
@@ -435,6 +436,7 @@ class RealGitleaksMerge(LeakMixin, unittest.TestCase):
 	"""Real gitleaks must see a secret only a merge commit adds, also when a later commit removes it (#45)."""
 	name = "gitleaks/merge-removed"
 	marker = REAL_KEY
+	encoding = "utf-8"
 
 	@classmethod
 	def gitleaks(cls):
@@ -446,7 +448,7 @@ class RealGitleaksMerge(LeakMixin, unittest.TestCase):
 		RIG.commit("side3.txt", "side3\n", "side3")
 		RIG.git("checkout", "-q", "factory/test")
 		RIG.git("merge", "-q", "--no-ff", "--no-commit", "side3")
-		RIG.commit("evil3.txt", f'aws_key = "{REAL_KEY}"\n', "merge3")
+		RIG.commit("evil3.txt", f'aws_key = "{REAL_KEY}"\n'.encode(cls.encoding), "merge3")
 		RIG.git("rm", "-q", "evil3.txt")
 		RIG.git("commit", "-q", "-m", "remove")
 
@@ -636,17 +638,49 @@ class RealGitleaksUtf16Appended(RealGitleaksUtf16):
 		return b"odd\r\n" + super().content()
 
 
+class RealGitleaksUtf16AddedLine(RealGitleaksUtf16):
+	name = "gitleaks/utf-16 added line"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("sub/d.txt", "first line\n".encode(cls.encoding), "no key")
+		super().plant()
+
+
+class RealGitleaksUtf16SafeBareRepository(RealGitleaksUtf16):
+	name = "gitleaks/utf-16 safe.bareRepository"
+
+	@classmethod
+	def plant(cls):
+		patch = mock.patch.dict(os.environ, SAFE_BARE)
+		patch.start()
+		cls.addClassCleanup(patch.stop)
+		super().plant()
+
+
+class RealGitleaksUtf16Merge(RealGitleaksMerge):
+	name = "gitleaks/utf-16 merge-removed"
+	encoding = "utf-16"
+
+
 class RealGitleaksRootCommit(RealGitleaksOwn, unittest.TestCase):
 	name = "gitleaks/root commit"
+	encoding = "utf-8"
 
 	@classmethod
 	def plant(cls):
 		RIG.git("config", "log.showRoot", "false")
 		cls.addClassCleanup(RIG.git, "config", "--unset", "log.showRoot")
 		RIG.git("checkout", "-q", "--orphan", "other-root")
-		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n'.encode(cls.encoding), "d")
 		RIG.git("checkout", "-q", "-f", "factory/test")
 		RIG.git("merge", "-q", "--allow-unrelated-histories", "-s", "ours", "-m", "merge", "other-root")
+		RIG.git("branch", "-q", "-D", "other-root")
+
+
+class RealGitleaksUtf16RootCommit(RealGitleaksRootCommit):
+	name = "gitleaks/utf-16 root commit"
+	encoding = "utf-16"
 
 
 class RealGitleaksStoredNewestCommit(RealGitleaksOwn, unittest.TestCase):
@@ -820,6 +854,10 @@ class RealGitleaksClean(unittest.TestCase):
 		text = "name: d\u00e9mo\r\n\u540d\u524d = \u5024\r\nnothing to see\r\n"
 		files = {f"{encoding}.txt": text.encode(encoding) for encoding in ("utf-16", "utf-16-be", "utf-32")}
 		self.assert_clean({**files, "appended.txt": b"odd\r\n" + text.encode("utf-16-le")})
+
+	def test_a_utf_16_file_is_clean_with_safe_bare_repository(self):
+		with mock.patch.dict(os.environ, SAFE_BARE):
+			self.assert_clean({"d.txt": "nothing to see\r\n".encode("utf-16")})
 
 	def test_the_factory_s_own_gitleaks_settings_are_clean(self):
 		# The rig's main already holds factory/, so the copy goes elsewhere.

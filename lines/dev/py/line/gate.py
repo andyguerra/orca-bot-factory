@@ -26,10 +26,9 @@ from . import decoded, gitleaks, worktree
 
 VERIFY = "tools/dev/verify.sh"
 KEEP_FAIL_LOGS = 20
-# Git prints each file's own lines and whole path whatever attributes, drivers and settings this machine's git config holds, and a
-# root commit's diff even with log.showRoot=false (an unrelated history merged in).
-GITLEAKS_LOG_OPTS = ("--text", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--root",
-	"--diff-merges=first-parent")  # git 2.31 or newer
+# Git prints each file's own lines and whole path whatever attributes, drivers and settings this machine's git config holds.
+GITLEAKS_LOG_OPTS = ("--text", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
+	*decoded.HISTORY)
 # The scan runs with the factory's own settings (GHSA-6mwg-55mf-873w): the pinned gitleaks' default rules without their lists of
 # skipped paths, so no file is skipped for its name alone; not the checkout's .gitleaks.toml, and neither inline allow comments
 # nor a .gitleaksignore file, which the branch under scan controls (the last by scanning the git directory from a folder of the
@@ -151,31 +150,30 @@ def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[s
 		return 2, [*lines, f"scanner error: the factory's settings for gitleaks {gitleaks.VERSION} are missing ({GITLEAKS_DEFAULTS.name})"]
 	if host.git(repo, "fetch", "-q", "origin", base).returncode != 0:
 		return 2, [*lines, f"scanner error: could not fetch origin/{base}"]
-	# Without --diff-merges, git log -p prints no diff for a merge, so gitleaks would never see what only a merge adds
-	# (checked with gitleaks 8.30.1, #45). Gitleaks' own result says nothing if git refused these options, so the same
-	# options are first tried on git itself, in the folder gitleaks is given: a refusal is a scanner error, never a pass (#65).
-	log_opts = [*GITLEAKS_LOG_OPTS, f"origin/{base}..HEAD"]
+	commits = f"origin/{base}..HEAD"
+	# Gitleaks' own result says nothing if git refused these options, so the same options are first tried on git itself, in the
+	# folder gitleaks is given: a refusal is a scanner error, never a pass (#65).
+	log_opts = [*GITLEAKS_LOG_OPTS, commits]
 	found_dir = _git_bytes(repo, "rev-parse", "--absolute-git-dir")
 	if found_dir.returncode != 0:
 		return 2, [*lines, "scanner error: could not find the git directory"]
 	gitdir = Path(os.fsdecode(found_dir.stdout).strip())
 	if os.path.lexists(gitdir / ".gitleaksignore"):
 		return 2, [*lines, "scanner error: the git directory holds a .gitleaksignore file; remove it"]
-	refused = [*lines, "scanner error: git does not accept the log options for gitleaks in the git directory (needs git 2.31 or newer, and a git directory git agrees to run in)"]
 	if not _accepts(gitdir, log_opts):
-		return 2, refused
+		return 2, [*lines, "scanner error: git does not accept the log options for gitleaks in the git directory (needs git 2.31 or newer, and a git directory git agrees to run in)"]
 	found: set[tuple[str, ...]] = set()
 	odd = 0
 	with tempfile.TemporaryDirectory(prefix="factory-decoded-") as own:
 		try:
-			copy = decoded.copy(gitdir, f"origin/{base}..HEAD", Path(own))
+			copy = decoded.copy(gitdir, commits, Path(own))
 		except (OSError, decoded.Failed) as e:
 			return 2, [*lines, f"scanner error: could not decode the branch's files ({e})"]
 		scans = [(gitdir, log_opts, FACT_KEYS)]
 		if copy:
 			copy_opts = [*GITLEAKS_LOG_OPTS, *decoded.NEW_COMMITS]
 			if not _accepts(copy, copy_opts):
-				return 2, refused
+				return 2, [*lines, "scanner error: git does not accept the log options for gitleaks in the decoded copy of the branch's files (needs git 2.31 or newer)"]
 			scans.append((copy, copy_opts, decoded.FACT_KEYS))
 		for source, opts, keys in scans:
 			try:
