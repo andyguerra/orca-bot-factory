@@ -809,7 +809,8 @@ class BaseScriptTest(unittest.TestCase):
 		rig = self.rig("exit 1")
 		rig.git("checkout", "-q", "-f", "main")
 		merged = rig.commit("tools/dev/verify.sh", "#!/bin/sh\necho just-merged\n", "a new script on main")
-		rig.git("push", "-q", rig.remote.as_posix(), "main")  # by path: origin/main here still names the old commit
+		rig.git("push", "-q", "origin", "main")
+		rig.git("update-ref", "refs/remotes/origin/main", "main~1")  # as before another clone's push: only a fetch moves it
 		rig.git("checkout", "-q", "-f", "factory/test-base")
 		rig.commit()
 		rc, out, why = run_gate(passing_gitleaks(), rig)

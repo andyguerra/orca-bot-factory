@@ -1,6 +1,5 @@
 """write_atomic while another process holds the file. On Windows a virus scanner or indexer that opens a file just after it
-was written makes the next rename over it fail with "Access is denied" for some milliseconds (#105).
-read_base: a file from the base branch as just fetched, also when git refuses a fetch at first (#159)."""
+was written makes the next rename over it fail with "Access is denied" for some milliseconds (#105)."""
 from __future__ import annotations
 
 import os
@@ -61,8 +60,10 @@ class ReadBaseTest(unittest.TestCase):
 		cls.repo.git("-c", "core.autocrlf=false", "add", "f.txt")
 		cls.repo.git("commit", "-qm", "f")
 		cls.sha = cls.repo.git("rev-parse", "HEAD").strip()
-		# By path, so that origin/main here is behind until read_base fetches.
-		cls.repo.git("push", "-q", (cls.repo.tmp / "remote.git").as_posix(), "main")
+		cls.repo.git("push", "-q", "origin", "main")
+
+	def setUp(self):
+		self.repo.git("update-ref", "refs/remotes/origin/main", "main~1")  # as before another clone's push: only a fetch moves it
 
 	def read(self, path: str, refusals: int = 0):
 		left, real = [refusals], host.git

@@ -18,7 +18,7 @@ class BuilderRig(Rig):
 		super().__init__()
 		self.root = self.repo.root
 		self.remote = self.repo.tmp / "remote.git"
-		if verify is not None:  # None: a project whose base branch has no script yet
+		if verify is not None:
 			self.write("tools/dev/verify.sh", f"#!/bin/sh\n{verify}\n")
 		self.repo.publish()
 
