@@ -95,13 +95,15 @@ export type RepoInfo = {
   installed: { engine: string; line: string; managed: boolean } | null
   /** Files the dev line needs in the repo, missing ones listed. */
   missing: string[]
-  /** factory/ has changes not committed, or is not on origin/<base> yet. */
+  /** What station runs need on origin/<base>: factory/, and the dev line's issue template when the repo has it. */
+  toCommit: string[]
+  /** toCommit has changes not committed, or is not on origin/<base> yet. */
   uncommitted: boolean
   notPushed: boolean
 }
 
 export async function repoInfo(repo: string): Promise<RepoInfo> {
-  const info: RepoInfo = { path: repo, ok: false, name: path.basename(repo), slug: null, base: null, installed: null, missing: [], uncommitted: false, notPushed: false }
+  const info: RepoInfo = { path: repo, ok: false, name: path.basename(repo), slug: null, base: null, installed: null, missing: [], toCommit: ['factory'], uncommitted: false, notPushed: false }
   if (!repo || !path.isAbsolute(repo) || !fs.existsSync(repo)) return { ...info, problem: 'No such folder.' }
   const top = await run('git', ['-C', repo, 'rev-parse', '--show-toplevel'])
   if (top.code) return { ...info, problem: 'Not a git repository.' }
@@ -125,13 +127,16 @@ export async function repoInfo(repo: string): Promise<RepoInfo> {
     const line = /^FACTORY_LINE="?(\w+)"?/m.exec(read(path.join(repo, 'factory', 'config.sh')) ?? '')
     info.installed = { engine: 'its own copy', line: line ? line[1] : '?', managed: false }
   }
-  if (info.installed?.line === 'dev')
-    info.missing = ['tools/dev/verify.sh', 'AGENTS.md', '.github/ISSUE_TEMPLATE/factory.md'].filter((f) => !fs.existsSync(path.join(repo, f)))
+  if (info.installed?.line === 'dev') {
+    const template = '.github/ISSUE_TEMPLATE/factory.md'
+    info.missing = ['tools/dev/verify.sh', 'AGENTS.md', template].filter((f) => !fs.existsSync(path.join(repo, f)))
+    if (!info.missing.includes(template)) info.toCommit.push(template)
+  }
   if (info.installed) {
-    info.uncommitted = Boolean((await run('git', ['-C', repo, 'status', '--porcelain', '--', 'factory'])).out)
+    info.uncommitted = Boolean((await run('git', ['-C', repo, 'status', '--porcelain', '--', ...info.toCommit])).out)
     if (info.base) {
       const onBase = await run('git', ['-C', repo, 'cat-file', '-e', `origin/${info.base}:factory/config.sh`])
-      const diff = await run('git', ['-C', repo, 'diff', '--quiet', `origin/${info.base}`, 'HEAD', '--', 'factory'])
+      const diff = await run('git', ['-C', repo, 'diff', '--quiet', `origin/${info.base}`, 'HEAD', '--', ...info.toCommit])
       info.notPushed = onBase.code !== 0 || diff.code !== 0
     }
   }
