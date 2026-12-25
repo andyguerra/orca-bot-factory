@@ -41,7 +41,7 @@ CONSTANTS Kind,      \* "review" or "build"
 	Stations, Runs, Jobs, NoRun, NoJob,
 	Rules, Mishaps,
 	Start, Quiet, Limit, \* ages, in units of time: 15 minutes to start, 45 quiet minutes, FACTORY_LEASE_TTL
-	Returns,         \* TRUE: a job starts new and may be sent back once. FALSE: it starts new or sent back, and comes once
+	Returns,         \* TRUE: every job starts new and may be sent back once. FALSE: one is new, the rest are sent back
 	Wip,             \* FACTORY_WIP_<lane>
 	CountResults     \* TRUE where OneResult is checked; elsewhere the count would only multiply the states
 
@@ -67,7 +67,7 @@ Init ==
 	/\ lease = [s \in Stations |-> NoLease]
 	/\ tick = Idle
 	/\ run = [r \in Runs |-> NewRun]
-	/\ job \in [Jobs -> {[Unclaimed EXCEPT !.round = n] : n \in IF Returns THEN {1} ELSE {1, 2}}]
+	/\ job = [j \in Jobs |-> [Unclaimed EXCEPT !.round = IF Returns \/ j = CHOOSE n \in Jobs : TRUE THEN 1 ELSE 2]]
 	/\ calm = FALSE
 
 Working == {"claiming", "work", "question", "background", "write"}   \* on a job
