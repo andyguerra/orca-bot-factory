@@ -384,6 +384,29 @@ class CommitTextsUnreadable(LeakMixin, unittest.TestCase):
 		self.assertIn("scanner error: could not read the text of the branch's commits", self.out)
 
 
+class CommitTextsGitFails(unittest.TestCase):
+	"""commit_texts gives no repository when git fails, so CommitTextsUnreadable's stop follows."""
+	def setUp(self):
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		RIG.commit("a.txt", "a\n", "a")
+		self.gitdir = Path(RIG.git("rev-parse", "--absolute-git-dir").strip())
+		own = tempfile.TemporaryDirectory()
+		self.addCleanup(own.cleanup)
+		self.own = Path(own.name)
+
+	def test_commits_git_cannot_list(self):
+		self.assertIsNone(gate.commit_texts(self.gitdir, "origin/no-such-branch..HEAD", self.own))
+
+	def test_a_folder_git_cannot_write_a_repository_in(self):
+		not_a_folder = self.own / "file"
+		not_a_folder.write_text("")
+		self.assertIsNone(gate.commit_texts(self.gitdir, "origin/main..HEAD", not_a_folder))
+
+	def test_the_same_calls_with_good_arguments_give_a_repository(self):
+		self.assertEqual(self.own / ".git", gate.commit_texts(self.gitdir, "origin/main..HEAD", self.own))
+
+
 # Built in pieces so this file holds no key-shaped literal.
 REAL_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
 # CI sets this: a missing gitleaks there is a broken install, so the real-gitleaks tests fail instead of skipping (#82).
@@ -661,7 +684,7 @@ class RealGitleaksNewestCommitText(CommitTextCase, unittest.TestCase):
 	@classmethod
 	def plant(cls):
 		RIG.commit("a.txt", "a\n", "a")
-		cls.sha = RIG.commit("b.txt", "b\n", cls.MESSAGE + "# gitleaks:allow\n")
+		cls.sha = RIG.commit("b.txt", "b\n", cls.MESSAGE.rstrip("\n") + " # gitleaks:allow\n")
 
 
 class RealGitleaksOlderCommitText(CommitTextCase, unittest.TestCase):
@@ -685,6 +708,28 @@ class RealGitleaksMergeCommitText(CommitTextCase, unittest.TestCase):
 		RIG.git("merge", "-q", "--no-ff", "-m", cls.MESSAGE, "side4")
 		cls.sha = worktree.head(RIG.root)
 		RIG.commit("b.txt", "b\n", "b")
+
+
+class RealGitleaksMergedInCommitText(CommitTextCase, unittest.TestCase):
+	name = "gitleaks/merged-in commit's text"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "side5", "main")
+		cls.sha = RIG.commit("side5.txt", "side5\n", cls.MESSAGE)
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.commit("a.txt", "a\n", "a")
+		RIG.git("merge", "-q", "--no-ff", "-m", "merge", "side5")
+
+
+class RealGitleaksStoredCommitText(CommitTextCase, unittest.TestCase):
+	name = "gitleaks/stored commit's text"
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit("a.txt", "a\n", cls.MESSAGE)
+		RIG.git("replace", cls.sha, RIG.git("commit-tree", cls.sha + "^{tree}", "-p", "main", "-m", "work").strip())
+		cls.addClassCleanup(RIG.git, "replace", "-d", cls.sha)
 
 
 class RealGitleaksCommitTextLogEncoding(CommitTextCase, unittest.TestCase):
