@@ -711,6 +711,19 @@ class RealGitleaksMachineSetting(RealGitleaksUnfinishedScan, unittest.TestCase):
 		return RIG.root
 
 
+class RealGitleaksMachineSettingCommitText(RealGitleaksMachineSetting):
+	"""The same when only the scan of the commits' own text meets it: the branch changes no file."""
+	name = "gitleaks/machine setting, commit text"
+	# That scan reads a repository of the gate's own, which is gone once the gate returns, so the command it names is not run here.
+	test_the_command_it_names_shows_git_s_message = None
+
+	@classmethod
+	def run_with(cls, text: str):
+		RIG.repo.git("commit", "-q", "--allow-empty", "-m", f"d\n\n{text}", cwd=cls.root)
+		with mock.patch.dict(os.environ, cls.env):
+			return run_gate(cls.gitleaks(), cls.root)
+
+
 class RealGitleaksBareClone(RealGitleaksUnfinishedScan, unittest.TestCase):
 	name = "gitleaks/worktree of a bare clone"
 
