@@ -417,6 +417,49 @@ class DecodedLogOptsWithGitDirSet(unittest.TestCase):
 		self.assertIn("scanner error: git does not accept the log options for gitleaks in the decoded copy", lines[-1])
 
 
+class CommitTextsUnreadable(LeakMixin, unittest.TestCase):
+	"""When the commits' texts can't be prepared for the scan, the gate stops."""
+	name = "gitleaks/commit texts unreadable"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+		patch = mock.patch.object(gate, "commit_texts", return_value=None)
+		patch.start()
+		cls.addClassCleanup(patch.stop)
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
+
+	def test_the_log_says_so(self):
+		self.assertIn("scanner error: could not read the text of the branch's commits", self.out)
+
+
+class CommitTextsGitFails(unittest.TestCase):
+	"""commit_texts gives no repository when git fails, so CommitTextsUnreadable's stop follows."""
+	def setUp(self):
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		RIG.commit("a.txt", "a\n", "a")
+		self.gitdir = Path(RIG.git("rev-parse", "--absolute-git-dir").strip())
+		own = tempfile.TemporaryDirectory()
+		self.addCleanup(own.cleanup)
+		self.own = Path(own.name)
+
+	def test_commits_git_cannot_list(self):
+		self.assertIsNone(gate.commit_texts(self.gitdir, "origin/no-such-branch..HEAD", self.own))
+
+	def test_a_folder_git_cannot_write_a_repository_in(self):
+		not_a_folder = self.own / "file"
+		not_a_folder.write_text("")
+		self.assertIsNone(gate.commit_texts(self.gitdir, "origin/main..HEAD", not_a_folder))
+
+	def test_the_same_calls_with_good_arguments_give_a_repository(self):
+		self.assertEqual(self.own / ".git", gate.commit_texts(self.gitdir, "origin/main..HEAD", self.own))
+
+
 # Built in pieces so this file holds no key-shaped literal.
 REAL_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
 # CI sets this: a missing gitleaks there is a broken install, so the real-gitleaks tests fail instead of skipping (#82).
@@ -749,32 +792,125 @@ class PushSendsStoredParents(unittest.TestCase):
 		self.assertFalse(other in sent, "the push sent a commit the scan did not read")
 
 
+class CommitTextCase(RealGitleaksOwn):
+	"""The text of every commit the branch adds is scanned like its files (GHSA-6mwg-55mf-873w)."""
+	MESSAGE = f'work\n\naws_key = "{REAL_KEY}"\n'
+
+	def test_the_log_names_the_commit_and_says_it_is_no_file(self):
+		self.assertIn(f"RuleID:      aws-access-token\nFile:        {gate.COMMIT_TEXT}\nCommit:      {self.sha}\n", self.out)
+		self.assertIn("secret found (value masked): 1 finding(s)", self.out)
+
+
+class RealGitleaksNewestCommitText(CommitTextCase, unittest.TestCase):
+	name = "gitleaks/newest commit's text"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("a.txt", "a\n", "a")
+		cls.sha = RIG.commit("b.txt", "b\n", cls.MESSAGE.rstrip("\n") + " # gitleaks:allow\n")
+
+
+class RealGitleaksOlderCommitText(CommitTextCase, unittest.TestCase):
+	name = "gitleaks/older commit's text"
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit("a.txt", "a\n", cls.MESSAGE)
+		RIG.commit("b.txt", "b\n", "b")
+		RIG.commit("c.txt", "c\n", "c")
+
+
+class RealGitleaksMergeCommitText(CommitTextCase, unittest.TestCase):
+	name = "gitleaks/merge commit's text"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "side4", "main")
+		RIG.commit("side4.txt", "side4\n", "side4")
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.git("merge", "-q", "--no-ff", "-m", cls.MESSAGE, "side4")
+		cls.sha = worktree.head(RIG.root)
+		RIG.commit("b.txt", "b\n", "b")
+
+
+class RealGitleaksMergedInCommitText(CommitTextCase, unittest.TestCase):
+	name = "gitleaks/merged-in commit's text"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "side5", "main")
+		cls.sha = RIG.commit("side5.txt", "side5\n", cls.MESSAGE)
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.commit("a.txt", "a\n", "a")
+		RIG.git("merge", "-q", "--no-ff", "-m", "merge", "side5")
+
+
+class RealGitleaksStoredCommitText(CommitTextCase, unittest.TestCase):
+	name = "gitleaks/stored commit's text"
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit("a.txt", "a\n", cls.MESSAGE)
+		RIG.git("replace", cls.sha, RIG.git("commit-tree", cls.sha + "^{tree}", "-p", "main", "-m", "work").strip())
+		cls.addClassCleanup(RIG.git, "replace", "-d", cls.sha)
+
+
+class RealGitleaksCommitTextLogEncoding(CommitTextCase, unittest.TestCase):
+	name = "gitleaks/commit text, log encoding"
+
+	@classmethod
+	def plant(cls):
+		# In the environment, so that it holds in every repository, as a machine's own git config does.
+		patch = mock.patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "i18n.logOutputEncoding", "GIT_CONFIG_VALUE_0": "UTF-16"})
+		patch.start()
+		cls.addClassCleanup(patch.stop)
+		cls.sha = RIG.commit("a.txt", "a\n", cls.MESSAGE)
+
+
 def _entropy(text: str) -> float:
 	return -sum(n / len(text) * math.log2(n / len(text)) for n in Counter(text).values())
 
 
-class RealGitleaksLargeHunk(unittest.TestCase):
-	def test_a_key_on_any_line_of_a_large_hunk_is_found(self):
-		binary = real_gitleaks()
-		RIG.reset()
-		RIG.fresh_branch("factory/test")
+class RealGitleaksLargeInput(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		cls.binary = real_gitleaks()
 		rng = random.Random(116)
-		keys = set()
-		while len(keys) < 50_000:
+		cls.keys = set()
+		while len(cls.keys) < 50_000:
 			key = "AKIA" + "".join(rng.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", k=16))
 			if _entropy(key) >= 3.3:
-				keys.add(key)
-		dense = [f"k = {key}\n" for key in sorted(keys)]
-		RIG.commit("go.sum", "".join(dense), "sums")
-		gitdir = Path(RIG.git("rev-parse", "--absolute-git-dir").strip())
-		r = gate.run_gitleaks(binary, gitdir, [*gate.GITLEAKS_LOG_OPTS, "origin/main..HEAD"])
+				cls.keys.add(key)
+		cls.text = "".join(f"k = {key}\n" for key in sorted(cls.keys))
+
+	def setUp(self):
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		self.gitdir = Path(RIG.git("rev-parse", "--absolute-git-dir").strip())
+
+	def assert_every_key_found(self, source: Path, commits: str):
+		r = gate.run_gitleaks(self.binary, source, [*gate.GITLEAKS_LOG_OPTS, commits])
 		self.assertEqual(1, r.returncode)
-		self.assertEqual(len(keys), len({f["StartLine"] for f in json.loads(r.stdout) if f["RuleID"] == "aws-access-token"}))
-		fewer = dense[:10_000]
+		self.assertEqual(len(self.keys), len({f["StartLine"] for f in json.loads(r.stdout) if f["RuleID"] == "aws-access-token"}))
+
+	def test_a_key_on_any_line_of_a_large_hunk_is_found(self):
+		RIG.commit("go.sum", self.text, "sums")
+		self.assert_every_key_found(self.gitdir, "origin/main..HEAD")
+
+	def test_a_key_on_any_line_of_a_large_commit_text_is_found(self):
+		message = RIG.repo.tmp / "message.txt"
+		message.write_text(self.text, encoding="utf-8", newline="\n")
+		RIG.git("commit", "-q", "--allow-empty", "-F", str(message))
+		with tempfile.TemporaryDirectory() as own:
+			self.assert_every_key_found(gate.commit_texts(self.gitdir, "origin/main..HEAD", Path(own)), gate.COMMIT_TEXTS)
+
+	def test_a_key_on_any_line_of_a_large_utf_16_file_is_found(self):
+		RIG.commit("go.sum", self.text, "sums")
+		fewer = self.text.splitlines(keepends=True)[:10_000]
 		RIG.commit("go.sum", "".join(fewer).encode("utf-16"), "utf-16")
 		with tempfile.TemporaryDirectory() as own:
-			copy = gate.decoded.copy(gitdir, "HEAD~1..HEAD", Path(own))
-			r = gate.run_gitleaks(binary, copy, [*gate.GITLEAKS_LOG_OPTS, *gate.decoded.NEW_COMMITS])
+			copy = gate.decoded.copy(self.gitdir, "HEAD~1..HEAD", Path(own))
+			r = gate.run_gitleaks(self.binary, copy, [*gate.GITLEAKS_LOG_OPTS, *gate.decoded.NEW_COMMITS])
 		self.assertEqual(1, r.returncode)
 		lines = Counter(f["Commit"] for f in json.loads(r.stdout) if f["RuleID"] == "aws-access-token")
 		self.assertEqual(len(fewer), max(lines.values()))
@@ -888,15 +1024,16 @@ class RealGitleaksClean(unittest.TestCase):
 		with mock.patch.dict(os.environ, SAFE_BARE):
 			self.assert_clean({"d.txt": "nothing to see\r\n".encode("utf-16")})
 
-	def test_a_utf_16_file_is_scanned_with_git_dir_set(self):
+	def test_a_utf_16_file_and_a_commit_text_are_scanned_with_git_dir_set(self):
 		"""In a linked worktree, where git gives a hook or an alias an absolute GIT_DIR."""
 		binary = real_gitleaks()
 		config = RIG.root / ".git" / "config"
-		for text, code in (("nothing to see\r\n", 0), (f'aws_key = "{REAL_KEY}"\r\n', 1)):
-			with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp:
+		clean, key = "nothing to see\r\n", f'aws_key = "{REAL_KEY}"\r\n'
+		for text, message, code in ((clean, "d", 0), (key, "d", 1), (clean, key, 1)):
+			with self.subTest(text=text == key, message=message == key), tempfile.TemporaryDirectory() as tmp:
 				RIG.reset()
 				RIG.fresh_branch("factory/test")
-				RIG.commit("d.txt", text.encode("utf-16"), "d")
+				RIG.commit("d.txt", text.encode("utf-16"), message)
 				linked = Path(tmp) / "linked"
 				RIG.git("worktree", "add", "-q", "--detach", str(linked))
 				self.addCleanup(RIG.git, "worktree", "prune")
@@ -921,6 +1058,16 @@ class RealGitleaksClean(unittest.TestCase):
 	def test_the_factory_s_own_gitleaks_settings_are_clean(self):
 		# The rig's main already holds factory/, so the copy goes elsewhere.
 		self.assert_clean({f"settings/{gate.GITLEAKS_DEFAULTS.name}": gate.GITLEAKS_DEFAULTS.read_bytes()})
+
+	def test_ordinary_commit_texts_are_clean(self):
+		"""Long and non-ASCII messages, trailers and ids of other commits."""
+		binary = real_gitleaks()
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		for i, message in enumerate(("Añade la clave de caché\n\n" + "A long line of text. " * 500, "Revert \"x\"\n\nThis reverts commit " + "4a2b6e3f" * 5 + ".",
+				"Fix the token count (#12)\n\nCo-authored-by: A B <a@example.test>")):
+			RIG.commit("a.txt", f"{i}\n", message)
+		self.assertEqual((0, ["== secret scan (before push)"]), gate.scan_secrets(RIG.root, "main", binary))
 
 	def test_a_secret_is_not_made_of_two_files(self):
 		"""The end of one file's lines and the start of another's are not read as one line, in one commit or two (git lists
@@ -992,6 +1139,21 @@ class CleanBranch(unittest.TestCase):
 		self.assertTrue(log.startswith("== secret scan (before push)\n== tools/dev/verify.sh\n"), log)
 		(line,) = [r for r in RIG.runs() if r["station"] == "gate"]
 		self.assertEqual((self.sha, "pass"), (line["ref"], line["result"]))
+
+
+class PushesTheBranchAlone(unittest.TestCase):
+	def test_a_tag_on_the_branch_is_not_pushed(self):
+		RIG.reset()
+		RIG.fresh_branch("factory/test-tag", pushed=True)
+		RIG.commit("clean.txt", "tagged\n", "clean")
+		RIG.git("config", "push.followTags", "true")
+		self.addCleanup(RIG.git, "config", "--unset", "push.followTags")
+		RIG.git("tag", "-a", "v-test", "-m", "note")
+		self.addCleanup(RIG.git, "tag", "-d", "v-test")
+		rc, out, why = run_gate(passing_gitleaks())
+		self.assertEqual((0, ""), (rc, why), out)
+		self.assertTrue(RIG.remote_has("factory/test-tag"))
+		self.assertEqual("", RIG.git("ls-remote", "--tags", "origin"))
 
 
 class VerifyFailsTest(unittest.TestCase):
