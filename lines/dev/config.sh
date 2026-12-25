@@ -11,9 +11,9 @@ FACTORY_WIP_OPUS=1
 FACTORY_WIP_SONNET=1
 FACTORY_REVIEW_QUEUE_MAX=4        # builders take no new issue while this many PRs wait at review (all lanes); rework is still claimed; 0 = off
 FACTORY_LIAISON_ISSUE=37           # the Dev ↔ Marketing liaison issue (Jared)
-FACTORY_APP=""                     # the app window QA/Reviewer record and capture (app name or pid:N); Puff: "Godot"
+FACTORY_APP=""                     # the app window QA/Reviewer record and capture (app name or pid:N), for example "MyApp"
 FACTORY_RUN_APP=""                 # run-app.sh: the command that starts the app, run at the worktree top with FACTORY_QA_DIR and TMPDIR set
-                                   #   Puff: 'TOBI_DATA_DIR="$FACTORY_QA_DIR/data" TOBI_SUPERVISOR_START_FULL=1 ./tools/dev/run-desktop.sh'
+                                   #   for example: 'MYAPP_DATA_DIR="$FACTORY_QA_DIR/data" ./tools/dev/run-app.sh'
 FACTORY_RELEASE=""                 # release.sh: the command that builds and installs origin/<base> after verify.sh passes (FACTORY_RELEASE_SHA set); empty = no releases
 FACTORY_EVIDENCE_BRANCH="factory-evidence"   # orphan branch holding evidence images/videos, embedded in PR comments
 FACTORY_QA_BATCH_SIZE=5            # small user-visible work: with this many PRs queued, QA uses them all for real in one run
@@ -27,7 +27,7 @@ FACTORY_SCHEDULER="${FACTORY_SCHEDULER:-nhip}"   # factory setup-bots: nhip = on
 FACTORY_LINE="dev"
 FACTORY_STAGES="idea design arch ready building review rework qa approved needs-human"   # each is a factory:<stage> label
 FACTORY_PR_CLEAR_OFF_NEEDS_HUMAN="qa:needs-mouse"   # labels a PR loses when it leaves needs-human
-FACTORY_TZ="Asia/Ho_Chi_Minh"                       # time zone of the cron column in stations.tsv
+FACTORY_TZ="UTC"                                    # time zone of the cron column in stations.tsv
 FACTORY_LEASE_TTL="builder-*=240 reviewer=120 qa=120"   # section glob=minutes a run may hold its lease (others: 60)
 FACTORY_SHARED_TARGET="target"                      # per-station shared build folder (Rust); empty = none
 FACTORY_CHAT_LANGUAGE="English"                     # the language of the end-of-run summary sent to the owner's chat

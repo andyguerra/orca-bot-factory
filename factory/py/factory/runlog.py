@@ -6,17 +6,19 @@ the same table Bot Metrics uses for older lines. A new station or result goes he
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timezone
 from typing import Iterator
 
+from . import host
 from .context import Context
 
 _TASK_REF = re.compile(r"^(pr|issue)#[0-9]+$")
 _SAME_WORD = {"opened", "moved", "pass", "changes", "failed", "blocked", "merged", "dispatched", "skipped", "stale",
 	"released", "dropped", "handed-off", "needs-human"}
 _OUTCOME = {"claimed": "claimed", "claimed-rework": "claimed", "noship": "changes", "fail": "failed",
-	"deps-error": "failed", "skipped-deps": "skipped", "wip-full": "skipped", "skip-grace": "skipped",
+	"deps-error": "failed", "skipped-deps": "skipped", "wip-full": "skipped", "review-full": "skipped", "skip-grace": "skipped",
 	"yielded": "released", "escalated": "handed-off", "needs-mouse": "needs-human", "stuck": "needs-human",
 	"item-not-closed": "needs-human", "proposed": "opened", "recovered": "released", "recovered-pr": "info"}
 _BOARD_PLACE = {"idea": "plan", "design": "plan", "arch": "plan", "ready": "ready", "building": "build",
@@ -76,7 +78,12 @@ def _rounds(n: str) -> int | float:
 
 def append(ctx: Context, station: str, ref: str, result: str, rounds: str = "0", note: str = "",
 		now: datetime | None = None) -> dict:
-	"""Write one line. `ws` names the run's worktree (bot-<station>-<time>) so Bot Metrics can tie its tokens to the task."""
+	"""Write one line. `ws` names the run's worktree (bot-<station>-<time>) so Bot Metrics can tie its tokens to the task;
+	`session` is the Orca session id of the chat that ran the command, so `factory where` finds the chat (#76). Orca gives
+	ORCA_AGENT_SESSION_ID to every chat, whichever agent it runs (childIdentity in
+	src/main/runtime/agent-session/environment/structured-session-child-env.ts; a Codex chat on a shared server gets it
+	per thread, src/main/codex/app-server/shared-servers/codex-shared-server-key.ts), and keeps it out of agents in a
+	terminal (src/main/ipc/pty/host-env/spawn-env-keys.ts, all in github.com/stablyai/orca)."""
 	role, outcome, place = words(station, result, ref)
 	t = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
 	line: dict = {"schema": "bot-run-log/1", "time": t, "station": station, "ref": ref, "result": result,
@@ -85,11 +92,12 @@ def append(ctx: Context, station: str, ref: str, result: str, rounds: str = "0",
 		line["place"] = place
 	line["rounds"] = _rounds(rounds)
 	line["note"] = note
-	ws = ctx.repo_root.name
-	if ws.startswith("bot-"):
-		line["ws"] = ws
-	with open(ctx.runs, "a", encoding="utf-8", newline="\n") as f:
-		f.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
+	if ctx.run_name:
+		line["ws"] = ctx.run_name
+	session = os.environ.get("ORCA_AGENT_SESSION_ID")
+	if session:
+		line["session"] = session
+	host.append_line(ctx.runs, json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
 	return line
 
 

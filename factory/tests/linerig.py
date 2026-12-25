@@ -2,7 +2,15 @@
 `origin` to push to, a feature branch to commit on, and the project's tools/dev/verify.sh."""
 from __future__ import annotations
 
+import dataclasses
+
+from factory.context import Context
 from fakegithub import Rig
+
+
+def as_run(ctx: Context, name: str = "bot-qa-20260101T000000") -> Context:
+	"""`ctx` as a bot run in the workspace `name` sees it: its own checkout, the state folder every run shares."""
+	return dataclasses.replace(ctx, repo_root=ctx.repo_root.parent / name)
 
 
 class BuilderRig(Rig):
