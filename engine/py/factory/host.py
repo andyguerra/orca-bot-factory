@@ -5,9 +5,11 @@ import contextlib
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Iterator
@@ -73,6 +75,31 @@ def git(repo: str | Path, *args: str, check: bool = False) -> subprocess.Complet
 	if check and r.returncode != 0:
 		raise GitError(f"git {args[0]} failed in {repo}: {(r.stderr or r.stdout).strip()}")
 	return r
+
+
+def kill_tree(pid: int) -> None:
+	"""Kill a process and every process it started (on POSIX it must lead its own process group: `start_new_session`)."""
+	if WINDOWS:
+		subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
+	else:
+		try:
+			os.killpg(pid, signal.SIGKILL)
+		except (ProcessLookupError, PermissionError):  # already gone; macOS may say EPERM when only a zombie is left
+			pass
+
+
+def wait_for_exit_of_parent(pid: int) -> None:
+	"""Return once `pid`, the process that started this one, is gone, also when it was killed."""
+	if WINDOWS:
+		import _winapi
+		try:
+			parent = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+		except OSError:  # already gone
+			return
+		_winapi.WaitForSingleObject(parent, _winapi.INFINITE)
+	else:
+		while os.getppid() == pid:
+			threading.Event().wait(0.5)  # not time.sleep, which a test may have replaced
 
 
 def write_atomic(path: Path, text: str) -> None:
