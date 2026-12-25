@@ -14,7 +14,7 @@ from line import changelog, open_pr, worktree
 from linerig import BuilderRig
 
 
-SUMMARY = "Adds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\n"
+SUMMARY = "Adds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\nChecked: the retry was never tried → tried it, it works\n"
 
 
 class OpenPrTest(unittest.TestCase):
@@ -50,7 +50,7 @@ class OpenPrTest(unittest.TestCase):
 
 	def test_the_body_has_the_summary_the_gate_footer_and_names_the_item(self):
 		self.open()
-		self.assertEqual(f"Closes #7\n\nAdds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\n\n---\nBuilder·sonnet · gate `factory/checks` green on {self.sha[:12]}"
+		self.assertEqual(f"Closes #7\n\nAdds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\nChecked: the retry was never tried → tried it, it works\n\n---\nBuilder·sonnet · gate `factory/checks` green on {self.sha[:12]}"
 			"\n\n<!-- factory:item=7 -->", self.gh.items[8]["body"])
 
 	def test_a_summary_without_the_needs_line_opens_nothing(self):
@@ -74,6 +74,27 @@ class OpenPrTest(unittest.TestCase):
 		with self.assertRaises(Die):
 			self.open()
 		self.assertEqual({"factory:rework", "builder:sonnet"}, self.gh.labels(8))
+
+	def test_a_summary_without_the_checked_line_opens_nothing(self):
+		"""#234: the builder says what the fresh helper found in the diff and what it did about it."""
+		needs = "Adds the thing.\n\nNeeds: a cleanup pass → deslop\n"
+		for line in ("", "Checked:\n", "Checked: \nnothing found\n", "Checked: a stale label\n", "Checked: a stale label → \n", "Checked: → fixed\n"):
+			with self.subTest(line=line):
+				self.summary(needs + line)
+				with self.assertRaises(Die) as caught:
+					self.open()
+				self.assertEqual(f"{self.rig.ctx.state_dir / 'summary-7.md'} has no `Checked: <what the helper found> → <what was done>` line "
+					"(or `Checked: nothing found`): add it after a fresh helper has read the diff, PLAYBOOK §Builder step 7a. Nothing written.",
+					str(caught.exception))
+				self.assertEqual([], self.gh.called("POST"))
+				self.assertEqual({"factory:building", "builder:sonnet", "size:S"}, self.gh.labels(7))
+
+	def test_a_rework_without_the_checked_line_changes_nothing(self):
+		self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework", "builder:sonnet"], body="Closes #7")
+		self.summary("Fixed it.\n\nNeeds: a cleanup pass → deslop\n")
+		with self.assertRaises(Die):
+			self.open()
+		self.assertEqual(("Closes #7", {"factory:rework", "builder:sonnet"}), (self.gh.items[8]["body"], self.gh.labels(8)))
 
 	def test_a_closing_word_before_another_issue_opens_nothing(self):
 		"""#113: GitHub would close issue 13 when item 7's PR merges."""
@@ -125,8 +146,8 @@ class OpenPrTest(unittest.TestCase):
 		self.assertEqual(1, sum(it["pr"] for it in self.gh.items.values()))
 
 	def body(self, lane: str = "sonnet") -> str:
-		return (f"Closes #7\n\nAdds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\n\n---\nBuilder·{lane} · gate "
-			f"`factory/checks` green on {self.sha[:12]}\n\n<!-- factory:item=7 -->")
+		return (f"Closes #7\n\nAdds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\nChecked: the retry was never tried → tried it, it works\n\n---\n"
+			f"Builder·{lane} · gate `factory/checks` green on {self.sha[:12]}\n\n<!-- factory:item=7 -->")
 
 	def test_a_rework_rewrites_the_body_from_the_summary_and_names_the_item_again(self):
 		"""#40: a body edited by hand lost `Closes #N` and the mark, and the item was orphaned on merge."""

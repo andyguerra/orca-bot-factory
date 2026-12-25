@@ -17,7 +17,7 @@ from line import has_work, recover
 from linerig import BuilderRig
 
 BRANCH = "factory/7-add-thing"
-SUMMARY = "Adds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\n"
+SUMMARY = "Adds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\nChecked: nothing found\n"
 
 
 class RecoverTest(unittest.TestCase):
@@ -139,6 +139,15 @@ class RecoverTest(unittest.TestCase):
 		self.recover()
 		self.assertIn("factory:ready", self.gh.labels(7))
 		self.assertIn("could not open the PR", self.gh.comments(7)[-1])
+		self.assertNotIn(8, self.gh.items)
+
+	def test_a_green_branch_whose_summary_lacks_the_checked_line_falls_back_to_ready(self):
+		"""#234: nobody has checked the dead builder's diff."""
+		self.gated_work()
+		(self.ctx.state_dir / "summary-7.md").write_text("Adds the thing.\n\nNeeds: tests → by hand\n", encoding="utf-8")
+		self.assertEqual(1, self.recover())
+		self.assertIn("factory:ready", self.gh.labels(7))
+		self.assertIn("has no `Checked: ", self.gh.comments(7)[-1])
 		self.assertNotIn(8, self.gh.items)
 
 	def test_the_dead_workspace_is_removed_when_its_work_is_pushed(self):

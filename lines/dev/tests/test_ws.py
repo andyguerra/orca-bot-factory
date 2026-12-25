@@ -68,7 +68,7 @@ class WorkspaceLabelTest(unittest.TestCase):
 		sha = self.rig.commit()
 		self.gh.add_issue(number=7, title="Add the thing", labels=["factory:building", "builder:opus", "size:S"])
 		self.gh.add_status(sha, "success")
-		(self.rig.ctx.state_dir / "summary-7.md").write_text("Adds it.\n\nNeeds: tests → by hand\n", encoding="utf-8")
+		(self.rig.ctx.state_dir / "summary-7.md").write_text("Adds it.\n\nNeeds: tests → by hand\nChecked: nothing found\n", encoding="utf-8")
 		out = io.StringIO()
 		with mock.patch.object(worktree, "top", return_value=self.rig.root), contextlib.redirect_stdout(out):
 			self.assertEqual(0, open_pr.run(self.ctx, self.rig.tracker, self.rig.forge, ["7"]))

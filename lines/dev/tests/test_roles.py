@@ -8,7 +8,7 @@ import unittest
 
 from factory.cli import FACTORY_DIR
 from factorytest import TempRepo
-from line import needs
+from line import needs, open_pr
 
 STATIONS = ("builder-opus", "builder-sonnet", "reviewer", "qa", "shipper", "medic", "improver", "security", "architect", "navigator")
 # open-pr for the builders, verdict for review and QA, post for the rest
@@ -29,6 +29,11 @@ class RoleNeedsTest(unittest.TestCase):
 		for station in HELD_TO_THE_LINE:
 			with self.subTest(station):
 				self.assertIn(needs.FORMAT, role(station))
+
+	def test_the_builders_are_told_the_format_of_the_checked_line(self):
+		for station in ("builder-opus", "builder-sonnet"):
+			with self.subTest(station):
+				self.assertIn(open_pr.CHECKED_FORMAT, role(station))
 
 	def test_start_for_the_build_station_prints_the_builders_needs_in_their_steps(self):
 		with TempRepo() as r:
