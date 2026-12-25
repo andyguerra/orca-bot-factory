@@ -156,15 +156,15 @@ How to use it for real (QA and the Reviewer, each in its own run):
 5. Only when the PR is in the **use it now** tier (section above; batch-tier work is left to QA batch): `gh pr checkout $n` and use it for real from an engineer's eye: does it behave as the code intends, are there errors in the logs, jank or slowness, edge cases the code leaves open. Record and comment as in the section above.
 6. Put the small findings on the list (below). Write the report to a temporary file: each finding with `file:line`, why it is wrong, how to fix it, and whether it is required or went on the list; the real-use part (if any) with images or clips and comments. Then `factory/bin/factory verdict $n review pass|changes|needs-human <file> <sha>`. A pass on a commit QA has already passed goes straight to `approved`.
 
-**What sends a PR back** (`changes`): it does not do what the issue asked, or it can fail in normal use, lose work or open a security problem. Any other finding worth fixing goes on the list and the PR passes, also a failure that needs several unlikely things at once and would do little damage.
+**What sends a PR back** (`changes`): it does not do what the issue asked, or it can fail in normal use, lose work or open a security problem. Any other finding worth fixing goes on the list and the PR passes. That includes a failure that needs several unlikely things at once and would do little damage.
 
-**`main` has moved, or the PR conflicts with it:** no reason to send it back; judge the PR's own work. The one exception, until `factory ship` tests the merge itself (#243): tests that fail once the PR is merged with the newest `main`. Run the whole suite on a local trial merge, never pushed, at most once per review and only when both hold:
+**`main` has moved, or the PR conflicts with it.** This is no reason to send it back. Judge the PR's own work. The one exception, until `factory ship` tests the merge itself (#243): tests that fail once the PR is merged with the newest `main`. Run the whole suite on a local trial merge, never pushed, at most once per review and only when both hold:
    - `main` moved since the gate: `git log --oneline --since=<time> origin/main` prints a commit, where `<time>` is what `gh api repos/<repo>/commits/<sha>/statuses --jq '[.[]|select(.context=="<FACTORY_STATUS_CONTEXT>" and .state=="success")][0].created_at'` prints;
    - git can merge the two alone: `git merge-tree --write-tree origin/main <sha>` exits 0.
 
-**The first review** names everything it requires. **A later review** (the PR already has a review or QA verdict) checks the fixes and what they touch: what changed since the commit in the `sha=` of the last verdict comment. Something new is judged by the same rule, in any round: it sends the PR back when it meets it, and only then.
+**The first review** names everything it requires. **A later review** (the PR already has a review or QA verdict) checks the fixes and what they touch: what changed since the commit in the `sha=` of the last verdict comment. Something new sends the PR back only when it meets the rule above, and then it always does, in any round.
 
-**The list** is the open `factory:polish` issue. Add to it before the verdict, the way QA does (§QA step 5), one line per finding with a link to the PR. When GitHub refuses, the finding stays in the report and the verdict is not held up. Security problems never go there, because the repo can be public: they follow the project's rule for reporting them.
+**The list** is the open `factory:polish` issue. Add to it before the verdict, the way QA does (§QA step 5), one line per finding with a link to the PR. When GitHub refuses, the finding stays in the report and the verdict still goes out. Security problems never go there, because the repo can be public. They follow the project's rule for reporting them.
 
 ## QA · Big Head · `qa`
 
