@@ -54,6 +54,12 @@ class ClaimCase(unittest.TestCase):
 			rc = claim.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [lane])
 		return rc, out.getvalue()
 
+	def has_work(self, lane: str = "sonnet"):
+		out, err = io.StringIO(), io.StringIO()
+		with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+			rc = has_work.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [lane])
+		return rc, err.getvalue(), out.getvalue()
+
 	def issue_printed(self, out: str) -> str:
 		return next((x.split("=", 1)[1] for x in out.splitlines() if x.startswith("ISSUE=")), "")
 
@@ -111,6 +117,13 @@ class ClaimTest(ClaimCase):
 		self.assertEqual("factory:ready", sorted(self.gh.labels(3))[1])  # the new issue waits
 		self.assertEqual(["pr#8"], [r["ref"] for r in self.results("claimed-rework")])
 
+	def test_the_rework_of_a_high_priority_issue_comes_first(self):
+		self.gh.add_issue(number=2)
+		self.gh.add_issue(number=3, labels=["priority:high"])
+		self.gh.add_pr(number=8, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old")
+		self.gh.add_pr(number=9, labels=["factory:rework", "builder:sonnet"], branch="factory/3-new")
+		self.assertEqual(["MODE=rework", "PR=9", "ISSUE=3", "BRANCH=factory/3-new"], self.claim_cmd()[1].splitlines())
+
 	def test_a_rework_whose_body_has_no_mark_takes_its_item_from_the_branch(self):
 		"""#89: ship sends such a PR to rework so open-pr writes the description again; the builder needs the item for that."""
 		self.gh.add_pr(number=8, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old", body="hand-edited, no mark")
@@ -167,6 +180,49 @@ class ClaimTest(ClaimCase):
 		self.running(1, "opus")
 		self.ready(5)
 		self.assertEqual(0, self.claim_cmd()[0])
+
+	def queued(self, n: int) -> None:
+		for i in range(n):
+			self.gh.add_pr(labels=["factory:review", "builder:opus"])
+
+	def test_review_full_takes_nothing_and_logs(self):
+		"""a full review queue: claim takes nothing, has-work says no"""
+		self.queued(4)
+		self.ready(5)
+		with self.assertRaises(Die):
+			self.claim_cmd()
+		self.assertEqual("builder:sonnet,factory:ready", self.labels(5))
+		(line,) = self.results("review-full")
+		self.assertEqual("review=4", line["note"])
+		self.assertEqual(1, self.has_work()[0])
+
+	def test_review_full_still_claims_rework(self):
+		self.queued(4)
+		self.gh.add_pr(number=20, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old", body="Closes #2")
+		self.assertEqual(0, self.has_work()[0])
+		self.assertEqual("rework", self.claim_cmd()[1].splitlines()[0].split("=")[1])
+
+	def test_review_below_the_limit_claims(self):
+		self.queued(3)
+		self.ready(5)
+		self.assertEqual(0, self.has_work()[0])
+		self.assertEqual("5", self.issue_printed(self.claim_cmd()[1]))
+
+	def test_review_queue_max_zero_turns_it_off(self):
+		self.queued(5)
+		self.ready(6)
+		off = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_REVIEW_QUEUE_MAX": "0"}, {}))
+		self.assertEqual("6", claim.claim(off, self.rig.tracker, self.rig.forge, "sonnet").issue)
+
+	def test_review_queue_max_defaults_to_four(self):
+		"""an install whose config.sh predates the setting"""
+		self.queued(4)
+		self.ready(5)
+		unset = dataclasses.replace(self.rig.ctx, cfg=Config({}, {}))
+		self.assertEqual(1, has_work.run(unset, self.rig.tracker, self.rig.forge, ["sonnet"]))
+		with self.assertRaises(Die):
+			claim.claim(unset, self.rig.tracker, self.rig.forge, "sonnet")
+		self.assertEqual("builder:sonnet,factory:ready", self.labels(5))
 
 	def test_a_wip_limit_of_two_lets_a_second_run_in(self):
 		two = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_WIP_SONNET": "2"}, {}))
@@ -330,12 +386,6 @@ class DependencyClaimTest(ClaimCase):
 		self.gh.fail("GET", "issues/11", 503)
 		self.assertEqual(1, self.has_work()[0])
 
-	def has_work(self, lane: str = "sonnet"):
-		err = io.StringIO()
-		with contextlib.redirect_stderr(err):
-			rc = has_work.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [lane])
-		return rc, err.getvalue()
-
 	def test_K6_precheck_reports_the_lookup_error(self):
 		"""K6 precheck reports the lookup error"""
 		self.ready(5, body=blocked(11))
@@ -417,6 +467,23 @@ class DependencyClaimTest(ClaimCase):
 		self.ready(5)
 		self.assertEqual(0, self.has_work()[0])
 		self.assertEqual(1, self.has_work("opus")[0])
+
+	def reports(self, lane: str = "sonnet") -> str:
+		"""what has-work prints, the word the scheduler picks the run's effort by (#155)"""
+		rc, _, out = self.has_work(lane)
+		self.assertEqual(0, rc)
+		return out
+
+	def test_has_work_reports_rework_first_even_with_ready_issues(self):
+		self.gh.add_issue(number=5, labels=["factory:ready", "builder:sonnet", "size:S"])
+		self.gh.add_pr(number=8, labels=["factory:rework", "builder:sonnet"])
+		self.assertEqual("rework\n", self.reports())
+
+	def test_has_work_reports_new_for_a_ready_issue_of_either_size(self):
+		self.gh.add_issue(number=5, labels=["factory:ready", "builder:sonnet", "size:S"])
+		self.gh.add_issue(number=6, labels=["factory:ready", "builder:opus", "size:M"])
+		self.assertEqual("new\n", self.reports())
+		self.assertEqual("new\n", self.reports("opus"))
 
 
 if __name__ == "__main__":

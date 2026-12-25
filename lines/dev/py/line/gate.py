@@ -8,6 +8,7 @@ Only masked facts are written (rule name, file, commit); never the matching line
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -15,6 +16,7 @@ import subprocess
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Iterator
 
 from factory import host, runlog
 from factory.context import Context
@@ -87,6 +89,25 @@ COMMIT_TEXT = "(commit message or header)"
 COMMIT_TEXT_KEYS = ("RuleID", "File", "Message")
 
 
+@contextlib.contextmanager
+def _stored_history() -> Iterator[None]:
+	"""Every git this process starts in the block, gitleaks' own included, reads the commits as they are stored
+	(GHSA-6mwg-55mf-873w). The scan and the push both run in it, so that the push sends what the scan read."""
+	with tempfile.TemporaryDirectory(prefix="factory-git-") as own:
+		# The path names no file.
+		env = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": str(Path(own) / "none")}
+		before = {name: os.environ.get(name) for name in env}
+		os.environ.update(env)
+		try:
+			yield
+		finally:
+			for name, value in before.items():
+				if value is None:
+					del os.environ[name]
+				else:
+					os.environ[name] = value
+
+
 def _git_bytes(repo: Path, *args: str, stdin: bytes = b"") -> subprocess.CompletedProcess:
 	return subprocess.run(["git", "-C", str(repo), *args], input=stdin, capture_output=True)
 
@@ -142,6 +163,7 @@ def commit_texts(gitdir: Path, commits: str, own: Path) -> Path | None:
 	return own / ".git"
 
 
+@_stored_history()
 def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[str]]:
 	"""(0 clean | 1 secret found | 2 scanner error, the lines to log). The lines never hold a matched value."""
 	lines = ["== secret scan (before push)"]
@@ -222,7 +244,9 @@ def gate(ctx: Context, forge: Forge, repo: Path) -> int:
 	base, branch = worktree.base(ctx), worktree.branch(repo)
 	if branch == base:
 		raise Die(f"do not run the gate on {base}: it is for a feature branch")
-	if host.git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip():
+	with _stored_history():
+		changes = host.git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip()
+	if changes:
 		raise Die("uncommitted changes")
 	sha = worktree.head(repo)
 	log = ctx.logs / f"gate-{sha[:12]}.log"
@@ -237,7 +261,8 @@ def gate(ctx: Context, forge: Forge, repo: Path) -> int:
 		_tail(log)
 		return 1
 
-	pushed = host.git(repo, "push", "-q", "--no-follow-tags", "-u", "origin", branch)
+	with _stored_history():
+		pushed = host.git(repo, "push", "-q", "--no-follow-tags", "-u", "origin", branch)
 	if pushed.returncode != 0:
 		raise Die(f"could not push {branch}: {(pushed.stderr or pushed.stdout).strip()}")
 	_post(forge, sha, CheckState.PENDING, "verify.sh running on the machine")

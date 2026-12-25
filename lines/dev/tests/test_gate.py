@@ -594,6 +594,58 @@ class RealGitleaksRootCommit(RealGitleaksOwn, unittest.TestCase):
 		RIG.git("merge", "-q", "--allow-unrelated-histories", "-s", "ours", "-m", "merge", "other-root")
 
 
+class RealGitleaksStoredNewestCommit(RealGitleaksOwn, unittest.TestCase):
+	"""The gate reads the commits as they are stored, as the push sends them (GHSA-6mwg-55mf-873w)."""
+	name = "gitleaks/stored newest commit"
+
+	@classmethod
+	def plant(cls):
+		sha = RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		RIG.git("replace", sha, RIG.git("commit-tree", "main^{tree}", "-p", "main", "-m", "d").strip())
+		cls.addClassCleanup(RIG.git, "replace", "-d", sha)
+
+
+class RealGitleaksStoredOlderCommit(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/stored older commit"
+
+	@classmethod
+	def plant(cls):
+		RealGitleaksStoredNewestCommit.plant.__func__(cls)
+		RIG.git("--no-replace-objects", "rm", "-q", "d.txt")
+		RIG.git("--no-replace-objects", "commit", "-q", "-m", "remove")
+
+
+def plant_parents(case, sha: str, *parents: str) -> None:
+	grafts = RIG.root / ".git/info/grafts"
+	grafts.parent.mkdir(exist_ok=True)
+	grafts.write_text(" ".join((sha, *parents)) + "\n", encoding="utf-8", newline="\n")
+	case.addClassCleanup(grafts.unlink)
+
+
+class RealGitleaksStoredParents(RealGitleaksOwn, unittest.TestCase):
+	name = "gitleaks/stored parents"
+
+	@classmethod
+	def plant(cls):
+		sha = RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		plant_parents(cls, sha, sha)
+
+
+class PushSendsStoredParents(unittest.TestCase):
+	def test_the_push_sends_only_the_commits_the_scan_read(self):
+		RIG.reset()
+		RIG.fresh_branch("other")
+		other = RIG.commit("other.txt", "other\n", "other")
+		RIG.fresh_branch("factory/test", pushed=True)
+		sha = RIG.commit("clean.txt", "nothing to see\n", "clean")
+		plant_parents(type(self), sha, RIG.git("rev-parse", "main").strip(), other)
+		rc, out, why = run_gate(passing_gitleaks())
+		self.assertEqual((0, ""), (rc, why), out)
+		self.assertTrue(RIG.remote_has("factory/test"))
+		sent = RIG.git("--git-dir", RIG.remote.as_posix(), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").split()
+		self.assertFalse(other in sent, "the push sent a commit the scan did not read")
+
+
 class CommitTextCase(RealGitleaksOwn):
 	"""The text of every commit the branch adds is scanned like its files (GHSA-6mwg-55mf-873w)."""
 	MESSAGE = f'work\n\naws_key = "{REAL_KEY}"\n'

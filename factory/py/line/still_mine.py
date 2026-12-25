@@ -2,7 +2,8 @@
 real use) and when a run resumes after a pause. While the PR is still at the station's stage it exits 0 and prints nothing.
 Once it is not, it logs `stale`, says why and exits 1. When the stage cannot be read (signed out, no network) it exits 2
 without logging: an ordinary error, not a stale run. For QA a PR waiting at `needs-human` for the mouse counts as at `qa`
-once the owner lent it (`qa:mouse-ok`) or this run holds the mouse for it."""
+once the owner lent it (`qa:mouse-ok`) or this run holds the mouse for it. A QA run told to stop gives the mouse back if it
+holds it for this PR; when the stage cannot be read it keeps it."""
 from __future__ import annotations
 
 import sys
@@ -13,7 +14,7 @@ from factory.errors import Die, Usage
 from factory.ports import ChangeId, Forge, Tracker, Unverified
 
 from . import mouse
-from .next_pr import mouse_ready, waits_for_mouse
+from .mouse import mouse_ready, waits_for_mouse
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
@@ -30,6 +31,8 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 		return 0
 	if want == "qa" and waits_for_mouse(change) and (mouse_ready(change) or mouse.holds(ctx, pr)):
 		return 0  # a mouse loan: the PR is at needs-human until QA's verdict (#97)
+	if want == "qa":
+		mouse.give_back(ctx, pr)
 	cur = ",".join(sorted(have))
 	runlog.append(ctx, station, f"pr#{pr}", "stale", "0", f"PR is at '{cur}', no longer {want} (before a heavy step)")
 	raise Die(f"PR #{pr} is at '{cur or 'no stage'}', no longer {want}: stopping this run, skipping the heavy step.")

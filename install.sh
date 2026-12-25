@@ -5,6 +5,7 @@
 # The line's own files (config.sh, stations.tsv, PLAYBOOK.md, roles/, brief.tsv, RUN-line.md...) are copied only when
 # missing, so your edits survive an update; --force replaces them too, except config.sh, which is never overwritten.
 # A fresh config.sh gets FACTORY_REPO, FACTORY_OWNER, FACTORY_BASE and FACTORY_MAIN_CHECKOUT filled in from the repo.
+# A line's issue-template.md becomes the repo's .github/ISSUE_TEMPLATE/factory.md when missing; --force keeps yours too.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 line=dev force=0 dest=""
@@ -12,7 +13,7 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 	--line) line="${2:?--line needs a name}"; shift 2 ;;
 	--force) force=1; shift ;;
-	-h | --help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-h | --help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	-*) echo "install.sh: unknown option $1" >&2; exit 2 ;;
 	*) dest="$1"; shift ;;
 	esac
@@ -58,14 +59,14 @@ EOF
 mkdir -p "$f/spec" && cp "$here"/engine/spec/* "$f/spec/"
 cp "$here"/engine/tests/*.sh "$here"/engine/tests/*.py "$f/tests/" 2>/dev/null || true
 [ ! -d "$src/tests" ] || cp "$src"/tests/*.sh "$src"/tests/*.py "$f/tests/" 2>/dev/null || true
-# The line's shipped config.sh and stations.tsv, for the tests: they must never read the owner's edited copies (#9).
-for name in config.sh stations.tsv; do [ ! -f "$src/$name" ] || cp "$src/$name" "$f/tests/shipped-$name"; done
+# The line's shipped copies, for the tests: they must never read the owner's edited ones (#9).
+for name in config.sh stations.tsv issue-template.md; do [ ! -f "$src/$name" ] || cp "$src/$name" "$f/tests/shipped-$name"; done
 
 # 2. The line's own files.
 fresh_config=0
 for item in "$src"/*; do
 	name="$(basename "$item")"
-	case "$name" in bin | py | tests) continue ;; esac
+	case "$name" in bin | py | tests | issue-template.md) continue ;; esac
 	if [ "$name" = config.sh ]; then
 		[ -e "$f/config.sh" ] || { cp "$item" "$f/config.sh"; fresh_config=1; }
 		continue
@@ -87,6 +88,13 @@ fi
 rev="$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 printf 'engine %s\nline %s\n' "$rev" "$line" >"$f/.factory-version"
 
+template="$dest/.github/ISSUE_TEMPLATE/factory.md"
+if [ -f "$src/issue-template.md" ] && [ ! -e "$template" ]; then
+	mkdir -p "$(dirname "$template")"
+	cp "$src/issue-template.md" "$template"
+	echo "Created .github/ISSUE_TEMPLATE/factory.md: commit it with factory/."
+fi
+
 echo "Installed the factory engine ($rev) and the '$line' line into $f"
 [ "$fresh_config" = 1 ] && echo "New factory/config.sh: check every value (FACTORY_REPO, FACTORY_TZ, FACTORY_CHAT_LANGUAGE...)."
 cat <<EOF
@@ -96,6 +104,6 @@ Next:
   3. factory/bin/setup-github.sh         # labels (and, for the dev line, the board and digest issue)
      Dev line: then factory/bin/factory setup-gitleaks   # the secret scanner the gate needs, once per clone
   4. Create the bots in Orca and copy their souls from bots/ (docs/INSTALL.md, step 4)
-  5. Commit factory/, then factory/bin/factory setup-bots   # one Nhịp automation, every 5 minutes
+  5. Commit factory/ (dev line: also .github/ISSUE_TEMPLATE/factory.md), then factory/bin/factory setup-bots   # one Nhịp automation, every 5 minutes
      (Windows: Git for Windows and Python 3, then: py -3 -m pip install tzdata; from cmd or PowerShell run factory\bin\factory.cmd)
 EOF
