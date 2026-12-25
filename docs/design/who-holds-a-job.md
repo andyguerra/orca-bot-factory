@@ -82,9 +82,12 @@ matter today, with one station for each stage. It does as soon as a stage gets s
   there is no limit on how many follow each other.
 - **Time:** ages count in whole units (1 to start, 1 quiet, 2 for the limit), and any number of steps fits in a unit. Orca skipping a
   run is noticed after 5 minutes in the code; the model uses the 15 minutes of a run that never started.
-- **"Picked up again" assumes** that at some point nothing more goes wrong: Orca starts what it is asked for, the PC stays on longer than the
-  limit, and runs stop dying. With (a), (b) and (c) allowed it is checked without a lost answer, a skipped run, a killed
+- **"Picked up again" assumes** that at some point nothing more goes wrong: Orca starts a run before the scheduler gives it up, the PC stays
+  on longer than the limit, live runs stay below it, and runs stop dying. With (a), (b) and (c) allowed it is checked without a lost answer, a skipped run, a killed
   scheduler, sleep and a result cut in two, to keep it quick. Those are checked without (a), (b) and (c).
+- **The pause** is only this: a tick that reads it does nothing. A tick that began before the pause may still start runs.
+- **Recovery** goes by the claim's age alone. The code also counts the builder's commits, changed files and run-log lines as signs of life, so
+  there a builder loses its issue only after 45 minutes without any of them.
 - **Left out:** the labels and stages of issues and pull requests, except "sent back"; GitHub refusing or being late; the limit on
   runs of the whole PC; the mouse lock; file errors on Windows (#212); `factory cleanup`; runs started by hand; several projects.
 - **The model is not the code.** TLC checks the rules as the model has them. Nothing yet checks that the code follows them: the

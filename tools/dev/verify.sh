@@ -2,7 +2,8 @@
 # The factory gate's check for this repo: ShellCheck every tracked shell script outside factory/ (any finding fails,
 # since an unquoted $var is only a note), then the changelog file a factory change must add (#59), then install every
 # line fresh and run all its tests (test.sh), then check the verification map against stations.tsv (test_verify_map.py),
-# then the model of who holds a job (model/check.py, #251), then the Bot Factory plugin's tests, so a change to the engine cannot break the panel unnoticed.
+# then the model of who holds a job (model/check.py, #251), then the Bot Factory plugin's tests, so a change to the engine
+# cannot break the panel unnoticed.
 cd "$(dirname "$0")/../.." || exit 1
 command -v shellcheck >/dev/null || { echo "FAIL shellcheck not found: install it (scoop install shellcheck, brew install shellcheck or apt install shellcheck)"; exit 1; }
 fail=0

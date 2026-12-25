@@ -129,7 +129,7 @@ goes through them all. What a tick only reads is one step with what it does abou
 the lease it read and the one it deletes, and the run it asked for and the lease it writes.
 
 Tick._tick reads the pause once, at the start, and the owner can pause at any moment: so what this tick
-reads is either value. A tick that began before the pause may still start a run after it. *)
+reads is either value. That is all there is of the pause here. A tick that began before the pause may still start a run after it. *)
 Begins(next) == \E paused \in BOOLEAN : (On("pause") => ~paused) /\ tick' = [next EXCEPT !.paused = paused]
 
 (* Tick._release_leases reads the lease and asks Orca; it acts on the answer in the next step. A run that is over before it
@@ -207,6 +207,8 @@ TickIsKilled == May("kill") /\ tick.pc /= "idle" /\ tick' = Idle /\ UNCHANGED <<
 -----------------------------------------------------------------------------
 (* A run *)
 
+(* At any time after it was asked: `--by` is when a one-off run is due, and Orca tries again when it could not start it then
+(runOnceDue in src/main/automations/automation-due-runs.ts in github.com/stablyai/orca). *)
 OrcaFires(r) == At(r, "asked") /\ UNCHANGED <<calm, lease, tick, job>> /\ Go(r, "fired")
 OrcaSkips(r) == May("skip") /\ At(r, "asked") /\ UNCHANGED <<calm, lease, tick, job>> /\ End(r, "over")
 

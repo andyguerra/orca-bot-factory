@@ -55,7 +55,7 @@ class Setting:
 			"CHECK_DEADLOCK FALSE",
 			*([] if "DeadIsPickedUp" in self.promises else ["SYMMETRY Alike"]),
 			f'CONSTANTS Kind = "{self.kind}" Stations = {{s1}} Runs = {{r1, r2}} Jobs = {{j1, j2}} NoRun = NoRun NoJob = NoJob',
-			f"  Start = 1 Quiet = 1 Limit = 2 Wip = 1",
+			"  Start = 1 Quiet = 1 Limit = 2 Wip = 1",
 			f"  Returns = {str(not self.one_round).upper()} CountResults = {str('OneResult' in self.promises).upper()}",
 			f"  Rules = {names(self.rules)}",
 			f"  Mishaps = {names(self.mishaps)}",
