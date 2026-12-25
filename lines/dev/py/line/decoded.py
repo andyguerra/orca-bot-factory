@@ -27,8 +27,8 @@ class Failed(Exception):
 
 
 def copy_env() -> dict[str, str]:
-	"""The environment for every git that works on the copy. Git gives a hook or an alias in a linked worktree a GIT_DIR, with
-	which git would write to and read the checkout's repository instead."""
+	"""Git gives a hook or an alias in a linked worktree a GIT_DIR, with which every git on the copy would write to and read the
+	checkout's repository instead."""
 	return {name: value for name, value in os.environ.items() if name not in OTHER_REPOSITORY}
 
 

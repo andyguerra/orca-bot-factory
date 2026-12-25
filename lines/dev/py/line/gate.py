@@ -171,7 +171,8 @@ def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[s
 			return 2, [*lines, f"scanner error: could not decode the branch's files ({e})"]
 		scans = [(gitdir, log_opts, FACT_KEYS, None)]
 		if copy:
-			copy_opts, copy_env = [*GITLEAKS_LOG_OPTS, *decoded.NEW_COMMITS], decoded.copy_env()
+			copy_opts = [*GITLEAKS_LOG_OPTS, *decoded.NEW_COMMITS]
+			copy_env = decoded.copy_env()
 			if not _accepts(copy, copy_opts, copy_env):
 				return 2, [*lines, "scanner error: git does not accept the log options for gitleaks in the decoded copy of the branch's files"]
 			scans.append((copy, copy_opts, decoded.FACT_KEYS, copy_env))

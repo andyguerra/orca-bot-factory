@@ -404,15 +404,14 @@ class GitleaksDecodedLogOptsRefused(LeakMixin, unittest.TestCase):
 
 
 class DecodedLogOptsWithGitDirSet(unittest.TestCase):
-	def test_the_options_are_tried_on_the_copy(self):
-		"""A ref that only the checkout has is refused, though GIT_DIR names the checkout."""
+	def test_a_ref_that_only_the_checkout_has_is_refused(self):
 		RIG.reset()
 		RIG.fresh_branch("factory/test")
 		RIG.commit("d.txt", "nothing to see\n".encode("utf-16"), "d")
 		config = RIG.root / ".git" / "config"
 		self.addCleanup(config.write_bytes, config.read_bytes())
-		with (mock.patch.object(gate.decoded, "NEW_COMMITS", ("factory/test",)),
-				mock.patch.dict(os.environ, {"GIT_DIR": str(RIG.root / ".git")})):
+		with mock.patch.object(gate.decoded, "NEW_COMMITS", ("factory/test",)), \
+				mock.patch.dict(os.environ, {"GIT_DIR": str(RIG.root / ".git")}):
 			rc, lines = gate.scan_secrets(RIG.root, "main", passing_gitleaks())
 		self.assertEqual(2, rc)
 		self.assertIn("scanner error: git does not accept the log options for gitleaks in the decoded copy", lines[-1])
@@ -908,6 +907,16 @@ class RealGitleaksClean(unittest.TestCase):
 				after = config.read_bytes()
 				config.write_bytes(before)
 				self.assertEqual((code, before), (got, after))
+
+	def test_the_scan_of_a_utf_16_file_writes_no_object_to_the_checkout(self):
+		objects = RIG.root / ".git" / "objects"
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		RIG.commit("d.txt", "nothing to see\r\n".encode("utf-16"), "d")
+		before = sorted(objects.rglob("*"))
+		with mock.patch.dict(os.environ, {"GIT_OBJECT_DIRECTORY": str(objects)}):
+			self.assertEqual(0, gate.scan_secrets(RIG.root, "main", passing_gitleaks())[0])
+		self.assertEqual(before, sorted(objects.rglob("*")))
 
 	def test_the_factory_s_own_gitleaks_settings_are_clean(self):
 		# The rig's main already holds factory/, so the copy goes elsewhere.
