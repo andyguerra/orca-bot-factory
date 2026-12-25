@@ -6,7 +6,8 @@ FACTORY_BASE="main"
 FACTORY_MAIN_CHECKOUT="/path/to/app"
 FACTORY_STATUS_CONTEXT="factory/checks"
 FACTORY_PROJECT_TITLE="App · Product Factory"
-FACTORY_MAX_ROUNDS=2          # safety: only the owner may raise it
+FACTORY_MAX_ROUNDS=1          # a PR sent back more often than this stops and goes to the Navigator; safety: only the owner may raise it
+FACTORY_NAVIGATOR_BOT="Monica"     # the Orca bot that hears about such a PR; when it can't be told, the owner is alerted
 FACTORY_WIP_OPUS=1
 FACTORY_WIP_SONNET=1
 FACTORY_REVIEW_QUEUE_MAX=4        # builders take no new issue while this many PRs wait at review (all lanes); rework is still claimed; 0 = off

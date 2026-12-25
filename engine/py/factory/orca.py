@@ -273,19 +273,24 @@ class Orca:
 	# bot" (src/main/bots/bot-items-writes.ts), and a caller that is no bot's chat may not write at all
 	# (src/main/runtime/rpc/methods/bots-items-caller.ts). Each answers None or False when Orca refuses or does not answer.
 
-	def _item_call(self, *args: str, input: str | None = None) -> dict | None:
+	def _answer(self, *args: str, input: str | None = None) -> tuple[dict | None, str]:
+		"""(Orca's JSON answer, "") or (None, why there is none)."""
 		try:
 			p = self.run(*args, "--json", input=input)
 		except (OSError, subprocess.SubprocessError) as e:
-			return _say(f"could not run {self.exe}: {e}")
+			return None, f"could not run {self.exe}: {e}"
 		d = self._json(p)
 		if p.returncode == 0 and isinstance(d, dict):
-			return d
+			return d, ""
 		try:
 			why = str(d["error"]["message"])
 		except (KeyError, TypeError):
 			why = (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
-		return _say(f"orca {' '.join(args[:3])}: {why}")
+		return None, f"orca {' '.join(a for a in args[:3] if not a.startswith('-'))}: {why}"
+
+	def _item_call(self, *args: str, input: str | None = None) -> dict | None:
+		d, why = self._answer(*args, input=input)
+		return d if d is not None else _say(why)
 
 	def bots(self) -> list[str] | None:
 		"""The names of the bots on this computer (`orca bot list --json`)."""
@@ -325,6 +330,12 @@ class Orca:
 		"""A handoff to the chat that owns `bot`'s item `number` (`orca orchestration send --help`)."""
 		return self._item_call("orchestration", "send", "--to", f"bot:{bot}", "--item", number, "--type", "handoff",
 			"--subject", subject, "--body-file", "-", input=body) is not None
+
+	def hand_over(self, bot: str, subject: str, body: str) -> str:
+		"""A handoff to `bot`'s Home Chat; "" when Orca took it, else why not. Orca refuses a bot that does not exist or is
+		paused (src/main/bots/requests/bot-request-policy.ts in github.com/stablyai/orca)."""
+		return self._answer("orchestration", "send", "--to", f"bot:{bot}", "--type", "handoff", "--subject", subject,
+			"--body-file", "-", input=body)[1]
 
 
 CHAT_TIMEOUT = 15  # seconds for each read of a chat's state, inside the tick's budget

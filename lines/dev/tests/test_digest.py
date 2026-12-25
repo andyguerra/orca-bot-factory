@@ -212,6 +212,39 @@ class ContentTest(DigestCase):
 - 2 shipper merged
 """, text)
 
+	def sections(self) -> tuple[str, str]:
+		"""(what waits on the owner, what waits on the Navigator) in a digest built now."""
+		text = self.run_digest()[1]
+		owner = text.split("**Waiting on the owner**\n")[1].split("**In the pipeline**")[0]
+		owner, _, navigator = owner.partition("**Waiting on the Navigator**\n")
+		return owner, navigator
+
+	def test_a_PR_the_Navigator_was_told_about_waits_on_the_Navigator_with_its_issue(self):
+		"""#236"""
+		self.gh.add_issue(number=30, title="Unclear work", labels=["factory:needs-human"])
+		self.gh.add_pr(number=31, title="Came back twice", labels=["factory:needs-human"], branch="factory/30-work")
+		runlog.append(self.rig.ctx, "review", "pr#31", "stuck:navigator")
+		runlog.append(self.rig.ctx, "qa", "pr#31", "stale")  # another run's late verdict, refused: nothing moved
+		owner, navigator = self.sections()
+		self.assertEqual("- #30 Unclear work\n- PR #31 Came back twice\n\n", navigator)
+		self.assertNotIn("Unclear work", owner)
+		self.assertNotIn("Came back twice", owner)
+		self.assertIn("- PR #6 Stuck change", owner)
+
+	def test_it_waits_on_the_owner_when_the_message_failed_or_the_Navigator_asked_the_owner(self):
+		self.gh.add_issue(number=30, title="Unclear work", labels=["factory:needs-human"])
+		self.gh.add_pr(number=31, title="Came back twice", labels=["factory:needs-human"], branch="factory/30-work")
+		for after in ([("review", "pr#31", "stuck")], [("review", "pr#31", "stuck:navigator"), ("stage", "pr#31", "needs-human")],
+				[("review", "pr#31", "stuck:navigator"), ("stage", "issue#30", "needs-human")]):
+			with self.subTest(after=after):
+				self.rig.ctx.runs.write_text("", encoding="utf-8")
+				for line in after:
+					runlog.append(self.rig.ctx, *line)
+				owner, navigator = self.sections()
+				self.assertEqual("", navigator)
+				self.assertIn("- #30 Unclear work", owner)
+				self.assertIn("- PR #31 Came back twice", owner)
+
 	def test_it_is_posted_printed_and_kept_in_the_state_folder(self):
 		_, text = self.run_digest()
 		self.assertEqual([text], self.gh.comments(151))

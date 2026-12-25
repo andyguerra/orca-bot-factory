@@ -31,7 +31,7 @@ Bots live in `~/.orca/bots/<name>` and work for every project. A bot's SOUL.md d
 | Jared | Dev ↔ Marketing | `jared` | Claude Sonnet |
 
 **Model routing** (by label and by outcome, never guessed up front):
-- **Builder:** Monica sets `builder:opus` for `size:M` or `ui`, otherwise `builder:sonnet`. When `factory/stations.tsv` has no `build-sonnet` row, every issue gets `builder:opus`: nobody takes `builder:sonnet` work there. When Sonnet's work is sent back by review or QA a second time, or fails the gate twice, it moves to `builder:opus` (`factory escalate`, `routed:escalated`); Opus continues on Sonnet's branch.
+- **Builder:** Monica sets `builder:opus` for `size:M` or `ui`, otherwise `builder:sonnet`. When `factory/stations.tsv` has no `build-sonnet` row, every issue gets `builder:opus`: nobody takes `builder:sonnet` work there. When Sonnet's work fails the gate twice, it moves to `builder:opus` (`factory escalate`, `routed:escalated`); Opus continues on Sonnet's branch. When a PR comes back a second time, Monica picks its builder (§Navigator step 9).
 - **Builder effort** (#155): `factory has-work` prints the next job, `rework` or `new`, and `factory tick` picks the run's effort by it from the station's effort cell in `factory/stations.tsv` (for example, `medium,rework:high` fixes a PR sent back at high and builds new work of any size at medium; a plain value is one effort for every run). A PR sent back between the check and the claim is fixed at the first value.
 - **Review and QA:** one lane each for every size, PRs in the queue order of `priority:*` below. A `size:S` PR gets a short review (the diff and the code it touches, no real use) and mostly a diff read or the batch queue in QA.
 - **When a model hits its limit**, `factory tick` runs the next model in the station's chain (`factory/stations.tsv`). QA deliberately uses a different model family from the Builder so they do not share blind spots.
@@ -62,7 +62,7 @@ idea → [design] → [arch] → ready → building → review → qa → approv
                                        └─ rework ←┴───────┘     needs-human: the pipeline is waiting on a person
 ```
 
-`design` (work with UI) and `arch` (work that adds or changes architecture) are the team's gates: Erlich closes the design (after discussing it with Gavin), Richard closes the architecture after Gavin's critique. `needs-human` means the pipeline has stopped for a decision: Monica handles it first (Richard for architecture); it goes to the owner only when it is one of the three kinds above or needs a real person.
+`design` (work with UI) and `arch` (work that adds or changes architecture) are the team's gates: Erlich closes the design (after discussing it with Gavin), Richard closes the architecture after Gavin's critique. `needs-human` means the pipeline has stopped for a decision: Monica handles it first (Richard for architecture); it goes to the owner only when it is one of the three kinds above or needs a real person. A PR's second return (`FACTORY_MAX_ROUNDS`) stops it there: `factory verdict` tells Monica (`FACTORY_NAVIGATOR_BOT`) by message instead of alerting the owner, and the digest lists it under "Waiting on the Navigator".
 
 **Bot proposals wait for a person.** The Improver, the codebase health check and the Medic file issues only with `factory/bin/factory propose "<title>" <body-file>`: it always creates the issue at `factory:idea`, with no builder or size label, refuses a body without a `Needs:` line, and puts a Needs you item "Approve: <title>" on the filing bot's card, which stays open exactly while its issue is open at `factory:idea`: `factory stage` takes it down when the issue moves on, and the daily digest takes down the ones whose issue was decided on GitHub (closed, or moved there). When the owner answers on the card instead, the filing bot sends the answer to the Navigator, who moves or closes the issue. The digest lists the issue under "Waiting on the owner". The owner, or Monica once the owner hands this to her, approves one by moving it to `factory:ready` and adding the builder and size labels.
 
@@ -86,6 +86,12 @@ Monica **does not code**: no edits to code, config or docs, no workers that edit
 6. With `needs:arch`: hand it to Richard (`bot:Richard`). Richard writes the architecture note and sends it to Gavin (`bot:Gavin`) himself for critique: pre-mortem, one-way doors, the way back, a simpler shape. Gavin returns required fixes and suggestions in one pass; Richard applies the required fixes and closes it himself: the final note goes on the issue as a comment headed "Approved architecture" (`factory post <n> <file>`), stage `ready`. When `factory limited codex` exits 0 (Codex is limited), Richard starts a Claude Code subagent on Opus (the Agent tool) to critique on the same four points instead of Gavin. Only when the plan has a step that cannot be undone and no safe way back does Richard take it to the owner (batched).
 7. The owner postpones: label `factory:idea`, note the reason.
 8. When discussing, treat `factory:idea` issues labelled `from:marketing` (translated by Jared from marketing feedback) as one source of ideas, and decide them like any other idea.
+9. **A PR that came back twice** arrives as a message from `factory verdict`. Read the issue and the reports of both returns; the issue is often unclear, and a third build would repeat the misunderstanding. Then do one of:
+   - Make the issue clear, then `factory stage pr <n> rework "<what changed in the issue>"` and `factory stage issue <issue> building`. To give Sonnet's work to Opus, run `factory escalate <issue> "<reason>" <n>` after them.
+   - Close the PR and the issue.
+   - Split it: close the PR, file the smaller issues (step 3), close the old one.
+
+   Ask the owner only when the issues and the plan don't answer it: `factory stage pr <n> needs-human "<question>"` alerts them. The next return comes to you again.
 
 Hand work to Gavin or Richard, then end the turn; the answer comes back to your chat:
 ```

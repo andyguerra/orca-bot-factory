@@ -312,6 +312,10 @@ class Rig:
 		self._approving.start()
 		self._sweeping = mock.patch.object(notify, "sweep_approvals", lambda decided: self.sweeps.append(decided))
 		self._sweeping.start()
+		self.handed: list[tuple[str, str, str]] = []  # the jobs handed to a bot by message, as (bot, subject, body), never to a real one
+		self.hand_over_fails = ""                     # why no message can be sent; "" when it can
+		self._handing = mock.patch.object(notify, "hand_over", self._hand_over)
+		self._handing.start()
 		self.reset()
 
 	def reset(self, **fake) -> None:
@@ -324,6 +328,8 @@ class Rig:
 		self.lowered.clear()
 		self.approved.clear()
 		self.sweeps.clear()
+		self.handed.clear()
+		self.hand_over_fails = ""
 		for f in self.ctx.state_dir.glob("*.lock"):
 			f.unlink()
 
@@ -331,6 +337,11 @@ class Rig:
 		self.alerts.append((number, reason))
 		if link:
 			self.flags.append((link, title))
+
+	def _hand_over(self, bot: str, subject: str, body: str, orca=None) -> str:
+		if not self.hand_over_fails:
+			self.handed.append((bot, subject, body))
+		return self.hand_over_fails
 
 	def use_settings(self, **changes) -> None:
 		"""Rebuild the adapters over the same fake with some of their settings changed (the standing threads, for one)."""
@@ -348,4 +359,5 @@ class Rig:
 		self._lowering.stop()
 		self._approving.stop()
 		self._sweeping.stop()
+		self._handing.stop()
 		self.repo.close()

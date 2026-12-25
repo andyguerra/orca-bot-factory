@@ -1,5 +1,5 @@
 """escalate (work stuck at builder:sonnet moves to builder:opus, once) over the GitHub fake and a real checkout with an origin.
-The old escalate.sh had no test of its own; verdict's Sonnet round-2 escalation is in test_verdict.py."""
+The old escalate.sh had no test of its own."""
 from __future__ import annotations
 
 import contextlib
