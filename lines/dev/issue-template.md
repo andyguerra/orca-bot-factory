@@ -13,6 +13,10 @@
 
 <!-- The smallest change that solves it. -->
 
+## When things go wrong
+
+<!-- What should happen when it can't finish: a timeout, a file or service that can't be read, odd input, a run that stops halfway. Name only the cases that can really happen here, or write "Nothing applies" and why. -->
+
 ## Acceptance
 
 <!-- First the scenarios, which QA uses: what a user does and sees. Then the checks someone can run. -->
