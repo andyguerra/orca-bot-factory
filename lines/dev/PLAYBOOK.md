@@ -76,6 +76,7 @@ Monica **does not code**: no edits to code, config or docs, no workers that edit
    - `ui` if the user sees a difference.
    - `needs:design` for new UI or a significant UI change.
    - `needs:arch` if it touches any of: state ownership, a protocol, a module boundary, runtime order, persistence or DB migration, a new package or service, a large dependency, money or permission flows.
+   - **A third fix in the same place goes to Richard.** For a bug fix, look at the bug fixes merged in the last 30 days for the same part: the same module, or the same command. When there are already two, this would be the third: it does not go to `ready` as another patch but gets `needs:arch`, with links to the earlier fixes in the issue. Richard's note answers one question: which wrong assumption do these fixes share, and is there a simpler design without it? The answer can be "none, patch it", with the reason. Fixes for unrelated reasons that only share a file don't count; when it is not clear whether they are related, decide and write it in one line on the issue. When it is urgent (work is being lost, a security problem, a factory that has stopped), the patch goes first and the question to Richard gets its own issue.
    - `priority:high` or `priority:low` to move a `ready` issue ahead of or behind the rest of the queue: builders take high first, then normal (no label), then low, oldest first within each. The same order, by the PR's issue, holds for review and QA (`next-pr`), ship and sent-back work (`claim`); the one exception is a PR lent the mouse (`next-pr` in `factory` help). The owner can set it too, at any time. A high issue that depends on another open issue waits for it, so label that dependency `priority:high` too.
    - `risk:*` if it touches money, auth, user data or infrastructure.
    - `builder:opus` for `size:M` or `ui`, and for everything when `factory/stations.tsv` has no `build-sonnet` row; otherwise `builder:sonnet`.
@@ -194,6 +195,8 @@ Read every change on origin/main since `$STATE/security-last-sha` (first time: 7
 ## Architect · Richard · `architect` (codebase health)
 
 Files growing too large, duplication, areas nobody touches, module boundary violations, old dependencies, canonical docs that drifted from the code. Each problem worth doing becomes an issue filed with `factory propose`; say in its body when it needs `needs:arch`, which the approver adds. Post a summary to the digest issue.
+
+An issue that comes as a third fix in the same place: the question your note answers is in the Navigator section, step 2.
 
 ## Improver · Laurie · `improver`
 
