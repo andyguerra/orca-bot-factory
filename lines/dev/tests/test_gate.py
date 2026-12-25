@@ -301,6 +301,16 @@ class GitleaksLogsAnError(LeakMixin, unittest.TestCase):
 		self.assertNotIn("boom", self.out + all_gate_logs())
 
 
+class GitleaksLogsAnErrorAndFinds(GitleaksLogsAnError):
+	"""The same when gitleaks also reports a finding: the error wins."""
+	name = "gitleaks/logs an error and reports a finding"
+
+	@classmethod
+	def gitleaks(cls):
+		found = [{"RuleID": "generic-api-key", "File": "leak.txt", "Commit": "0" * 40}]
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 1, json.dumps(found), err=[f"9:33AM ERR boom {MARKER}"])
+
+
 class GitleaksLogOptsRefused(LeakMixin, unittest.TestCase):
 	"""A gitleaks that finds nothing proves nothing when git refuses the log options it was given (#65)."""
 	name = "gitleaks/log-opts-refused"
