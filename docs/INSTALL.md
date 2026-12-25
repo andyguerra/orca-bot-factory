@@ -39,7 +39,7 @@ orca plugin install andyguerra/orca-bot-factory      # then again with --approve
 ```
 
 ```sh
-git clone https://github.com/ngoclinh93qt/orca-bot-factory ~/orca-bot-factory
+git clone https://github.com/andyguerra/orca-bot-factory ~/orca-bot-factory
 ~/orca-bot-factory/install.sh --line dev /path/to/your-repo
 cd /path/to/your-repo
 ```
