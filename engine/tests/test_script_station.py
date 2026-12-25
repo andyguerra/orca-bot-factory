@@ -163,6 +163,27 @@ class ScriptStationTest(unittest.TestCase):
 		self.assertIn("stopped before it finished", self.failure())
 		self.assertFalse(r.has_lease("ship"))
 
+	def test_a_run_that_is_still_starting_does_not_count_as_dead(self):
+		self.station("nap 0 0")
+		self.r.tick("2026-11-30 10:01", start_script=lambda *_: None)
+		self.r.tick("2026-11-30 10:01", start_script=lambda *_: None)
+		self.assertEqual((True, []), (self.r.has_lease("ship"), self.r.runs("failed")))
+
+	def test_a_command_that_cannot_be_stopped_is_reported_not_waited_for(self):
+		alive = []
+		kill = host.kill_tree
+		self.addCleanup(lambda: [(kill(p), p.wait(30)) for p in alive])
+		with mock.patch.object(host, "kill_tree", alive.append), mock.patch.object(script_station, "KILL_WAIT", 0.1):
+			why = script_station._supervise(self.r.ctx, "ship", 0, ["nap", "60", "0"])
+		self.assertIsNone(alive[0].poll())
+		self.assertEqual("factory nap 60 0 ran past its limit of 0 minutes and could not be stopped", why)
+
+	def test_a_station_with_no_command_wakes_the_medic(self):
+		self.station("-")
+		self.r.tick("2026-11-30 10:01")
+		self.finish()
+		self.assertEqual("could not start: - is not a factory command", self.failure())
+
 	def test_a_run_whose_lease_is_gone_runs_nothing(self):
 		script_station.start(self.r.ctx, lease.Token("ship", 1), 1, ["nap", "0", "0"])
 		self.finish()

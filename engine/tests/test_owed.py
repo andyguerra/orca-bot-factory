@@ -88,6 +88,40 @@ class PayTest(OwedCase):
 		self.assertEqual(([], 1), (laurie.items, len(owed.flags(self.ctx))))
 
 
+class FileErrorTest(OwedCase):
+	"""A flag's file that another process holds open (Windows) is logged; the caller's own work goes on."""
+
+	def errors(self) -> str:
+		return (self.ctx.logs / "errors.log").read_text(encoding="utf-8")
+
+	def test_a_flag_that_cannot_be_forgotten_does_not_stop_the_caller(self):
+		self.needs_human(FakeItems(me=None))
+		laurie = FakeItems()
+		with mock.patch.object(owed.Path, "unlink", side_effect=PermissionError("in use")):
+			self.needs_human(laurie)
+			LEFT(self.ctx, self.link, "rework", orca=laurie.orca())
+		self.assertEqual("done", laurie.items[0]["status"])
+		self.assertIn("in use", self.errors())
+
+	def test_a_flag_that_cannot_be_kept_does_not_stop_the_caller(self):
+		with mock.patch.object(owed.host, "write_atomic", side_effect=PermissionError("disk is read-only")):
+			self.needs_human(FakeItems(me=None))
+		self.assertIn(self.link, self.errors())
+		self.assertIn("disk is read-only", self.errors())
+
+	def test_a_file_that_is_no_flag_is_removed_and_one_that_cannot_be_read_is_kept(self):
+		self.needs_human(FakeItems(me=None))
+		(good,) = (self.ctx.state_dir / "owed-flags").glob("*.json")
+		for text in ("not JSON", "[]", '{"link": "x"}'):
+			bad = good.with_name("bad.json")
+			bad.write_text(text, encoding="utf-8")
+			self.assertEqual([self.link], [f["link"] for f in owed.flags(self.ctx)])
+			self.assertFalse(bad.exists())
+		with mock.patch.object(owed.Path, "read_text", side_effect=PermissionError("in use")):
+			self.assertEqual([], owed.flags(self.ctx))
+		self.assertTrue(good.exists())
+
+
 class MedicStartTest(OwedCase):
 	def test_a_medic_run_raises_them_when_it_starts_and_another_station_does_not(self):
 		self.needs_human(FakeItems(me=None))

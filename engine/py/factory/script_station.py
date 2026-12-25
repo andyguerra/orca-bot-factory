@@ -26,6 +26,8 @@ from .errors import Die, Usage
 # console at all (DETACHED_PROCESS) each of them would open a window.
 _DETACHED = {"creationflags": subprocess.CREATE_NO_WINDOW} if host.WINDOWS else {"start_new_session": True}
 
+KILL_WAIT = 60  # seconds a killed command has to end
+
 
 def _factory(ctx: Context, *words: str) -> list[str]:
 	return [sys.executable, "-I", str(ctx.factory_dir / "py" / "run.py"), *words]
@@ -72,8 +74,12 @@ def _supervise(ctx: Context, key: str, minutes: int, words: list[str]) -> str:
 			code = p.wait(minutes * 60)
 		except subprocess.TimeoutExpired:
 			host.kill_tree(p)
-			p.wait()
-			return f"{command} ran past its limit of {minutes} minutes and was stopped"
+			try:
+				p.wait(KILL_WAIT)
+				end = "was stopped"
+			except subprocess.TimeoutExpired:
+				end = "could not be stopped"
+			return f"{command} ran past its limit of {minutes} minutes and {end}"
 	return f"{command} exited {code}: {_last_line(log, begin)}" if code else ""
 
 

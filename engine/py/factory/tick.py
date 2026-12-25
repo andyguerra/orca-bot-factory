@@ -374,7 +374,7 @@ class Tick:
 		self.put(f"{st.key}.slot", s)
 		self.log(st.key, "dispatched", f"script {st.task}")
 		try:
-			self.d.start_script(tok, self.ttl_minutes(st.section), st.task.split())
+			self.d.start_script(tok, self.ttl_minutes(st.section), st.task.split() or ["-"])
 		except OSError as e:
 			lease.done(self.ctx.state_dir, tok)
 			self.log(st.key, "failed", f"could not start factory {st.task}: {e}")

@@ -2,7 +2,8 @@
 bots-items-caller.ts in github.com/stablyai/orca, v1.4.312), so a flag raised by a plain command, such as `factory ship` on
 the scheduler, is refused. It is kept in <state>/owed-flags/, one JSON file per work link, until a chat of Laurie's raises it:
 the Medic's run when it starts (`factory start medic`), else the scheduler's alarm run, which the tick starts for a flag
-still owed after LATE seconds. Both go through `pay`; the alarm run calls it as `factory raise-owed`."""
+still owed after LATE seconds. Both go through `pay`; the alarm run calls it as `factory raise-owed`. A file that cannot be
+read, written or removed is logged and never stops the caller: its own work, such as moving a label, is already done."""
 from __future__ import annotations
 
 import hashlib
@@ -15,8 +16,9 @@ from .context import Context
 from .errors import Usage
 from .ports import ChangeId, Forge, ItemId, Tracker, Unverified
 
-LATE = 3600           # seconds; the Medic comes every hour
+LATE = 3600           # seconds the Medic has to raise it
 ASK_AGAIN = 24 * 3600 # seconds between two alarm runs for the same flag
+FIELDS = {"ref", "link", "title", "reason", "at"}  # what `owe` writes
 ALARM = "owed flag:"   # marks the tick's error.log line for it, which is no work for the Medic
 
 
@@ -26,8 +28,18 @@ def _file(ctx: Context, link: str) -> Path:
 
 def _write(ctx: Context, flag: dict) -> None:
 	p = _file(ctx, flag["link"])
-	p.parent.mkdir(exist_ok=True)
-	host.write_atomic(p, json.dumps(flag, ensure_ascii=False) + "\n")
+	try:
+		p.parent.mkdir(exist_ok=True)
+		host.write_atomic(p, json.dumps(flag, ensure_ascii=False) + "\n")
+	except OSError as e:
+		ctx.log_error(f"owed flag for {flag['link']} could not be written: {e}")
+
+
+def _remove(ctx: Context, p: Path) -> None:
+	try:
+		p.unlink(missing_ok=True)
+	except OSError as e:
+		ctx.log_error(f"owed flag {p} could not be removed: {e}")
 
 
 def owe(ctx: Context, ref: str, link: str, title: str, reason: str) -> None:
@@ -36,17 +48,22 @@ def owe(ctx: Context, ref: str, link: str, title: str, reason: str) -> None:
 
 
 def drop(ctx: Context, link: str) -> None:
-	_file(ctx, link).unlink(missing_ok=True)
+	_remove(ctx, _file(ctx, link))
 
 
 def flags(ctx: Context) -> list[dict]:
 	out = []
 	for p in (ctx.state_dir / "owed-flags").glob("*.json"):
 		try:
-			out.append(json.loads(p.read_text(encoding="utf-8")))
+			flag = json.loads(p.read_text(encoding="utf-8"))
+			if not isinstance(flag, dict) or not FIELDS <= flag.keys():
+				raise ValueError(f"not a flag: {flag!r}")
+			out.append(flag)
+		except OSError as e:
+			ctx.log_error(f"owed flag {p} could not be read: {e}")
 		except ValueError as e:  # not one of ours: say it once, not on every tick
-			p.unlink()
-			ctx.log_error(f"owed flag {p} was not JSON, removed: {e}")
+			_remove(ctx, p)
+			ctx.log_error(f"owed flag {p} was not one, removed: {e}")
 	return sorted(out, key=lambda f: f["at"])
 
 
