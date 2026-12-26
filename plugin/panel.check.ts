@@ -13,7 +13,7 @@ const checks = [
   { id: 'jq', label: 'jq', ok: true, detail: 'jq-1.7.1' },
   { id: 'codex', label: 'Codex', ok: false, detail: 'not found (remove codex: models from stations.tsv)', optional: true }
 ]
-const repo = { path: '/Users/you/code/app', ok: true, name: 'app', slug: 'you/app', base: 'main', installed: { engine: 'e83a181', line: 'dev', managed: true }, missing: ['tools/dev/verify.sh'], uncommitted: true, notPushed: true }
+const repo = { path: '/Users/you/code/app', ok: true, name: 'app', slug: 'you/app', base: 'main', installed: { engine: 'e83a181', line: 'dev', managed: true }, missing: ['tools/dev/verify.sh'], toCommit: ['factory', '.github/ISSUE_TEMPLATE/factory.md'], uncommitted: true, notPushed: true }
 
 export default defineCheck({
   empty: {
