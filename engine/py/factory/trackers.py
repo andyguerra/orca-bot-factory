@@ -1,4 +1,4 @@
-"""Which tracker and forge a factory install uses: FACTORY_TRACKER in factory/config.sh (default github)."""
+"""Which tracker and forge a factory install uses: the setting FACTORY_TRACKER."""
 from __future__ import annotations
 
 from . import github
@@ -8,7 +8,7 @@ from .ports import Forge, Tracker
 
 
 def load(ctx: Context) -> tuple[Tracker, Forge]:
-	name = ctx.cfg.get("FACTORY_TRACKER") or "github"
+	name = ctx.cfg.get("FACTORY_TRACKER")
 	if name == "github":
 		return github.pair(github.Settings.from_config(ctx.cfg))
 	raise Die(f"FACTORY_TRACKER must be github, not {name!r}")

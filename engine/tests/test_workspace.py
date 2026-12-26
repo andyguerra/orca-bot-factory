@@ -19,7 +19,6 @@ from unittest import mock
 
 from factory import brief, cleanup, host, lease, runlog, workspace
 from factory import orca as orca_mod
-from factory.config import Config
 from factory.errors import Die
 from factory.orca import Orca
 from factorytest import TempRepo
@@ -712,8 +711,8 @@ class CleanupMainTest(unittest.TestCase):
 			r.append_config('FACTORY_MAIN_CHECKOUT="/somewhere/else"\n')
 			ctx = r.ctx()
 			self.assertEqual(Path(host.native_path("/somewhere/else")), cleanup.main_checkout(ctx))
-			override = Config.load(r.factory, {"FACTORY_CLEANUP_MAIN": str(r.root)})
-			self.assertEqual(r.root, cleanup.main_checkout(replace(ctx, cfg=override)))
+			with mock.patch.dict(os.environ, {"FACTORY_CLEANUP_MAIN": str(r.root)}):
+				self.assertEqual(r.root, cleanup.main_checkout(ctx))
 
 
 class CommandLineTest(unittest.TestCase):

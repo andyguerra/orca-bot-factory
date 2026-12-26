@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import Iterator
 
 from . import host
-from .context import Context
+from .context import Place
 
 _TASK_REF = re.compile(r"^(pr|issue)#[0-9]+$")
 _SAME_WORD = {"opened", "moved", "pass", "changes", "failed", "blocked", "merged", "dispatched", "skipped", "stale",
@@ -77,7 +77,7 @@ def _rounds(n: str) -> int | float:
 			return 0
 
 
-def append(ctx: Context, station: str, ref: str, result: str, rounds: str = "0", note: str = "",
+def append(ctx: Place, station: str, ref: str, result: str, rounds: str = "0", note: str = "",
 		now: datetime | None = None) -> dict:
 	"""Write one line. `ws` names the run's worktree (bot-<station>-<time>) so Bot Metrics can tie its tokens to the task;
 	`session` is the Orca session id of the chat that ran the command, so `factory where` finds the chat (#76). Orca gives
@@ -102,7 +102,7 @@ def append(ctx: Context, station: str, ref: str, result: str, rounds: str = "0",
 	return line
 
 
-def read(ctx: Context) -> Iterator[dict]:
+def read(ctx: Place) -> Iterator[dict]:
 	"""The lines of runs.jsonl, oldest first. A missing file reads as empty, and a line that is not a JSON object is skipped."""
 	try:
 		text = ctx.runs.read_text(encoding="utf-8")

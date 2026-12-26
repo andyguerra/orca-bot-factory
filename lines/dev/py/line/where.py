@@ -185,7 +185,7 @@ def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz
 
 	shas, earlier_unread = {w.head} if w.head else set(), False
 	if w.head:
-		branch_commits = host.git(repo, "rev-list", "--max-count=200", w.head, f"^origin/{ctx.cfg.get('FACTORY_BASE') or 'main'}")
+		branch_commits = host.git(repo, "rev-list", "--max-count=200", w.head, f"^origin/{ctx.cfg.get('FACTORY_BASE')}")
 		earlier_unread = branch_commits.returncode != 0
 		shas |= set() if earlier_unread else set(branch_commits.stdout.split())
 	gates = [x for x in lines if x.get("station") == "gate" and x.get("ref") == w.head]
@@ -204,7 +204,7 @@ def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz
 		except Unverified as e:
 			check = unknown(str(e))
 		stage = ", ".join(sorted(c.stages)) or "no stage"
-		context = ctx.cfg.get("FACTORY_STATUS_CONTEXT") or "factory/checks"
+		context = ctx.cfg.get("FACTORY_STATUS_CONTEXT")
 		w.facts.append(("change", f"#{c.id} {c.state} · {stage} · {context} {check} on {c.head_sha[:12]} · {c.url}"))
 	else:
 		w.facts.append(("change", unknown(change_why) if change_why else "none open, none merged for this item"))

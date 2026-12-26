@@ -28,7 +28,7 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str], now: date
 	if not waiting:
 		return 1
 	age_days = int(((now or clock.now()) - clock.parse(waited_since(waiting[0]))).total_seconds() / 86400)
-	if len(waiting) < ctx.cfg.int("FACTORY_QA_BATCH_SIZE", 5) and age_days < ctx.cfg.int("FACTORY_QA_BATCH_MAX_DAYS", 3):
+	if len(waiting) < ctx.cfg.int("FACTORY_QA_BATCH_SIZE") and age_days < ctx.cfg.int("FACTORY_QA_BATCH_MAX_DAYS"):
 		return 1
 	for c in waiting:
 		print(f"#{c.id} {c.title}")

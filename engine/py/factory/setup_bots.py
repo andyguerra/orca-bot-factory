@@ -1,9 +1,9 @@
 """Attaches this project's stations to the Orca Bots team (bots are shared by every project; see PLAYBOOK §The bot team).
 
-Stations, schedules, models and prechecks live in factory/stations.tsv. Safe to rerun. Two modes (FACTORY_SCHEDULER, config.sh):
+Stations, schedules, models and prechecks live in factory/stations.tsv. Safe to rerun. Two modes (the setting FACTORY_SCHEDULER):
   nhip (default): one automation "<project> · Nhịp" on Laurie whose precheck `factory tick` dispatches each station run (#118);
                   removes old station automations named in the table.
-  stations (the way back, `FACTORY_SCHEDULER=stations factory setup-bots`): disables and removes Nhịp, removes one-off runs not
+  stations (the way back: change the setting, then run setup-bots): disables and removes Nhịp, removes one-off runs not
                   yet run, clears leases, then recreates one automation per station (with model fallbacks through `factory lane`).
 """
 from __future__ import annotations
@@ -59,14 +59,6 @@ def _script(path: str, *args: str) -> str:
 	return " ".join([shlex.quote(path), *args])
 
 
-def scheduler(cfg) -> str:
-	"""FACTORY_SCHEDULER: nhip (the default) or stations."""
-	mode = cfg.get("FACTORY_SCHEDULER") or "nhip"
-	if mode not in ("nhip", "stations"):
-		raise SetupError("FACTORY_SCHEDULER must be nhip or stations")
-	return mode
-
-
 def nhip_name(project: str) -> str:
 	return f"{project} · Nhịp"
 
@@ -118,11 +110,11 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 	"""Set up the Nhịp automation, or the older one-automation-per-station schedule. `seed` is Tick.seed. Either way,
 	turn pstack's session hook off for the station table's bots (homes under `bots`, default ~/.orca/bots)."""
 	cfg = ctx.cfg
-	mode = scheduler(cfg)
+	mode = cfg.get("FACTORY_SCHEDULER")
 	M = stations.native_main(cfg.get("FACTORY_MAIN_CHECKOUT"))
 	B = f"{M}/factory/bin"
 	P = stations.project_name(M)
-	tz = cfg.get("FACTORY_TZ") or "UTC"
+	tz = cfg.get("FACTORY_TZ")
 	repo = cfg.get("FACTORY_REPO")
 	table = stations.load(ctx.factory_dir / "stations.tsv")
 	existing = orca.automations() or {}

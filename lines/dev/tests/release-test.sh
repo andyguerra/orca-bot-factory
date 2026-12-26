@@ -5,6 +5,7 @@ set -uo pipefail
 src="$(cd "$(dirname "$0")/.." && pwd -P)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 gh() { :; }; export -f gh
+export FACTORY_HOME="$tmp/home"   # never the owner's folder
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; fails=$((fails+1)); fi; }
 
@@ -15,7 +16,7 @@ mkdir -p "$repo/tools/dev"
 printf '#!/usr/bin/env bash\necho "verify: failed on purpose"; exit 1\n' >"$repo/tools/dev/verify.sh"; chmod +x "$repo/tools/dev/verify.sh"
 git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t commit -qm one && git -C "$repo" push -q origin HEAD:main
 cp -R "$src" "$repo/factory"
-printf 'FACTORY_BASE="main"\nFACTORY_MAIN_CHECKOUT="%s"\n' "$repo" >>"$repo/factory/config.sh"
+printf 'FACTORY_REPO="acme/app"\nFACTORY_OWNER="acme"\nFACTORY_BASE="main"\nFACTORY_MAIN_CHECKOUT="%s"\n' "$repo" >>"$repo/factory/config.sh"
 # The project's release command records where it ran and which commit it got.
 # shellcheck disable=SC2016 # the release command expands $(pwd -P) and $FACTORY_RELEASE_SHA when it runs, not here
 printf 'FACTORY_RELEASE='"'"'echo "$(pwd -P) $FACTORY_RELEASE_SHA" >"%s/installed"'"'"'\n' "$tmp" >>"$repo/factory/config.sh"

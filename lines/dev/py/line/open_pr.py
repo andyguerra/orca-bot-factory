@@ -47,7 +47,7 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Pa
 	why = changelog.missing(repo, f"origin/{worktree.base(ctx)}", sha, summary, item.id)
 	if why:
 		raise Die(f"{why}. No PR opened.")
-	context = ctx.cfg.get("FACTORY_STATUS_CONTEXT") or "factory/checks"
+	context = ctx.cfg.get("FACTORY_STATUS_CONTEXT")
 	body = f"{summary}\n\n---\nBuilder·{lane} · gate `{context}` green on {sha[:12]}"
 	found = forge.find_open(branch)
 	if found:  # a rework, or a PR escalate opened: the description is the summary of this round

@@ -11,10 +11,9 @@ trap 'rc=$?; msg="factory: error $rc at ${BASH_SOURCE[0]##*/}:$LINENO: $BASH_COM
 command -v gh >/dev/null || { echo "factory: gh not found" >&2; exit 1; }
 FACTORY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 REPO_ROOT="$(cd "$FACTORY_DIR/.." && pwd -P)"
-# shellcheck source=/dev/null
-. "$FACTORY_DIR/config.sh"
-# shellcheck source=/dev/null
-[ -f "$FACTORY_DIR/project.env" ] && . "$FACTORY_DIR/project.env"
+# In a variable first: `eval "$(...)"` would go on after a failure, even with `set -e`.
+settings="$("$FACTORY_DIR/bin/factory" settings --shell)" || exit 1
+eval "$settings"
 COMMON_DIR="$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir)"
 STATE_DIR="$COMMON_DIR/factory"
 mkdir -p "$STATE_DIR/logs"

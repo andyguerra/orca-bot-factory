@@ -13,6 +13,7 @@ from unittest import mock
 
 from factory import orca as orca_mod
 from factory import setup_bots, stations
+from factory.config import ConfigError
 from factory.orca import CALL_TIMEOUT, Orca
 from factorytest import TempRepo
 from fakes import FakeOrca, HungOrca
@@ -105,7 +106,7 @@ class NhipModeTest(SetupCase):
 			self.run_setup(self.ctx())
 
 	def test_scheduler_must_be_nhip_or_stations(self):
-		with self.assertRaisesRegex(setup_bots.SetupError, "FACTORY_SCHEDULER must be nhip or stations"):
+		with self.assertRaisesRegex(ConfigError, "FACTORY_SCHEDULER must be nhip or stations"):
 			self.run_setup(self.ctx('FACTORY_SCHEDULER="cron"\n'))
 
 

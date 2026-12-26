@@ -824,10 +824,10 @@ class WrapperTest(unittest.TestCase):
 			self.assertEqual(0, run_shell(setup_bots.precheck_command(str(r.factory / "khong-co"))))
 
 	def test_a_failure_before_the_state_folder_alarms_at_most_once_an_hour(self):
-		"""A tick that cannot even read its config has no state folder to keep its alarm hour in; it still alarms (0) once,
+		"""A tick outside a git repository has no state folder to keep its alarm hour in; it still alarms (0) once,
 		then stays quiet (1) for an hour, so a broken install does not start a model run every 5 minutes."""
 		with TempRepo() as r:
-			r.append_config("FACTORY_BROKEN=\"no closing quote\n")
+			(r.root / ".git").rename(r.root / "not-git")
 			env = {**os.environ, "TEMP": str(r.tmp), "TMP": str(r.tmp), "TMPDIR": str(r.tmp)}
 			codes = []
 			for when in ("2026-11-30 10:00", "2026-11-30 10:05", "2026-11-30 10:59", "2026-11-30 11:00"):
@@ -835,6 +835,46 @@ class WrapperTest(unittest.TestCase):
 				self.assertIn(b"tick failed", p.stderr)
 				codes.append(p.returncode)
 			self.assertEqual([0, 1, 1, 0], codes)
+
+
+class BrokenSettingsTest(unittest.TestCase):
+	"""A tick that cannot use the settings starts nothing and alarms once per reason, not once per tick or per hour."""
+
+	def setUp(self):
+		self.r = TempRepo()
+		self.addCleanup(self.r.close)
+		self.entry = self.r.add_entry()
+		self.N = self.r.ctx().state_dir / "nhip"
+		(self.r.factory / "stations.tsv").write_text(HEADER, encoding="utf-8")
+
+	def ticks(self, *when: str) -> list[int]:
+		return [self.r.run_factory("tick", env={**os.environ, "TICK_NOW": str(at(w))}).returncode for w in when]
+
+	def pc(self, text: str) -> None:
+		(self.entry / "config.sh").write_text(text, encoding="utf-8")
+
+	def errors(self) -> list[str]:
+		f = self.N / "error.log"
+		return f.read_text(encoding="utf-8").splitlines() if f.is_file() else []
+
+	def test_one_alarm_and_one_line_per_reason_until_the_settings_can_be_read(self):
+		self.pc('FACTORY_WIP_OPUS="two"\n')
+		self.assertEqual([0, 1, 1], self.ticks("2026-11-30 10:00", "2026-11-30 10:05", "2026-11-30 12:00"))
+		(line,) = self.errors()
+		self.assertIn(f"{(self.entry / 'config.sh').as_posix()}:1: FACTORY_WIP_OPUS must be a number", line)
+		self.assertFalse((self.N / "last").exists())  # no tick ran
+		self.pc('FACTORY_TZ="open\n')
+		self.assertEqual([0, 1], self.ticks("2026-11-30 12:05", "2026-11-30 12:10"))
+		self.assertEqual(2, len(self.errors()))
+		self.pc("")
+		self.assertEqual([1], self.ticks("2026-11-30 12:15"))
+		self.pc('FACTORY_WIP_OPUS="two"\n')
+		self.assertEqual([0], self.ticks("2026-11-30 12:20"))
+
+	def test_a_missing_address_is_not_set_up_and_starts_nothing(self):
+		(self.r.factory / "config.sh").write_text("", encoding="utf-8")
+		self.assertEqual([0, 1], self.ticks("2026-11-30 10:00", "2026-11-30 10:05"))
+		self.assertIn("not set up on this PC: no value for FACTORY_REPO, FACTORY_OWNER, FACTORY_BASE", self.errors()[0])
 
 
 class EffortTest(TickCase):

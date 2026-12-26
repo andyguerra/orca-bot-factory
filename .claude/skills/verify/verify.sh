@@ -22,6 +22,7 @@ out="$home/runs/$(date +%Y%m%dT%H%M%S)"
 orca="${ORCA:-orca}"
 # Nothing here may write to GitHub as the owner: every token is a dummy, and the install's FACTORY_REPO names no real repo.
 export GH_TOKEN=factory-verify-not-a-token GITHUB_TOKEN=factory-verify-not-a-token
+export FACTORY_HOME="$home/owner"   # an empty owner's folder, never the real one
 
 order=(install start cleanup station item notify)   # the order steps always run in, whatever order they were named in
 dry=0; steps=()

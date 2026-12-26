@@ -181,7 +181,7 @@ def _recover(ctx: Context, tracker: Tracker, forge: Forge, orca: Orca, lane: str
 def recover(ctx: Context, tracker: Tracker, forge: Forge, lane: str, building: list[Item], *,
 		now: datetime | None = None, orca: Orca | None = None) -> int:
 	"""Recover each of the lane's `building` issues whose builder is gone; returns how many left `building`."""
-	if (ctx.cfg.get("FACTORY_SCHEDULER") or "nhip") != "nhip":
+	if ctx.cfg.get("FACTORY_SCHEDULER") != "nhip":
 		return 0
 	now = now or datetime.now(timezone.utc)
 	dead = [(i, why) for i in building if (why := gone(ctx, lane, i.id, now))]

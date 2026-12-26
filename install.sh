@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the factory engine and one line into a git repository, as <repo>/factory/.
 #   install.sh [--line <name>] [--force] <path to your repo>
-# Code (factory/bin, factory/py, factory/tests, factory/RUN.md) is always replaced by this version.
+# Code (factory/bin, factory/py, factory/tests, factory/RUN.md) and the line's defaults (factory/defaults) are always replaced by this version.
 # The line's own files (config.sh, stations.tsv, PLAYBOOK.md, roles/, brief.tsv, RUN-line.md...) are copied only when
 # missing, so your edits survive an update; --force replaces them too, except config.sh, which is never overwritten.
 # A fresh config.sh gets FACTORY_REPO, FACTORY_OWNER, FACTORY_BASE and FACTORY_MAIN_CHECKOUT filled in from the repo.
@@ -62,6 +62,10 @@ cp "$here"/engine/tests/*.sh "$here"/engine/tests/*.py "$f/tests/" 2>/dev/null |
 # The line's shipped copies, for the tests: they must never read the owner's edited ones (#9).
 for name in config.sh stations.tsv issue-template.md; do [ ! -f "$src/$name" ] || cp "$src/$name" "$f/tests/shipped-$name"; done
 
+# The program's layer of the settings (docs/adr/0002): the line's defaults, never the owner's files.
+rm -rf "$f/defaults" && mkdir "$f/defaults"
+for name in config.sh stations.tsv roles; do [ ! -e "$src/$name" ] || cp -R "$src/$name" "$f/defaults/"; done
+
 # 2. The line's own files.
 fresh_config=0
 for item in "$src"/*; do
@@ -81,7 +85,7 @@ if [ "$fresh_config" = 1 ]; then
 	base="$(git -C "$dest" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)"
 	set_cfg() { "$f/bin/factory" config-set "$1" "$2"; } # key value
 	case "$slug" in */*) set_cfg FACTORY_REPO "$slug"; set_cfg FACTORY_OWNER "${slug%%/*}" ;; esac
-	[ -z "$base" ] || set_cfg FACTORY_BASE "$base"
+	set_cfg FACTORY_BASE "${base:-main}"
 	set_cfg FACTORY_MAIN_CHECKOUT "$dest"
 fi
 
