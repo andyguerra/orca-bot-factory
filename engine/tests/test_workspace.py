@@ -553,9 +553,15 @@ class LeaseStartTest(ScenarioTest):
 		r = cls.build(shared_target="")
 		lease.write(r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
 		cls.err = io.StringIO()
-		workspace.start(r.ctx(), "qa", "qa:123", out=io.StringIO(), err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
-			orca=FakeOrca())
+		with mock.patch.dict(os.environ, {lease.SESSION_ENV: "chat-1"}):
+			workspace.start(r.ctx(), "qa", "qa:123", out=io.StringIO(), err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
+				orca=FakeOrca())
+		cls.lost_after_foreign = lease.lost(r.ctx().state_dir, "chat-1")
 		cls.after_foreign = lease.read(r.ctx().state_dir, "qa")
+		with mock.patch.dict(os.environ, {lease.SESSION_ENV: "chat-1"}):
+			workspace.start(r.ctx(), "qa", None, out=io.StringIO(), err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 2),
+				orca=FakeOrca())
+		cls.lost_after_none = lease.lost(r.ctx().state_dir, "chat-1")
 		cls.bad_err = io.StringIO()
 		cls.bad_worktree = workspace.start(r.ctx(), "qa", "qa", out=io.StringIO(), err=cls.bad_err, now=datetime(2026, 12, 9, 10, 0, 1),
 			orca=FakeOrca())
@@ -563,6 +569,12 @@ class LeaseStartTest(ScenarioTest):
 	def test_a_foreign_at_leaves_the_lease_untouched(self):
 		self.assertNotIn("started", self.after_foreign)
 		self.assertEqual("", self.err.getvalue().strip())
+
+	def test_the_chat_is_recorded_with_the_lease_it_started_with(self):
+		self.assertEqual(lease.Token("qa", 123), self.lost_after_foreign)
+
+	def test_a_later_start_without_a_lease_in_the_same_chat_clears_it(self):
+		self.assertIsNone(self.lost_after_none)
 
 	def test_a_malformed_token_warns_and_the_run_goes_on(self):
 		self.assertIn("could not mark lease qa started", self.bad_err.getvalue())

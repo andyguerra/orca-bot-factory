@@ -4,8 +4,8 @@ Bots run from their home (~/.orca/bots/<name>), not inside the repo. `start` mak
 origin/<base branch> for this run (`orca worktree create`, so it shows under the bot in Orca's sidebar) and prints
 `WORKTREE=<path>`, then the brief (brief.py). An Orca error stops the run: the factory always runs under Orca.
 Everything else it says goes to stderr, so a caller that captures stdout gets only those. <key>:<at> is the value of the
-prompt's "Lease: ..." line when the scheduler dispatched the run; `start` marks that lease started and names
-the workspace in it.
+prompt's "Lease: ..." line when the scheduler dispatched the run; `start` marks that lease started, names
+the workspace in it, and records which lease this chat started with (lease.record_chat).
 """
 from __future__ import annotations
 
@@ -103,9 +103,16 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 	main = Path(host.native_path(main))
 	orca = orca or Orca()
 
+	session = os.environ.get(lease.SESSION_ENV, "")
+	if session:
+		try:
+			lease.record_chat(ctx.state_dir, session, token or "")
+		except OSError as e:
+			print(f"factory: warning: could not record this chat's lease: {e}", file=err)
+
 	def mark_lease(ws: str) -> None:
 		try:
-			lease.start(ctx.state_dir, lease.Token.parse(token), session=os.environ.get(lease.SESSION_ENV, ""), ws=ws)
+			lease.start(ctx.state_dir, lease.Token.parse(token), session=session, ws=ws)
 		except (lease.BadToken, OSError) as e:
 			print(f"factory: warning: could not mark lease {token} started: {e}", file=err)
 
