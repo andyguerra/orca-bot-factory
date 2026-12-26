@@ -85,11 +85,11 @@ class Client:
 
 	def __init__(self, token: Callable[[], str] = default_token, transport: Transport = urllib_transport, api: str = API):
 		self._token, self._transport, self.api = token, transport, api
-		self.last = ""  # the newest request, for the message when its answer can't be understood
+		self.last_request = ""
 
 	def call(self, method: str, path: str, body: Any = None) -> Response:
 		"""One request; any HTTP status comes back as a Response. A missing token or a dead network raises ApiError."""
-		self.last = f"{method} {path}"
+		self.last_request = f"{method} {path}"
 		url = path if path.startswith("http") else f"{self.api}/{path}"
 		headers = {"Authorization": f"Bearer {self._token()}", "Accept": "application/vnd.github+json",
 			"X-GitHub-Api-Version": "2022-11-28", "User-Agent": "orca-bot-factory"}
@@ -146,15 +146,15 @@ def _guard(raises: type[Exception], unclear: tuple[type[Exception], ...] = ()):
 				return fn(self, *a, **kw)
 			except ApiError as e:
 				raise raises(str(e)) from e
-			except unclear as e:  # the error's own name and text stay, so a mistake in our code still shows
-				raise raises(f"{self.c.last}: could not understand the answer: {type(e).__name__}: {' '.join(str(e).split())}") from e
+			except unclear as e:
+				raise raises(f"{self.c.last_request}: could not understand the answer: {type(e).__name__}: {' '.join(str(e).split())}") from e
 		return inner
 	return deco
 
 
 reads = _guard(Unverified, _NOT_UNDERSTOOD)  # an adapter method that reads: whatever the API fails at, the answer is unknown
 writes = _guard(Refused)    # one that changes something: whatever it fails at, assume nothing changed
-merges = _guard(Unverified)  # a merge that fails may have happened; like `writes`, it leaves an answer it can't understand alone
+merges = _guard(Unverified)  # a write that may have happened when it fails; an answer it can't understand is left alone, as in `writes`
 
 
 @dataclass(frozen=True)

@@ -151,16 +151,6 @@ class QueryTest(GitHubCase):
 				self.assertIn(error, str(got.exception))
 				self.assertNotIn("\n", str(got.exception))
 
-	def test_a_write_whose_answer_cannot_be_understood_is_not_called_refused(self):
-		"""It may have happened: `Refused` would say nothing changed. A merge is a write too."""
-		self.gh.spoil("POST", "issues", not_json)
-		with self.assertRaises(json.JSONDecodeError):
-			self.tracker.create("T", "B", [])
-		n = self.gh.add_pr(sha=SHA)
-		self.gh.spoil("PUT", f"pulls/{n}/merge", cut_off)
-		with self.assertRaises(http.client.IncompleteRead):
-			self.forge.merge(str(n), SHA)
-
 
 class SetStageTest(GitHubCase):
 	def test_the_new_stage_is_added_and_every_other_stage_removed_but_flags_stay(self):
@@ -430,6 +420,15 @@ class MergeTest(GitHubCase):
 
 	def test_the_ref_to_fetch(self):
 		self.assertEqual("pull/7/head", self.forge.fetch_ref("7"))
+
+	def test_a_write_whose_answer_cannot_be_understood_is_not_called_refused(self):
+		self.gh.spoil("POST", "issues", not_json)
+		with self.assertRaises(json.JSONDecodeError):
+			self.tracker.create("T", "B", [])
+		n = self.gh.add_pr(sha=SHA)
+		self.gh.spoil("PUT", f"pulls/{n}/merge", cut_off)
+		with self.assertRaises(http.client.IncompleteRead):
+			self.forge.merge(str(n), SHA)
 
 
 class ClosesTest(GitHubCase):

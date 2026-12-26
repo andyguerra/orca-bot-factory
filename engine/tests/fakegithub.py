@@ -43,7 +43,6 @@ def not_json(raw: bytes) -> bytes:
 
 
 def no_user(raw: bytes) -> bytes:
-	"""The list with its last row's user missing."""
 	rows = json.loads(raw)
 	del rows[-1]["user"]
 	return json.dumps(rows).encode()
@@ -140,7 +139,6 @@ class FakeGitHub:
 		self._rules.append([method, contains, status, times])
 
 	def spoil(self, method: str, path: str, how: Callable[[bytes], bytes]) -> None:
-		"""Pass the body of every answer to exactly this path of the repository through `how` (`not_json`, `no_user`, `cut_off`)."""
 		self._spoiled[method, f"/repos/{self.repo}/{path}"] = how
 
 	def called(self, method: str, contains: str = "") -> list[str]:

@@ -25,7 +25,7 @@ def _sized(changes: list[Change], size: str) -> list[Change]:
 def in_queue_order(ctx: Context, station: str, tracker: Tracker, changes: list[Change]) -> list[Change]:
 	"""The changes in the order builders take items (`change_queue_key`), by the priority their item has now. All open items
 	are read in one query. A change with no item, or whose item is not open, counts as normal. When the items cannot be read
-	all do, and `station` logs why: a precheck's stderr is thrown away."""
+	all do, and `station` logs why."""
 	if len(changes) < 2:
 		return changes
 	try:
