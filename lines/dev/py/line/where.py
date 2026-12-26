@@ -126,7 +126,7 @@ def _change(forge: Forge, id: str, since: str) -> tuple[Change | None, str]:
 	return (found[-1] if found else None), ""
 
 
-def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz: tzinfo | None = None) -> Where:
+def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz: tzinfo | None = None) -> Where:  # noqa: C901 older than the limit (#177)
 	w = Where(id)
 	repo = ctx.repo_root
 	try:

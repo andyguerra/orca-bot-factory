@@ -68,7 +68,7 @@ def _refuse_stale_sha(ctx: Context, forge: Forge, pr: str, station: str, checked
 		f"stage and is checked again on the new HEAD. Stopping this run.{untold}")
 
 
-def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str, result: str, report: str = "",
+def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str, result: str, report: str = "",  # noqa: C901 older than the limit (#177)
 		reviewed: str = "") -> tuple[str, int]:
 	"""Give the verdict. Returns the verdict as logged (`stuck` when a send-back passed the round limit) and the rounds so far."""
 	if not re.fullmatch(r"[a-z]+", station):

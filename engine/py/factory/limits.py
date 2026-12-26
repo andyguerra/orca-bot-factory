@@ -12,7 +12,7 @@ import time
 from typing import Callable
 
 
-def codex_limited(probe_min: int, root: str | None = None, now: float | None = None) -> tuple[bool, str]:
+def codex_limited(probe_min: int, root: str | None = None, now: float | None = None) -> tuple[bool, str]:  # noqa: C901 older than the limit (#177)
 	"""Limited when Codex is out of limit/credit, usable otherwise.
 	Reads every rate_limits record in the latest Codex sessions (~/.codex/sessions), the account the bots share.
 	- A reset time in the future: out of limit until then.

@@ -114,7 +114,7 @@ def pstack_hook_off(bots: Path, names: set[str], say: Callable[[str], None]) -> 
 		say(f"pstack hook off for {name}")
 
 
-def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str], None] = print,
+def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str], None] = print,  # noqa: C901 older than the limit (#177)
 		slot: Path | None = None, bots: Path | None = None) -> None:
 	"""Set up the Nhịp automation, or the older one-automation-per-station schedule. `seed` is Tick.seed. Either way,
 	turn pstack's session hook off for the station table's bots (homes under `bots`, default ~/.orca/bots)."""
