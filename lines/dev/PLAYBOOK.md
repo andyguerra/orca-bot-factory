@@ -110,7 +110,7 @@ Keeps the project on course. Monica only reads and reports; she changes nothing.
 
 ## Builder · Dinesh · `builder-opus`, `builder-sonnet`
 
-1. `factory/bin/factory claim <opus|sonnet>`. It prints the lines `MODE=`, `ISSUE=`, `PR=` and `BRANCH=`; use those values below. Exit 1 (no work, the lane is full, or the review queue is full, see `FACTORY_REVIEW_QUEUE_MAX`; rework is still claimed): stop.
+1. `factory/bin/factory claim <opus|sonnet>`. It prints the lines `MODE=`, `ISSUE=`, `PR=` and `BRANCH=`; use those values below. Exit 1 (no work, the lane is full, or the review queue is full where the owner switched on `FACTORY_REVIEW_QUEUE_MAX`): stop.
 2. `MODE=new`: `git fetch -q origin`, then `git switch -C <BRANCH> origin/main`; when `origin/<BRANCH>` already exists (a builder that died left it, and the issue's 🩺 comment says so), `git switch -C <BRANCH> origin/<BRANCH>` instead and carry on from that work. `MODE=rework`: `gh pr checkout <PR>`, read the latest `factory:*:changes` comments on the PR.
 3. If the repo has `docs/handoffs/README.md`: task id `<YYYY-MM-DD>-factory-<issue>`, create the checkpoint, register it.
 4. Read the issue: user scenarios, chosen design, approved architecture (the latest comment headed `## Approved architecture` posted by the account the factory's `gh` runs as (`gh issue view <n> --comments`), or that section of the issue body on issues approved before #47). **Do not read** `$STATE/qa/holdout-*`.
@@ -204,7 +204,7 @@ Every Improver proposal triggers a full round of build, review and QA, so the Im
 1. Run `factory improver-mark begin` (records when the run started). Read `$STATE/runs.jsonl`, issues and PRs labelled `factory:feedback`, the transcripts involved.
 2. Find the root cause: an ambiguous spec, a wrong soul, a missing playbook rule, a script bug, an unsuitable model, missing context.
 3. Pick **one** change in `factory/` (playbook, config, script, template). Laurie does not make it herself: she files it with `factory propose` (§Stages: it waits at `factory:idea` for the owner's approval), with the root cause, the proposed change, the hypothesis and how to measure it. Dinesh builds → Reviewer → QA (QA writes "not applicable" when only factory/ changed) → Shipper. Bot souls are not in the repo: a soul change is a proposal for the owner to approve.
-4. **The owner must be asked** (stage `needs-human`, no self-merge; Monica puts it in the Needs-you batch): removing or adding an approval gate, widening a bot's permissions, raising `FACTORY_MAX_ROUNDS` or WIP, turning off the secret scan, changing merge or release rules, adding a bot.
+4. **The owner must be asked** (stage `needs-human`, no self-merge; Monica puts it in the Needs-you batch): removing or adding an approval gate, widening a bot's permissions, raising `FACTORY_MAX_ROUNDS` or WIP, switching on or changing the review-queue limit (`FACTORY_REVIEW_QUEUE_MAX`), turning off the secret scan, changing merge or release rules, adding a bot.
 5. Feedback handled: reply in a comment, remove the `factory:feedback` label. At the end of every run that passed the precheck (even with nothing to change) run `factory improver-mark`: it writes `$STATE/improver-last` = when the run started.
 6. Watch the next 5 runs of the kind of work that was changed; if they are worse, revert the change.
 
