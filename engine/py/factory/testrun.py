@@ -92,7 +92,7 @@ def run_file(tests: Path, name: str, result_file: Path, runner_pid: int) -> int:
 	stdout = sys.stdout
 	suite = unittest.defaultTestLoader.discover(str(tests), pattern=name, top_level_dir=str(tests))
 	result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2).run(suite)
-	failed = [t.id() for t in [t for t, _ in result.failures + result.errors] + result.unexpectedSuccesses]
+	failed = [t.id() for t, _ in result.failures + result.errors] + [t.id() for t in result.unexpectedSuccesses]
 	if sys.stdout is not stdout:
 		failed.append(f"{name}: a test left sys.stdout replaced")
 	result_file.write_text(json.dumps([result.testsRun, failed]), encoding="utf-8")
