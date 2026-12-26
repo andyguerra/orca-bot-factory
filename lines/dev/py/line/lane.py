@@ -20,7 +20,7 @@ def wip_limit(ctx: Context, lane: str) -> int:
 
 
 def review_full(ctx: Context, forge: Forge) -> int | None:
-	"""The open-PR count at `review` (all lanes) when it is at or above FACTORY_REVIEW_QUEUE_MAX, else None. Off at 0, the default."""
+	"""The open-PR count at `review` (all lanes) when it is at or above FACTORY_REVIEW_QUEUE_MAX, else None. Off at 0."""
 	limit = ctx.cfg.int("FACTORY_REVIEW_QUEUE_MAX", 0)
 	if limit <= 0:
 		return None
