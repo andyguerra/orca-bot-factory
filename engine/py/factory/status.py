@@ -67,9 +67,10 @@ def resume(ctx: Context) -> None:
 
 
 def check_stations(path: Path, bin_dir: Path, find_command: Callable[[str], object]) -> list[str]:
-	"""stations.check with the precheck lookup the scheduler uses: `factory <command>` or a script in factory/bin."""
+	"""stations.check with the lookups the scheduler uses: a precheck is `factory <command>` or a script in factory/bin, a
+	script station's task a factory command."""
 	def known(words: tuple[str, ...]) -> bool:
 		if words[0] == "factory":
 			return len(words) > 1 and find_command(words[1]) is not None
 		return (bin_dir / words[0]).is_file()
-	return stations.check(path, known)
+	return stations.check(path, known, lambda name: find_command(name) is not None)

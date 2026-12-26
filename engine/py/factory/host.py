@@ -5,6 +5,7 @@ import contextlib
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -64,6 +65,17 @@ def run_bash(script: str | Path, *args: str, cwd: str | Path | None = None, time
 	"""Run one of the factory's shell scripts with the right bash, capturing its output as text."""
 	return subprocess.run([find_bash(), str(script), *args], cwd=cwd, capture_output=True, text=True,
 		encoding="utf-8", errors="replace", timeout=timeout)
+
+
+def kill_tree(p: subprocess.Popen) -> None:
+	"""Kill `p` and every process it started. On POSIX, start `p` with `start_new_session`: it must lead its own process group."""
+	if WINDOWS:
+		subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+	else:
+		try:
+			os.killpg(p.pid, signal.SIGKILL)
+		except (ProcessLookupError, PermissionError):  # already gone; macOS may say EPERM when only a zombie is left
+			pass
 
 
 def git(repo: str | Path, *args: str, check: bool = False) -> subprocess.CompletedProcess:

@@ -95,19 +95,19 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 	if not ITEM_MARK.search(change.body):  # #40: after the merge nothing would move or close the item
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:no-item-mark")
-		notify.needs_human(id, f"PR has no factory:item mark; the item would be orphaned. {fix}", link=own_link, title=own_title)
+		notify.needs_human(ctx, ref, id, f"PR has no factory:item mark; the item would be orphaned. {fix}", link=own_link, title=own_title)
 		return f"PR={id} BLOCKED no item mark"
 	if named != change.item:  # the branch names the item; a mark that names another would close the wrong one
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:item-mismatch")
-		notify.needs_human(id, f"PR's item mark names {change.item} but its branch {change.branch} names {named or 'no item'}; "
+		notify.needs_human(ctx, ref, id, f"PR's item mark names {change.item} but its branch {change.branch} names {named or 'no item'}; "
 			f"not merged, so the wrong item is not closed. {fix}", link=own_link, title=own_title)
 		return f"PR={id} BLOCKED item mark is not the branch's item"
 	others = [n for n in forge.closes(id) if n != named]
 	if others:  # a closing word in the body, or an issue linked in the sidebar
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:closes-other")
-		notify.needs_human(id, f"merging this PR would also close {', '.join('#' + n for n in others)}, not only its item {named}; "
+		notify.needs_human(ctx, ref, id, f"merging this PR would also close {', '.join('#' + n for n in others)}, not only its item {named}; "
 			"not merged, so no other issue is closed. Send it to rework: reword the summary, or unlink the issue in the PR's sidebar",
 			link=own_link, title=own_title)
 		return f"PR={id} BLOCKED merge would close another issue"
@@ -130,7 +130,7 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:gate-not-green")
 		link, title = notify.work_of(tracker, change)
-		notify.needs_human(change.item or id, f"the gate is not green on PR #{id}'s HEAD, so it was not merged",
+		notify.needs_human(ctx, ref, change.item or id, f"the gate is not green on PR #{id}'s HEAD, so it was not merged",
 			link=link, title=title)
 		return f"PR={id} BLOCKED gate"
 	result = forge.merge(id, sha)  # only the commit that passed the gate: if the HEAD moved, the base stays as it was
@@ -151,7 +151,7 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 	forge.set_stage(id, "needs-human")
 	runlog.append(ctx, "shipper", ref, "blocked:merge")
 	link, title = notify.work_of(tracker, change)
-	notify.needs_human(change.item or id, f"PR #{id} could not be merged (conflict?)", link=link, title=title)
+	notify.needs_human(ctx, ref, change.item or id, f"PR #{id} could not be merged (conflict?)", link=link, title=title)
 	return f"PR={id} BLOCKED merge (conflict?)"
 
 
@@ -169,7 +169,7 @@ def _close(ctx: Context, tracker: Tracker, change: Change) -> None:
 			note += f"; no Needs you flag, the item could not move to needs-human: {unmoved}"
 		runlog.append(ctx, "shipper", f"issue#{change.item}", "item-not-closed", "0", note)  # the PR is done; its item waits
 		why = f"PR #{change.id} merged, but its item {change.item} could not be closed: {e}"
-		notify.needs_human(change.item, why, **flag)
+		notify.needs_human(ctx, f"issue#{change.item}", change.item, why, **flag)
 
 
 def _to_review(tracker: Tracker, forge: Forge, change: Change) -> None:
