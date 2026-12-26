@@ -2,6 +2,7 @@
 
 With a PR: the PR goes to rework with the flag builder:opus, and Opus carries on from that branch.
 No PR yet (the gate failed on new work): a branch with commits gets a rework PR for Opus; an empty branch sends the item back to ready for Opus.
+That branch is scanned and pushed as the gate does it; when the scan stops it, the command fails and changes nothing.
 Already opus: there is no higher tier; the command fails so the caller moves it to needs-human.
 """
 from __future__ import annotations
@@ -13,8 +14,8 @@ from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import Forge, ItemId, Tracker, branch_item
 
+from . import gate, worktree
 from . import lane as lanes
-from . import worktree
 
 ESCALATED = ["builder:opus", "routed:escalated"]
 
@@ -35,9 +36,8 @@ def _change_for_branch(ctx: Context, forge: Forge, repo: Path, title: str, item:
 	base = worktree.base(ctx)
 	if branch == base or _commits_ahead(repo, base) == 0:
 		return ""
-	pushed = host.git(repo, "push", "-q", "-u", "origin", branch)
-	if pushed.returncode != 0:
-		raise Die(f"could not push {branch}: {(pushed.stderr or pushed.stdout).strip()}")
+	if not gate.scan_and_push(ctx, repo, base, branch, worktree.head(repo)):
+		raise Die(f"the secret scan stopped {branch}: nothing was pushed or changed, issue {item} is not escalated")
 	return forge.open(branch, base, title, f"Builder Sonnet did not finish ({why}); Opus continues on this branch.", item, ESCALATED)
 
 
@@ -56,9 +56,9 @@ def escalate(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, why: st
 	lane = lanes.lane_of(item.flags)
 	if lane != "sonnet":
 		raise Die(f"issue {item.id} is already builder:{lane}, no higher tier")
-	tracker.set_flags(item.id, add=ESCALATED, remove=["builder:sonnet"])
-	if not pr:
+	if not pr:  # first: when the branch may not be pushed, nothing has changed yet
 		pr = _change_for_branch(ctx, forge, repo, item.title, item.id, why) if repo else ""
+	tracker.set_flags(item.id, add=ESCALATED, remove=["builder:sonnet"])
 	if pr:
 		size = lanes.size_of(item.flags)
 		forge.set_flags(pr, add=[*ESCALATED, *([size] if size else [])], remove=["builder:sonnet"])
