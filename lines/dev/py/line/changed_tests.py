@@ -45,17 +45,19 @@ def run(ctx: Context, args: list[str]) -> int:
 		raise Die(f"{args[0]} is already on {base}, so there is nothing to compare: give the pull request's own commit")
 	diff = ("diff-tree", "-r", "-M", "-z")
 	deleted = set(git(*diff, "--diff-filter=D", "--name-only", fork, sha).split("\0"))
-	fields = iter(git(*diff, "--diff-filter=a", "--numstat", fork, sha).split("\0"))
+	fields = iter(git(*diff, "--diff-filter=a", "--numstat", fork, sha).split("\0")[:-1])
 	found = []
 	for field in fields:
-		if not field:
-			continue  # after the last NUL
 		_, removed, old = field.split("\t", 2)
 		new = old
 		if not old:  # a rename: the old and the new path follow as fields of their own
 			old, new = next(fields), next(fields)
+		if not _is_test(old):
+			continue
+		if removed == "-" and old not in deleted and git("rev-parse", f"{fork}:{old}") == git("rev-parse", f"{sha}:{new}"):
+			removed = "0"  # git counts no lines in a binary file, even one that only moved or changed mode
 		gone = old in deleted or _stopped_being_a_test(old, new)
-		if not _is_test(old) or (removed == "0" and not gone):
+		if removed == "0" and not gone:
 			continue
 		notes = []
 		if old in deleted:

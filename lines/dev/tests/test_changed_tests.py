@@ -13,11 +13,16 @@ RIG: BuilderRig
 OLD = "".join(f"line {i}\n" for i in range(10))
 
 
+def old(path: str) -> str:
+	"""The file's text on main: its own, so git pairs a renamed file with its own old one."""
+	return OLD.replace("line", path)
+
+
 def setUpModule():
 	global RIG
 	RIG = BuilderRig()
 	for path in ("tests/test_a.py", "tests/test_b.py", "test_x.py", "src/app.py", "src/CartTests.cs"):
-		RIG.write(path, OLD.replace("line", path))  # contents differ, so git pairs a renamed file with its own old one
+		RIG.write(path, old(path))
 	RIG.write("tests/data.bin", b"\0old")
 	RIG.git("add", "-A")
 	RIG.git("commit", "-q", "-m", "old tests")
@@ -26,10 +31,6 @@ def setUpModule():
 
 def tearDownModule():
 	RIG.close()
-
-
-def old(path: str) -> str:
-	return OLD.replace("line", path)
 
 
 def listed(sha: str) -> list[str]:
@@ -89,6 +90,12 @@ class ChangedTestsTest(unittest.TestCase):
 
 	def test_a_changed_binary_test_file_is_listed(self):
 		self.assertEqual(["tests/data.bin: binary, lines not counted"], listed(RIG.commit("tests/data.bin", b"\0new")))
+
+	def test_a_binary_test_file_that_only_moved_or_changed_mode_is_not_listed(self):
+		self.assert_nothing(self.move("tests/data.bin", "sub/tests/data.bin"))
+		RIG.git("update-index", "--chmod=+x", "sub/tests/data.bin")
+		RIG.git("commit", "-q", "-m", "mode")
+		self.assert_nothing(RIG.git("rev-parse", "HEAD").strip())
 
 	def test_what_others_changed_on_main_is_not_listed(self):
 		sha = RIG.commit("src/app.py", "mine\n")
