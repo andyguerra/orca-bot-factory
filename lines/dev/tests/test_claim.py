@@ -189,7 +189,8 @@ class ClaimTest(ClaimCase):
 		self.queued(20)
 		self.ready(21)
 		ctx = dataclasses.replace(self.rig.ctx, cfg=cfg)
-		self.assertEqual(0, has_work.run(ctx, self.rig.tracker, self.rig.forge, ["sonnet"]))
+		with contextlib.redirect_stdout(io.StringIO()):
+			self.assertEqual(0, has_work.run(ctx, self.rig.tracker, self.rig.forge, ["sonnet"]))
 		self.assertEqual("21", claim.claim(ctx, self.rig.tracker, self.rig.forge, "sonnet").issue)
 
 	def test_the_review_queue_limit_is_off_in_a_fresh_install(self):
