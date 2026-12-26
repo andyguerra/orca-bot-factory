@@ -1480,9 +1480,9 @@ class OverlappingGatesTest(unittest.TestCase):
 		self.assertEqual((["pending", "success"], ["pass"]), (self.states(), self.results()))
 
 	def test_a_refused_gate_names_when_the_running_one_started(self):
-		lock = RIG.ctx.state_dir / f"gate-{RIG.root.name}.lock"
-		lock.touch()
-		os.utime(lock, (0, 0))  # the gate before this one in the workspace, long ago
+		earlier_gates_lock = RIG.ctx.state_dir / f"gate-{RIG.root.name}.lock"
+		earlier_gates_lock.touch()
+		os.utime(earlier_gates_lock, (0, 0))
 		before = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 		a = self.start("a")
 		self.wait_for("a", "up")

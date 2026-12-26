@@ -334,7 +334,9 @@ def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
 		runlog.append(ctx, "gate", sha, "pass")
 		print(f"GATE=pass LOG={log.as_posix()}")
 		return 0
-	if not (repo / ".git").exists():  # cleanup deleted it (Orca.remove_worktree); on Windows the emptied folder stays while a gate runs in it (#138)
+	# Cleanup deleted the workspace: Orca removes the files, then .git, then the folder, which on Windows stays while a gate runs
+	# in it (removeHostCheckout in src/main/filesystem/host-tree-removal.ts in github.com/stablyai/orca, v1.4.323; #138).
+	if not (repo / ".git").exists():
 		with open(log, "ab") as out:
 			out.write(f"the workspace is gone: {repo} was deleted while verify.sh ran, so this run says nothing about the commit\n".encode())
 		kept = keep_fail_log(ctx, log)
