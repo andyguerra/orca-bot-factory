@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from factory import orca as orca_mod
-from factory import setup_bots, stations
+from factory import awake, setup_bots, stations
 from factory.orca import CALL_TIMEOUT, Orca
 from factorytest import TempRepo
 from fakes import FakeOrca, HungOrca
@@ -139,6 +139,14 @@ class StationsModeTest(SetupCase):
 		self.assertIn("Task for this run: only run factory digest.", d["prompt"])
 		self.assertEqual(["removed acme-app · Nhịp", "removed pending run p1", "created acme-app · QA",
 			"created acme-app · QA (Opus fallback)", "updated acme-app · Digest"], self.said)
+
+	def test_the_heartbeat_goes_with_nhip_so_recovery_counts_as_before(self):
+		"""No tick writes it in this mode: left behind, it would read as a computer that is always just back (#228)."""
+		ctx, now = self.ctx('FACTORY_SCHEDULER="stations"\n'), 1_800_000_000
+		(ctx.state_dir / "nhip").mkdir(parents=True, exist_ok=True)
+		awake.beat(ctx.state_dir, now, self.fail)
+		self.run_setup(ctx)
+		self.assertEqual(0, awake.back(ctx.state_dir, now + 86400))
 
 	def test_a_factory_command_precheck_runs_through_the_launcher_not_bash(self):
 		table = self.repo.factory / "stations.tsv"

@@ -41,12 +41,18 @@ class AwakeTest(unittest.TestCase):
 
 	def test_a_file_that_cannot_be_read_means_back_now(self):
 		"""A power cut can leave it empty or half written; the mistake falls on the side of waiting."""
-		for text in ("", "not json", "[]", "{}", '{"last": "x", "back": 0}'):
+		for text in ("", "not json", "[]", "{}", '{"last": "x", "back": 0}', '{"last": 1e999, "back": 0}'):
 			with self.subTest(text):
 				self.file.write_text(text, encoding="utf-8")
 				self.assertEqual(T, awake.back(self.state, T))
 				self.assertEqual(T, self.beat(T))
 				self.assertEqual(T, self.beat(T + 300))
+
+	def test_a_heartbeat_from_a_clock_that_ran_ahead_means_back_now(self):
+		self.beat(T - 300)
+		self.beat(T + 86400)
+		self.assertEqual(T, self.beat(T))
+		self.assertEqual(T, self.beat(T + 300))
 
 	def test_a_heartbeat_that_cannot_be_written_is_reported_and_still_answers(self):
 		self.file.mkdir()
