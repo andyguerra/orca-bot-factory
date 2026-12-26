@@ -33,11 +33,14 @@ gate|fail:verify|0123456789abcdef0123456789abcdef01234567|gate failed -
 review|changes|pr#1|review changes build
 review|pass|pr#1|review pass qa
 qa|needs-mouse|pr#1|qa needs-human human
+review|stale-sha|pr#1|review stale review
+qa|stale-sha|pr#1|qa stale qa
 qa-mouse|released|pr#1|qa released -
 shipper|merged|pr#1|ship merged done
 shipper|blocked:merge|pr#1|ship blocked ship
 shipper|item-not-closed|issue#3|ship needs-human human
 nhip|lease-skipped|review|schedule skipped -
+nhip|failed|ship|schedule failed -
 jared|posted|issue#3|ops info -
 propose|proposed|issue#4|ops opened -
 """

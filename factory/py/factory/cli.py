@@ -31,6 +31,7 @@ USAGE = """usage: factory <command> [arguments]
   lane <chain> <model> [precheck command...]        run the precheck when it is this model's turn along the chain (exit 1: not its turn)
   lease start|done <key>:<at>                       mark this run's lease started, or release it
   limited codex|fable                               exit 0 when that model is out of limit
+  log-error <message>                               append one line to errors.log, where the Medic looks
   log-run <station> <ref> <result> [rounds] [note]   append one line to the run log
   notify "<title>" "<text>"                         a desktop alert with sound for the owner (never fails the caller)
   pause                                             pause the Nhịp scheduler (nhip mode only); resume undoes it
@@ -60,6 +61,13 @@ def _find(name: str):
 def usage() -> str:
 	line = _line()
 	return USAGE + (f"\n{line.USAGE}" if line else "")
+
+
+def _log_error(args: list[str]) -> int:
+	if len(args) != 1 or not args[0]:
+		raise Usage("log-error <message>")
+	context.load(FACTORY_DIR).log_error(args[0])
+	return 0
 
 
 def _log_run(args: list[str]) -> int:
@@ -243,7 +251,7 @@ def _test(args: list[str]) -> int:
 
 COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "has-improve": _ported(has_improve),
 	"has-orca-news": _has_orca_news, "improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
-	"log-run": _log_run, "notify": notify.run, "pause": _pause(False), "resume": _pause(True), "setup-bots": _setup_bots,
+	"log-error": _log_error, "log-run": _log_run, "notify": notify.run, "pause": _pause(False), "resume": _pause(True), "setup-bots": _setup_bots,
 	"stage": _ported(stage), "start": _start, "stations": _stations, "status": _status, "test": _test, "tick": _tick}
 
 

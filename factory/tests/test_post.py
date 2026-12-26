@@ -8,7 +8,7 @@ import unittest
 
 from factory.errors import Die, Usage
 from fakegithub import Rig
-from line import post
+from line import digest, post
 
 NEEDS = "Needs: find mistake classes that repeat in send-backs → by hand\n"
 
@@ -16,7 +16,7 @@ NEEDS = "Needs: find mistake classes that repeat in send-backs → by hand\n"
 RECORDS = (
 	("medic", ["7", "{file}"]),
 	("architect", ["7", "{file}"]),
-	("navigator", ["new", "{file}", "Show the queue", "factory:ready", "builder:sonnet", "size:S"]),
+	("navigator", ["new", "{file}", "Show the queue", "builder:sonnet", "size:S"]),
 )
 
 
@@ -47,11 +47,51 @@ class PostTest(unittest.TestCase):
 
 	def test_new_files_the_record_as_an_issue_with_its_labels(self):
 		self.write(f"Root cause: …\n\n{NEEDS}")
-		self.assertEqual("ISSUE=8\n", self.post("new", "{file}", "Show the queue", "factory:ready", "size:S"))
+		self.assertEqual("ISSUE=8\n", self.post("new", "{file}", "Show the queue", "size:S"))
 		issue = self.gh.items[8]
 		self.assertEqual(("Show the queue", f"Root cause: …\n\n{NEEDS}".rstrip("\n"), "open"),
 			(issue["title"], issue["body"], issue["state"]))
-		self.assertEqual({"factory:ready", "size:S"}, self.gh.labels(8))
+		self.assertEqual({"factory:idea", "size:S"}, self.gh.labels(8))
+
+	def test_any_other_stage_label_is_refused_and_nothing_is_filed(self):
+		self.write(f"Root cause: …\n\n{NEEDS}")
+		for name in ("design", "arch", "ready", "building", "review", "rework", "qa", "approved", "needs-human"):
+			stage = f"factory:{name}"
+			for label in (stage, stage.upper(), stage.title(), f" {stage}", f"{stage} "):
+				with self.subTest(label=label):
+					with self.assertRaises(Die) as e:
+						self.post("new", "{file}", "Show the queue", "size:S", label, label)
+					self.assertIn(f"files at factory:idea only, not {stage}: ", str(e.exception))
+					self.assertIn("factory stage issue", str(e.exception))
+					self.assertEqual([7], list(self.gh.items))
+
+	def test_idea_and_report_labels_count_in_any_letter_case_or_spacing(self):
+		self.write(f"Root cause: …\n\n{NEEDS}")
+		for number, (label, filed) in enumerate(((" Factory:Idea", "factory:idea"), ("Factory:Compass ", "factory:compass")), start=8):
+			with self.subTest(label=label):
+				self.post("new", "{file}", "Show the queue", label, " Team:Core ")
+				self.assertEqual({filed, "Team:Core"}, self.gh.labels(number))
+
+	def test_labels_that_are_not_stages_file_as_before(self):
+		self.write(f"Root cause: …\n\n{NEEDS}")
+		self.post("new", "{file}", "Show the queue", "factory:idea", "from:improver", "needs:arch")
+		self.assertEqual({"factory:idea", "from:improver", "needs:arch"}, self.gh.labels(8))
+
+	def test_a_report_files_at_no_stage_so_the_digest_does_not_ask_to_approve_it(self):
+		self.write(f"Report: …\n\n{NEEDS}")
+		for number, (title, label) in enumerate((("🧭 Weekly compass 2026-12-21", "factory:compass"),
+				("Polish", "factory:polish"), ("QA batch 2026-12-21", "factory:report"),
+				("🔒 Weekly security 2026-12-21", "factory:report")), start=8):
+			with self.subTest(label=label):
+				self.post("new", "{file}", title, label)
+				self.assertEqual({label}, self.gh.labels(number))
+		self.assertNotIn("idea to approve", digest.build(self.rig.ctx, self.rig.tracker, self.rig.forge, "2026-12-20", "2026-12-21"))
+
+	def test_a_report_with_another_stage_label_is_still_refused(self):
+		self.write(f"Report: …\n\n{NEEDS}")
+		with self.assertRaises(Die):
+			self.post("new", "{file}", "Compass", "factory:compass", "factory:ready")
+		self.assertEqual([7], list(self.gh.items))
 
 	def test_an_item_gets_the_record_as_a_comment(self):
 		self.write(f"## Approved architecture\n\nOne store per window.\n\n{NEEDS}")

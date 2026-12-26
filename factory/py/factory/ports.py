@@ -100,8 +100,17 @@ class MergeResult(str, Enum):
 def queue_key(item: Item) -> tuple:
 	"""The order builders take items in, for every tracker: priority (high, normal, low), then oldest created, then the id,
 	shorter first and then as text (so numbers go by value and "ABC-9" before "ABC-10"). The one place that owns it;
-	`sorted(items, key=queue_key)`."""
-	return (item.priority, item.created_at, len(item.id), item.id)
+	`sorted(items, key=queue_key)`. `change_queue_key` puts changes in the same order."""
+	return _queue_order(item.priority, item.created_at, item.id)
+
+
+def change_queue_key(change: Change, priority: Priority) -> tuple:
+	"""`queue_key` for a change waiting at a stage: its item's priority, then the change's own age and id."""
+	return _queue_order(priority, change.created_at, change.id)
+
+
+def _queue_order(priority: Priority, created_at: str, id: str) -> tuple:
+	return (priority, created_at, len(id), id)
 
 
 def verdicts_in(comments: Iterable[Comment]) -> list[Verdict]:
@@ -161,6 +170,7 @@ class Forge(Protocol):
 	def get(self, id: ChangeId) -> Change: ...                  # raises Unverified
 	def query(self, stage: str | None = None, flags: Iterable[str] = ()) -> list[Change]: ...  # open, oldest created first (ties: id)
 	def find_open(self, branch: str) -> Change | None: ...
+	def closes(self, id: ChangeId) -> list[str]: ...            # issues of its repository the forge closes on merge; raises Unverified
 	def merged_since(self, since: str) -> list[Change]: ...
 	def with_flag(self, flag: str) -> list[Change]: ...         # open or merged (not closed unmerged), any age
 	def open(self, branch: str, base: str, title: str, body: str, item: ItemId, flags: Iterable[str]) -> ChangeId: ...

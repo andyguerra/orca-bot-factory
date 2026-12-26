@@ -2,6 +2,8 @@
 # Columns are separated by TAB; an empty cell is "-".
 # key: the lease name and the state file name ($STATE/nhip/<key>.*). chain: <label>:<model>, in order of preference when a model is limited
 #   (labels fable/codex are checked for limits; the agent is codex for the codex label, claude otherwise; the last model always runs).
+# effort: one effort for every run, or one followed by <word>:<effort> pairs: `medium,rework:high` runs at high when the precheck
+#   prints `rework` (has-work prints `rework` or `new`) and at medium otherwise. setup-bots' stations mode uses the first value.
 # grace (minutes): 10 for intraday schedules (a missed slot is dropped), 720 for daily/weekly ones (run once when the machine wakes).
 # precheck: a script in factory/bin or a `factory <command>` with its arguments; exit 0 means there is work.
 # Pipeline rhythm (8–23h, two slots an hour per station, staggered so work flows in order): build :00/:30 and :15/:45 → review :10/:40 → QA :20/:50 → ship :25/:55.

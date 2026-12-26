@@ -369,6 +369,24 @@ class GitHubForge(_Repo):
 		return self._change(found[0]) if found else None
 
 	@reads
+	def closes(self, id) -> list[str]:
+		"""GitHub's own list: the issues its body's closing words name and those linked in its sidebar. An answer without the
+		list is never an empty one. A linked issue of another repository is left out; the repository's name comes from the
+		same answer, so a renamed one still matches."""
+		owner, name = self.s.repo.split("/")
+		query = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){nameWithOwner pullRequest(number:$n){"
+			"closingIssuesReferences(first:100){nodes{number repository{nameWithOwner}}}}}}")
+		got = self.c.json("POST", "graphql", {"query": query, "variables": {"o": owner, "r": name, "n": int(id)}})
+		try:
+			if got.get("errors"):
+				raise ApiError(f"could not read the issues #{id} closes: {got['errors'][0]['message']}")
+			repo = got["data"]["repository"]
+			return [str(i["number"]) for i in repo["pullRequest"]["closingIssuesReferences"]["nodes"]
+				if i["repository"]["nameWithOwner"] == repo["nameWithOwner"]]
+		except (AttributeError, KeyError, TypeError) as e:
+			raise ApiError(f"could not read the issues #{id} closes: unexpected answer") from e
+
+	@reads
 	def merged_since(self, since: str) -> list[Change]:
 		"""Merged after `since` (ISO 8601 UTC). Closed changes come newest-updated first, so the walk stops at the first older page."""
 		out = []

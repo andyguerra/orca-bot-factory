@@ -154,7 +154,7 @@ def _recover(ctx: Context, tracker: Tracker, forge: Forge, orca: Orca, lane: str
 		not_pr = f"the gate never passed on {branch}'s HEAD {sha[:12]}"
 	else:
 		try:
-			pr = open_pr.open_pr(ctx, tracker, forge, item.id, branch, sha)
+			pr = open_pr.open_pr(ctx, tracker, forge, item.id, ctx.repo_root, branch, sha)
 		except Die as e:
 			not_pr = str(e)
 		except Refused as e:

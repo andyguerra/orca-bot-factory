@@ -2,13 +2,13 @@
 status `factory/checks` through the forge. Only this command writes that status.
 
 The secret scan runs BEFORE the first push, so no Git object leaves the machine while in doubt; a scanner error also stops it.
+It runs only the pinned gitleaks that `factory setup-gitleaks` installs (line/gitleaks.py); without it the gate stops (#78).
 Only masked facts are written (rule name, file, commit); never the matching line itself.
 """
 from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -20,22 +20,65 @@ from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import CheckState, Forge, Refused, Tracker
 
-from . import worktree
+from . import gitleaks, worktree
 
 VERIFY = "tools/dev/verify.sh"
 KEEP_FAIL_LOGS = 20
-GITLEAKS_LOG_OPTS = ("--diff-merges=first-parent",)  # git 2.31 or newer
-# The scan runs with the factory's own settings (GHSA-6mwg-55mf-873w): gitleaks' default rules, not the checkout's
-# .gitleaks.toml, and neither inline allow comments nor a .gitleaksignore file, which the branch under scan controls
-# (the last by scanning the git directory from a folder of the factory's, see scan_secrets).
-GITLEAKS_CONFIG = "[extend]\nuseDefault = true\n"
-# The fallback scan, for a machine without gitleaks: an added line that looks like a key, a token or a private key block.
-SECRET = re.compile(rb"^\+.*((api[_-]?key|secret|token|password)[\"' ]*[:=] *[\"'][A-Za-z0-9_\-]{16,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY)",
-	re.IGNORECASE | re.MULTILINE)
-
-
-def find_gitleaks() -> str | None:
-	return shutil.which("gitleaks")
+# Git prints each file's own lines and whole path whatever attributes, drivers and settings this machine's git config holds, and a
+# root commit's diff even with log.showRoot=false (an unrelated history merged in).
+GITLEAKS_LOG_OPTS = ("--text", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--root",
+	"--diff-merges=first-parent")  # git 2.31 or newer
+# The scan runs with the factory's own settings (GHSA-6mwg-55mf-873w): the pinned gitleaks' default rules without their lists of
+# skipped paths, so no file is skipped for its name alone; not the checkout's .gitleaks.toml, and neither inline allow comments
+# nor a .gitleaksignore file, which the branch under scan controls (the last by scanning the git directory from a folder of the
+# factory's, see run_gitleaks).
+GITLEAKS_DEFAULTS = Path(__file__).with_name(f"gitleaks-{gitleaks.VERSION}.toml")
+# Public values of ordinary files that the default rules match, now that those files are scanned (checked with gitleaks 8.30.1):
+# a go.sum or go.work.sum checksum, a key id in Gradle's verification metadata, a locked version in gradle.lockfile, the example
+# tokens in @octokit/auth-token's README, and the line of the settings file that defines a rule.
+# Gitleaks gives a "line" target with the line break before it, hence the leading \s*; the [t] and [0] keep this file from matching.
+# Each one pins the whole line, or only the match, so that a key elsewhere on the line is still found.
+GITLEAKS_EXEMPT = """
+[[rules]]
+id = "aws-amazon-bedrock-api-key-short-lived"
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(?:^|/)gitleaks-[0-9.]+\\.toml$''']
+regexTarget = "line"
+regexes = ['''^\\s*regex = '{3}bedrock-api-key-YmVkcm9jay5hbWF6b25hd3MuY29[t]'{3}\\s*$''']
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(?:^|/)go\\.(?:work\\.)?sum$''']
+regexTarget = "line"
+regexes = ['''^\\s*[A-Za-z0-9._~/!+-]+ v[0-9][0-9A-Za-z.+-]*(?:/go\\.mod)? h1:[0-9A-Za-z+/]{43}=\\s*$''']
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(?:^|/)gradle/verification-metadata\\.xml$''']
+regexTarget = "match"
+regexes = ['''^(?:trusted|ignored)-key id="[0-9A-Fa-f]{16,40}"$''']
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(?:^|/)gradle\\.lockfile$''']
+regexTarget = "line"
+regexes = ['''^\\s*[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[A-Za-z0-9_.+-]+=[A-Za-z0-9_,-]+\\s*$''']
+[[rules]]
+id = "github-pat"
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(?:^|/)@octokit/auth-token/README\\.md$''']
+regexTarget = "match"
+regexes = ['''^ghp_PersonalAccessToken0124567890000000[0]$''']
+[[rules]]
+id = "github-app-token"
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(?:^|/)@octokit/auth-token/README\\.md$''']
+regexTarget = "match"
+regexes = ['''^(?:ghs_InstallallationOrActionToken0000000[0]|ghu_InstallationUserToServer00000000000[0])$''']
+"""
+FACT_KEYS = ("RuleID", "File", "Commit")
 
 
 def _git_bytes(repo: Path, *args: str) -> subprocess.CompletedProcess:
@@ -47,68 +90,71 @@ def _plain(text: str) -> str:
 	return "".join(ch if ch.isprintable() else "?" for ch in text)
 
 
-def scan_secrets(repo: Path, base: str, gitleaks: str | None) -> tuple[int, list[str]]:
+def _findings(report: str) -> tuple[list[tuple[str, ...]], int]:
+	"""(the distinct rule, file and commit of each finding, how many findings are not an object). A missing field reads "?"."""
+	try:
+		items = json.loads(report)
+	except ValueError:
+		return [], 0
+	if not isinstance(items, list):
+		return [], 0
+	found = {tuple(_plain(str(f.get(k) or "?")) for k in FACT_KEYS) for f in items if isinstance(f, dict)}
+	return sorted(found), sum(not isinstance(f, dict) for f in items)
+
+
+def run_gitleaks(binary: str, gitdir: Path, log_opts: list[str]) -> subprocess.CompletedProcess:
+	"""Gitleaks' scan of the commits `log_opts` names in `gitdir`, with the factory's settings, from a folder of the factory's.
+	Its JSON report is on stdout."""
+	with tempfile.TemporaryDirectory(prefix="factory-gitleaks-") as own:
+		config = Path(own) / "gitleaks.toml"
+		config.write_text(f"[extend]\npath = '''{GITLEAKS_DEFAULTS.as_posix()}'''\n{GITLEAKS_EXEMPT}", encoding="utf-8")
+		# The source is the git directory and the working folder is the factory's: gitleaks always reads <source>/.gitleaksignore,
+		# so a source inside the checkout would read the branch's file (checked with gitleaks 8.30.1, GHSA-6mwg-55mf-873w).
+		# `--report-path -` writes the JSON report to stdout (checked with gitleaks 8.30.1, #66).
+		return subprocess.run([binary, "git", f"--log-opts={' '.join(log_opts)}", f"--config={config}", "--ignore-gitleaks-allow",
+			"--redact", "--report-format", "json", "--report-path", "-", "--no-banner", str(gitdir)], cwd=own,
+			capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+
+def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[str]]:
 	"""(0 clean | 1 secret found | 2 scanner error, the lines to log). The lines never hold a matched value."""
 	lines = ["== secret scan (before push)"]
+	if not binary:
+		return 2, [*lines, f"scanner error: gitleaks {gitleaks.VERSION} is not set up: run `{gitleaks.SETUP}`"]
+	if not GITLEAKS_DEFAULTS.is_file():
+		return 2, [*lines, f"scanner error: the factory's settings for gitleaks {gitleaks.VERSION} are missing ({GITLEAKS_DEFAULTS.name})"]
 	if host.git(repo, "fetch", "-q", "origin", base).returncode != 0:
 		return 2, [*lines, f"scanner error: could not fetch origin/{base}"]
-	span = f"origin/{base}..HEAD"
-	if gitleaks:
-		# Without --diff-merges, git log -p prints no diff for a merge, so gitleaks would never see what only a merge adds
-		# (checked with gitleaks 8.30.1, #45). Gitleaks' own result says nothing if git refused these options, so the same
-		# options are first tried on git itself, in the folder gitleaks is given: a refusal is a scanner error, never a pass (#65).
-		# `--report-path -` writes the JSON report to stdout (checked with gitleaks 8.30.1, #66).
-		log_opts = [*GITLEAKS_LOG_OPTS, span]
-		found_dir = _git_bytes(repo, "rev-parse", "--absolute-git-dir")
-		if found_dir.returncode != 0:
-			return 2, [*lines, "scanner error: could not find the git directory"]
-		gitdir = Path(os.fsdecode(found_dir.stdout).strip())
-		if _git_bytes(gitdir, "log", "-n", "1", "--format=", *log_opts).returncode != 0:
-			return 2, [*lines, "scanner error: git does not accept the log options for gitleaks in the git directory (needs git 2.31 or newer, and a git directory git agrees to run in)"]
-		try:
-			with tempfile.TemporaryDirectory(prefix="factory-gitleaks-") as own:
-				config = Path(own) / "gitleaks.toml"
-				config.write_text(GITLEAKS_CONFIG, encoding="utf-8")
-				# The source is the git directory and the working folder is the factory's: gitleaks always reads <source>/.gitleaksignore,
-				# so a source inside the checkout would read the branch's file (checked with gitleaks 8.30.1, GHSA-6mwg-55mf-873w).
-				r = subprocess.run([gitleaks, "git", f"--log-opts={' '.join(log_opts)}", f"--config={config}", "--ignore-gitleaks-allow",
-					"--redact", "--report-format", "json", "--report-path", "-", "--no-banner", str(gitdir)], cwd=own,
-					capture_output=True, text=True, encoding="utf-8", errors="replace")
-		except OSError as e:
-			return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__})"]
-		if r.returncode == 0:
-			return 0, lines
-		if r.returncode == 1:
-			# Rule, file and commit come from the JSON report on stdout (stderr is never read), not from gitleaks' verbose text:
-			# that text reprints committed lines, so a committed line could pose as a label. The report's own Match field is never logged.
-			try:
-				found = sorted({(f["RuleID"], f["File"], f["Commit"]) for f in json.loads(r.stdout)})
-			except (ValueError, KeyError, TypeError):
-				found = []
-			if not found:
-				return 2, [*lines, "scanner error: gitleaks printed no readable report"]
-			facts = [x for rule, file, commit in found for x in (f"RuleID:      {_plain(str(rule))}", f"File:        {_plain(str(file))}", f"Commit:      {_plain(str(commit))}")]
-			return 1, [*lines, "secret found (value masked):", *facts]
+	# Without --diff-merges, git log -p prints no diff for a merge, so gitleaks would never see what only a merge adds
+	# (checked with gitleaks 8.30.1, #45). Gitleaks' own result says nothing if git refused these options, so the same
+	# options are first tried on git itself, in the folder gitleaks is given: a refusal is a scanner error, never a pass (#65).
+	log_opts = [*GITLEAKS_LOG_OPTS, f"origin/{base}..HEAD"]
+	found_dir = _git_bytes(repo, "rev-parse", "--absolute-git-dir")
+	if found_dir.returncode != 0:
+		return 2, [*lines, "scanner error: could not find the git directory"]
+	gitdir = Path(os.fsdecode(found_dir.stdout).strip())
+	if os.path.lexists(gitdir / ".gitleaksignore"):
+		return 2, [*lines, "scanner error: the git directory holds a .gitleaksignore file; remove it"]
+	if _git_bytes(gitdir, "log", "-n", "1", "--format=", *log_opts).returncode != 0:
+		return 2, [*lines, "scanner error: git does not accept the log options for gitleaks in the git directory (needs git 2.31 or newer, and a git directory git agrees to run in)"]
+	try:
+		r = run_gitleaks(binary, gitdir, log_opts)
+	except OSError as e:
+		return 2, [*lines, f"scanner error: could not run gitleaks ({type(e).__name__}): delete {Path(binary).parent.as_posix()} and run `{gitleaks.SETUP}`"]
+	if r.returncode == 0:
+		return 0, lines
+	if r.returncode != 1:
 		return 2, [*lines, f"scanner error: gitleaks exited {r.returncode}"]
-	# Every commit (also a secret removed in a later commit) plus the combined diff with the base. A merge is shown as a
-	# remerge diff (git 2.36+): what it changes against the automatic merge of its parents, so a secret only a merge adds
-	# or a conflict fixed by hand is caught, while what either parent already holds is not replayed (an upstream merge,
-	# #36; main merged into the branch, #42). Read as bytes: a line with a non-UTF-8 byte must not be dropped. Output
-	# options are pinned so the user's git config cannot hide a line: --text prints a binary file's lines (else only
-	# "Binary files differ"), --no-color keeps a colour escape from hiding the leading "+", --no-ext-diff stops an
-	# external diff driver from changing what is printed, --no-textconv prints the file, not a textconv driver's
-	# conversion of it, and --root prints a root commit's diff even with log.showRoot=false (an unrelated history merged
-	# in). git prints no remerge diff for a merge of three or more parents, so those are also diffed against their first
-	# parent; one that merges the base in replays the base's matches and fails closed.
-	opts = ("--text", "--no-color", "--no-ext-diff", "--no-textconv")
-	history = _git_bytes(repo, "log", "-p", *opts, "--root", "--diff-merges=remerge", "--format=commit %h", span)
-	octopus = _git_bytes(repo, "log", "-p", *opts, "--min-parents=3", "--diff-merges=first-parent", "--format=commit %h", span)
-	combined = _git_bytes(repo, "diff", *opts, f"origin/{base}...HEAD")
-	if any(r.returncode != 0 for r in (history, octopus, combined)):
-		return 2, [*lines, "scanner error: git log/diff failed (the scan needs git 2.36 or newer)"]
-	if any(SECRET.search(r.stdout) for r in (history, octopus, combined)):
-		return 1, [*lines, "secret found (pattern match; content not recorded)"]
-	return 0, lines
+	# Rule, file and commit come from the JSON report on stdout (stderr is never read), not from gitleaks' verbose text:
+	# that text reprints committed lines, so a committed line could pose as a label. The report's own Match field is never
+	# logged. Each finding is read on its own, so one odd finding does not hide the others.
+	found, odd = _findings(r.stdout)
+	if not found:
+		return 2, [*lines, "scanner error: gitleaks printed no readable report"]
+	facts = [f"{key + ':':<13}{value}" for finding in found for key, value in zip(FACT_KEYS, finding)]
+	unread = [f"{odd} more finding(s) could not be read"] if odd else []
+	# The verdict comes last, so the printed tail of a long list still holds it.
+	return 1, [*lines, *facts, *unread, f"secret found (value masked): {len(found)} finding(s), rule, file and commit above"]
 
 
 def keep_fail_log(ctx: Context, log: Path) -> Path:
@@ -142,7 +188,7 @@ def gate(ctx: Context, forge: Forge, repo: Path) -> int:
 	sha = worktree.head(repo)
 	log = ctx.logs / f"gate-{sha[:12]}.log"
 
-	found, facts = scan_secrets(repo, base, find_gitleaks())
+	found, facts = scan_secrets(repo, base, gitleaks.find(ctx))
 	log.write_text("\n".join(facts) + "\n", encoding="utf-8", newline="\n")
 	if found:
 		why = "secret" if found == 1 else "scanner"

@@ -42,10 +42,11 @@ def precheck_command(bin_dir: str, windows: bool = host.WINDOWS) -> str:
 
 def alarm_prompt(project: str, main: str, state: str, launcher: str, language: str) -> str:
 	"""What the Nhịp run does when its precheck exits 0. It names no shell syntax, so Codex's PowerShell and Git bash both work."""
-	return (f"Nhịp alarm run ({project}). Read the last 20 lines of {state}/nhip/error.log if it exists "
+	return (f"Nhịp alarm run ({project}). First run `{launcher} raise-owed`: it raises the Needs you "
+		f"flags a scheduled command could not. Then read the last 20 lines of {state}/nhip/error.log if it exists "
 		f"(PowerShell: Get-Content -Tail 20; elsewhere: tail -n 20); if not, report \"the Nhịp precheck could not run\", "
 		f"with the output of `git -C {main} branch --show-current` and the path to {launcher}. "
-		f"Send the owner 3 lines in {language or 'English'}: what happened, since when, what to do. Change nothing.")
+		f"Send the owner 3 lines in {language or 'English'}: what happened, since when, what to do. Change nothing else.")
 
 
 def _suffix(label: str) -> str:
@@ -78,7 +79,7 @@ def station_names(project: str, st: stations.Station) -> list[str]:
 
 def owned_names(mode: str, project: str, table: list[stations.Station]) -> list[str]:
 	"""The automations setup-bots keeps in place in this scheduler mode (the ones `factory status` reports)."""
-	return [nhip_name(project)] if mode == "nhip" else [n for st in table for n in station_names(project, st)]
+	return [nhip_name(project)] if mode == "nhip" else [n for st in table if not st.script for n in station_names(project, st)]
 
 
 def pstack_hook_off(bots: Path, names: set[str], say: Callable[[str], None]) -> None:
@@ -191,6 +192,12 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 		f.unlink(missing_ok=True)
 	launcher = f"{B}/{stations.LAUNCHER}"
 	for st in table:
+		if st.script:  # an automation always starts a model; one left from when the station had one would still do so
+			for name in station_names(P, st):
+				rm_auto(name)
+			say(f"no automation for {P} · {st.name}: a script station runs only under the Nhịp scheduler (FACTORY_SCHEDULER=nhip); "
+				f"until then run `factory {st.task}` yourself")
+			continue
 		labels = ",".join(c.label for c in st.chain)
 		direct = bool(st.precheck) and st.precheck[0] == "factory"  # `factory <command>` runs through the launcher, not Git's bash
 		if direct:

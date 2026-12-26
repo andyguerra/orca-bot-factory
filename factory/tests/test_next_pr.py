@@ -6,9 +6,11 @@ import contextlib
 import io
 import unittest
 
+from factory import host
 from factory.errors import Die, Usage
 from fakegithub import Rig
-from line import next_pr
+from line import mouse, next_pr
+from linerig import as_run
 
 
 class NextPrTest(unittest.TestCase):
@@ -21,6 +23,7 @@ class NextPrTest(unittest.TestCase):
 		cls.rig.close()
 
 	def setUp(self):
+		self.addCleanup(host.remove_tree, mouse.lock_dir(self.rig.ctx))  # Rig.reset cannot remove a lock directory
 		self.rig.reset()
 		self.gh = self.rig.gh
 
@@ -51,6 +54,18 @@ class NextPrTest(unittest.TestCase):
 		"""needs-human waiting for the mouse goes first"""
 		self.mouse_fixture()
 		self.assertEqual("5", self.next_pr("qa")[1])
+
+	def test_while_a_run_holds_the_mouse_the_waiting_PR_is_not_picked(self):
+		self.mouse_fixture()
+		self.pr(8, "factory:needs-human", "qa:needs-mouse", "qa:mouse-ok")
+		run = as_run(self.rig.ctx)
+		mouse.claim(run, self.rig.forge, "8")
+		self.assertEqual((0, "6"), self.next_pr("qa"))
+		self.gh.items[6]["labels"] = ["factory:approved"]
+		self.assertEqual((1, ""), self.next_pr("qa"))
+		mouse.release(run, "8")
+		self.assertEqual((0, "5"), self.next_pr("qa"))
+		self.assertIn("qa:mouse-ok", self.gh.labels(5))
 
 	def test_size_filter_still_applies_S(self):
 		"""size filter still applies (S)"""
@@ -83,6 +98,75 @@ class NextPrTest(unittest.TestCase):
 		self.pr(2, "factory:qa")
 		self.gh.add_issue(number=1, labels=["factory:approved"])
 		self.assertEqual("4", self.next_pr("approved")[1])
+
+	def waiting(self, stage: str, *prs: tuple[int, int, str], flags: tuple[str, ...] = ()) -> None:
+		"""PRs at `stage`, each (PR, its issue, the issue's priority label or ""). A higher PR number is a newer PR."""
+		for pr, issue, priority in prs:
+			self.gh.add_issue(number=issue, labels=[f"factory:{stage}", *([priority] if priority else [])])
+			self.gh.add_pr(number=pr, labels=[f"factory:{stage}", *flags], branch=f"factory/{issue}-work")
+
+	def test_review_qa_and_ship_take_the_newer_pr_of_a_high_priority_issue_first(self):
+		for stage in ("review", "qa", "approved"):
+			with self.subTest(stage=stage):
+				self.rig.reset()
+				self.gh = self.rig.gh
+				self.waiting(stage, (10, 1, ""), (20, 2, "priority:high"))
+				self.assertEqual("20", self.next_pr(stage)[1])
+
+	def test_a_low_priority_pr_comes_after_a_normal_one_even_when_older(self):
+		self.waiting("review", (10, 1, "priority:low"), (20, 2, ""))
+		self.assertEqual("20", self.next_pr("review")[1])
+
+	def test_within_the_same_priority_the_oldest_pr_comes_first(self):
+		self.waiting("review", (10, 1, "priority:high"), (20, 2, "priority:high"), (30, 3, ""))
+		self.assertEqual("10", self.next_pr("review")[1])
+
+	def test_a_label_changed_after_the_pr_was_opened_counts(self):
+		self.waiting("review", (10, 1, ""), (20, 2, ""))
+		self.gh.items[2]["labels"].append("priority:high")
+		self.assertEqual("20", self.next_pr("review")[1])
+
+	def test_a_pr_with_no_issue_or_an_unreadable_one_counts_as_normal(self):
+		self.gh.add_pr(number=10, labels=["factory:review"], branch="owner/hand-made", body="no mark")
+		self.gh.add_pr(number=11, labels=["factory:review"], branch="factory/9-gone")  # no issue #9
+		self.waiting("review", (20, 2, "priority:low"))
+		self.assertEqual("10", self.next_pr("review")[1])
+		self.gh.items[10]["state"] = "closed"
+		self.assertEqual("11", self.next_pr("review")[1])
+
+	def test_a_pr_with_no_issue_waits_behind_a_newer_high_priority_one_but_not_behind_a_newer_normal_one(self):
+		for priority, first in (("priority:high", "20"), ("", "10")):
+			with self.subTest(priority=priority):
+				self.rig.reset()
+				self.gh = self.rig.gh
+				self.gh.add_pr(number=10, labels=["factory:review"], branch="owner/hand-made", body="no mark")
+				self.waiting("review", (20, 2, priority))
+				self.assertEqual(first, self.next_pr("review")[1])
+
+	def test_the_priority_of_an_issue_someone_else_filed_counts(self):
+		self.waiting("review", (10, 1, ""), (20, 2, "priority:high"))
+		self.gh.items[2]["user"] = "stranger"
+		self.assertEqual("20", self.next_pr("review")[1])
+
+	def test_issues_that_cannot_be_read_stop_nothing_and_leave_the_oldest_first(self):
+		self.waiting("review", (10, 1, ""), (20, 2, "priority:high"))
+		self.gh.fail("GET", "/issues")
+		self.assertEqual((0, "10"), self.next_pr("review"))
+
+	def test_the_issues_are_read_in_one_query_whatever_the_number_of_prs(self):
+		self.waiting("review", (10, 1, ""), (20, 2, "priority:high"), (30, 3, "priority:low"))
+		self.next_pr("review")
+		self.assertEqual(1, len(self.gh.called("GET", "/issues")))
+
+	def test_a_single_waiting_pr_needs_no_issue_read(self):
+		self.waiting("review", (10, 1, "priority:high"))
+		self.assertEqual("10", self.next_pr("review")[1])
+		self.assertEqual([], self.gh.called("GET", "/issues"))
+
+	def test_the_pr_lent_the_mouse_still_comes_first_in_qa(self):
+		self.waiting("qa", (10, 1, ""), flags=("qa:mouse-ok",))
+		self.waiting("qa", (20, 2, "priority:high"))
+		self.assertEqual("10", self.next_pr("qa")[1])
 
 	def test_a_closed_pr_is_not_taken(self):
 		self.gh.add_pr(number=4, labels=["factory:approved"], state="closed")

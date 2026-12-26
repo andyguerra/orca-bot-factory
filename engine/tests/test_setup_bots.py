@@ -70,7 +70,7 @@ class NhipModeTest(SetupCase):
 		self.assertIn("in Vietnamese: what happened, since when, what to do", p)
 		self.assertIn("/nhip/error.log", p)
 		self.assertIn(f"`git -C {self.M} branch --show-current`", p)
-		self.assertIn(self.launcher, p)
+		self.assertIn(f"First run `{self.launcher} raise-owed`", p)
 		for syntax in ("$(", "${", "&&", "|"):
 			self.assertNotIn(syntax, p)
 
@@ -149,6 +149,17 @@ class StationsModeTest(SetupCase):
 		finally:
 			table.write_text(TABLE, encoding="utf-8", newline="\n")
 		self.assertEqual(f'"{self.launcher}" next-pr approved', self.orca.created[0]["precheck"])
+
+	def test_a_script_station_gets_no_automation_and_loses_an_old_one(self):
+		table = self.repo.factory / "stations.tsv"
+		self.addCleanup(table.write_text, TABLE, encoding="utf-8", newline="\n")
+		table.write_text(TABLE.replace("sonnet:sonnet\tlow", "script:-\t-").replace("only run factory digest", "digest"), encoding="utf-8", newline="\n")
+		self.orca.listing = {"result": {"automations": [{"id": "o3", "name": "acme-app · Digest"}]}}
+		self.run_setup(self.ctx('FACTORY_SCHEDULER="stations"\n'))
+		self.assertEqual(["acme-app · QA", "acme-app · QA (Opus fallback)"], [c["name"] for c in self.orca.created])
+		self.assertEqual(["o3"], self.orca.removed)
+		self.assertIn("no automation for acme-app · Digest: a script station runs only under the Nhịp scheduler "
+			"(FACTORY_SCHEDULER=nhip); until then run `factory digest` yourself", self.said)
 
 	def test_an_effort_cell_with_a_rework_value_uses_its_first_value(self):
 		"""#155: no job is known when the automation is made"""
