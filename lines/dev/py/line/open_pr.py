@@ -56,8 +56,8 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Pa
 	else:
 		pr = forge.open(branch, worktree.base(ctx), item.title, body, item.id, [f"builder:{lane}"])
 	size = lanes.size_of(item.flags)
-	if size:
-		forge.set_flags(pr, add=[size])
+	# The lane again: forge.open labels in a second request, and a PR it failed on would never come back for rework (#18).
+	forge.set_flags(pr, add=[f"builder:{lane}", *([size] if size else [])])
 	forge.set_stage(pr, "review")
 	tracker.set_stage(item.id, "review")
 	runlog.append(ctx, f"builder-{lane}", f"pr#{pr}", "opened")

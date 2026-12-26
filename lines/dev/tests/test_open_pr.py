@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 from factory.errors import Die, Usage
+from factory.ports import Refused
 from line import changelog, open_pr, worktree
 from linerig import BuilderRig
 
@@ -123,6 +124,16 @@ class OpenPrTest(unittest.TestCase):
 		self.assertEqual({"factory:review", "builder:sonnet", "size:S"}, self.gh.labels(8))
 		self.assertEqual([], self.gh.called("POST", "pulls"))
 		self.assertEqual(1, sum(it["pr"] for it in self.gh.items.values()))
+
+	def test_a_rerun_after_the_label_call_failed_puts_the_lane_on_the_PR(self):
+		"""#18: without it a rework of the PR reaches no builder, and verdict reads its lane as opus."""
+		self.gh.fail("POST", "issues/8/labels", 502, times=1)
+		with self.assertRaises(Refused):
+			self.open()
+		self.assertEqual((True, set()), (self.gh.items[8]["pr"], self.gh.labels(8)))
+		self.assertEqual("8", self.open())
+		self.assertEqual({"factory:review", "builder:sonnet", "size:S"}, self.gh.labels(8))
+		self.assertEqual(1, len(self.gh.called("POST", "pulls")))
 
 	def body(self, lane: str = "sonnet") -> str:
 		return (f"Closes #7\n\nAdds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\n\n---\nBuilder·{lane} · gate "
