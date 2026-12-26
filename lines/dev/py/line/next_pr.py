@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from factory import workspace
+from factory import runlog, workspace
 from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import Change, Forge, Priority, Tracker, Unverified, branch_item, change_queue_key
@@ -22,15 +22,17 @@ def _sized(changes: list[Change], size: str) -> list[Change]:
 	return changes
 
 
-def in_queue_order(tracker: Tracker, changes: list[Change]) -> list[Change]:
+def in_queue_order(ctx: Context, station: str, tracker: Tracker, changes: list[Change]) -> list[Change]:
 	"""The changes in the order builders take items (`change_queue_key`), by the priority their item has now. All open items
-	are read in one query. A change with no item, or whose item is not open or cannot be read, counts as normal."""
+	are read in one query. A change with no item, or whose item is not open, counts as normal. When the items cannot be read
+	all do, and `station` logs why: a precheck's stderr is thrown away."""
 	if len(changes) < 2:
 		return changes
 	try:
 		priority = {i.id: i.priority for i in tracker.query(trusted_only=False)}
 	except Unverified as e:
 		print(f"factory: {e}", file=sys.stderr)
+		runlog.append(ctx, station, "-", "priority-error", "0", f"oldest first, priorities unknown: {e}")
 		priority = {}
 	return sorted(changes, key=lambda c: change_queue_key(c, priority.get(branch_item(c.branch) or c.item, Priority.NORMAL)))
 
@@ -42,7 +44,7 @@ def pick(ctx: Context, tracker: Tracker, forge: Forge, stage: str, size: str = "
 		lent = _sized([c for c in forge.query(None, ["qa:mouse-ok"]) if mouse.mouse_ready(c)], size)
 		if lent:
 			return lent[0]
-	found = in_queue_order(tracker, _sized(forge.query(stage), size))
+	found = in_queue_order(ctx, _STATION.get(stage, "shipper"), tracker, _sized(forge.query(stage), size))
 	return found[0] if found else None
 
 

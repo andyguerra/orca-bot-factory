@@ -7,6 +7,7 @@ behind a label change. A stage is the label `factory:<stage>` for a stage of FAC
 from __future__ import annotations
 
 import functools
+import http.client
 import json
 import os
 import re
@@ -84,9 +85,11 @@ class Client:
 
 	def __init__(self, token: Callable[[], str] = default_token, transport: Transport = urllib_transport, api: str = API):
 		self._token, self._transport, self.api = token, transport, api
+		self.last = ""  # the newest request, for the message when its answer can't be understood
 
 	def call(self, method: str, path: str, body: Any = None) -> Response:
 		"""One request; any HTTP status comes back as a Response. A missing token or a dead network raises ApiError."""
+		self.last = f"{method} {path}"
 		url = path if path.startswith("http") else f"{self.api}/{path}"
 		headers = {"Authorization": f"Bearer {self._token()}", "Accept": "application/vnd.github+json",
 			"X-GitHub-Api-Version": "2022-11-28", "User-Agent": "orca-bot-factory"}
@@ -131,20 +134,27 @@ def _reason(r: Response) -> str:
 		return ""
 
 
-def _guard(raises: type[Exception]):
+# What an answer that is cut off, is not JSON or lacks a field raises while it is read.
+_NOT_UNDERSTOOD = (http.client.HTTPException, ValueError, LookupError, TypeError, AttributeError)
+
+
+def _guard(raises: type[Exception], unclear: tuple[type[Exception], ...] = ()):
 	def deco(fn):
 		@functools.wraps(fn)
-		def inner(*a, **kw):
+		def inner(self, *a, **kw):
 			try:
-				return fn(*a, **kw)
+				return fn(self, *a, **kw)
 			except ApiError as e:
 				raise raises(str(e)) from e
+			except unclear as e:  # the error's own name and text stay, so a mistake in our code still shows
+				raise raises(f"{self.c.last}: could not understand the answer: {type(e).__name__}: {' '.join(str(e).split())}") from e
 		return inner
 	return deco
 
 
-reads = _guard(Unverified)  # an adapter method that reads: whatever the API fails at, the answer is unknown
+reads = _guard(Unverified, _NOT_UNDERSTOOD)  # an adapter method that reads: whatever the API fails at, the answer is unknown
 writes = _guard(Refused)    # one that changes something: whatever it fails at, assume nothing changed
+merges = _guard(Unverified)  # a merge that fails may have happened; like `writes`, it leaves an answer it can't understand alone
 
 
 @dataclass(frozen=True)
@@ -443,7 +453,7 @@ class GitHubForge(_Repo):
 			return CheckState.NONE
 		return _STATUS.get(max(mine, key=lambda s: (s["created_at"], s["id"]))["state"], CheckState.NONE)
 
-	@reads
+	@merges
 	def merge(self, id, expected_sha: str) -> MergeResult:
 		"""Squash-merge only `expected_sha`: GitHub answers 409 when the head moved and 405 when it cannot merge it. Then delete the branch."""
 		pr = self.c.json("GET", f"{self.base}/pulls/{id}")

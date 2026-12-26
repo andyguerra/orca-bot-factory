@@ -3,6 +3,7 @@ Also the token, the settings and the choice of adapter (factory.trackers)."""
 from __future__ import annotations
 
 import dataclasses
+import http.client
 import json
 import os
 import unittest
@@ -12,7 +13,7 @@ from factory import github, trackers
 from factory.config import Config
 from factory.errors import Die
 from factory.ports import CheckState, MergeResult, Priority, Refused, Unverified, item_in
-from fakegithub import Rig
+from fakegithub import Rig, cut_off, no_user, not_json
 
 SHA = "a" * 40
 
@@ -138,6 +139,27 @@ class QueryTest(GitHubCase):
 			self.tracker.query("ready")
 		with self.assertRaises(Unverified):
 			self.forge.get("1")
+
+	def test_an_answer_that_cannot_be_understood_is_unverified_and_names_the_request_and_the_error(self):
+		self.gh.add_issue(number=1)
+		for how, error in ((not_json, "JSONDecodeError: Expecting value"), (no_user, "KeyError: 'user'"), (cut_off, "IncompleteRead")):
+			with self.subTest(how=how.__name__):
+				self.gh.spoil("GET", "issues", how)
+				with self.assertRaises(Unverified) as got:
+					self.tracker.query()
+				self.assertIn("GET repos/acme/app/issues?state=open", str(got.exception))
+				self.assertIn(error, str(got.exception))
+				self.assertNotIn("\n", str(got.exception))
+
+	def test_a_write_whose_answer_cannot_be_understood_is_not_called_refused(self):
+		"""It may have happened: `Refused` would say nothing changed. A merge is a write too."""
+		self.gh.spoil("POST", "issues", not_json)
+		with self.assertRaises(json.JSONDecodeError):
+			self.tracker.create("T", "B", [])
+		n = self.gh.add_pr(sha=SHA)
+		self.gh.spoil("PUT", f"pulls/{n}/merge", cut_off)
+		with self.assertRaises(http.client.IncompleteRead):
+			self.forge.merge(str(n), SHA)
 
 
 class SetStageTest(GitHubCase):
