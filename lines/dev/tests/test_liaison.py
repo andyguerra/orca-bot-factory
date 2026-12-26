@@ -71,6 +71,14 @@ class FeedTest(LiaisonCase):
 			"labels": ["builder:opus", "size:S"], "url": "https://github.com/acme/app/pull/5"}, shipped)
 		self.assertEqual([{"number": "5", "qa": QA}], f["qa_reports"])
 
+	def test_the_QA_report_is_the_factorys_own(self):
+		"""GHSA-fgpg-4wf3-gv5w"""
+		self.mark()
+		self.merged(5)
+		self.gh.add_comment(5, QA)
+		self.gh.add_comment(5, QA.replace("Looks good.", "Something else."), author="visitor")
+		self.assertEqual([{"number": "5", "qa": QA}], self.feed()["qa_reports"])
+
 	def test_a_merged_change_without_a_QA_verdict_has_an_empty_report(self):
 		self.mark()
 		self.merged(5)

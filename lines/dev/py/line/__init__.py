@@ -10,11 +10,12 @@ from factory.cli import FACTORY_DIR
 from factory.errors import Die
 from factory.ports import Refused, Unverified
 
-from . import (claim, digest, escalate, gate, gitleaks, has_liaison, has_medic, has_qa_batch, has_work, liaison_feed, liaison_post, mouse,
-	next_pr, open_pr, post, propose, ship, still_mine, verdict, where)
+from . import (claim, comments, digest, escalate, gate, gitleaks, has_liaison, has_medic, has_qa_batch, has_work, liaison_feed,
+	liaison_post, mouse, next_pr, open_pr, post, propose, ship, still_mine, verdict, where)
 
 USAGE = """dev line:
   claim <lane>                                      take work for builder lane opus|sonnet: prints MODE, ISSUE, PR and BRANCH lines
+  comments [pr] <id>                                print the comments a run acts on, of an item or (pr) a PR: the factory's and the owner's
   digest                                            post the daily digest on the digest thread and print it
   escalate <item> "<reason>" [pr]                   hand builder:sonnet's work to builder:opus
   gate                                              scan for secrets, push, run tools/dev/verify.sh, write the factory/checks status
@@ -62,6 +63,7 @@ def _local(module):
 
 COMMANDS = {
 	"claim": _command(claim),
+	"comments": _command(comments),
 	"digest": _command(digest),
 	"escalate": _command(escalate),
 	"gate": _command(gate),

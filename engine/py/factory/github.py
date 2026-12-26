@@ -123,6 +123,17 @@ class Client:
 	def all(self, path: str) -> list:
 		return [x for page in self.pages(path) for x in page]
 
+	@functools.cached_property
+	def login(self) -> str:
+		"""The account the token belongs to, asked once; a failure is not kept, so the next read asks again."""
+		try:
+			login = self.json("GET", "user").get("login")
+		except ApiError as e:
+			raise ApiError(f"could not read the account the factory runs as: {e}", e.status) from e
+		if not login:
+			raise ApiError("could not read the account the factory runs as: GET user names no login")
+		return login
+
 
 def _reason(r: Response) -> str:
 	try:
@@ -243,7 +254,8 @@ class _Repo:
 	@reads
 	def comments(self, id, since: str | None = None) -> list[Comment]:
 		q = f"?per_page=100" + (f"&since={urllib.parse.quote(since)}" if since else "")
-		return [Comment(c["user"]["login"], c["body"] or "", c["created_at"], c["html_url"])
+		trusted = {self.c.login.lower(), self.s.owner.lower()}
+		return [Comment(c["user"]["login"], c["body"] or "", c["created_at"], c["html_url"], c["user"]["login"].lower() in trusted)
 			for c in self.c.all(f"{self.base}/issues/{id}/comments{q}")]
 
 

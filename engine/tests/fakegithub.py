@@ -147,6 +147,8 @@ class FakeGitHub:
 		segs = [urllib.parse.unquote(s) for s in path.strip("/").split("/")]
 		if segs == ["graphql"] and method == "POST":
 			return self._graphql(body)
+		if segs == ["user"] and method == "GET":
+			return 200, {}, {"login": self.actor}
 		if segs[:3] != ["repos", *self.repo.split("/")]:
 			return 404, {}, {"message": "Not Found"}
 		route = segs[3:]
