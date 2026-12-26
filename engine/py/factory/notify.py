@@ -9,7 +9,8 @@ import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from . import orca as orcas
+from . import orca as orcas, owed
+from .context import Context
 from .errors import Usage
 from .ports import Change, Tracker, Unverified, branch_item
 
@@ -51,18 +52,24 @@ def run(args: list[str], platform: str = sys.platform, runner=subprocess.run) ->
 	return 0
 
 
-def needs_human(number: str, reason: str, runner=None, *, link: str = "", title: str = "", orca=None) -> None:
-	"""The alert for a move to needs-human. Every engine move to needs-human sends it itself, so no bot has to remember.
-	With the work's `link`, the calling bot's card in Orca also gets the Needs you flag, which stays until the owner
-	answers (#41)."""
+def needs_human(ctx: Context, ref: str, number: str, reason: str, runner=None, *, link: str = "", title: str = "", orca=None) -> None:
+	"""The alert for a move of `ref` (pr#<id> or issue#<id>) to needs-human. Every engine move to needs-human sends it
+	itself, so no bot has to remember. With the work's `link`, the calling bot's card in Orca also gets the Needs you flag,
+	which stays until the owner answers (#41); a flag Orca does not take, as from a command outside a bot's chat, is owed
+	(owed.py)."""
 	reason = reason or "(no reason given)"
 	run([f"needs-human: #{number}", reason], runner=runner or subprocess.run)
 	if link:
-		orcas.raise_needs_you(orca or orcas.Orca(), link, title or f"#{number}", reason)
+		title = title or f"#{number}"
+		if orcas.raise_needs_you(orca or orcas.Orca(), link, title, reason):
+			owed.drop(ctx, link)
+		else:
+			owed.owe(ctx, ref, link, title, reason)
 
 
-def left_needs_human(link: str, stage: str, orca=None) -> None:
-	"""The work at `link` moved out of needs-human to `stage`: take its Needs you flag down."""
+def left_needs_human(ctx: Context, link: str, stage: str, orca=None) -> None:
+	"""The work at `link` moved out of needs-human to `stage`: take its Needs you flag down, owed or raised."""
+	owed.drop(ctx, link)
 	orcas.close_needs_you(orca or orcas.Orca(), link, stage)
 
 

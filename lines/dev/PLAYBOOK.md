@@ -27,7 +27,7 @@ Bots live in `~/.orca/bots/<name>` and work for every project. A bot's SOUL.md d
 | Dinesh | Builder | `builder-opus` (size:M/UI), `builder-sonnet` (size:S) | Claude Opus / Claude Sonnet |
 | Gilfoyle | Reviewer: code review, weekly security | `reviewer`, `security` | Claude Fable 5.2 → GPT (Codex gpt-6.2-astra) → Opus |
 | Big Head | QA | `qa` | GPT (Codex gpt-6.2-sol) → Sonnet |
-| Laurie | Release and operations: ship, release, digest, incidents, pipeline improvement | `shipper`, `medic`, `improver` | Claude Sonnet/Opus, Codex gpt-6.2-sol (medic) |
+| Laurie | Release and operations: release, incidents, pipeline improvement | `shipper`, `medic`, `improver` | Claude Sonnet/Opus, Codex gpt-6.2-sol (medic) |
 | Jared | Dev ↔ Marketing | `jared` | Claude Sonnet |
 
 **Model routing** (by label and by outcome, never guessed up front):
@@ -37,7 +37,7 @@ Bots live in `~/.orca/bots/<name>` and work for every project. A bot's SOUL.md d
 - **When a model hits its limit**, `factory tick` runs the next model in the station's chain (`factory/stations.tsv`). QA deliberately uses a different model family from the Builder so they do not share blind spots.
 - Laurie watches the `routed:escalated` rate in the weekly improvement run: high means Monica is giving Sonnet work that is too hard; near zero means more work could move to Sonnet.
 
-**Scheduled runs:** every station's schedule, model chain and precheck is one row of [`factory/stations.tsv`](stations.tsv); after editing it, rerun `factory setup-bots`. One automation, "<project> · Nhịp", runs `factory tick` every 5 minutes and dispatches each station run (`factory/py/factory/tick.py`). To pause it: turn Nhịp off in Orca, or `touch $STATE/nhip/paused`. A station run's prompt names only the project and the station and points to [`RUN.md`](RUN.md); all instructions live in the repo.
+**Scheduled runs:** every station's schedule, model chain and precheck is one row of [`factory/stations.tsv`](stations.tsv); after editing it, rerun `factory setup-bots`. One automation, "<project> · Nhịp", runs `factory tick` every 5 minutes and dispatches each station run (`factory/py/factory/tick.py`); a station whose chain is `script:-` is a plain `factory` command the tick starts itself. To pause it: turn Nhịp off in Orca, or `touch $STATE/nhip/paused`. A station run's prompt names only the project and the station and points to [`RUN.md`](RUN.md); all instructions live in the repo.
 **Calling each other:** `orca orchestration send --to bot:<Name> --type handoff|question|status --subject … --body …`. Monica calls Gavin and Richard per the Navigator section; Gavin calls Erlich and Richard.
 **Adding a project:** run `install.sh` in that repo, edit `factory/config.sh`, rewrite `factory/roles/*.md` for the project, run `setup-github.sh`, `factory setup-gitleaks` (once per clone) and `factory setup-bots`.
 **Discussion: there is no shared chat room** (one long shared session re-reads its whole history every turn). Only two things need discussion, both one-to-one through `orca orchestration send` (`--type question`), two rounds at most, with the result written in the issue: **UI/UX** is Gavin ↔ Erlich, Erlich decides; **system design** is Gavin ↔ Richard, Richard decides. Product, scope and priority: one question to Monica, no discussion. A chat does not fall back to another model the way automations do: when the model is limited, switch models in the chat box. No decision may live only in chat: an idea becomes a `factory:idea` issue, a decision is written in the issue or in `docs/`.
@@ -179,13 +179,15 @@ One real-use run for all the small work in the `qa:batch` queue, on the latest `
 
 ## Shipper · Laurie · `shipper`
 
+`factory ship` and `factory digest` are script stations (chain `script:-` in `factory/stations.tsv`): the scheduler runs them itself, with no bot, model or chat. Their output is in `$STATE/nhip/ship.log` and `digest.log`; one that fails wakes the Medic.
+
 - At :25 and :55: `factory ship` (merges a PR only when its HEAD is the commit QA's last `pass` names and review's last `pass` covers, or review's alone with `qa:skip`; clean merges of main on top of a passed commit keep its pass, and the gate is green on that HEAD; `factory/py/line/ship.py`).
 - 21:00 every day: `factory digest` (posts the digest to the digest issue).
-- 21:30 every day: `factory/bin/release.sh` runs `FACTORY_RELEASE` (`factory/config.sh`); empty means no release (`factory/roles/shipper.md`).
+- 21:30 every day, a run of Laurie's: `factory/bin/release.sh` runs `FACTORY_RELEASE` (`factory/config.sh`); empty means no release (`factory/roles/shipper.md`).
 
 ## Medic · Laurie · `medic`
 
-A blocked merge (conflict), a failed release, a broken Nhịp (new lines in `$STATE/nhip/error.log`, or `lease-ttl`/`lease-unstarted`/`lease-ended` entries of `station=nhip` in `runs.jsonl`; also `$STATE/nhip/last` and the `<key>.lease` files). Stop the bleeding first: **merge** `origin/main` into the PR branch (`git merge`, not rebase) and rerun the gate. A clean merge (done by git, no hand edits) keeps the PR's stage and verdicts; `factory ship` accepts it. Conflicts fixed by hand, a rebase, or extra commits: send the PR back to `review`. Or file an issue describing the release failure with `factory propose`. No large fixes. When done: `date -u +%Y-%m-%dT%H:%M:%SZ > $STATE/medic-last`.
+A blocked merge (conflict), a failed release, a broken Nhịp (new lines in `$STATE/nhip/error.log`, or `lease-ttl`/`lease-unstarted`/`lease-ended` entries of `station=nhip` in `runs.jsonl`; also `$STATE/nhip/last` and the `<key>.lease` files), a script station that failed (`failed` entries of `station=nhip`: the note says why, `$STATE/nhip/<key>.log` has the output). `factory start medic` also raises, on your card, the Needs you flags that a scheduled command owes (Orca takes them only from a bot's chat). Stop the bleeding first: **merge** `origin/main` into the PR branch (`git merge`, not rebase) and rerun the gate. A clean merge (done by git, no hand edits) keeps the PR's stage and verdicts; `factory ship` accepts it. Conflicts fixed by hand, a rebase, or extra commits: send the PR back to `review`. Or file an issue describing the release failure with `factory propose`. No large fixes. When done: `date -u +%Y-%m-%dT%H:%M:%SZ > $STATE/medic-last`.
 
 ## Security · Gilfoyle · `security`
 

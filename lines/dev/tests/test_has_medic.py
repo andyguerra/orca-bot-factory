@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timezone
 
-from factory import runlog
+from factory import owed, runlog
 from factory.errors import Usage
 from fakegithub import Rig
 from line import has_medic
@@ -65,8 +65,8 @@ class HasMedicTest(unittest.TestCase):
 		self.log("release", "fail")
 		self.assertEqual(0, self.medic())
 
-	def test_a_lease_released_for_its_TTL_or_a_run_that_never_started_needs_the_medic(self):
-		for result in ("lease-ttl", "lease-unstarted", "lease-ended"):
+	def test_a_failed_script_station_or_a_lease_the_tick_released_needs_the_medic(self):
+		for result in ("failed", "lease-ttl", "lease-unstarted", "lease-ended"):
 			self.rig.reset()
 			self.log("nhip", result)
 			self.assertEqual(0, self.medic(), result)
@@ -101,6 +101,10 @@ class HasMedicTest(unittest.TestCase):
 	def test_an_old_error_line_does_not(self):
 		self.mark()
 		self.error_log("2023-11-14T09:30:00Z factory tick failed midway\n")
+		self.assertEqual(1, self.medic())
+
+	def test_the_alarm_for_an_owed_flag_does_not(self):
+		self.error_log(f"2023-11-14T10:30:00Z alarm: {owed.ALARM} https://github.com/acme/app/pull/7 waits\n")
 		self.assertEqual(1, self.medic())
 
 	def test_a_line_without_a_time_never_counts(self):
