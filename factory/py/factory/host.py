@@ -76,10 +76,28 @@ def git(repo: str | Path, *args: str, check: bool = False) -> subprocess.Complet
 
 
 def write_atomic(path: Path, text: str) -> None:
-	"""Write a whole file so a reader never sees half of it: a temporary file, then a rename over the old one."""
+	"""Write a whole file so a reader never sees half of it: a temporary file, then a rename over the old one. Windows refuses
+	the rename while another process (a virus scanner, an indexer) has the old file open: try again for up to 2 seconds. The
+	longest refusal measured was 36 ms (#105)."""
 	tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
 	tmp.write_text(text, encoding="utf-8", newline="\n")
-	os.replace(tmp, path)
+	deadline = time.monotonic() + 2
+	while True:
+		try:
+			os.replace(tmp, path)
+			return
+		except PermissionError:
+			if not WINDOWS or time.monotonic() >= deadline:
+				raise
+			time.sleep(0.01)
+
+
+def append_line(path: Path, text: str) -> None:
+	"""Append `text` to a log file under a lock on `<path>.lock`: on Windows an append is two steps (seek to the end, then
+	write), so two writers at once can overwrite each other's line. If the lock stays busy for 5 seconds, write anyway."""
+	with lock(path.with_name(path.name + ".lock"), wait=5):
+		with open(path, "a", encoding="utf-8", newline="\n") as f:
+			f.write(text)
 
 
 @contextlib.contextmanager

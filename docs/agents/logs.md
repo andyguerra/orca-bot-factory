@@ -12,8 +12,10 @@ The empty `runs.jsonl.lock`, `errors.log.lock` and `error.log.lock` beside three
 | Errors the Medic reads | `<state>/logs/errors.log` | UTC, `2026-12-14T15:09:31Z` at the line's start |
 | Gate output | `<state>/logs/gate-<sha12>.log`; a failure is also kept as `gate-<sha12>-fail-<time>.log` | UTC in the failure file's name, `20261214T142419Z` |
 | Scheduler (Nhịp) | `<state>/nhip/last` and `<station>.slot`: epoch seconds; `<station>.lease`: JSON, its fields in `engine/py/factory/lease.py`; `error.log`: tick errors | UTC: epoch, `2026-12-14T15:09:31Z` in `error.log` |
+| What a script station's command printed (ship, digest: no chat, no model) | `<state>/nhip/<station>.log`, every run appended after a `--- <time> factory <command>` line; a failure is also a `failed` line of station `nhip` in the run log | UTC, `2026-12-24T12:25:00Z` on that line |
+| Needs you flags no bot's chat has raised yet | `<state>/owed-flags/*.json` (`engine/py/factory/owed.py`) | epoch seconds (UTC) |
 | Issue and PR labels, comments, checks | GitHub (`gh issue view -R <repo>`, `gh pr view`) | UTC |
-| A run's Orca chat | `orca agent show orca_session_id:<id> --json` (state, title, last reply, `updatedAt`), `orca agent read <id>` | epoch milliseconds (UTC) |
+| A run's Orca chat (ship and digest have none) | `orca agent show orca_session_id:<id> --json` (state, title, last reply, `updatedAt`), `orca agent read <id>` | epoch milliseconds (UTC) |
 | A dispatch's automation run | `orca automations runs --id <automation id> --json` (`chatSessionId`); the one-off automation is gone soon after its run | epoch milliseconds (UTC) |
 | Orca's own trace | `%APPDATA%\orca\logs\main.trace.ndjson`, one span per line | `startTimeUnixNano`, epoch nanoseconds (UTC) |
 | A bot's transcripts | `~/.claude/projects/C--Users-<user>--orca-bots-<bot>/*.jsonl` | UTC, `2026-12-15T11:02:17.123Z` |

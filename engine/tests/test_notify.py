@@ -81,12 +81,12 @@ class RunTest(unittest.TestCase):
 
 	def test_needs_human_titles_the_alert_with_the_number_and_says_the_reason(self):
 		runner = Runner()
-		notify.needs_human("29", "gate failed 3 times: lint", runner)
+		notify.needs_human(None, "issue#29", "29", "gate failed 3 times: lint", runner)
 		self.assertEqual(runner.calls, [notify.call(sys.platform, "needs-human: #29", "gate failed 3 times: lint")])
 
 	def test_needs_human_never_raises(self):
 		with contextlib.redirect_stderr(io.StringIO()):
-			notify.needs_human("29", "", Runner(error=OSError("gone")))
+			notify.needs_human(None, "issue#29", "29", "", Runner(error=OSError("gone")))
 
 	def test_needs_a_title_and_a_text(self):
 		with self.assertRaises(Usage):

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import datetime
+import sys
 from pathlib import Path
 from typing import Callable
 
@@ -27,7 +28,8 @@ def status(ctx: Context, orca: Orca) -> dict:
 	automations = None
 	try:
 		listing = orca.automations() if main else None
-	except OSError:  # no orca on this machine
+	except OSError as e:
+		print(f"factory: status: could not run Orca: {e}", file=sys.stderr)
 		listing = None
 	if listing is not None:
 		found = {o["name"]: o for o in walk(listing) if isinstance(o.get("name"), str) and o.get("id") is not None}
@@ -67,9 +69,10 @@ def resume(ctx: Context) -> None:
 
 
 def check_stations(path: Path, bin_dir: Path, find_command: Callable[[str], object]) -> list[str]:
-	"""stations.check with the precheck lookup the scheduler uses: `factory <command>` or a script in factory/bin."""
+	"""stations.check with the lookups the scheduler uses: a precheck is `factory <command>` or a script in factory/bin, a
+	script station's task a factory command."""
 	def known(words: tuple[str, ...]) -> bool:
 		if words[0] == "factory":
 			return len(words) > 1 and find_command(words[1]) is not None
 		return (bin_dir / words[0]).is_file()
-	return stations.check(path, known)
+	return stations.check(path, known, lambda name: find_command(name) is not None)

@@ -14,7 +14,7 @@ import traceback
 import unittest
 from pathlib import Path
 
-from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, runlog, setup_bots, stage, status, tick, workspace
+from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, owed, runlog, script_station, setup_bots, stage, status, tick, workspace
 from .config import Config
 from .errors import Die, Usage
 from .orca import Orca
@@ -35,7 +35,9 @@ USAGE = """usage: factory <command> [arguments]
   log-run <station> <ref> <result> [rounds] [note]   append one line to the run log
   notify "<title>" "<text>"                         a desktop alert with sound for the owner (never fails the caller)
   pause                                             pause the Nhịp scheduler (nhip mode only); resume undoes it
+  raise-owed                                        raise the Needs you flags a command outside a bot's chat could not (run from a bot's chat)
   resume                                            resume the Nhịp scheduler after pause
+  run-script <key>:<at> <minutes> <command>...      the scheduler's own: run a script station's command, log a failure, release its lease
   setup-bots                                        create or update the Orca automation that runs the scheduler (FACTORY_SCHEDULER)
   stage issue|pr <id> <stage> [reason]              move an item or a change to a stage; the reason is commented and logged
   start <station> [<key>:<at>]                      make this run's worktree; print WORKTREE=<path> and the brief
@@ -202,8 +204,18 @@ def _start(args: list[str]) -> int:
 	"""RUN.md step 1: the run's worktree and everything the station must read."""
 	if not 1 <= len(args) <= 2:
 		raise Usage("start <station> [<key>:<at>]")
-	workspace.start(context.load(FACTORY_DIR), args[0], args[1] if len(args) > 1 else None)
+	ctx = context.load(FACTORY_DIR)
+	workspace.start(ctx, args[0], args[1] if len(args) > 1 else None)
+	if args[0] == "medic" and owed.flags(ctx):  # its chat can write items; the plain command that owed the flag could not
+		try:
+			_ported(owed)([])
+		except Exception as e:  # the run has its workspace and goes on; the flags stay owed
+			ctx.log_error(f"factory start: could not raise the owed flags: {type(e).__name__}: {e}")
 	return 0
+
+
+def _run_script(args: list[str]) -> int:
+	return script_station.run(context.load(FACTORY_DIR), _find, args)
 
 
 def _cleanup(args: list[str]) -> int:
@@ -251,7 +263,8 @@ def _test(args: list[str]) -> int:
 
 COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "has-improve": _ported(has_improve),
 	"has-orca-news": _has_orca_news, "improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
-	"log-error": _log_error, "log-run": _log_run, "notify": notify.run, "pause": _pause(False), "resume": _pause(True), "setup-bots": _setup_bots,
+	"log-error": _log_error, "log-run": _log_run, "notify": notify.run, "pause": _pause(False),
+	"raise-owed": _ported(owed), "resume": _pause(True), "run-script": _run_script, "setup-bots": _setup_bots,
 	"stage": _ported(stage), "start": _start, "stations": _stations, "status": _status, "test": _test, "tick": _tick}
 
 
