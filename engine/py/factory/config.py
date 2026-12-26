@@ -26,7 +26,7 @@ from .errors import Die
 
 _LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 _EXPAND = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
-_DECLARED = re.compile(r"^(?:# ?(?=[A-Z_]+<))?([A-Z_]+(?:<[A-Z]+>)?)=(.*)$")  # a list line; commented only for a <PATTERN>
+_DECLARED = re.compile(r"^(?:# ?(?=[A-Z_]+<))?([A-Z_]+(?:<[A-Z]+>)?)=(.*)$")
 _MARK = re.compile(r"^#\s*\[(address|project|pc|program) (text|number|durations|one-of:[^\s,\]]+)(, may be empty)?\]")
 
 
@@ -45,7 +45,6 @@ class BadLine(ValueError):
 # --- one line ---
 
 def _value(rest: str, lookup: Callable[[str], "str | None"]) -> tuple[str, str]:
-	"""The value at the start of `rest` (what follows KEY=) and the comment behind it."""
 	def one(m: re.Match) -> str:
 		name = m.group(1) or m.group(3)
 		got = lookup(name)
@@ -86,11 +85,11 @@ def _lines(text: str) -> Iterator[tuple[int, str]]:
 
 @dataclass(frozen=True)
 class Setting:
-	name: str           # or a pattern: FACTORY_WIP_<LANE>
+	name: str
 	default: str
-	home: str           # address, project, pc or program
-	kind: str           # text, number, durations or one-of:a|b
-	may_be_empty: bool  # an empty value is a value, not a line left blank
+	home: str
+	kind: str
+	may_be_empty: bool
 
 	def problem(self, value: str) -> str:
 		"""Why `value` is not of this setting's kind; "" when it is."""
@@ -157,11 +156,11 @@ class Problem:
 @dataclass
 class Layer:
 	"""One file of a layer, broken or not: what could be read, and what is wrong with the rest."""
-	source: str                                                        # program, project or pc
+	source: str
 	file: Path
-	values: dict[str, tuple[str, int]] = field(default_factory=dict)   # name -> value, line
-	unknown: dict[str, int] = field(default_factory=dict)              # name -> line: not in the list
-	ignored: dict[str, int] = field(default_factory=dict)              # name -> line: may not be set in this layer
+	values: dict[str, tuple[str, int]] = field(default_factory=dict)  # name -> value, line
+	unknown: dict[str, int] = field(default_factory=dict)             # name -> line: not in the list
+	ignored: dict[str, int] = field(default_factory=dict)             # name -> line: may not be set in this layer
 	problems: list[Problem] = field(default_factory=list)
 
 
@@ -211,13 +210,12 @@ def read_layer(source: str, path: Path, catalog: Catalog, below: dict[str, str])
 # --- the owner's folder ---
 
 def home() -> Path:
-	"""The owner's folder. A test points FACTORY_HOME somewhere else, so that it never reads the owner's files."""
+	"""The owner's folder: FACTORY_HOME, or ~/.orca-bot-factory."""
 	return Path(os.environ.get("FACTORY_HOME") or Path.home() / ".orca-bot-factory")
 
 
 def checkout_folder(repo_root: Path, common: Path) -> Path:
-	"""The main checkout's folder, which every worktree of the repository shares: the parent of its .git. A submodule's git
-	folder lies elsewhere and a bare repository has no main checkout, and nobody has checked the factory in either."""
+	"""The main checkout's folder, which every worktree of the repository shares. ConfigError in a submodule or a bare repository."""
 	if common.name != ".git":
 		raise ConfigError(f"{repo_root.as_posix()} is a submodule, or its git folder is bare or lies elsewhere ({common.as_posix()}): "
 			"the factory is not checked there, so it does not run")
@@ -251,7 +249,7 @@ def entries_for(checkout: Path) -> list[Path]:
 @dataclass(frozen=True)
 class Value:
 	text: str
-	source: str        # program, project or pc
+	source: str
 	file: Path
 	line: int | None
 
@@ -260,10 +258,10 @@ class Value:
 class Settings:
 	"""Everything the layers say, broken or not. Commands use config(), which refuses anything broken."""
 	catalog: Catalog
-	program: Path           # the program's list
+	program: Path
 	checkout: Path
-	entry: Path | None      # this project's folder on the PC
-	layers: list[Layer]     # above the program, lowest first
+	entry: Path | None
+	layers: list[Layer]  # above the program, lowest first
 	problems: list[Problem]
 
 	def values(self) -> dict[str, Value]:
@@ -318,7 +316,6 @@ class Config:
 		return int(self.get(name))
 
 	def missing(self) -> list[str]:
-		"""The addresses that have no value."""
 		return [name for name, s in self._catalog.named.items() if s.home == "address" and not self._values.get(name, s.default)]
 
 	def require_addresses(self) -> None:

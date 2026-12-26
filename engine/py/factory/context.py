@@ -12,7 +12,7 @@ from . import config, host
 @dataclass(frozen=True)
 class Place:
 	"""What a command knows without reading any setting. The commands a run needs to finish use only this, so that they work
-	while the settings are broken: lease, log-run, log-error, pause and resume."""
+	while the settings are broken."""
 	factory_dir: Path  # <repo>/factory, the copy this command was started from
 	repo_root: Path    # the checkout or worktree holding that factory/
 	state_dir: Path    # <git common dir>/factory: shared by every worktree, never committed

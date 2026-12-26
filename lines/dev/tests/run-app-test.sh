@@ -7,7 +7,7 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 repo="$tmp/repo"; git init -q "$repo" && cp -R "$src" "$repo/factory"
 state="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/factory"
 gh() { :; }; export -f gh
-export FACTORY_HOME="$tmp/home"   # never the owner's folder
+export FACTORY_HOME="$tmp/home"
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; fails=$((fails+1)); fi; }
 

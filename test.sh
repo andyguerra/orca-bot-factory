@@ -24,7 +24,6 @@ for line in "${lines[@]}"; do
 		elif echo mine >"$template"; "$here/install.sh" --line "$line" --force "$tmp" >/dev/null && [ "$(cat "$template")" = mine ]; then echo "ok   $line/issue template"
 		else echo "FAIL $line/issue template: a second install changed the project's copy"; fail=1; fi
 	fi
-	# An update replaces the program's defaults and keeps the owner's config.sh.
 	echo stale >"$tmp/factory/defaults/config.sh"; echo "# mine" >>"$tmp/factory/config.sh"
 	if "$here/install.sh" --line "$line" "$tmp" >/dev/null && cmp -s "$here/lines/$line/config.sh" "$tmp/factory/defaults/config.sh" &&
 		[ "$(tail -1 "$tmp/factory/config.sh")" = "# mine" ]; then echo "ok   $line/defaults"

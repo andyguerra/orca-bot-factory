@@ -62,7 +62,6 @@ cp "$here"/engine/tests/*.sh "$here"/engine/tests/*.py "$f/tests/" 2>/dev/null |
 # The line's shipped copies, for the tests: they must never read the owner's edited ones (#9).
 for name in config.sh stations.tsv issue-template.md; do [ ! -f "$src/$name" ] || cp "$src/$name" "$f/tests/shipped-$name"; done
 
-# The program's layer of the settings (docs/adr/0002): the line's defaults, never the owner's files.
 rm -rf "$f/defaults" && mkdir "$f/defaults"
 for name in config.sh stations.tsv roles; do [ ! -e "$src/$name" ] || cp -R "$src/$name" "$f/defaults/"; done
 

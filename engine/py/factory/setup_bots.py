@@ -45,7 +45,7 @@ def alarm_prompt(project: str, main: str, state: str, launcher: str, language: s
 	return (f"Nhịp alarm run ({project}). Read the last 20 lines of {state}/nhip/error.log if it exists "
 		f"(PowerShell: Get-Content -Tail 20; elsewhere: tail -n 20); if not, report \"the Nhịp precheck could not run\", "
 		f"with the output of `git -C {main} branch --show-current` and the path to {launcher}. "
-		f"Send the owner 3 lines in {language or 'English'}: what happened, since when, what to do. Change nothing.")
+		f"Send the owner 3 lines in {language}: what happened, since when, what to do. Change nothing.")
 
 
 def _suffix(label: str) -> str:

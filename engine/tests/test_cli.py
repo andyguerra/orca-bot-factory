@@ -184,7 +184,7 @@ class PauseTest(StatusCase):
 			self.assertEqual(0, self.repo.run_factory(*args).returncode, args)
 		self.assertFalse((state / "nhip" / "paused").exists())
 		self.assertIsNone(lease.read(state, "qa"))
-		self.assertEqual(1, self.repo.run_factory("status", "--json").returncode)  # it needs settings, so it stops
+		self.assertEqual(1, self.repo.run_factory("status", "--json").returncode)
 
 
 class StationsCheckTest(unittest.TestCase):

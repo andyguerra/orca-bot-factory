@@ -110,9 +110,9 @@ def _lease(args: list[str]) -> int:
 
 
 def _tick(args: list[str]) -> int:
-	"""One tick of the scheduler. The automation's precheck treats exit 1 as normal and 0 as an alarm. Settings that cannot
-	be used alarm once per reason (tick.settings_broken). A failure before the tick has a state folder (no git repo) alarms at
-	most once an hour: its hour is kept in the temp folder, one stamp per factory folder."""
+	"""One tick of the scheduler. The automation's precheck treats exit 1 as normal and 0 as an alarm. A failure before
+	the tick has a state folder (no git repo) alarms at most once an hour: its hour is kept in the temp folder, one stamp per
+	factory folder."""
 	if args not in ([], ["--seed"]):
 		raise Usage("tick [--seed]")
 	try:
@@ -247,7 +247,7 @@ def run_tests(tests: Path, pattern: str, stream=None) -> int:
 	stream = stream or sys.stderr
 	stdout = sys.stdout
 	from unittest import mock  # here: it is slow to import, and every command imports this module
-	with tempfile.TemporaryDirectory(prefix="factory-home-") as empty, mock.patch.dict(os.environ, {"FACTORY_HOME": empty}):  # never the owner's folder
+	with tempfile.TemporaryDirectory(prefix="factory-home-") as empty, mock.patch.dict(os.environ, {"FACTORY_HOME": empty}):
 		suite = unittest.defaultTestLoader.discover(str(tests), pattern=pattern, top_level_dir=str(tests))
 		result = unittest.TextTestRunner(stream=stream, verbosity=2).run(suite)
 	failed = [t.id() for t, _ in result.failures + result.errors]

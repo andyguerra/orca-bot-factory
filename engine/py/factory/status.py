@@ -48,8 +48,8 @@ def _paused_file(at: Place) -> Path:
 
 
 def pause(at: Place) -> None:
-	"""Idempotent: an existing pause keeps its time, which the tick's 24-hour reminder counts from. It reads no setting, so
-	that the owner can pause while the settings are broken; the older scheduler (one automation per station) ignores it."""
+	"""Idempotent: an existing pause keeps its time, which the tick's 24-hour reminder counts from. The older scheduler
+	(one automation per station) ignores it."""
 	f = _paused_file(at)
 	if not f.is_file():
 		f.parent.mkdir(parents=True, exist_ok=True)

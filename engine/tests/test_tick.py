@@ -838,8 +838,6 @@ class WrapperTest(unittest.TestCase):
 
 
 class BrokenSettingsTest(unittest.TestCase):
-	"""A tick that cannot use the settings starts nothing and alarms once per reason, not once per tick or per hour."""
-
 	def setUp(self):
 		self.r = TempRepo()
 		self.addCleanup(self.r.close)
@@ -862,7 +860,7 @@ class BrokenSettingsTest(unittest.TestCase):
 		self.assertEqual([0, 1, 1], self.ticks("2026-11-30 10:00", "2026-11-30 10:05", "2026-11-30 12:00"))
 		(line,) = self.errors()
 		self.assertIn(f"{(self.entry / 'config.sh').as_posix()}:1: FACTORY_WIP_OPUS must be a number", line)
-		self.assertFalse((self.N / "last").exists())  # no tick ran
+		self.assertFalse((self.N / "last").exists())
 		self.pc('FACTORY_TZ="open\n')
 		self.assertEqual([0, 1], self.ticks("2026-11-30 12:05", "2026-11-30 12:10"))
 		self.assertEqual(2, len(self.errors()))

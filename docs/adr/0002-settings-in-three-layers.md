@@ -15,13 +15,14 @@ layer that names a value wins, for that value only. The format stays `KEY="value
 
 | Layer | Where | Who changes it |
 |---|---|---|
-| Program | `factory/defaults/`, always replaced by `install.sh` | a pull request in this repo |
-| Project | `.factory/` on the main branch; until a project has moved, `factory/config.sh` and `factory/project.env` | a pull request in the project |
-| PC | `~/.orca-bot-factory/projects/<name>/`: `path`, `config.sh` | the owner |
+| Program | `factory/defaults/`: `config.sh`, `stations.tsv`, `roles/`. Always replaced by `install.sh` | a pull request in this repo |
+| Project | `.factory/` on the main branch: `config.sh`, `project.env`, `roles/`. Until a project has moved, the old files in `factory/` | a pull request in the project |
+| PC | `~/.orca-bot-factory/projects/<name>/`: `path`, `config.sh`, `stations.tsv`, `roles/` | the owner |
 
 - **The program's `config.sh` is the list of all settings,** each with its default, its home (address, project, pc or
   program) and its kind. The code holds no second default. A name that is not in the list is unknown: `factory settings`
-  shows it and nothing uses it.
+  shows it and nothing uses it. The home is where a setting is normally set: a project may name a PC setting as its
+  standard, and the PC may replace any project setting.
 - **An address has no default.** Without one the project is "not set up on this PC" and nothing starts.
 - **A broken file stops everything:** a line that can't be read, a value of the wrong kind, a `$NAME` that nothing sets, or
   two entries for one checkout. No command then uses any layer. The tick starts nothing and alarms once per reason, until
@@ -34,10 +35,26 @@ layer that names a value wins, for that value only. The format stays `KEY="value
 - **Scripts read `factory settings --shell`** instead of sourcing the file. It prints nothing when anything is broken.
   `lib.sh` keeps the output in a variable before `eval`, because bash goes on after a failed `eval "$(...)"`.
 
+Decided here and built in later parts:
+
+- **Only on the PC** (#265): the addresses, `FACTORY_TZ` and `FACTORY_SCHEDULER`. In `.factory/` they are ignored and
+  reported, because they are needed before the project's file may be read.
+- **The project's rules come from `origin/<base>`** (#265), and so does the program's `config.sh`, so that a pull request can't
+  loosen the rules it is judged by. What judges a pull request fetches first and stops when it can't. The gate refuses a
+  branch whose own settings are broken (`factory settings check`).
+- **The station table has no project layer** (#266). The PC's table lists the stations that run. In name, grace, precheck,
+  section and task a cell may be `=`, which takes the program's value. Bot, models, effort and hours are always written out,
+  because an update must not change them.
+- **Role notes are printed one after the other** (#267), in the order of the layers, each under a heading that says where it
+  comes from. `factory start` prints the combined settings instead of `config.sh`.
+
 ## Rejected
 
 - PC settings in the project's git folder: a fresh clone would lose the owner's hours and models.
 - PC settings for all projects now: with one project they are only one more place to look. They come with the second one.
+- The whole station table without `=`: every change to a command in the program would have to be copied by hand.
+- `=` for hours and models too: a program update would change the owner's hours without a word.
+- Fetching in every command: half a second each time, and commands that only look would fail without a network.
 - TOML or JSON: every file, script and test would change for no gain in this step.
 
 ## Consequences

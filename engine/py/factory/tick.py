@@ -85,7 +85,7 @@ def real_deps(ctx: Context, env: Mapping[str, str] | None = None) -> Deps:
 
 def settings_broken(at: Place, reason: str) -> int:
 	"""A tick that cannot use the settings starts nothing. The reason goes to error.log and raises the alarm (0) once, until the
-	settings can be read again: each line there also wakes the Medic. `settings-told` holds the reasons already told."""
+	settings can be read again: each line there also wakes the Medic."""
 	N = at.state_dir / "nhip"
 	N.mkdir(parents=True, exist_ok=True)
 	reason = " ".join(reason.split())
@@ -101,7 +101,6 @@ def settings_broken(at: Place, reason: str) -> int:
 
 
 def settings_read(at: Place) -> None:
-	"""The settings can be read again: the same trouble alarms anew next time."""
 	(at.state_dir / "nhip" / "settings-told").unlink(missing_ok=True)
 
 

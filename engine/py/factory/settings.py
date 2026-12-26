@@ -20,7 +20,6 @@ USAGE = "settings [<project>] [--json|--shell] | settings check <file>"
 
 
 def _project(name: str) -> Path:
-	"""The installed factory/ of the project a folder in <home>/projects/ names."""
 	entry = config.home() / "projects" / name
 	try:
 		factory = Path(config.path_of(entry)) / "factory"
