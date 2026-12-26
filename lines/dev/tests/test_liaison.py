@@ -109,6 +109,13 @@ class FeedTest(LiaisonCase):
 		self.assertEqual(("mira", "Can we say it ships Monday?", "https://github.com/acme/app/issues/37#c"), (c["author"], c["body"], c["url"]))
 		self.assertRegex(c["createdAt"], r"^2023-11-14T22:\d\d:\d\dZ$")
 
+	def test_a_comment_on_the_liaison_issue_says_whether_it_is_trusted(self):
+		self.mark()
+		self.gh.add_comment(37, "Please add search", author="visitor")
+		self.gh.add_comment(37, "Search comes first", author="acme")
+		self.assertEqual([("visitor", False), ("acme", True)],
+			[(c["author"], c["trusted"]) for c in self.feed()["marketing_comments_on_liaison_issue"]])
+
 	def test_without_a_liaison_thread_there_are_no_comments(self):
 		self.rig.use_settings(threads={"digest": "", "liaison": ""})
 		self.gh.add_comment(37, "hello")

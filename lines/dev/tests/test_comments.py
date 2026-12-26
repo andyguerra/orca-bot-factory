@@ -42,7 +42,7 @@ class CommentsTest(unittest.TestCase):
 		got = self.read("pr", "7")
 		self.assertIn(REVIEW, got)
 		self.assertNotIn("Something else.", got)
-		self.assertEqual("===== 1 shown; 1 by other accounts not shown", got.splitlines()[-1])
+		self.assertEqual("===== 1 shown; 1 by other accounts not shown; pull request reviews are not read", got.splitlines()[-1])
 
 	def test_an_item_gives_the_factorys_architecture_note_and_the_owners_words_in_order(self):
 		self.gh.add_comment(3, NOTE)

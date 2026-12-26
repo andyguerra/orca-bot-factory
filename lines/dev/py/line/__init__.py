@@ -15,7 +15,7 @@ from . import (claim, comments, digest, escalate, gate, gitleaks, has_liaison, h
 
 USAGE = """dev line:
   claim <lane>                                      take work for builder lane opus|sonnet: prints MODE, ISSUE, PR and BRANCH lines
-  comments [pr] <id>                                print the comments a run acts on, of an item or (pr) a PR: the factory's and the owner's
+  comments [pr] <id>                                print the trusted comments of an item or (pr) a PR, the ones a run acts on
   digest                                            post the daily digest on the digest thread and print it
   escalate <item> "<reason>" [pr]                   hand builder:sonnet's work to builder:opus
   gate                                              scan for secrets, push, run tools/dev/verify.sh, write the factory/checks status

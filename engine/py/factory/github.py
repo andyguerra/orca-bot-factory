@@ -255,8 +255,9 @@ class _Repo:
 	def comments(self, id, since: str | None = None) -> list[Comment]:
 		q = f"?per_page=100" + (f"&since={urllib.parse.quote(since)}" if since else "")
 		trusted = {self.c.login.lower(), self.s.owner.lower()}
-		return [Comment(c["user"]["login"], c["body"] or "", c["created_at"], c["html_url"], c["user"]["login"].lower() in trusted)
-			for c in self.c.all(f"{self.base}/issues/{id}/comments{q}")]
+		rows = self.c.all(f"{self.base}/issues/{id}/comments{q}")
+		authors = [(c["user"] or {}).get("login", "") for c in rows]  # GitHub's schema lets `user` be null
+		return [Comment(who, c["body"] or "", c["created_at"], c["html_url"], who.lower() in trusted) for who, c in zip(authors, rows)]
 
 
 class GitHubTracker(_Repo):

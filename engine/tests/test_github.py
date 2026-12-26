@@ -11,7 +11,7 @@ from unittest import mock
 from factory import github, trackers
 from factory.config import Config
 from factory.errors import Die
-from factory.ports import CheckState, MergeResult, Priority, Refused, Unverified, item_in
+from factory.ports import CheckState, MergeResult, Priority, Refused, Unverified, item_in, verdicts_in
 from fakegithub import Rig
 
 SHA = "a" * 40
@@ -472,10 +472,27 @@ class ForgeListsTest(GitHubCase):
 
 	def test_a_comment_is_trusted_from_the_factorys_account_or_the_owner(self):
 		n = self.gh.add_pr()
-		for who in ("factory-bot", "Factory-Bot", "acme", "ACME", "visitor", "factory-bot2"):
+		for who in ("factory-bot", "Factory-Bot", "acme", "ACME", "visitor", "factory-bot2", "factory", "cme"):
 			self.gh.add_comment(n, "hello", who)
 		for port in (self.forge, self.rig.tracker):
-			self.assertEqual([True, True, True, True, False, False], [c.trusted for c in port.comments(str(n))])
+			self.assertEqual([True] * 4 + [False] * 4, [c.trusted for c in port.comments(str(n))])
+
+	def test_the_configured_owner_and_the_account_count_in_any_letter_case(self):
+		self.gh.actor = "Factory-Bot"
+		_, forge = github.pair(dataclasses.replace(self.rig.settings, owner="ACME"), self.gh.transport, lambda: self.gh.token)
+		n = self.gh.add_pr()
+		for who in ("factory-bot", "acme", "visitor"):
+			self.gh.add_comment(n, "hello", who)
+		self.assertEqual([True, True, False], [c.trusted for c in forge.comments(str(n))])
+
+	def test_a_comment_without_an_account_is_read_and_not_trusted(self):
+		n = self.gh.add_pr()
+		self.gh.add_comment(n, f"<!-- factory:review:changes sha={SHA} -->")
+		self.gh.add_comment(n, f"<!-- factory:review:pass sha={SHA} -->", author=None)
+		self.gh.add_comment(n, "hello", "acme")
+		got = self.forge.comments(str(n))
+		self.assertEqual([True, False, True], [c.trusted for c in got])
+		self.assertEqual(["changes"], [v.result for v in verdicts_in(got)])
 
 	def test_both_ports_share_one_read_of_the_factorys_account(self):
 		n = self.gh.add_pr()

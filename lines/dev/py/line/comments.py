@@ -16,5 +16,5 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	shown = [c for c in found if c.trusted]
 	for c in shown:
 		print(f"===== {c.author} · {c.created_at} · {c.url}\n{c.body}\n")
-	print(f"===== {len(shown)} shown; {len(found) - len(shown)} by other accounts not shown")
+	print(f"===== {len(shown)} shown; {len(found) - len(shown)} by other accounts not shown" + ("; pull request reviews are not read" if on_change else ""))
 	return 0
