@@ -2,6 +2,9 @@
 here are real processes: `nap <seconds> <exit code>`, added to the temp install's own copy of cli.py."""
 from __future__ import annotations
 
+import os
+import re
+import signal
 import subprocess
 import time
 import unittest
@@ -13,8 +16,10 @@ from test_tick import Rig, at
 NAP = '''
 
 def _nap(args):
-	print("napping", *args, "in", os.getcwd(), flush=True)
-	time.sleep(float(args[0]))
+	with host.lock(FACTORY_DIR / f"nap.{os.getpid()}.lock"):  # free once this process is gone, see `end_nap`
+		print("pid", os.getpid())
+		print("napping", *args, "in", os.getcwd(), flush=True)
+		time.sleep(float(args[0]))
 	return int(args[1])
 
 
@@ -59,6 +64,12 @@ class ScriptStationTest(unittest.TestCase):
 		while "napping" not in self.output():
 			self.assertLess(time.monotonic(), end, "the command did not start")
 			time.sleep(0.1)
+
+	def end_nap(self, pid: int) -> None:
+		"""End a nap whose watching process is gone, and wait until it has ended: it is no child of this process."""
+		os.kill(pid, signal.SIGTERM)
+		with host.lock(self.r.repo.factory / f"nap.{pid}.lock", 30) as ended:
+			self.assertTrue(ended, f"nap {pid} is still running")
 
 	def output(self) -> str:
 		return (self.r.N / "ship.log").read_text(encoding="utf-8")
@@ -157,7 +168,8 @@ class ScriptStationTest(unittest.TestCase):
 		self.station("nap 60 0")
 		r.tick("2026-11-30 10:01")
 		self.until_napping()
-		host.kill_tree(self.started[0])
+		self.addCleanup(self.end_nap, int(re.search(r"^pid (\d+)$", self.output(), re.M)[1]))
+		self.started[0].kill()  # not its command: a watching process that sees the command end may still log that
 		self.started[0].wait(30)
 		r.tick("2026-11-30 10:04")
 		self.assertIn("stopped before it finished", self.failure())
