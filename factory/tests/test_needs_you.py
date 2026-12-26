@@ -8,16 +8,17 @@ import json
 import subprocess
 import unittest
 
-from factory import notify, orca as orcas
+from factory import notify, orca as orcas, owed
 from factory.orca import MARK, Orca
+from factorytest import TempRepo
 
 LINK = "https://github.com/acme/app/issues/41"
 
 
 class FakeItems:
-	"""`orca bot ...` and `orca orchestration send`, answered from memory, as the bot `me` calls them."""
+	"""`orca bot ...` and `orca orchestration send`, answered from memory, as the bot `me` calls them; None: from no bot's chat."""
 
-	def __init__(self, me: str = "Gilfoyle", bots=("Gilfoyle", "Monica")):
+	def __init__(self, me: str | None = "Gilfoyle", bots=("Gilfoyle", "Monica")):
 		self.me, self.names = me, list(bots)
 		self.items: list[dict] = []
 		self.calls: list[list[str]] = []
@@ -43,6 +44,8 @@ class FakeItems:
 		cmd = args[2] if args[:2] == ["bot", "item"] else args[1]
 		if cmd in self.fail:
 			return self._answer(1, error="refused")
+		if self.me is None and args[:2] == ["bot", "item"] and "--bot" not in opts:
+			return self._answer(1, error="Only a bot writes items, from one of its own chats.")
 		if args[:2] == ["bot", "list"]:
 			return self._answer(0, {"bots": [{"name": n} for n in self.names]})
 		if args[:2] == ["orchestration", "send"]:
@@ -213,6 +216,11 @@ class ApproveTest(unittest.TestCase):
 
 
 class UnreachableTest(unittest.TestCase):
+	def ctx(self):
+		repo = TempRepo()
+		self.addCleanup(repo.close)
+		return repo.ctx()
+
 	def orca(self, error: Exception) -> Orca:
 		o = Orca(exe="orca")
 		def run(*a, **kw):
@@ -222,13 +230,15 @@ class UnreachableTest(unittest.TestCase):
 
 	def test_needs_human_still_alerts_and_logs_why_there_is_no_flag(self):
 		alerts = []
-		err = quietly(notify.needs_human, "41", "why", lambda cmd, **kw: alerts.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""),
+		ctx = self.ctx()
+		err = quietly(notify.needs_human, ctx, "issue#41", "41", "why", lambda cmd, **kw: alerts.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""),
 			link=LINK, title="#41: t", orca=self.orca(FileNotFoundError("no orca here")))
 		self.assertEqual(1, len(alerts))
 		self.assertIn("factory: needs-you: could not run orca: no orca here", err)
+		self.assertEqual([("issue#41", LINK, "why")], [(f["ref"], f["link"], f["reason"]) for f in owed.flags(ctx)])
 
 	def test_a_hung_orca_is_logged_not_raised(self):
-		err = quietly(notify.left_needs_human, LINK, "ready", orca=self.orca(subprocess.TimeoutExpired("orca", 30)))
+		err = quietly(notify.left_needs_human, self.ctx(), LINK, "ready", orca=self.orca(subprocess.TimeoutExpired("orca", 30)))
 		self.assertIn("factory: needs-you: could not run orca", err)
 
 	def test_a_refusal_is_logged_with_orcas_reason(self):

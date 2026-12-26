@@ -5,6 +5,7 @@ import contextlib
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -60,10 +61,35 @@ def find_orca() -> str:
 	return "/Applications/Orca.app/Contents/Resources/bin/orca"
 
 
+def orca_program(exe: str) -> str:
+	"""The program to start for the Orca command `exe`. On Windows a batch file stands for the .exe of the same name beside
+	it, where Orca installs one (config/electron-builder.config.cjs in github.com/stablyai/orca), and without one it is
+	refused with an OSError (GHSA-wmhx-9932-mp65)."""
+	name = exe.rstrip(". ")  # Windows drops these from the end of a file name
+	if not WINDOWS or not name.lower().endswith((".cmd", ".bat")):
+		return exe
+	program = Path(shutil.which(name) or name).with_suffix(".exe")
+	if not program.is_file():
+		raise OSError(f"{exe} is a batch file with no {program.name} beside it, and the factory starts only Orca's own program: "
+			"set ORCA to the full path of orca.exe")
+	return str(program)
+
+
 def run_bash(script: str | Path, *args: str, cwd: str | Path | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
 	"""Run one of the factory's shell scripts with the right bash, capturing its output as text."""
 	return subprocess.run([find_bash(), str(script), *args], cwd=cwd, capture_output=True, text=True,
 		encoding="utf-8", errors="replace", timeout=timeout)
+
+
+def kill_tree(p: subprocess.Popen) -> None:
+	"""Kill `p` and every process it started. On POSIX, start `p` with `start_new_session`: it must lead its own process group."""
+	if WINDOWS:
+		subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+	else:
+		try:
+			os.killpg(p.pid, signal.SIGKILL)
+		except (ProcessLookupError, PermissionError):  # already gone; macOS may say EPERM when only a zombie is left
+			pass
 
 
 def git(repo: str | Path, *args: str, check: bool = False) -> subprocess.CompletedProcess:
