@@ -1,9 +1,11 @@
 // The panel's steps on the made-up machine of fixture.ts.
 import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import {
-  applySouls, botPrompt, botStates, jobCommand, launch, live, parseStatus, readFactoryFile, repoInfo, setPaused, startJob, writeFactoryFile,
+  applySouls, botPrompt, botStates, defaultEnv, jobCommand, launch, live, orcaProblem, parseStatus, readFactoryFile, repoInfo, run, setPaused,
+  startJob, writeFactoryFile,
   type Env, type Job
 } from './core'
 import { git, makeMachine, SRC } from './fixture'
@@ -150,6 +152,65 @@ test('finds the team in Orca, prompts for the missing bots and writes their soul
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('reads souls and the engine version the same with CRLF line endings', async () => {
+  const { env, repo, root } = makeMachine()
+  try {
+    const laurie = path.join(env.home, '.orca', 'bots', 'laurie')
+    const lf = fs.readFileSync(path.join(SRC, 'bots', 'laurie', 'SOUL.md'), 'utf8').replace(/\r\n/g, '\n')
+    for (const text of [lf, lf.replace(/\n/g, '\r\n')]) {
+      fs.writeFileSync(path.join(laurie, 'SOUL.md'), text)
+      const soul = Object.fromEntries(botStates(env).map((b) => [b.name, b.soul]))
+      assert.deepEqual([soul.Laurie, soul.Dinesh], ['factory', 'other'])
+      assert.ok(!applySouls(env).applied.includes('Laurie'))
+      assert.equal(fs.readFileSync(path.join(laurie, 'SOUL.md'), 'utf8'), text)
+      assert.deepEqual(fs.readdirSync(laurie).sort(), ['SOUL.md', 'bot.json'])
+      fs.writeFileSync(path.join(env.home, '.orca', 'bots', 'dinesh', 'SOUL.md'), 'Builds things.\n')
+    }
+    fs.mkdirSync(path.join(repo, 'factory'))
+    fs.writeFileSync(path.join(repo, 'factory', '.factory-version'), 'engine 8ffe48a\r\nline dev\r\n')
+    assert.deepEqual((await repoInfo(repo)).installed, { engine: '8ffe48a', line: 'dev', managed: true })
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// Orca starts the worker in its own install folder (Orca's src/main/plugins/workers/parent-process/plugin-host-process.ts),
+// where Windows finds the app, Orca.exe, before the CLI on PATH (#136).
+test('runs the orca CLI on PATH, never an orca.exe in the current folder', { skip: process.platform !== 'win32' }, async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bf-')))
+  const [app, bin] = [path.join(root, 'app'), path.join(root, 'bin')]
+  for (const d of [app, bin]) {
+    fs.mkdirSync(d)
+    fs.copyFileSync(process.execPath, path.join(d, 'orca.exe'))
+  }
+  const cwd = process.cwd()
+  const names = ['ORCA', 'PATH', 'LOCALAPPDATA', 'NoDefaultCurrentDirectoryInExePath']
+  const saved = names.map((n) => process.env[n])
+  try {
+    process.chdir(app)
+    for (const n of names) delete process.env[n]
+    process.env.PATH = ['', '.', app, bin].join(path.delimiter)
+    assert.equal((await run(defaultEnv().orca, ['-p', 'process.execPath'])).out, path.join(bin, 'orca.exe'))
+    process.env.PATH = app
+    process.env.LOCALAPPDATA = root
+    assert.equal(defaultEnv().orca, path.join(root, 'Programs', 'orca', 'resources', 'bin', 'orca.exe'))
+    process.env.ORCA = 'D:\\mine\\orca.exe'
+    assert.equal(defaultEnv().orca, 'D:\\mine\\orca.exe')
+  } finally {
+    process.chdir(cwd)
+    names.forEach((n, i) => (saved[i] === undefined ? delete process.env[n] : (process.env[n] = saved[i])))
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test("says why orca failed in the command's own words", () => {
+  const said = (stdout: string, stderr = '') => orcaProblem('orca.exe', { stdout, out: (stdout + stderr).trim() })
+  assert.equal(said('{\n  "ok": false,\n  "error": { "code": "x", "message": "Orca is not running" }\n}\n'), 'Orca is not running')
+  assert.equal(said('', "node:internal/modules/cjs/loader:1587\r\n  throw err;\r\n  ^\r\n\r\nError: Cannot find module 'C:\\orca\\status'\r\n    at x\r\n"), "Error: Cannot find module 'C:\\orca\\status'")
+  assert.equal(said('', 'Access is denied.\r\n'), 'Access is denied.')
+  assert.equal(said(''), 'orca.exe did not start or did not answer')
 })
 
 test('refuses to hand cmd.exe a word it would expand', () => {
