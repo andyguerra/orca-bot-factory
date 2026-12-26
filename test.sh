@@ -13,7 +13,7 @@ for line in "${lines[@]}"; do
 	"$here/install.sh" --line "$line" "$tmp" >/dev/null || { echo "FAIL install $line"; fail=1; continue; }
 	if [ "$line" = dev ]; then
 		if out="$(python "$here/tools/dev/check_instructions.py" "$tmp" 2>&1)"; then echo "ok   bots' instructions ($out)"
-		else echo "FAIL bots' instructions"; echo "$out"; fail=1; fi
+		else echo "FAIL bots' instructions (a name that is right although it is not here: EXCEPTIONS in tools/dev/check_instructions.py)"; echo "$out"; fail=1; fi
 	fi
 	for t in "$tmp"/factory/tests/*-test.sh; do
 		if bash "$t" >"$tmp/out" 2>&1; then echo "ok   $line/$(basename "$t")"
