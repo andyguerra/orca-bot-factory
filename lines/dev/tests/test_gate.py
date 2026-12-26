@@ -1479,6 +1479,18 @@ class OverlappingGatesTest(unittest.TestCase):
 		self.assertEqual(Path(started[1]), self.reported_log("a"))
 		self.assertEqual((["pending", "success"], ["pass"]), (self.states(), self.results()))
 
+	def test_a_refused_gate_names_when_the_running_one_started(self):
+		lock = RIG.ctx.state_dir / f"gate-{RIG.root.name}.lock"
+		lock.touch()
+		os.utime(lock, (0, 0))  # the gate before this one in the workspace, long ago
+		before = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+		a = self.start("a")
+		self.wait_for("a", "up")
+		b = self.start("b")
+		self.assertEqual(1, b.wait(timeout=60))
+		self.assertLessEqual(before, re.search(r"since (\S+Z):", self.out("b"))[1], self.out("b"))
+		self.assertEqual(0, self.finish("a", a), self.out("a"))
+
 	def test_a_killed_gate_does_not_block_the_next(self):
 		a = self.start("a")
 		self.wait_for("a", "up")
@@ -1486,6 +1498,13 @@ class OverlappingGatesTest(unittest.TestCase):
 		a.wait()
 		b = self.start("b")
 		self.assertEqual(0, self.finish("b", b), self.out("b"))
+
+	def test_a_real_failure_turns_a_green_commit_red(self):
+		self.assertEqual(0, self.finish("a", self.start("a")), self.out("a"))
+		b = self.start("b", self.second_workspace_on_the_commit())
+		self.assertEqual(1, self.finish("b", b, "bad"), self.out("b"))
+		self.assertIn("GATE=fail:verify LOG=", self.out("b"))
+		self.assertEqual(["pending", "success", "failure"], self.states())
 
 	def test_a_gate_whose_workspace_is_deleted_leaves_the_check_green(self):
 		"""Cleanup empties the folder and cannot remove it while the gate runs in it (#138)."""
