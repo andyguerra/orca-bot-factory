@@ -41,6 +41,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gitleaks-bin"
           tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP/gitleaks-bin" gitleaks
           echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-java@v4  # for TLC, which checks the model of who holds a job (tools/dev/model/)
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: install the pinned TLC
+        run: python tools/dev/setup_tlc.py
       - run: bash tools/dev/verify.sh
         env:
           FACTORY_REQUIRE_GITLEAKS: "1"
