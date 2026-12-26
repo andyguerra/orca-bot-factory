@@ -1,4 +1,3 @@
-"""The check of the bots' instructions (check_instructions.py), on made-up texts and files. Run by verify.sh."""
 import sys
 import unittest
 from pathlib import Path

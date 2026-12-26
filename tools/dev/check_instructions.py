@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, NamedTuple
+from typing import Callable, Iterable, Iterator
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTRUCTIONS = ("lines/dev/PLAYBOOK.md", "lines/dev/RUN-line.md", "lines/dev/roles/*.md", "engine/RUN.md", "bots/*/SOUL.md", "AGENTS.md",
@@ -30,24 +30,19 @@ EXCEPTIONS = {
 }
 
 
-class Named(NamedTuple):
-	line: int
-	name: str
-
-
-def code(text: str) -> Iterator[Named]:
-	"""Each line of each code block, and each code span (which may wrap), with its line number."""
+def code(text: str) -> Iterator[tuple[int, str]]:
+	"""Each line of each code block, and each code span (which may wrap), after its line number."""
 	fenced, prose = False, []
 	for n, line in enumerate(text.splitlines(), 1):
 		fence = line.lstrip().startswith("```")
 		if fenced and not fence:
-			yield Named(n, line)
+			yield n, line
 		fenced ^= fence
 		prose.append("" if fenced or fence else line)
 	for span in re.finditer(r"(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n).)+?)(?<!`)\1(?!`)", "\n".join(prose), re.S):
 		first = span.string.count("\n", 0, span.start()) + 1
 		for i, line in enumerate(span[2].split("\n")):
-			yield Named(first + i, line)
+			yield first + i, line
 
 
 COMMAND = re.compile(r"(?:(?:^|[;&|(]|\b(?:do|then|if|!))\s*(?:\w+=\S*\s+)*|/bin/)factory(?:\.cmd)?\s+([a-z][\w-]*)")
