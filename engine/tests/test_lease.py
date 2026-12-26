@@ -26,6 +26,19 @@ class LeaseTest(unittest.TestCase):
 			self.assertIsNone(lease.read(st, "qa"))
 			self.assertFalse(lease.done(st, lease.Token("none", 1)))
 
+	def test_the_workspaces_leases_hold(self):
+		with TempRepo() as r:
+			st = r.ctx().state_dir
+			self.assertEqual(set(), lease.workspaces(st))
+			lease.write(st, "qa", 1000, 900, "auto-1", "codex")
+			lease.write(st, "ship", 1000, 900, "auto-2", "sonnet")
+			lease.start(st, lease.Token("qa", 1000), ws="bot-qa-1")
+			self.assertEqual({"bot-qa-1"}, lease.workspaces(st))
+			lease.start(st, lease.Token("qa", 1000))
+			self.assertEqual({"bot-qa-1"}, lease.workspaces(st))
+			lease.path(st, "ship").write_text("not json", encoding="utf-8")
+			self.assertIsNone(lease.workspaces(st))
+
 	def test_token_must_be_key_and_number(self):
 		for bad in ("qa", "qa:", "qa:x1", ":12", "Q A:1"):
 			with self.subTest(bad=bad), self.assertRaises(lease.BadToken):

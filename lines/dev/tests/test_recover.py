@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 from datetime import datetime, timedelta, timezone
 
-from factory import lease
+from factory import awake, lease
 from fakes import FakeOrca
 from line import has_work, recover
 from linerig import BuilderRig
@@ -35,7 +35,7 @@ class RecoverTest(unittest.TestCase):
 		self.gh, self.ctx, self.orca = rig.gh, rig.ctx, FakeOrca()
 		self.claimed = datetime.now(timezone.utc).replace(microsecond=0)
 		self.ctx.runs.write_text("", encoding="utf-8")
-		for p in [self.ctx.state_dir / "summary-7.md", *(self.ctx.state_dir / "nhip").glob("*.lease")]:
+		for p in [self.ctx.state_dir / "summary-7.md", self.ctx.state_dir / "nhip" / "awake", *(self.ctx.state_dir / "nhip").glob("*.lease")]:
 			p.unlink(missing_ok=True)
 		rig.git("checkout", "-q", "-f", "main")
 		rig.quietly("worktree", "remove", "--force", (rig.repo.tmp / "bot-builder-opus-1").as_posix())
@@ -81,6 +81,27 @@ class RecoverTest(unittest.TestCase):
 		self.assertEqual(0, self.recover(after=timedelta(minutes=40)))
 		self.assertIn("factory:building", self.gh.labels(7))
 		self.assertEqual([], self.gh.comments(7))
+
+	def beat(self, *after: timedelta) -> None:
+		for t in after:
+			awake.beat(self.ctx.state_dir, int((self.claimed + t).timestamp()), self.fail)
+
+	def test_after_the_computer_was_off_the_quiet_time_counts_from_the_return(self):
+		self.push_work()
+		day = timedelta(days=1)
+		self.beat(timedelta(minutes=5), day)
+		self.assertEqual(0, self.recover(after=day))
+		self.beat(*(day + timedelta(minutes=m) for m in (15, 30, 44, 45)))
+		self.assertEqual(0, self.recover(after=day + timedelta(minutes=44)))
+		self.assertIn("factory:building", self.gh.labels(7))
+		self.assertEqual(1, self.recover(after=day + timedelta(minutes=45)))
+		self.assertIn("factory:ready", self.gh.labels(7))
+		self.assertIn(f"nothing moved since {self.claimed:%Y-%m-%dT%H:%M:%SZ}", self.gh.comments(7)[-1])
+
+	def test_before_the_first_tick_after_the_return_nothing_is_recovered(self):
+		self.push_work()
+		self.beat(timedelta(minutes=5))
+		self.assertEqual(0, self.recover(after=timedelta(days=1)))
 
 	def test_a_lease_of_the_lane_means_its_run_may_be_alive(self):
 		lease.write(self.ctx.state_dir, "build-opus", 1, 1, "auto-1", "opus")
