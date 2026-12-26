@@ -2,7 +2,9 @@
 over the GitHub fake, a real checkout with an origin and the fake Orca."""
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import io
 import json
 import os
 import subprocess
@@ -231,7 +233,8 @@ class RecoverTest(unittest.TestCase):
 	def test_has_work_recovers_a_full_lane_and_reports_the_work(self):
 		self.ctx.runs.write_text("", encoding="utf-8")
 		self.log("builder-opus", "issue#7", "claimed", self.claimed - timedelta(hours=2))
-		self.assertEqual(0, has_work.run(self.ctx, self.rig.tracker, self.rig.forge, ["opus"]))
+		with contextlib.redirect_stdout(io.StringIO()):
+			self.assertEqual(0, has_work.run(self.ctx, self.rig.tracker, self.rig.forge, ["opus"]))
 		self.assertIn("factory:ready", self.gh.labels(7))
 
 

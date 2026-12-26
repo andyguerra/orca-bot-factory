@@ -6,9 +6,11 @@ import contextlib
 import io
 import unittest
 
+from factory.cli import FACTORY_DIR
 from factory.errors import Die, Usage
+from factory.ports import dependencies_in
 from fakegithub import Rig
-from line import digest, post
+from line import digest, needs, post
 
 NEEDS = "Needs: find mistake classes that repeat in send-backs → by hand\n"
 
@@ -52,6 +54,16 @@ class PostTest(unittest.TestCase):
 		self.assertEqual(("Show the queue", f"Root cause: …\n\n{NEEDS}".rstrip("\n"), "open"),
 			(issue["title"], issue["body"], issue["state"]))
 		self.assertEqual({"factory:idea", "size:S"}, self.gh.labels(8))
+
+	def test_an_issue_written_from_the_template_is_filed(self):
+		template = (FACTORY_DIR / "tests" / "shipped-issue-template.md").read_text(encoding="utf-8")
+		self.assertEqual(needs.FORMAT, template.splitlines()[-1])
+		self.assertEqual([], dependencies_in(template), "an unfilled Depends on line names no issue")
+		filled = template.replace("#N", "#7").replace(needs.FORMAT, NEEDS.rstrip("\n"))
+		self.write(filled)
+		self.assertEqual("ISSUE=8\n", self.post("new", "{file}", "Show the queue", "size:S"))
+		self.assertEqual(filled.rstrip("\n"), self.gh.items[8]["body"])
+		self.assertEqual(["7"], dependencies_in(filled))
 
 	def test_any_other_stage_label_is_refused_and_nothing_is_filed(self):
 		self.write(f"Root cause: …\n\n{NEEDS}")

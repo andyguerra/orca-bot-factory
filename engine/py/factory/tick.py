@@ -44,7 +44,7 @@ class Deps:
 	orca: Orca
 	now: int                                   # epoch seconds; the tick's idea of "now"
 	table: Path                                # the station table
-	precheck: Callable[[list[str]], bool]      # a station's precheck words (script, arguments) -> exit 0
+	precheck: Callable[[list[str]], str | None]  # a station's precheck words (script, arguments) -> its stdout, None = no work
 	machine_slot: Callable[[], bool]           # True when the machine may start another run
 	fable_limited: Callable[[], bool]
 	codex_limited: Callable[[], bool]
@@ -53,14 +53,17 @@ class Deps:
 	wall: Callable[[], float] = time.time      # the real clock: error.log lines and the `--by` time of a one-off run
 
 
-def run_precheck(bin_dir: Path, words: list[str]) -> bool:
-	"""A station's precheck: exit 0 means there is work. `factory <command>` runs in this process, with no spawn and one
-	GitHub token for every station; any other first word is a script in factory/bin, run with Git's bash."""
+def run_precheck(bin_dir: Path, words: list[str]) -> str | None:
+	"""A station's precheck: exit 0 means there is work, and what it prints may pick the run's effort (Station.effort_for);
+	None when there is none. `factory <command>` runs in this process, with no spawn and one GitHub token for every station;
+	any other first word is a script in factory/bin, run with Git's bash."""
 	if words[0] == "factory":
 		from . import cli
-		with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-			return cli.main(words[1:]) == 0
-	return host.run_bash(bin_dir / words[0], *words[1:]).returncode == 0
+		out = io.StringIO()
+		with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+			return out.getvalue() if cli.main(words[1:]) == 0 else None
+	r = host.run_bash(bin_dir / words[0], *words[1:])
+	return r.stdout if r.returncode == 0 else None
 
 
 def real_deps(ctx: Context, env: Mapping[str, str] | None = None) -> Deps:
@@ -313,7 +316,8 @@ class Tick:
 	def _dispatch(self, st: stations.Station, s: int, lim: dict[str, bool]) -> str:
 		"""Precheck -> machine slot -> model -> create -> lease -> .slot. Returns "no-slot" when the machine has no slot."""
 		N = self.N
-		if st.precheck and not self.d.precheck(list(st.precheck)):  # no work: the slot is used up
+		report = self.d.precheck(list(st.precheck)) if st.precheck else ""
+		if report is None:  # no work: the slot is used up
 			self.put(f"{st.key}.slot", s)
 			(N / f"{st.key}.wait").unlink(missing_ok=True)
 			return "ok"
@@ -324,8 +328,9 @@ class Tick:
 		link = next(c for i, c in enumerate(st.chain) if i == last or not lim.get(c.label))
 		prompt = stations.run_prompt(self.P, self.M, self.repo, st.section, st.task, f"{st.key}:{self.now}")
 		by = datetime.fromtimestamp(self.d.wall() + 60, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+		effort = st.effort_for(report)
 		made = self.d.orca.create(bot=st.bot, name=f"{self.P} · {st.name} · {self.fmt(s)}",
-			agent="codex" if link.label == "codex" else "claude", model=link.model, effort=st.effort, prompt=prompt,
+			agent="codex" if link.label == "codex" else "claude", model=link.model, effort=effort, prompt=prompt,
 			timezone=self.tzname, by=by)
 		if not made.id:
 			self.err(f"station {st.key}: automations create returned no id: {' '.join(made.err.split())[:300]}")
@@ -333,5 +338,5 @@ class Tick:
 		lease.write(self.ctx.state_dir, st.key, self.now, s, made.id, link.label)
 		self.put(f"{st.key}.slot", s)
 		(N / f"{st.key}.wait").unlink(missing_ok=True)
-		self.log(st.key, "dispatched", f"{link.label} {link.model} {made.id}")
+		self.log(st.key, "dispatched", f"{link.label} {link.model} {made.id} effort={effort}")
 		return "ok"

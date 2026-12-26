@@ -33,6 +33,8 @@ gate|fail:verify|0123456789abcdef0123456789abcdef01234567|gate failed -
 review|changes|pr#1|review changes build
 review|pass|pr#1|review pass qa
 qa|needs-mouse|pr#1|qa needs-human human
+review|stale-sha|pr#1|review stale review
+qa|stale-sha|pr#1|qa stale qa
 qa-mouse|released|pr#1|qa released -
 shipper|merged|pr#1|ship merged done
 shipper|blocked:merge|pr#1|ship blocked ship
@@ -127,6 +129,7 @@ class RunLogTest(unittest.TestCase):
 			script = r.tmp / "call.sh"
 			script.write_text('gh() { :; }; export -f gh\n. factory/bin/lib.sh\nlog_run review pr#4 pass 1 "from bash"\n',
 				encoding="utf-8", newline="\n")
+			r.install_code()
 			out = host.run_bash(script, cwd=r.root)
 			self.assertEqual(0, out.returncode, out.stderr)
 			got = lines(r.ctx().runs)
@@ -138,6 +141,7 @@ class RunLogTest(unittest.TestCase):
 		with TempRepo() as r:
 			script = r.tmp / "fail.sh"
 			script.write_text("gh() { :; }; export -f gh\n. factory/bin/lib.sh\nfalse\n", encoding="utf-8", newline="\n")
+			r.install_code()
 			log = r.ctx().logs / "errors.log"
 			with host.lock(log.with_name("errors.log.lock")) as held:
 				self.assertTrue(held)
