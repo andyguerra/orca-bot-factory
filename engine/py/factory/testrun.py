@@ -53,12 +53,12 @@ def run(tests: Path, pattern: str, stream=None) -> int:
 
 def _start(tests: Path, name: str, tmp: Path) -> subprocess.Popen | OSError:
 	"""Its output goes to a file: a pipe would stay open for as long as anything a test left running holds it."""
-	with open(tmp / f"{name}.out", "wb") as out:
-		try:
+	try:
+		with open(tmp / f"{name}.out", "wb") as out:
 			return subprocess.Popen([sys.executable, "-I", str(RUN_PY), "test", "--file", str(tests), name, str(tmp / f"{name}.json"),
 				str(os.getpid())], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=not host.WINDOWS)
-		except OSError as e:
-			return e
+	except OSError as e:
+		return e
 
 
 def _running(p: subprocess.Popen | OSError) -> bool:
@@ -67,12 +67,12 @@ def _running(p: subprocess.Popen | OSError) -> bool:
 
 def _report(name: str, p: subprocess.Popen | OSError, tmp: Path, stream) -> tuple[int, list[str]]:
 	"""Shows what the file's process wrote; returns how many tests it ran and what failed."""
-	text = (tmp / f"{name}.out").read_text(encoding="utf-8", errors="replace")
-	stream.write(text if text.endswith("\n") or not text else text + "\n")
 	ran, failed, died = 0, [], ""
 	if isinstance(p, OSError):
 		died = f"{name}: its process did not start: {p}"
 	else:
+		text = (tmp / f"{name}.out").read_text(encoding="utf-8", errors="replace")
+		stream.write(text if text.endswith("\n") or not text else text + "\n")
 		try:
 			ran, failed = json.loads((tmp / f"{name}.json").read_text(encoding="utf-8"))
 		except (OSError, ValueError):
@@ -92,11 +92,11 @@ def run_file(tests: Path, name: str, result_file: Path, runner_pid: int) -> int:
 	stdout = sys.stdout
 	suite = unittest.defaultTestLoader.discover(str(tests), pattern=name, top_level_dir=str(tests))
 	result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2).run(suite)
-	failed = [t.id() for t, _ in result.failures + result.errors]
+	failed = [t.id() for t in [t for t, _ in result.failures + result.errors] + result.unexpectedSuccesses]
 	if sys.stdout is not stdout:
 		failed.append(f"{name}: a test left sys.stdout replaced")
 	result_file.write_text(json.dumps([result.testsRun, failed]), encoding="utf-8")
-	return 0 if not failed and result.wasSuccessful() else 1
+	return 1 if failed else 0
 
 
 def _end_with(runner_pid: int) -> None:

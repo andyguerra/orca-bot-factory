@@ -81,6 +81,16 @@ class ReportTest(RunCase):
 		self.assertEqual(["test_ok (test_a.T.test_ok) ... ok", "test_ok (test_b.T.test_ok) ... ok"],
 			[line for line in lines if line.endswith(" ... ok")])
 
+	def test_a_file_whose_process_fails_after_its_tests_is_named(self):
+		self.files(a=OK, b="\timport atexit; atexit.register(lambda: os._exit(3))\n" + OK)
+		code, lines = self.run_tests()
+		self.assertEqual((1, "factory test: 1 failed: test_b.py: its process ended with exit code 3"), (code, lines[-1]))
+
+	def test_a_test_that_passes_against_its_expected_failure_is_named(self):
+		self.files(a=OK, b="\t@unittest.expectedFailure\n\tdef test_fixed(self): pass\n")
+		code, lines = self.run_tests()
+		self.assertEqual((1, "factory test: 1 failed: test_b.T.test_fixed"), (code, lines[-1]))
+
 	def test_a_file_whose_process_cannot_start_is_named(self):
 		self.files(a=OK)
 		with mock.patch.object(subprocess, "Popen", side_effect=OSError("no memory")):

@@ -304,7 +304,7 @@ class Rig:
 		self.lowered: list[tuple[str, str]] = []
 		self._alerting = mock.patch.object(notify, "needs_human", self._alert)
 		self._alerting.start()
-		self._lowering = mock.patch.object(notify, "left_needs_human", lambda link, stage: self.lowered.append((link, stage)))
+		self._lowering = mock.patch.object(notify, "left_needs_human", lambda ctx, link, stage: self.lowered.append((link, stage)))
 		self._lowering.start()
 		self.approved: list[tuple[str, str]] = []   # the Approve items taken down by a stage move, as (link, stage)
 		self.sweeps: list = []                      # each digest's `decided(link)`, in place of a sweep of real items
@@ -327,7 +327,7 @@ class Rig:
 		for f in self.ctx.state_dir.glob("*.lock"):
 			f.unlink()
 
-	def _alert(self, number: str, reason: str, runner=None, *, link: str = "", title: str = "", orca=None) -> None:
+	def _alert(self, ctx, ref: str, number: str, reason: str, runner=None, *, link: str = "", title: str = "", orca=None) -> None:
 		self.alerts.append((number, reason))
 		if link:
 			self.flags.append((link, title))
