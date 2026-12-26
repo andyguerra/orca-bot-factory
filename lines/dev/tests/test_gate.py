@@ -11,6 +11,8 @@ import json
 import math
 import os
 import random
+import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -66,13 +68,14 @@ def passing_gitleaks() -> str:
 	return fake_gitleaks(RIG.repo.tmp / "fakebin", 0)
 
 
-def run_gate(binary: str | None):
-	"""(exit code, what it printed, the Die message). `binary` is the pinned gitleaks the gate finds, None when it is not set up."""
+def run_gate(binary: str | None, repo: Path | None = None):
+	"""(exit code, what it printed, the Die message). `binary` is the pinned gitleaks the gate finds, None when it is not set up.
+	`repo` is the checkout to gate, the rig's own by default."""
 	out = io.StringIO()
 	why = ""
 	try:
 		with mock.patch.object(gitleaks, "find", return_value=binary), contextlib.redirect_stdout(out):
-			rc = gate.gate(RIG.ctx, RIG.forge, RIG.root)
+			rc = gate.gate(RIG.ctx, RIG.forge, repo or RIG.root)
 	except Die as e:
 		rc, why = 1, str(e)
 	return rc, out.getvalue(), why
@@ -279,6 +282,34 @@ class GitleaksError(LeakMixin, unittest.TestCase):
 	def test_it_is_a_scanner_error(self):
 		self.assertIn("GATE=fail:scanner (not pushed)", self.out)
 		self.assertIn("scanner error: gitleaks exited 2", self.out)
+
+
+class GitleaksLogsAnError(LeakMixin, unittest.TestCase):
+	"""An error in gitleaks' log is a scanner error whatever its exit code, and none of that log is copied (GHSA-gx6x-c6f5-p47q)."""
+	name = "gitleaks/logs an error"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+
+	@classmethod
+	def gitleaks(cls):
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 0, err=[f"9:33AM ERR boom {MARKER}"])
+
+	def test_it_says_what_to_run_and_what_to_put_right(self):
+		self.assertRegex(self.out, r"scanner error: git reported a problem .*: run `git -C .+ log .+`, put right what git's message names")
+		self.assertNotIn("boom", self.out + all_gate_logs())
+
+
+class GitleaksLogsAnErrorAndFinds(GitleaksLogsAnError):
+	"""The same when gitleaks also reports a finding: the error wins."""
+	name = "gitleaks/logs an error and reports a finding"
+
+	@classmethod
+	def gitleaks(cls):
+		found = [{"RuleID": "generic-api-key", "File": "leak.txt", "Commit": "0" * 40}]
+		return fake_gitleaks(RIG.repo.tmp / "fakebin", 1, json.dumps(found), err=[f"9:33AM ERR boom {MARKER}"])
 
 
 class GitleaksLogOptsRefused(LeakMixin, unittest.TestCase):
@@ -740,6 +771,120 @@ class RealGitleaksUtf16RootCommit(RealGitleaksRootCommit):
 	encoding = "utf-16"
 
 
+class RealGitleaksUnfinishedScan(RealGitleaksOwn):
+	"""When git prints a message during the scan that gitleaks does not know as harmless, the result is a scanner error, with a
+	key on the branch or without one (GHSA-gx6x-c6f5-p47q). Subclasses set git up for it (`prepare`, or `env` for the scan alone)."""
+	reason = "scanner"
+	env: dict[str, str] = {}
+
+	@classmethod
+	def prepare(cls) -> Path:
+		"""Returns the checkout to commit in and gate, on the branch factory/test."""
+		raise NotImplementedError
+
+	@classmethod
+	def run_with(cls, text: str):
+		(cls.root / "d.txt").write_text(text, encoding="utf-8")
+		RIG.repo.git("add", "d.txt", cwd=cls.root)
+		RIG.repo.git("commit", "-q", "-m", "d", cwd=cls.root)
+		with mock.patch.dict(os.environ, cls.env):
+			return run_gate(cls.gitleaks(), cls.root)
+
+	@classmethod
+	def setUpClass(cls):
+		cls.gitleaks()  # skips here, before anything is set up
+		RIG.reset()
+		RIG.fresh_branch("factory/test", pushed=True)
+		cls.root = cls.prepare()
+		cls.start = worktree.head(cls.root)
+		cls.rc, cls.out, cls.why = cls.run_with(f'aws_key = "{REAL_KEY}"\n')
+
+	def test_the_command_it_names_shows_git_s_message(self):
+		(command,) = re.findall(r"run `(git .+?)`", self.out)
+		r = subprocess.run(shlex.split(command), cwd=RIG.repo.tmp, env={**os.environ, **self.env}, capture_output=True, text=True)
+		self.assertEqual("", r.stdout)
+		self.assertNotEqual("", r.stderr)
+
+	def test_a_branch_without_a_key_is_a_scanner_error_too(self):
+		RIG.repo.git("reset", "-q", "--hard", self.start, cwd=self.root)
+		_, out, why = self.run_with("nothing to see\n")
+		self.assertIn("GATE=fail:scanner (not pushed)", out, why)
+
+
+class RealGitleaksRepositorySetting(RealGitleaksUnfinishedScan, unittest.TestCase):
+	name = "gitleaks/repository setting"
+
+	@classmethod
+	def prepare(cls):
+		attributes = RIG.root / ".git/info/attributes"
+		attributes.parent.mkdir(exist_ok=True)
+		attributes.write_text("!d.txt diff\n", encoding="utf-8")
+		cls.addClassCleanup(attributes.unlink)
+		return RIG.root
+
+
+class RealGitleaksMachineSetting(RealGitleaksUnfinishedScan, unittest.TestCase):
+	name = "gitleaks/machine setting"
+
+	@classmethod
+	def prepare(cls):
+		config = RIG.repo.tmp / "machine.gitconfig"
+		config.write_text(f"[diff]\n\torderFile = {(RIG.repo.tmp / 'missing-order').as_posix()}\n", encoding="utf-8")
+		cls.env = {"GIT_CONFIG_GLOBAL": str(config)}
+		return RIG.root
+
+
+class RealGitleaksMachineSettingCommitText(RealGitleaksMachineSetting):
+	"""The same when only the scan of the commits' own text meets it: the branch changes no file."""
+	name = "gitleaks/machine setting, commit text"
+	# That scan reads a repository of the gate's own, which is gone once the gate returns, so the command it names is not run here.
+	test_the_command_it_names_shows_git_s_message = None
+
+	@classmethod
+	def run_with(cls, text: str):
+		RIG.repo.git("commit", "-q", "--allow-empty", "-m", f"d\n\n{text}", cwd=cls.root)
+		with mock.patch.dict(os.environ, cls.env):
+			return run_gate(cls.gitleaks(), cls.root)
+
+
+class RealGitleaksBareClone(RealGitleaksUnfinishedScan, unittest.TestCase):
+	name = "gitleaks/worktree of a bare clone"
+
+	@classmethod
+	def prepare(cls):
+		bare, root = RIG.repo.tmp / "clone.git", RIG.repo.tmp / "clone-worktree"
+		RIG.git("clone", "-q", "--bare", RIG.remote.as_posix(), str(bare))
+		RIG.repo.git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*", cwd=bare)
+		RIG.repo.git("worktree", "add", "-q", "-b", "factory/test", str(root), "main", cwd=bare)
+		(root / ".mailmap").mkdir()
+		(root / ".mailmap/x").write_text("x\n", encoding="utf-8")
+		RIG.repo.git("add", ".mailmap", cwd=root)
+		RIG.repo.git("commit", "-q", "-m", "folder", cwd=root)
+		return root
+
+
+class RealGitleaksSkippedRenameDetection(RealGitleaksOwn, unittest.TestCase):
+	"""Git's warning that it skipped rename detection leaves the scan whole: a key is still reported as found."""
+	name = "gitleaks/skipped rename detection"
+
+	@classmethod
+	def plant(cls):
+		for key, value in (("diff.renames", "copies"), ("diff.renameLimit", "1")):
+			RIG.git("config", key, value)
+			cls.addClassCleanup(RIG.git, "config", "--unset", key)
+		for i in range(3):
+			RIG.write(f"old/{i}.txt", f"file {i}\n" * 50)
+		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		for i in range(3):
+			RIG.git("rm", "-q", f"old/{i}.txt")
+			RIG.write(f"new/{i}.txt", f"file {i}\n" * 50 + "moved\n")
+		RIG.commit("e.txt", "e\n", "move")
+
+	def test_git_does_warn(self):
+		r = host.git(RIG.root, "log", "-p", "--output=/dev/null", "origin/main..HEAD")
+		self.assertIn("rename detection was skipped", r.stderr)
+
+
 class RealGitleaksStoredNewestCommit(RealGitleaksOwn, unittest.TestCase):
 	"""The gate reads the commits as they are stored, as the push sends them (GHSA-6mwg-55mf-873w)."""
 	name = "gitleaks/stored newest commit"
@@ -975,6 +1120,16 @@ class RealGitleaksClean(unittest.TestCase):
 		RIG.commit("clean.txt", "nothing to see\n", "clean")
 		rc, out, why = run_gate(binary)
 		self.assertEqual((0, ""), (rc, why), out)
+
+	def test_an_ordinary_remote_url_logs_no_error(self):
+		binary = real_gitleaks()
+		RIG.reset()
+		RIG.fresh_branch("factory/test")
+		RIG.commit("clean.txt", "nothing to see\n", "clean")
+		RIG.git("remote", "set-url", "origin", "deploy@example.test:org/repo.git")
+		self.addCleanup(RIG.git, "remote", "set-url", "origin", RIG.remote.as_posix())
+		r = gate.run_gitleaks(binary, RIG.root / ".git", [*gate.GITLEAKS_LOG_OPTS, "origin/main..HEAD"])
+		self.assertEqual((0, False), (r.returncode, "ERR" in r.stderr), r.stderr)
 
 	def assert_clean(self, files: dict, commits: int = 1):
 		binary = real_gitleaks()
