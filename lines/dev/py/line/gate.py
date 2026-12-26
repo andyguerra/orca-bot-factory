@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -140,9 +141,10 @@ def run_gitleaks(binary: str, gitdir: Path, log_opts: list[str], env: dict[str, 
 		config.write_text(f"[extend]\npath = '''{GITLEAKS_DEFAULTS.as_posix()}'''\n{GITLEAKS_EXEMPT}", encoding="utf-8")
 		# The source is the git directory and the working folder is the factory's: gitleaks always reads <source>/.gitleaksignore,
 		# so a source inside the checkout would read the branch's file (checked with gitleaks 8.30.1, GHSA-6mwg-55mf-873w).
-		# `--report-path -` writes the JSON report to stdout (checked with gitleaks 8.30.1, #66).
+		# `--report-path -` writes the JSON report to stdout (checked with gitleaks 8.30.1, #66). `--platform=none` skips the links
+		# to findings, whose lookup logs an error for an ordinary remote such as user@host:path (checked with gitleaks 8.30.1).
 		return subprocess.run([binary, "git", f"--log-opts={' '.join(log_opts)}", f"--config={config}", "--ignore-gitleaks-allow",
-			"--redact", "--report-format", "json", "--report-path", "-", "--no-banner", str(gitdir)], cwd=own, env=env,
+			"--redact", "--report-format", "json", "--report-path", "-", "--platform=none", "--no-banner", str(gitdir)], cwd=own, env=env,
 			capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
@@ -224,11 +226,18 @@ def _scan(binary: str, gitdir: Path, commits: tuple[str, ...], keys: tuple[str, 
 		r = run_gitleaks(binary, gitdir, log_opts, env)
 	except OSError as e:
 		raise ScannerError(f"could not run gitleaks ({type(e).__name__}): delete {Path(binary).parent.as_posix()} and run `{gitleaks.SETUP}`") from e
+	# Gitleaks logs an ERR line when git reports a problem during the scan; the gate then stops, whatever gitleaks' exit code
+	# (checked with gitleaks 8.30.1, GHSA-gx6x-c6f5-p47q). Its stderr can quote anything git printed, so none of it is logged:
+	# the person runs git's part of the scan by hand, with the commits themselves left out.
+	if "ERR" in r.stderr:
+		by_hand = shlex.join(["git", "-C", gitdir.as_posix(), "log", "-p", "-U0", "--output=/dev/null", *log_opts])
+		raise ScannerError("git reported a problem while gitleaks read the commits, so the branch is not fully checked: "
+			f"run `{by_hand}`, put right what git's message names (a git setting, an environment variable or a file), then run the gate again")
 	if r.returncode == 0:
 		return set(), 0
 	if r.returncode != 1:
 		raise ScannerError(f"gitleaks exited {r.returncode}")
-	# Rule, file and commit come from the JSON report on stdout (stderr is never read), not from gitleaks' verbose text:
+	# Rule, file and commit come from the JSON report on stdout (stderr is never logged), not from gitleaks' verbose text:
 	# that text reprints committed lines, so a committed line could pose as a label. The report's own Match field is never
 	# logged. Each finding is read on its own, so one odd finding does not hide the others.
 	found, odd = _findings(r.stdout, keys)
