@@ -2,7 +2,7 @@
 status `factory/checks` through the forge. Only this command writes that status.
 
 The secret scan runs BEFORE the first push, so no Git object leaves the machine while in doubt; a scanner error also stops it.
-It reads the lines each commit adds to files, then the commits' own text.
+It reads the lines each commit adds to files, then the commits' own text. `factory escalate` pushes through the same function.
 It runs only the pinned gitleaks that `factory setup-gitleaks` installs (line/gitleaks.py); without it the gate stops (#78).
 Only masked facts are written (rule name, file, commit); never the matching line itself.
 """
@@ -96,10 +96,12 @@ class ScannerError(Exception):
 @contextlib.contextmanager
 def _stored_history() -> Iterator[None]:
 	"""Every git this process starts in the block, gitleaks' own included, reads the commits as they are stored
-	(GHSA-6mwg-55mf-873w). The scan and the push both run in it, so that the push sends what the scan read."""
+	(GHSA-6mwg-55mf-873w, GHSA-3prw-mgmj-c3h5). The scan and the push both run in it, so that the push sends what the scan read."""
 	with tempfile.TemporaryDirectory(prefix="factory-git-") as own:
 		# The path names no file.
 		env = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": str(Path(own) / "none")}
+		count = int(os.environ.get("GIT_CONFIG_COUNT") or 0)  # added after the settings the environment already holds
+		env |= {"GIT_CONFIG_COUNT": str(count + 1), f"GIT_CONFIG_KEY_{count}": "core.commitGraph", f"GIT_CONFIG_VALUE_{count}": "false"}
 		before = {name: os.environ.get(name) for name in env}
 		os.environ.update(env)
 		try:
@@ -170,16 +172,19 @@ def commit_texts(gitdir: Path, commits: str, own: Path) -> Path | None:
 
 
 @_stored_history()
-def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[str]]:
-	"""(0 clean | 1 secret found | 2 scanner error, the lines to log). The lines never hold a matched value."""
+def scan_secrets(repo: Path, base: str, binary: str | None, commit: str = "HEAD") -> tuple[int, list[str]]:
+	"""Scan the commits that `commit` adds to origin's `base`: (0 clean | 1 secret found | 2 scanner error, the lines to log).
+	The lines never hold a matched value."""
 	lines = ["== secret scan (before push)"]
 	if not binary:
 		return 2, [*lines, f"scanner error: gitleaks {gitleaks.VERSION} is not set up: run `{gitleaks.SETUP}`"]
 	if not GITLEAKS_DEFAULTS.is_file():
 		return 2, [*lines, f"scanner error: the factory's settings for gitleaks {gitleaks.VERSION} are missing ({GITLEAKS_DEFAULTS.name})"]
-	if host.git(repo, "fetch", "-q", "origin", base).returncode != 0:
+	fetched = host.git(repo, "fetch", "-q", "origin", f"refs/heads/{base}")
+	tip = host.git(repo, "rev-parse", "--verify", "FETCH_HEAD")
+	if fetched.returncode != 0 or tip.returncode != 0:
 		return 2, [*lines, f"scanner error: could not fetch origin/{base}"]
-	commits = f"origin/{base}..HEAD"
+	commits = f"{tip.stdout.strip()}..{commit}"
 	found_dir = _git_bytes(repo, "rev-parse", "--absolute-git-dir")
 	if found_dir.returncode != 0:
 		return 2, [*lines, "scanner error: could not find the git directory"]
@@ -267,6 +272,35 @@ def _post(forge: Forge, sha: str, state: CheckState, description: str) -> None:
 		raise Die(f"could not write the gate status on {sha}: {e}") from e
 
 
+@_stored_history()
+def scan_and_push(ctx: Context, repo: Path, base: str, branch: str, sha: str) -> Path | None:
+	"""Scan the commits `sha` adds to origin's `base`, then push exactly `sha` as `branch` and nothing else, whatever this machine's
+	git settings say. No other code pushes a work branch (GHSA-3prw-mgmj-c3h5). Returns the scan's log; None when the scan stopped
+	the push, after printing `GATE=fail:<why> (not pushed) LOG=<log>` and the log's tail."""
+	if branch in ("", "HEAD"):
+		raise Die("no branch is checked out: nothing pushed")
+	log = ctx.logs / f"gate-{sha[:12]}.log"
+	found, facts = scan_secrets(repo, base, gitleaks.find(ctx), sha)
+	log.write_text("\n".join(facts) + "\n", encoding="utf-8", newline="\n")
+	if found:
+		why = "secret" if found == 1 else "scanner"
+		kept = keep_fail_log(ctx, log)
+		runlog.append(ctx, "gate", sha, f"fail:{why}", "0", kept.as_posix())
+		print(f"GATE=fail:{why} (not pushed) LOG={kept.as_posix()}")
+		_tail(log)
+		return None
+	pushed = host.git(repo, "push", "-q", "--no-follow-tags", "--no-recurse-submodules", "origin", f"{sha}:refs/heads/{branch}")
+	if pushed.returncode != 0:
+		raise Die(f"could not push {branch}: {(pushed.stderr or pushed.stdout).strip()}")
+	# What `push -u` records; it records nothing when the source is a commit.
+	host.git(repo, "config", f"branch.{branch}.remote", "origin")
+	host.git(repo, "config", f"branch.{branch}.merge", f"refs/heads/{branch}")
+	now = worktree.head(repo)
+	if now != sha:
+		print(f"{branch} is now at {now[:12]}: only {sha[:12]} was scanned and pushed")
+	return log
+
+
 def gate(ctx: Context, forge: Forge, repo: Path) -> int:
 	"""Exit code of the gate: 0 pass, 1 fail. Prints `GATE=pass LOG=<log>` or `GATE=fail:<why> LOG=<log>` and, on failure, the log's tail."""
 	base, branch = worktree.base(ctx), worktree.branch(repo)
@@ -277,22 +311,9 @@ def gate(ctx: Context, forge: Forge, repo: Path) -> int:
 	if changes:
 		raise Die("uncommitted changes")
 	sha = worktree.head(repo)
-	log = ctx.logs / f"gate-{sha[:12]}.log"
-
-	found, facts = scan_secrets(repo, base, gitleaks.find(ctx))
-	log.write_text("\n".join(facts) + "\n", encoding="utf-8", newline="\n")
-	if found:
-		why = "secret" if found == 1 else "scanner"
-		kept = keep_fail_log(ctx, log)
-		runlog.append(ctx, "gate", sha, f"fail:{why}", "0", kept.as_posix())
-		print(f"GATE=fail:{why} (not pushed) LOG={kept.as_posix()}")
-		_tail(log)
+	log = scan_and_push(ctx, repo, base, branch, sha)
+	if not log:
 		return 1
-
-	with _stored_history():
-		pushed = host.git(repo, "push", "-q", "--no-follow-tags", "-u", "origin", branch)
-	if pushed.returncode != 0:
-		raise Die(f"could not push {branch}: {(pushed.stderr or pushed.stdout).strip()}")
 	_post(forge, sha, CheckState.PENDING, "verify.sh running on the machine")
 	with open(log, "ab") as out:
 		out.write(f"== {VERIFY}\n".encode())

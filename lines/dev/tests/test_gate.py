@@ -22,6 +22,7 @@ from pathlib import Path
 from unittest import mock
 
 from factory import host
+from factory.cli import FACTORY_DIR
 from factory.errors import Die, Usage
 from factory.ports import CheckState
 from line import gate, gitleaks, worktree
@@ -922,6 +923,42 @@ class RealGitleaksStoredParents(RealGitleaksOwn, unittest.TestCase):
 		plant_parents(cls, sha, sha)
 
 
+class RealGitleaksStoredParentsWithCommitGraph(RealGitleaksOwn, unittest.TestCase):
+	"""A commit's parents are read from the commit itself, whatever git's commit-graph file says (GHSA-3prw-mgmj-c3h5)."""
+	name = "gitleaks/stored parents, commit-graph"
+
+	@classmethod
+	def plant(cls):
+		sha = RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		RIG.commit("e.txt", "e\n", "e")
+		RIG.git("commit-graph", "write", "--reachable")
+		graph = RIG.root / ".git/objects/info/commit-graph"
+		graph.chmod(0o644)
+		cls.addClassCleanup(graph.unlink)
+		data = bytearray(graph.read_bytes())
+		# gitformat-commit-graph: an 8-byte header, then a table of (4-byte chunk id, 8-byte offset).
+		chunks = {bytes(data[at:at + 4]): int.from_bytes(data[at + 4:at + 12], "big") for at in range(8, 8 + 12 * data[6], 12)}
+		count = int.from_bytes(data[chunks[b"OIDF"] + 255 * 4:][:4], "big")
+		ids = [data[chunks[b"OIDL"] + 20 * i:][:20].hex() for i in range(count)]
+		first_parent = chunks[b"CDAT"] + 36 * ids.index(sha) + 20
+		data[first_parent:first_parent + 4] = ids.index(sha).to_bytes(4, "big")
+		graph.write_bytes(data)
+
+
+class RealGitleaksFetchedBase(RealGitleaksOwn, unittest.TestCase):
+	"""The scan starts from the base branch as the gate's own fetch returned it (GHSA-3prw-mgmj-c3h5)."""
+	name = "gitleaks/fetched base"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		main = RIG.git("rev-parse", "origin/main").strip()
+		RIG.git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/elsewhere/*")
+		cls.addClassCleanup(RIG.git, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+		RIG.git("update-ref", "refs/remotes/origin/main", "HEAD")
+		cls.addClassCleanup(RIG.git, "update-ref", "refs/remotes/origin/main", main)
+
+
 class PushSendsStoredParents(unittest.TestCase):
 	def test_the_push_sends_only_the_commits_the_scan_read(self):
 		RIG.reset()
@@ -1319,6 +1356,64 @@ class PushesTheBranchAlone(unittest.TestCase):
 		self.assertEqual("", RIG.git("ls-remote", "--tags", "origin"))
 
 
+	def test_a_submodule_s_own_branch_is_not_pushed(self):
+		rig = BuilderRig()
+		self.addCleanup(rig.close)
+		rig.fresh_branch("factory/test-sub")
+		sub = rig.add_submodule("factory/test-sub")
+		rig.git("config", "push.recurseSubmodules", "on-demand")
+		with mock.patch.object(gitleaks, "find", return_value=passing_gitleaks()), contextlib.redirect_stdout(io.StringIO()):
+			self.assertEqual(0, gate.gate(rig.ctx, rig.forge, rig.root))
+		self.assertTrue(rig.remote_has("factory/test-sub"))
+		self.assertEqual("", rig.git("ls-remote", sub.as_posix(), "refs/heads/factory/*"))
+
+
+class PushesTheScannedCommit(unittest.TestCase):
+	"""The gate pushes the commit it read at the start and writes the status on it, also when the branch moves on meanwhile."""
+
+	@classmethod
+	def setUpClass(cls):
+		RIG.reset()
+		RIG.fresh_branch("factory/test-moved", pushed=True)
+		cls.sha = RIG.commit("clean.txt", "clean\n", "clean")
+		clean = gate.run_gitleaks
+
+		def commit_during_the_scan(*args, **kw):
+			RIG.git("commit", "-q", "--allow-empty", "-m", "later")
+			return clean(*args, **kw)
+		with mock.patch.object(gate, "run_gitleaks", side_effect=commit_during_the_scan):
+			cls.rc, cls.out, cls.why = run_gate(passing_gitleaks())
+
+	def test_the_remote_holds_only_the_scanned_commit(self):
+		self.assertEqual((0, ""), (self.rc, self.why), self.out)
+		self.assertEqual(f"{self.sha}\trefs/heads/factory/test-moved\n", RIG.git("ls-remote", "origin", "refs/heads/factory/test-moved"))
+		later = worktree.head(RIG.root)
+		self.assertNotEqual(self.sha, later)
+		sent = RIG.git("--git-dir", RIG.remote.as_posix(), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").split()
+		self.assertNotIn(later, sent)
+
+	def test_the_status_is_on_the_scanned_commit_alone(self):
+		self.assertEqual([self.sha], list(RIG.gh.statuses))
+
+	def test_the_output_names_the_commit_that_stayed_here(self):
+		self.assertIn(f"factory/test-moved is now at {worktree.head(RIG.root)[:12]}: only {self.sha[:12]} was scanned and pushed", self.out)
+
+	def test_the_branch_still_follows_its_own_branch_on_origin(self):
+		self.assertEqual("origin/factory/test-moved", RIG.git("rev-parse", "--abbrev-ref", "factory/test-moved@{u}").strip())
+
+
+class OnlyTheGatePushes(unittest.TestCase):
+	def test_no_other_code_pushes_a_branch(self):
+		"""Every push of a work branch goes through gate.scan_and_push. evidence.sh sends QA's images to a branch of their own."""
+		pushes = Counter()
+		for folder in ("bin", "py"):
+			for path in (FACTORY_DIR / folder).rglob("*"):
+				if path.is_file() and path.suffix not in (".pyc", ".toml"):
+					found = re.findall(r"""["']push["']|\bgit\b[^|;&\n]*\spush\b""", path.read_text(encoding="utf-8", errors="replace"))
+					pushes[path.relative_to(FACTORY_DIR).as_posix()] += len(found)
+		self.assertEqual({"py/line/gate.py": 1, "bin/evidence.sh": 1}, dict(+pushes))
+
+
 class VerifyFailsTest(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
@@ -1383,6 +1478,14 @@ class RefusalsTest(unittest.TestCase):
 		self.assertEqual(1, rc)
 		self.assertIn("do not run the gate on main", why)
 		self.assertEqual({}, RIG.gh.statuses)
+
+	def test_not_without_a_branch(self):
+		RIG.fresh_branch("factory/test-detached")
+		RIG.commit("d.txt", "d\n", "d")
+		RIG.git("checkout", "-q", "--detach")
+		rc, _, why = run_gate(passing_gitleaks())
+		self.assertEqual((1, "no branch is checked out: nothing pushed"), (rc, why))
+		self.assertFalse(RIG.remote_has("HEAD"))
 
 	def test_not_with_uncommitted_changes(self):
 		RIG.fresh_branch("factory/test-dirty")

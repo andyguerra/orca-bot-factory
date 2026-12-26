@@ -8,8 +8,9 @@ import unittest
 from unittest import mock
 
 from factory.errors import Die, Usage
-from line import escalate, worktree
+from line import escalate, gitleaks, worktree
 from linerig import BuilderRig
+from test_gate import REAL_KEY, fake_gitleaks, real_gitleaks
 
 WHY = "gate failed twice: boom"
 
@@ -28,6 +29,24 @@ class EscalateTest(unittest.TestCase):
 		self.gh = self.rig.gh
 		self.rig.fresh_branch("factory/7-add-thing", pushed=True)
 		self.gh.add_issue(number=7, title="Add the thing", labels=["factory:building", "builder:sonnet", "size:M"])
+		self.use_gitleaks(fake_gitleaks(self.rig.repo.tmp / "fakebin", 0))
+
+	def use_gitleaks(self, binary: str | None) -> None:
+		patch = mock.patch.object(gitleaks, "find", return_value=binary)
+		patch.start()
+		self.addCleanup(patch.stop)
+
+	def assert_stops_and_changes_nothing(self, verdict: str) -> None:
+		out = io.StringIO()
+		with self.assertRaises(Die) as caught, contextlib.redirect_stdout(out):
+			self.escalate()
+		self.assertIn(f"{verdict} (not pushed) LOG=", out.getvalue())
+		self.assertIn("nothing was pushed or changed", str(caught.exception))
+		self.assertNotIn(REAL_KEY, out.getvalue() + str(caught.exception))
+		self.assertFalse(self.rig.remote_has("factory/7-add-thing"))
+		self.assertEqual({"factory:building", "builder:sonnet", "size:M"}, self.gh.labels(7))
+		self.assertEqual([], self.gh.called("POST") + self.gh.called("PATCH") + self.gh.called("DELETE") + self.gh.called("PUT"))
+		self.assertEqual([], [r for r in self.rig.runs() if r["result"] == "escalated"])
 
 	def escalate(self, pr: str = "", repo="default") -> str:
 		return escalate.escalate(self.rig.ctx, self.rig.tracker, self.rig.forge, "7", WHY, pr, self.rig.root if repo == "default" else repo)
@@ -124,14 +143,53 @@ class EscalateTest(unittest.TestCase):
 
 	def test_a_failed_push_stops_with_a_message(self):
 		self.rig.commit()
-		self.rig.git("remote", "set-url", "origin", (self.rig.repo.tmp / "missing.git").as_posix())
+		self.rig.git("config", "remote.origin.pushurl", (self.rig.repo.tmp / "missing.git").as_posix())
 		try:
 			with self.assertRaises(Die) as caught:
 				self.escalate()
 			self.assertIn("could not push factory/7-add-thing", str(caught.exception))
 			self.assertEqual([], self.gh.called("POST", "pulls"))
+			self.assertEqual({"factory:building", "builder:sonnet", "size:M"}, self.gh.labels(7))
 		finally:
-			self.rig.git("remote", "set-url", "origin", self.rig.remote.as_posix())
+			self.rig.git("config", "--unset", "remote.origin.pushurl")
+
+	def test_a_branch_the_scan_refuses_changes_nothing(self):
+		self.use_gitleaks(real_gitleaks())
+		self.rig.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		self.rig.commit("e.txt", "e\n", "e")
+		self.assert_stops_and_changes_nothing("GATE=fail:secret")
+
+	def test_a_branch_the_scan_passes_is_escalated_with_real_gitleaks(self):
+		self.use_gitleaks(real_gitleaks())
+		self.rig.commit()
+		self.assertEqual("8", self.escalate())
+		self.assertTrue(self.rig.remote_has("factory/7-add-thing"))
+
+	def test_a_scan_that_cannot_run_changes_nothing(self):
+		self.use_gitleaks(None)
+		self.rig.commit()
+		self.assert_stops_and_changes_nothing("GATE=fail:scanner")
+
+	def test_a_tag_on_the_branch_is_not_pushed(self):
+		self.rig.commit()
+		self.rig.git("config", "push.followTags", "true")
+		self.addCleanup(self.rig.git, "config", "--unset", "push.followTags")
+		self.rig.git("tag", "-a", "v-test", "-m", "note")
+		self.addCleanup(self.rig.git, "tag", "-d", "v-test")
+		self.escalate()
+		self.assertTrue(self.rig.remote_has("factory/7-add-thing"))
+		self.assertEqual("", self.rig.git("ls-remote", "--tags", "origin"))
+
+	def test_a_submodule_s_own_branch_is_not_pushed(self):
+		rig = BuilderRig()
+		self.addCleanup(rig.close)
+		rig.fresh_branch("factory/7-add-thing")
+		sub = rig.add_submodule("factory/7-add-thing")
+		rig.git("config", "push.recurseSubmodules", "on-demand")
+		rig.gh.add_issue(number=7, title="Add the thing", labels=["factory:building", "builder:sonnet"])
+		escalate.escalate(rig.ctx, rig.tracker, rig.forge, "7", WHY, repo=rig.root)
+		self.assertTrue(rig.remote_has("factory/7-add-thing"))
+		self.assertEqual("", rig.git("ls-remote", sub.as_posix(), "refs/heads/factory/*"))
 
 	def test_a_wrong_command_line_is_a_usage_error(self):
 		for args in ([], ["7"], ["7", WHY, "8", "9"], ["7", ""]):
