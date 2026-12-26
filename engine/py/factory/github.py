@@ -25,7 +25,6 @@ from .ports import (CheckState, ChangeId, Change, Comment, ITEM_MARK, Item, Item
 API = "https://api.github.com"
 STAGE_PREFIX = "factory:"
 PRIORITY_LABELS = {"priority:high": Priority.HIGH, "priority:low": Priority.LOW}  # no label: NORMAL; both: the higher; any case
-DEFAULT_STAGES = "idea ready building review approved needs-human"  # what the engine assumes when config.sh names none
 
 Transport = Callable[[str, str, Mapping[str, str], "bytes | None"], "tuple[int, Mapping[str, str], bytes]"]
 
@@ -169,16 +168,14 @@ class Settings:
 	def from_config(cls, cfg: Config) -> "Settings":
 		repo, owner = cfg.get("FACTORY_REPO"), cfg.get("FACTORY_OWNER")
 		if "/" not in repo:
-			raise Die("FACTORY_REPO in factory/config.sh must look like owner/name")
-		if not owner:
-			raise Die("FACTORY_OWNER in factory/config.sh is empty: no issue could be trusted")
-		stages = tuple((cfg.get("FACTORY_STAGES") or DEFAULT_STAGES).split())
+			raise Die("FACTORY_REPO must look like owner/name")
+		stages = tuple(cfg.get("FACTORY_STAGES").split())
 		board = None
 		if cfg.get("FACTORY_PROJECT_ID") and cfg.get("FACTORY_STATUS_FIELD_ID"):
 			options = {s: cfg.get("FACTORY_OPT_" + s.upper().replace("-", "_")) for s in stages}
 			board = Board(cfg.get("FACTORY_PROJECT_ID"), cfg.get("FACTORY_STATUS_FIELD_ID"), {s: o for s, o in options.items() if o})
 		return cls(repo, owner, stages, tuple(cfg.get("FACTORY_PR_CLEAR_OFF_NEEDS_HUMAN").split()),
-			cfg.get("FACTORY_STATUS_CONTEXT") or "factory/checks", board,
+			cfg.get("FACTORY_STATUS_CONTEXT"), board,
 			{"digest": cfg.get("FACTORY_DIGEST_ISSUE"), "liaison": cfg.get("FACTORY_LIAISON_ISSUE")})
 
 

@@ -15,8 +15,8 @@ The plugin never opens a file under `<state>/` and never re-derives an engine ru
 
 - `factory status --json`: line, scheduler mode, the automations `setup-bots` keeps in place that exist (null when Orca
   does not answer or the install is fresh), pause, last tick, stations. Schema: `engine/spec/factory-status-v1.schema.json`.
-- `factory pause` / `factory resume`: the only writers of `nhip/paused` besides a person. They refuse in `stations` mode,
-  and the panel hides Pause there.
+- `factory pause` / `factory resume`: the only writers of `nhip/paused` besides a person. The panel hides
+  Pause in `stations` mode, where the file has no effect.
 - `factory stations check <file>`: the panel saves `stations.tsv` only after it passes.
 
 Allowed direct reads, for install detection only: whether `factory/bin/` exists, `factory/.factory-version`, and

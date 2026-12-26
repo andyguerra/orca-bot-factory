@@ -20,10 +20,7 @@ def top() -> Path:
 
 def base(ctx: Context) -> str:
 	"""The branch changes are made against (FACTORY_BASE)."""
-	name = ctx.cfg.get("FACTORY_BASE")
-	if not name:
-		raise Die("FACTORY_BASE in factory/config.sh is empty")
-	return name
+	return ctx.cfg.get("FACTORY_BASE")
 
 
 def branch(repo: Path) -> str:

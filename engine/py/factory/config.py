@@ -1,96 +1,327 @@
-"""Reads factory/config.sh and factory/project.env the way bash sources them, without starting bash.
+"""The factory's settings: one loader for every command and script (docs/adr/0002-settings-in-three-layers.md).
 
-The files are lines of KEY=value. A value is "double quoted" (with $NAME, ${NAME} and ${NAME:-default} expanded),
-'single quoted' (literal) or a bare word, optionally followed by a # comment. Anything else bash would run or expand ($(...), `...`, other ${...}
-forms) is an error, not a different value. Like bash, a value set in the file wins
-over the environment, and a key the file does not set comes from the environment.
+Three layers, the last one that names a value wins, for that value only:
+  program  factory/defaults/config.sh, the list of all settings with each one's default, home and kind
+  project  factory/config.sh, then factory/project.env
+  PC       <home>/projects/<name>/config.sh, in the entry whose file `path` names this repository's main checkout
+The environment is no layer. What a caller passes to one process (FACTORY_HOME, FACTORY_STATIONS, ...) is read with
+os.environ where it is used, never through here.
+
+The files are lines of KEY=value, read the way bash sources them, without starting bash. A value is "double quoted" (with
+$NAME, ${NAME} and ${NAME:-default} expanded from the lines above and the layers below), 'single quoted' (literal) or a
+bare word, optionally followed by a # comment. Anything else bash would run or expand ($(...), `...`, other ${...} forms),
+and a $NAME nothing sets, is an error, not a different value.
 """
 from __future__ import annotations
 
 import os
 import re
+import subprocess
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Iterator, Mapping
+
+from . import host
+from .errors import Die
 
 _LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 _EXPAND = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+_DECLARED = re.compile(r"^(?:# ?(?=[A-Z_]+<))?([A-Z_]+(?:<[A-Z]+>)?)=(.*)$")
+_MARK = re.compile(r"^#\s*\[(address|project|pc|program) (text|number|durations|one-of:[^\s,\]]+)(, may be empty)?\]")
 
 
-class ConfigError(ValueError):
+class ConfigError(Die):
+	"""The settings cannot be used: no command uses any layer."""
+
+
+class NotSetUp(ConfigError):
+	"""An address is missing, so nothing says which project this is or where it lives."""
+
+
+class BadLine(ValueError):
 	pass
 
 
-def parse(text: str, env: Mapping[str, str]) -> dict[str, str]:
-	values: dict[str, str] = {}
+# --- one line ---
 
-	def lookup(name: str) -> str:
-		return values[name] if name in values else env.get(name, "")
+def _value(rest: str, lookup: Callable[[str], "str | None"]) -> tuple[str, str]:
+	def one(m: re.Match) -> str:
+		name = m.group(1) or m.group(3)
+		got = lookup(name)
+		if m.group(2) is not None:
+			return got or expand(m.group(2))
+		if got is None:
+			raise BadLine(f"${name} is set by no layer (the environment is not read; put a command in single quotes)")
+		return got
 
 	def expand(s: str) -> str:
-		def one(m: re.Match) -> str:
-			name = m.group(1) or m.group(3)
-			got = lookup(name)
-			return got if got or m.group(2) is None else expand(m.group(2))
+		left = _EXPAND.sub("", s)
+		if "$(" in left or "${" in left or "`" in left:
+			raise BadLine("command or expansion this reader cannot run")
 		return _EXPAND.sub(one, s)
 
-	def shell_only(s: str) -> bool:
-		"""Syntax bash would run or expand that this reader does not: $(...), $((...)), `...`, other ${...} forms."""
-		rest = _EXPAND.sub("", s)
-		return "$(" in rest or "${" in rest or "`" in rest
+	if rest[:1] in ('"', "'"):
+		end = rest.find(rest[0], 1)
+		if end < 0:
+			raise BadLine(f"no closing {'double' if rest[0] == chr(34) else 'single'} quote")
+		value, tail = rest[1:end], rest[end + 1:].strip()
+		if rest[0] == '"':
+			value = expand(value)
+	else:
+		word = re.match(r"[^\s#]*", rest).group(0)
+		value, tail = expand(word), rest[len(word):].strip()
+	if tail and not tail.startswith("#"):
+		raise BadLine("unexpected text after the value")
+	return value, tail
 
+
+def _lines(text: str) -> Iterator[tuple[int, str]]:
 	for n, raw in enumerate(text.splitlines(), 1):
-		line = raw.strip()
-		if not line or line.startswith("#"):
+		if line := raw.strip():
+			yield n, line
+
+
+# --- the program's list ---
+
+@dataclass(frozen=True)
+class Setting:
+	name: str
+	default: str
+	home: str
+	kind: str
+	may_be_empty: bool
+
+	def problem(self, value: str) -> str:
+		"""Why `value` is not of this setting's kind; "" when it is."""
+		if self.kind == "number" and not re.fullmatch(r"-?\d+", value):
+			return f"must be a number, not {value!r}"
+		if self.kind == "durations" and not all(re.fullmatch(r"[^=]+=\d+", word) for word in value.split()):
+			return f"must be <name>=<minutes> words, not {value!r}"
+		if self.kind.startswith("one-of:"):
+			allowed = self.kind.removeprefix("one-of:").split("|")
+			if value not in allowed:
+				return f"must be {' or '.join(allowed)}, not {value!r}"
+		return ""
+
+
+class Catalog:
+	"""The program's config.sh: every setting there is."""
+
+	def __init__(self, settings: list[Setting]):
+		self.named = {s.name: s for s in settings if "<" not in s.name}
+		self._patterns = [(re.compile(re.sub(r"<[A-Z]+>", "[A-Z0-9_]+", s.name)), s) for s in settings if "<" in s.name]
+
+	@classmethod
+	def read(cls, path: Path) -> "Catalog":
+		try:
+			text = path.read_text(encoding="utf-8")
+		except OSError as e:
+			raise ConfigError(f"cannot read {path.as_posix()} ({e.strerror}): refresh factory/ with install.sh") from None
+		settings = []
+		for n, line in _lines(text):
+			m = _DECLARED.match(line)
+			if not m:
+				if line.startswith("#"):
+					continue
+				raise ConfigError(f"{path.as_posix()}:{n}: not KEY=value")
+			try:
+				default, comment = _value(m[2], lambda name: None)
+			except BadLine as e:
+				raise ConfigError(f"{path.as_posix()}:{n}: {e}") from None
+			mark = _MARK.match(comment)
+			if not mark:
+				raise ConfigError(f"{path.as_posix()}:{n}: {m[1]} has no [home kind] in its comment")
+			s = Setting(m[1], default, mark[1], mark[2], bool(mark[3]) or (not default and mark[1] != "address"))
+			if why := s.problem(default):
+				raise ConfigError(f"{path.as_posix()}:{n}: {m[1]} {why}")
+			settings.append(s)
+		return cls(settings)
+
+	def find(self, name: str) -> Setting | None:
+		return self.named.get(name) or next((s for pattern, s in self._patterns if pattern.fullmatch(name)), None)
+
+
+# --- the layers above it ---
+
+@dataclass(frozen=True)
+class Problem:
+	file: Path | None
+	line: int | None
+	text: str
+
+	def __str__(self) -> str:
+		return "".join([self.file.as_posix() if self.file else "", f":{self.line}" if self.line else "", ": " if self.file else "", self.text])
+
+
+@dataclass
+class Layer:
+	"""One file of a layer, broken or not: what could be read, and what is wrong with the rest."""
+	source: str
+	file: Path
+	values: dict[str, tuple[str, int]] = field(default_factory=dict)  # name -> value, line
+	unknown: dict[str, int] = field(default_factory=dict)             # name -> line: not in the list
+	ignored: dict[str, int] = field(default_factory=dict)             # name -> line: may not be set in this layer
+	problems: list[Problem] = field(default_factory=list)
+
+
+def read_layer(source: str, path: Path, catalog: Catalog, below: dict[str, str]) -> Layer:
+	"""Read one file over `below` (name -> value of the lower layers and files), which gets its values too."""
+	layer, lower = Layer(source, path), dict(below)
+	try:
+		text = path.read_text(encoding="utf-8-sig")
+	except FileNotFoundError:
+		return layer
+	except (OSError, UnicodeDecodeError) as e:
+		layer.problems.append(Problem(path, None, f"cannot be read ({e})"))
+		return layer
+	for n, line in _lines(text):
+		if line.startswith("#"):
 			continue
 		m = _LINE.match(line)
 		if not m:
-			raise ConfigError(f"line {n}: not KEY=value: {raw}")
-		key, rest = m.group(1), m.group(2)
-		if rest.startswith('"'):
-			end = rest.find('"', 1)
-			if end < 0:
-				raise ConfigError(f"line {n}: no closing double quote")
-			if shell_only(rest[1:end]):
-				raise ConfigError(f"line {n}: command or expansion this reader cannot run: {raw}")
-			value, tail = expand(rest[1:end]), rest[end + 1:]
-		elif rest.startswith("'"):
-			end = rest.find("'", 1)
-			if end < 0:
-				raise ConfigError(f"line {n}: no closing single quote")
-			value, tail = rest[1:end], rest[end + 1:]
-		else:
-			word = re.match(r"[^\s#]*", rest).group(0)
-			if shell_only(word):
-				raise ConfigError(f"line {n}: command or expansion this reader cannot run: {raw}")
-			value, tail = expand(word), rest[len(word):]
-		if tail.strip() and not tail.strip().startswith("#"):
-			raise ConfigError(f"line {n}: unexpected text after the value: {raw}")
-		values[key] = value
-	return values
+			layer.problems.append(Problem(path, n, f"not KEY=value: {line}"))
+			continue
+		name = m[1]
+		try:
+			value, _ = _value(m[2], below.get)
+		except BadLine as e:
+			layer.problems.append(Problem(path, n, f"{name}: {e}"))
+			continue
+		setting = catalog.find(name)
+		if setting is None:
+			layer.unknown[name] = n
+			below[name] = value  # a helper that a later line may use, as in bash
+			continue
+		if source == "pc" and (setting.home == "program" or name == "FACTORY_MAIN_CHECKOUT"):
+			layer.ignored[name] = n
+			continue
+		if not value and not setting.may_be_empty:  # as if this file did not name it, whatever an earlier line says
+			layer.values.pop(name, None)
+			below[name] = lower.get(name, "")
+			continue
+		if why := setting.problem(value):
+			layer.problems.append(Problem(path, n, f"{name} {why}"))
+			continue
+		layer.values[name] = (value, n)
+		below[name] = value
+	return layer
+
+
+# --- the owner's folder ---
+
+def home() -> Path:
+	"""The owner's folder: FACTORY_HOME, or ~/.orca-bot-factory."""
+	return Path(os.environ.get("FACTORY_HOME") or Path.home() / ".orca-bot-factory")
+
+
+def checkout_folder(repo_root: Path, common: Path) -> Path:
+	"""The main checkout's folder, which every worktree of the repository shares. ConfigError in a submodule or a bare repository."""
+	if common.name != ".git":
+		raise ConfigError(f"{repo_root.as_posix()} is a submodule, or its git folder is bare or lies elsewhere ({common.as_posix()}): "
+			"the factory is not checked there, so it does not run")
+	if not (repo_root / ".git").is_dir():  # a worktree: its main checkout may still be a bare repository named .git
+		bare = subprocess.run(["git", f"--git-dir={common}", "rev-parse", "--is-bare-repository"], capture_output=True, text=True)
+		if bare.stdout.strip() != "false":
+			raise ConfigError(f"{common.as_posix()} is a bare repository: the factory is not checked there, so it does not run")
+	return common.parent
+
+
+def path_of(entry: Path) -> str:
+	"""The checkout folder an entry names. OSError or ValueError when its file `path` cannot be read."""
+	return host.native_path((entry / "path").read_text(encoding="utf-8-sig").strip())
+
+
+def entries_for(checkout: Path) -> list[Path]:
+	"""The entries whose `path` is this checkout. One that cannot be read, or names a folder that is gone, is another
+	project's trouble and matches nothing."""
+	found = []
+	for p in sorted(home().glob("projects/*/path")):
+		try:
+			if os.path.samefile(path_of(p.parent), checkout):
+				found.append(p.parent)
+		except (OSError, ValueError):
+			continue
+	return found
+
+
+# --- all of it together ---
+
+@dataclass(frozen=True)
+class Value:
+	text: str
+	source: str
+	file: Path
+	line: int | None
+
+
+@dataclass
+class Settings:
+	"""Everything the layers say, broken or not. Commands use config(), which refuses anything broken."""
+	catalog: Catalog
+	program: Path
+	checkout: Path
+	entry: Path | None
+	layers: list[Layer]  # above the program, lowest first
+	problems: list[Problem]
+
+	def values(self) -> dict[str, Value]:
+		out = {name: Value(s.default, "program", self.program, None) for name, s in self.catalog.named.items()}
+		for layer in self.layers:
+			out.update({name: Value(text, layer.source, layer.file, line) for name, (text, line) in layer.values.items()})
+		if self.entry:
+			out["FACTORY_MAIN_CHECKOUT"] = Value(path_of(self.entry), "pc", self.entry / "path", None)
+		return out
+
+	def config(self) -> "Config":
+		if self.problems:
+			raise ConfigError("the settings cannot be used: " + "; ".join(map(str, self.problems)))
+		return Config({name: v.text for name, v in self.values().items()}, self.catalog)
+
+
+def read(factory_dir: Path, common: Path) -> Settings:
+	"""The settings of the project whose installed factory/ is `factory_dir` and whose git common directory is `common`."""
+	program = factory_dir / "defaults" / "config.sh"
+	catalog = Catalog.read(program)
+	checkout = checkout_folder(factory_dir.parent, common)
+	entries = entries_for(checkout)
+	entry = entries[0] if entries else None
+	below = {name: s.default for name, s in catalog.named.items()}
+	layers = [read_layer("project", factory_dir / name, catalog, below) for name in ("config.sh", "project.env")]
+	if entry:
+		below["FACTORY_MAIN_CHECKOUT"] = path_of(entry)
+		layers.append(read_layer("pc", entry / "config.sh", catalog, below))
+	problems = [p for layer in layers for p in layer.problems]
+	if len(entries) > 1:
+		problems.append(Problem(None, None, f"two entries for {checkout.as_posix()}: {' and '.join(e.as_posix() for e in entries)}"))
+	return Settings(catalog, program, checkout, entry, layers, problems)
 
 
 class Config:
-	"""The factory's settings: config.sh, then project.env, over the environment."""
+	"""What a command asks for a setting. Every name must be in the program's list, which also holds the only defaults."""
 
-	def __init__(self, values: Mapping[str, str], env: Mapping[str, str]):
+	def __init__(self, values: Mapping[str, str], catalog: Catalog):
 		self._values = dict(values)
-		self._env = env
+		self._catalog = catalog
 
-	@classmethod
-	def load(cls, factory_dir: Path, env: Mapping[str, str] | None = None) -> "Config":
-		env = os.environ if env is None else env
-		values: dict[str, str] = {}
-		for name in ("config.sh", "project.env"):
-			p = factory_dir / name
-			if p.is_file():
-				values.update(parse(p.read_text(encoding="utf-8"), {**env, **values}))
-		return cls(values, env)
+	def get(self, name: str) -> str:
+		setting = self._catalog.find(name)
+		if setting is None:
+			raise LookupError(f"{name} is not in the program's list of settings (config.sh of the line)")
+		value = self._values.get(name, setting.default)
+		if setting.home == "address" and not value:
+			raise NotSetUp(self._not_set_up([name]))
+		return value
 
-	def get(self, key: str, default: str = "") -> str:
-		if key in self._values:
-			return self._values[key]
-		return self._env.get(key, default)
+	def int(self, name: str) -> int:
+		return int(self.get(name))
 
-	def int(self, key: str, default: int) -> int:
-		v = self.get(key)
-		return int(v) if v.strip() else default
+	def missing(self) -> list[str]:
+		return [name for name, s in self._catalog.named.items() if s.home == "address" and not self._values.get(name, s.default)]
+
+	def require_addresses(self) -> None:
+		if missing := self.missing():
+			raise NotSetUp(self._not_set_up(missing))
+
+	@staticmethod
+	def _not_set_up(names: list[str]) -> str:
+		return f"not set up on this PC: no value for {', '.join(names)} (set it in factory/config.sh, or in this project's folder in {(home() / 'projects').as_posix()})"

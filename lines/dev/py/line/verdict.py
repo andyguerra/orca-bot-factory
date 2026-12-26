@@ -120,7 +120,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 			nxt = "approved"  # QA already passed this commit (ship sent it back for review's): no second QA run
 		_stage(tracker, forge, pr, item, nxt, nxt)
 	elif result == "changes":
-		if rounds > ctx.cfg.int("FACTORY_MAX_ROUNDS", 2):
+		if rounds > ctx.cfg.int("FACTORY_MAX_ROUNDS"):
 			_stage(tracker, forge, pr, item, "needs-human", "needs-human")
 			logged = "stuck"
 			alert = f"{station} sent PR #{pr} back {rounds} times, past the round limit"

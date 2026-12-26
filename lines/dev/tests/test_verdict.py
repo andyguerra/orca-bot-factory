@@ -10,9 +10,9 @@ import unittest
 from unittest import mock
 
 from factory import host, notify
-from factory.config import Config
 from factory.errors import Die, Usage
 from factory.ports import ChangeId, Unverified, verdicts_in
+from factorytest import config
 from fakegithub import Rig
 from line import mouse, verdict
 from linerig import as_run
@@ -381,7 +381,7 @@ class RoundsTest(VerdictCase):
 	def test_the_limit_is_FACTORY_MAX_ROUNDS(self):
 		head = self.pr("factory:review", "builder:opus")
 		self.earlier_changes(2)
-		three = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_MAX_ROUNDS": "3"}, {}))
+		three = dataclasses.replace(self.rig.ctx, cfg=config(FACTORY_MAX_ROUNDS="3"))
 		self.assertEqual(("changes", 3), verdict.verdict(three, self.rig.tracker, self.rig.forge, "7", "review", "changes", str(self.report), head))
 
 	def test_a_pass_reports_the_rounds_so_far(self):

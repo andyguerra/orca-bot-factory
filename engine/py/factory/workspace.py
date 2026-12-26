@@ -64,7 +64,7 @@ def _share_build_folder(ctx: Context, main: Path, station: str, worktree: Path, 
 		return
 	shared = cleanup.worktrees_dir(main) / ".targets" / station
 	shared.mkdir(parents=True, exist_ok=True)
-	max_gb = ctx.cfg.int("FACTORY_TARGET_MAX_GB", 12)
+	max_gb = ctx.cfg.int("FACTORY_TARGET_MAX_GB")
 	if _dir_bytes(shared) > max_gb * 1024 ** 3 and not _building(shared):
 		host.remove_tree(shared)
 		shared.mkdir(parents=True)
@@ -97,8 +97,6 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 	if not _STATION.match(station):
 		raise Die(f"invalid station: {station}")
 	main, base = ctx.cfg.get("FACTORY_MAIN_CHECKOUT"), ctx.cfg.get("FACTORY_BASE")
-	if not main or not base:
-		raise Die("FACTORY_MAIN_CHECKOUT and FACTORY_BASE must be set in factory/config.sh")
 	main = Path(host.native_path(main))
 	orca = orca or Orca()
 

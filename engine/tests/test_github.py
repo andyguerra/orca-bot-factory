@@ -9,10 +9,10 @@ import unittest
 from unittest import mock
 
 from factory import github, trackers
-from factory.config import Config
 from factory.errors import Die
 from factory.ports import CheckState, MergeResult, Priority, Refused, Unverified, item_in
 from fakegithub import Rig
+from factorytest import config
 
 SHA = "a" * 40
 
@@ -510,7 +510,7 @@ class DependenciesAndThreadsTest(GitHubCase):
 class SettingsTest(unittest.TestCase):
 	def cfg(self, **kv):
 		base = {"FACTORY_REPO": "acme/app", "FACTORY_OWNER": "acme", "FACTORY_STAGES": "ready building"}
-		return Config({**base, **kv}, {})
+		return config(**{**base, **kv})
 
 	def test_the_settings_come_from_config(self):
 		s = github.Settings.from_config(self.cfg(FACTORY_PROJECT_ID="P", FACTORY_STATUS_FIELD_ID="F", FACTORY_OPT_BUILDING="o1",
@@ -575,7 +575,7 @@ class TokenTest(unittest.TestCase):
 
 class TrackersTest(GitHubCase):
 	def ctx(self, **kv):
-		cfg = Config({"FACTORY_REPO": "acme/app", "FACTORY_OWNER": "acme", **kv}, {})
+		cfg = config(**{"FACTORY_REPO": "acme/app", "FACTORY_OWNER": "acme", **kv})
 		return dataclasses.replace(self.rig.ctx, cfg=cfg)
 
 	def test_github_is_the_default_and_the_named_one(self):

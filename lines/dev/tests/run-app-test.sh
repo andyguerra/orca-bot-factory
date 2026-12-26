@@ -7,6 +7,7 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 repo="$tmp/repo"; git init -q "$repo" && cp -R "$src" "$repo/factory"
 state="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/factory"
 gh() { :; }; export -f gh
+export FACTORY_HOME="$tmp/home"
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; fails=$((fails+1)); fi; }
 
@@ -17,6 +18,7 @@ cat >"$repo/tools/dev/run-desktop.sh" <<'SH'
 echo "PWD=$(pwd -P)"; echo "TMPDIR=$TMPDIR"; echo "DATA=$TOBI_DATA_DIR"; echo "FULL=$TOBI_SUPERVISOR_START_FULL"
 SH
 chmod +x "$repo/tools/dev/run-desktop.sh"
+printf 'FACTORY_REPO="acme/app"\nFACTORY_OWNER="acme"\nFACTORY_BASE="main"\nFACTORY_MAIN_CHECKOUT="%s"\n' "$repo" >>"$repo/factory/config.sh"
 cat >>"$repo/factory/config.sh" <<'CFG'
 FACTORY_RUN_APP='TOBI_DATA_DIR="$FACTORY_QA_DIR/data" TOBI_SUPERVISOR_START_FULL=1 ./tools/dev/run-desktop.sh'
 CFG

@@ -15,6 +15,7 @@ until then it and every workspace above it stay. A worker that stays keeps its b
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
@@ -23,16 +24,12 @@ from typing import TextIO
 
 from . import host
 from .context import Context
-from .errors import Die
 from .orca import Orca
 
 
 def main_checkout(ctx: Context) -> Path:
 	"""The checkout whose worktrees to clean: FACTORY_CLEANUP_MAIN (for tests), else FACTORY_MAIN_CHECKOUT."""
-	main = ctx.cfg.get("FACTORY_CLEANUP_MAIN") or ctx.cfg.get("FACTORY_MAIN_CHECKOUT")
-	if not main:
-		raise Die("FACTORY_MAIN_CHECKOUT is not set in factory/config.sh")
-	return Path(host.native_path(main))
+	return Path(host.native_path(os.environ.get("FACTORY_CLEANUP_MAIN") or ctx.cfg.get("FACTORY_MAIN_CHECKOUT")))
 
 
 def worktrees_dir(main: Path) -> Path:
@@ -107,8 +104,8 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 	orca = orca or Orca()
 	main = main or main_checkout(ctx)
 	here = (here or Path.cwd()).resolve()
-	hours = ctx.cfg.int("FACTORY_WT_MAX_AGE_HOURS", 3) if hours is None else hours
-	build = ctx.cfg.get("FACTORY_SHARED_TARGET") or "target"
+	hours = ctx.cfg.int("FACTORY_WT_MAX_AGE_HOURS") if hours is None else hours
+	build = ctx.cfg.get("FACTORY_SHARED_TARGET") or "target"  # empty = not shared, but a run may still have made its own
 	bots = bot_worktrees(main)
 	failed = False
 

@@ -47,7 +47,8 @@ cd /path/to/your-repo
 This creates `factory/`: the engine and dev line scripts in `factory/bin`, the Python program behind `factory <command>`
 in `factory/py` (the engine's and the line's commands), their tests in `factory/tests`, and the
 line's playbook, stations, role notes and a new `config.sh`. To update later, run the same command: scripts and
-tests are replaced, your edited files are kept.
+tests are replaced, your edited files are kept. `factory/defaults` holds the program's own settings: an update always
+replaces it, so never edit it.
 
 ## 2. Point it at your repository
 
@@ -70,6 +71,11 @@ repository. Check them, and edit the rest of `factory/config.sh`:
 | `FACTORY_CHAT_LANGUAGE` | the language of the bots' chat summaries; everything in the repo stays English |
 | `FACTORY_SHARED_TARGET` | a build folder every worktree shares (`target` for Rust); empty for none |
 | `FACTORY_LEASE_TTL` | minutes before a stuck station run is freed, per station glob |
+
+`factory/bin/factory settings` shows every setting, its value and the file it comes from. Values that are yours and not the
+project's (your time zone, how many runs at once) can live outside the repository: make the folder
+`~/.orca-bot-factory/projects/<any name>/` with a file `path` that holds this checkout's folder, and a `config.sh` with only
+the lines you want to change. It wins over `factory/config.sh`. Environment variables set nothing.
 
 ## 3. Set up GitHub
 

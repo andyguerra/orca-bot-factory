@@ -12,8 +12,8 @@ import unittest
 from unittest import mock
 
 from factory import host
-from factory.config import Config
 from factory.errors import Die, Usage
+from factorytest import config
 from fakegithub import Rig
 from line import claim, has_work
 
@@ -211,21 +211,21 @@ class ClaimTest(ClaimCase):
 	def test_review_queue_max_zero_turns_it_off(self):
 		self.queued(5)
 		self.ready(6)
-		off = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_REVIEW_QUEUE_MAX": "0"}, {}))
+		off = dataclasses.replace(self.rig.ctx, cfg=config(FACTORY_REVIEW_QUEUE_MAX="0"))
 		self.assertEqual("6", claim.claim(off, self.rig.tracker, self.rig.forge, "sonnet").issue)
 
 	def test_review_queue_max_defaults_to_four(self):
 		"""an install whose config.sh predates the setting"""
 		self.queued(4)
 		self.ready(5)
-		unset = dataclasses.replace(self.rig.ctx, cfg=Config({}, {}))
+		unset = dataclasses.replace(self.rig.ctx, cfg=config())
 		self.assertEqual(1, has_work.run(unset, self.rig.tracker, self.rig.forge, ["sonnet"]))
 		with self.assertRaises(Die):
 			claim.claim(unset, self.rig.tracker, self.rig.forge, "sonnet")
 		self.assertEqual("builder:sonnet,factory:ready", self.labels(5))
 
 	def test_a_wip_limit_of_two_lets_a_second_run_in(self):
-		two = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_WIP_SONNET": "2"}, {}))
+		two = dataclasses.replace(self.rig.ctx, cfg=config(FACTORY_WIP_SONNET="2"))
 		self.running(1)
 		self.ready(5)
 		self.assertEqual("5", claim.claim(two, self.rig.tracker, self.rig.forge, "sonnet").issue)
