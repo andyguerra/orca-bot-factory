@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
-# Installs each line into a throwaway repo and runs every engine and line test there.
+# Installs each line into a throwaway repo and runs every engine and line test there; the dev line's install also shows
+# whether the bots' instructions name only commands and files that exist (tools/dev/check_instructions.py).
 #   ./test.sh [line...]   (default: every line in lines/)
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
+. "$here/tools/dev/python.sh"
 lines=("$@"); [ ${#lines[@]} -gt 0 ] || for d in "$here"/lines/*/; do lines+=("$(basename "$d")"); done
 fail=0
 for line in "${lines[@]}"; do
 	tmp="$(mktemp -d)"
 	git -C "$tmp" init -q
 	"$here/install.sh" --line "$line" "$tmp" >/dev/null || { echo "FAIL install $line"; fail=1; continue; }
+	if [ "$line" = dev ]; then
+		if out="$(python "$here/tools/dev/check_instructions.py" "$tmp" 2>&1)"; then echo "ok   bots' instructions ($out)"
+		else echo "FAIL bots' instructions (a name that is right although it is not here: EXCEPTIONS in tools/dev/check_instructions.py)"; echo "$out"; fail=1; fi
+	fi
 	for t in "$tmp"/factory/tests/*-test.sh; do
 		if bash "$t" >"$tmp/out" 2>&1; then echo "ok   $line/$(basename "$t")"
 		else echo "FAIL $line/$(basename "$t")"; tail -5 "$tmp/out" | sed 's/^/     /'; fail=1; fi
