@@ -61,7 +61,7 @@ class Orca:
 		argument parsing. Past `timeout` (default CALL_TIMEOUT) the command and everything it started are killed and
 		subprocess.TimeoutExpired is raised: subprocess.run would kill only the command, then on Windows wait for the pipes
 		its children still hold. The exception to `input` is the title in `set_worktree`: `--display-name` has no file form."""
-		cmd = [self.exe, *args]
+		cmd = [host.orca_program(self.exe), *args]
 		with subprocess.Popen(cmd, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE, stdout=subprocess.PIPE,
 				stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", start_new_session=not host.WINDOWS) as p:
 			try:
