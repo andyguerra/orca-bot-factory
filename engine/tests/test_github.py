@@ -74,6 +74,17 @@ class QueryTest(GitHubCase):
 		self.assertEqual(["1"], [i.id for i in self.tracker.query("ready")])
 		self.assertEqual(["1", "2"], [i.id for i in self.tracker.query("ready", trusted_only=False)])
 
+	def test_an_item_without_an_account_is_read_and_not_trusted(self):
+		self.gh.add_issue(number=1, labels=["factory:ready"])
+		self.gh.add_issue(number=2, labels=["factory:ready"], author=None)
+		self.gh.add_pr(number=3, author=None)
+		no_owner, _ = github.pair(dataclasses.replace(self.rig.settings, owner=""), self.gh.transport, lambda: self.gh.token)
+		for tracker in (self.tracker, no_owner):
+			self.assertEqual([False, False], [tracker.get(n).trusted for n in ("2", "3")])
+			self.assertEqual({"1": tracker is self.tracker, "2": False},
+				{i.id: i.trusted for i in tracker.query("ready", trusted_only=False)})
+		self.assertEqual(["1"], [i.id for i in self.tracker.query("ready")])
+
 	def test_lists_are_oldest_created_first_with_the_id_breaking_ties(self):
 		"""query order: oldest created first (ties: id), for items and changes; a change's priority label changes nothing"""
 		for n, at in ((1, "2026-03-01T00:00:00Z"), (2, "2026-01-01T00:00:00Z"), (3, "2026-02-01T00:00:00Z"), (4, "2026-02-01T00:00:00Z")):
@@ -493,6 +504,16 @@ class ForgeListsTest(GitHubCase):
 		got = self.forge.comments(str(n))
 		self.assertEqual([True, False, True], [c.trusted for c in got])
 		self.assertEqual(["changes"], [v.result for v in verdicts_in(got)])
+
+	def test_a_comment_without_an_account_is_not_trusted_whatever_the_owner_and_the_account_are(self):
+		n = self.gh.add_pr()
+		self.gh.add_comment(n, f"<!-- factory:review:pass sha={SHA} -->", author=None)
+		for owner, account in (("", "factory-bot"), ("acme", "")):
+			with self.subTest(owner=owner, account=account), mock.patch.object(github.Client, "login", account):
+				_, forge = github.pair(dataclasses.replace(self.rig.settings, owner=owner), self.gh.transport, lambda: self.gh.token)
+				got = forge.comments(str(n))
+				self.assertEqual([False], [c.trusted for c in got])
+				self.assertEqual([], verdicts_in(got))
 
 	def test_both_ports_share_one_read_of_the_factorys_account(self):
 		n = self.gh.add_pr()
