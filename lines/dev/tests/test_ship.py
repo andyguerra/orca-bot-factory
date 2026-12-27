@@ -1,6 +1,7 @@
 """ship (the Shipper merges approved changes) over the GitHub fake: merges only the commit review and QA both approved,
 and the merge is pinned to the SHA that passed the gate. Ported from the old ship-test.sh; each test names its check.
-The `carried` rule (an approved commit plus clean merges of the base) runs against a real git repository."""
+Git is real: a checkout and a bare origin that moves with the fake GitHub (`Origin`), so the gate runs on what ship builds.
+Time is not: ship waits on a clock of the test's own."""
 from __future__ import annotations
 
 import contextlib
@@ -8,17 +9,27 @@ import functools
 import io
 import subprocess
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from factory import notify, owed, stage
+from factory import github, notify, owed, stage
 from factory.errors import Usage
 from factory.ports import Unverified
-from fakegithub import Rig
-from line import has_medic, ship
+from line import gate, has_medic, ship, worktree
+from linerig import BuilderRig
 from test_needs_you import FakeItems
 
 REAL_NEEDS_HUMAN = notify.needs_human  # taken before a Rig replaces it with its recorder
-A, B, C = "a" * 40, "b" * 40, "c" * 40
+REAL_VERIFY = gate._verify
+RIG: BuilderRig
+A = B = C = ""  # three commits on top of origin's main, made once
+NO_COMMIT = "f" * 40
+# Runs each file in checks/, and names a failed one the way unittest does.
+VERIFY = """for t in checks/*; do
+	[ -e "$t" ] || continue
+	sh "$t" || { echo "FAIL: test_it (checks.${t#checks/}.test_it)"; bad=1; }
+done
+exit "${bad:-0}\""""
 NAMED = "Closes #3\n\nAdds the thing.\n\n<!-- factory:item=3 -->"  # a body as open-pr writes it, for item 3
 
 
@@ -32,54 +43,132 @@ def passed(sha: str) -> list[str]:
 	return [mark("review", "pass", sha), mark("qa", "pass", sha)]
 
 
+def setUpModule():
+	global RIG, A, B, C
+	RIG = BuilderRig(VERIFY)
+	RIG.start = RIG.git("rev-parse", "HEAD").strip()
+	h = History()
+	marks = [h.commit(n, n, {f"{n}.txt": f"{n}\n"}) for n in "abc"]
+	A, B, C = map(h.write(RIG).get, marks)
+
+
+def tearDownModule():
+	RIG.close()
+
+
 class History:
 	"""A git history built in one `git fast-import` run: commit(branch, message, files, parent, second parent) returns a
-	mark. A commit's tree is its first parent's with `files` written over it, which is what git makes of a clean merge."""
+	mark. A commit's tree is its first parent's with `files` written over it, which is what git makes of a clean merge.
+	Without a parent it stands on the commit origin's main starts at."""
 
 	def __init__(self):
 		self.out, self.n = [], 0
 
 	def commit(self, branch: str, message: str, files: dict[str, str], parent: int | None = None, merged: int | None = None) -> int:
 		self.n += 1
-		lines = [f"commit refs/heads/{branch}", f"mark :{self.n}", f"committer t <t@t> {1_700_000_000 + self.n} +0000",
+		lines = [f"commit refs/made/{branch}", f"mark :{self.n}", f"committer t <t@t> {1_700_000_000 + self.n} +0000",
 			f"data {len(message.encode())}", message]
-		lines += [f"from :{parent}"] if parent else []
+		lines += [f"from :{parent}" if parent else f"from {RIG.start}"]
 		lines += [f"merge :{merged}"] if merged else []
 		for name, text in files.items():
 			lines += [f"M 100644 inline {name}", f"data {len(text.encode())}", text]
 		self.out.append("\n".join(lines) + "\n")
 		return self.n
 
-	def write(self, repo) -> dict[int, str]:
-		"""Import into `repo`, point origin/main at main, and return mark -> commit SHA."""
-		marks = repo / "marks.tmp"
-		subprocess.run(["git", "-C", str(repo), "fast-import", "--quiet", f"--export-marks={marks}"],
-			input="\n".join(self.out).encode(), check=True)
-		subprocess.run(["git", "-C", str(repo), "update-ref", "refs/remotes/origin/main", "refs/heads/main"], check=True)
+	def write(self, rig: BuilderRig) -> dict[int, str]:
+		"""Import into the rig's checkout and its origin, and return mark -> commit SHA. No branch of either moves."""
+		marks = rig.repo.tmp / "marks.tmp"
+		for repo in (rig.root, rig.remote):
+			subprocess.run(["git", "-C", str(repo), "fast-import", "--quiet", "--force", f"--export-marks={marks}"],
+				input="\n".join(self.out).encode(), check=True)
 		got = dict(line.split() for line in marks.read_text().splitlines())
 		marks.unlink()
 		return {int(m[1:]): sha for m, sha in got.items()}
 
 
+class Origin:
+	"""The bare origin, in step with the fake GitHub as GitHub's own git is: a PR's HEAD is where its branch is, a merge puts the
+	squash commit on main, and a deleted branch is gone. Refs are written as files, which costs no process."""
+
+	def __init__(self, rig: BuilderRig):
+		self.rig, self.gh = rig, rig.gh
+		self.behind = 0  # the next requests that still see the PRs' old HEADs
+		for ref in (rig.remote / "refs" / "heads").rglob("*"):
+			if ref.is_file():
+				ref.unlink()
+		self.move("main", rig.start)
+
+	def _ref(self, branch: str) -> Path:
+		return self.rig.remote / "refs" / "heads" / branch
+
+	def tip(self, branch: str) -> str:
+		return self._ref(branch).read_text().strip() if self._ref(branch).is_file() else ""
+
+	def move(self, branch: str, sha: str) -> None:
+		self._ref(branch).parent.mkdir(parents=True, exist_ok=True)
+		self._ref(branch).write_text(sha + "\n", newline="\n")
+
+	def delete(self, branch: str) -> None:
+		self._ref(branch).unlink()
+
+	def git(self, *args: str) -> str:
+		return self.rig.git("--git-dir", self.rig.remote.as_posix(), *args).strip()
+
+	def squash(self, sha: str) -> str:
+		"""The commit a squash merge of `sha` puts on main."""
+		return self.git("commit-tree", f"{sha}^{{tree}}", "-p", self.tip("main"), "-m", "squashed")
+
+	def transport(self, method: str, url: str, headers, body):
+		for it in self.gh.items.values():
+			if it["pr"] and it["state"] == "open" and self.tip(it["head_ref"]) and not self.behind:
+				it["head_sha"] = self.tip(it["head_ref"])
+		self.behind = max(0, self.behind - 1)
+		answer = self.gh.transport(method, url, headers, body)
+		if method == "PUT" and url.endswith("/merge") and answer[0] == 200:
+			it = self.gh.items[int(url.split("/")[-2])]
+			self.move("main", self.squash(it["head_sha"]))
+			if self.tip(it["head_ref"]):
+				self.delete(it["head_ref"])
+		return answer
+
+
 class ShipCase(unittest.TestCase):
-	EXTRA = 'FACTORY_BASE="main"\n'
-
-	@classmethod
-	def setUpClass(cls):
-		cls.rig = Rig(cls.EXTRA)
-
-	@classmethod
-	def tearDownClass(cls):
-		cls.rig.close()
-
 	def setUp(self):
+		self.rig = RIG
 		self.rig.reset()
 		self.gh = self.rig.gh
+		self.origin = Origin(self.rig)
+		self.rig.tracker, self.rig.forge = github.pair(self.rig.settings, self.origin.transport, lambda: self.gh.token)
 		self.gh.add_issue(number=3, labels=["factory:approved"])
+		self.clock = 1_000_000.0
+		self.naps = 0
+		self.env = {"FACTORY_STOP_AT": str(int(self.clock) + 3600)}
+		self.gated: list[str] = []      # the commits the gate ran on
+		self.during = lambda: None      # what happens elsewhere while verify.sh runs
+		self.patch(gate, "scan_secrets", lambda repo, base, binary, commits: (0, ["== scan"]))
+		self.patch(gate, "_verify", self.verify)
+
+	def patch(self, target, name: str, new) -> None:
+		patch = mock.patch.object(target, name, new)
+		patch.start()
+		self.addCleanup(patch.stop)
+
+	def verify(self, repo, out, stop):
+		self.gated.append(worktree.head(repo))
+		self.during()
+		return REAL_VERIFY(repo, out, stop)
+
+	def sleep(self, seconds: float) -> None:
+		"""Twenty times as long as asked, so that 10 minutes of waiting take 3 looks and not 41."""
+		self.naps += 1
+		self.assertLess(self.naps, 50, "ship waits for ever")
+		self.clock += seconds * 20
 
 	def pr(self, head: str, *labels: str, comments=(), number: int = 7, body: str = NAMED, gate: bool = True, **kw) -> int:
 		"""An approved PR for item 3 whose HEAD is `head`, with these comments, and the gate green on that HEAD."""
-		kw.setdefault("branch", "factory/3-work")
+		kw.setdefault("branch", "factory/3-work" + (f"-{number}" if number != 7 else ""))
+		if head != NO_COMMIT:
+			self.origin.move(kw["branch"], head)
 		n = self.gh.add_pr(number=number, labels=["factory:approved", *labels], sha=head, body=body, **kw)
 		for c in comments:
 			self.gh.add_comment(n, c)
@@ -87,15 +176,16 @@ class ShipCase(unittest.TestCase):
 			self.gh.add_status(head, "success")
 		return n
 
-	def ship(self) -> list[str]:
+	def ship(self, code: int = 0) -> list[str]:
 		"""The PR= lines `factory ship` prints"""
 		out = io.StringIO()
 		with contextlib.redirect_stdout(out):
-			self.assertEqual(0, ship.run(self.rig.ctx, self.rig.tracker, self.rig.forge, []))
+			self.assertEqual(code, ship.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [], dict(self.env), lambda: self.clock, self.sleep))
+		self.printed = out.getvalue()
 		return [x for x in out.getvalue().splitlines() if x.startswith("PR=")]
 
-	def only(self) -> str:
-		(line,) = self.ship()
+	def only(self, code: int = 0) -> str:
+		(line,) = self.ship(code)
 		return line
 
 	def labels(self, n: int = 7) -> set[str]:
@@ -130,7 +220,7 @@ class ApprovedHeadTest(ShipCase):
 		"""HEAD changes midway: no merge"""
 		self.pr(A, comments=[*passed(A)])
 		self.race_to(B)
-		self.assertEqual("PR=7 BLOCKED head changed", self.only())
+		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 		self.assertFalse(self.merged())
 
 	def race_to(self, sha: str) -> None:
@@ -138,7 +228,7 @@ class ApprovedHeadTest(ShipCase):
 		real = self.rig.forge.merge
 
 		def racing(id, expected):
-			self.gh.items[int(id)]["head_sha"] = sha
+			self.origin.move("factory/3-work", sha)
 			return real(id, expected)
 		patch = mock.patch.object(self.rig.forge, "merge", racing)
 		patch.start()
@@ -160,7 +250,7 @@ class ApprovedHeadTest(ShipCase):
 		(comment,) = self.review_comments()
 		self.assertIn(A[:12], comment)
 		self.assertIn(B[:12], comment)
-		self.assertEqual([("pr#7", "blocked:head-changed")], self.results())
+		self.assertEqual([("pr#7", "blocked:unapproved-head")], self.results())
 
 	def test_a_new_HEAD_after_approval_is_not_merged_even_with_the_gate_green(self):
 		"""(b) new HEAD after approval, gate green: no merge | ...pr merge not called"""
@@ -184,7 +274,7 @@ class ApprovedHeadTest(ShipCase):
 		(comment,) = self.review_comments()
 		self.assertEqual(1, comment.count(B[:12]))
 		self.assertEqual(1, comment.count(A[:12]))
-		self.assertNotIn("a" * 13, comment)
+		self.assertNotIn(A[:13], comment)
 
 	def test_no_verdict_is_written_when_a_new_HEAD_is_sent_back(self):
 		"""(b) ...no changes mark written"""
@@ -296,6 +386,7 @@ class WhoseVerdictTest(ShipCase):
 class GateAndMergeTest(ShipCase):
 	def test_a_PR_without_a_green_gate_on_its_HEAD_goes_to_needs_human(self):
 		self.pr(A, comments=[*passed(A)], gate=False)
+		self.gh.add_status(A, "failure")
 		self.assertEqual("PR=7 BLOCKED gate", self.only())
 		self.assertIn("factory:needs-human", self.labels())
 		self.assertFalse(self.merged())
@@ -305,6 +396,7 @@ class GateAndMergeTest(ShipCase):
 
 	def test_a_gate_that_is_green_on_another_commit_does_not_count(self):
 		self.pr(A, comments=[*passed(A)], gate=False)
+		self.gh.add_status(A, "failure")
 		self.gh.add_status(B, "success")
 		self.assertEqual("PR=7 BLOCKED gate", self.only())
 
@@ -375,7 +467,7 @@ class GateAndMergeTest(ShipCase):
 
 	def test_arguments_are_a_usage_error(self):
 		with self.assertRaises(Usage):
-			ship.run(self.rig.ctx, self.rig.tracker, self.rig.forge, ["7"])
+			ship.run(self.rig.ctx, self.rig.tracker, self.rig.forge, ["7"], {})
 
 
 class ItemMarkTest(ShipCase):
@@ -490,7 +582,6 @@ class CarriedTest(ShipCase):
 
 	@classmethod
 	def setUpClass(cls):
-		super().setUpClass()
 		h = History()
 		m0 = h.commit("main", "M0", {"a.txt": "0\n"})
 		p = h.commit("pr", "P", {"p.txt": "p\n"}, m0)
@@ -502,8 +593,12 @@ class CarriedTest(ShipCase):
 		side = h.commit("pr2", "merge other branch", {"m.txt": "1\n", "s.txt": "s\n"}, p, s)
 		m2 = h.commit("main", "M2", {"n.txt": "2\n"}, m1)
 		other = h.commit("pr3", "merge a later main", {"m.txt": "1\n", "n.txt": "2\n"}, p, m2)
-		sha = h.write(cls.rig.repo.root)
-		cls.P, cls.MG, cls.X, cls.EVIL, cls.SIDE, cls.OTHER = (sha[m] for m in (p, mg, x, evil, side, other))
+		sha = h.write(RIG)
+		cls.P, cls.MG, cls.X, cls.EVIL, cls.SIDE, cls.OTHER, cls.M1, cls.M2 = (sha[m] for m in (p, mg, x, evil, side, other, m1, m2))
+
+	def setUp(self):
+		super().setUp()
+		self.origin.move("main", self.M1)
 
 	def decide(self, head: str, approved: str | None = None) -> str:
 		self.pr(head, comments=[*passed(approved or self.P)])
@@ -526,6 +621,7 @@ class CarriedTest(ShipCase):
 
 	def test_the_gate_must_still_be_green_on_the_new_HEAD(self):
 		self.pr(self.MG, comments=[*passed(self.P)], gate=False)
+		self.gh.add_status(self.MG, "failure")
 		self.gh.add_status(self.P, "success")
 		self.assertEqual("PR=7 BLOCKED gate", self.only())
 
@@ -545,7 +641,7 @@ class CarriedTest(ShipCase):
 		self.assertEqual("PR=7 BLOCKED head not approved", self.decide(self.MG, approved=self.EVIL))
 
 	def test_a_commit_the_repository_does_not_have_needs_re_review(self):
-		self.assertEqual("PR=7 BLOCKED head not approved", self.decide(B, approved=A))
+		self.assertEqual("PR=7 BLOCKED head not approved", self.decide(NO_COMMIT, approved="e" * 40))
 
 	def test_a_clean_main_merge_between_the_review_pass_and_the_QA_pass_merges(self):
 		"""#158: review passed P, main was merged cleanly while the PR waited at qa, QA passed the merge"""
@@ -562,6 +658,7 @@ class CarriedTest(ShipCase):
 
 	def test_a_clean_main_merge_QA_did_not_pass_needs_re_review(self):
 		"""#158: HEAD carries review's commit but not the one QA passed (a force-push after QA)"""
+		self.origin.move("main", self.M2)
 		self.pr(self.OTHER, comments=[mark("review", "pass", self.P), mark("qa", "pass", self.MG)])
 		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 
@@ -572,17 +669,17 @@ class CarriedLimitTest(ShipCase):
 
 	@classmethod
 	def setUpClass(cls):
-		super().setUpClass()
 		h = History()
 		main = h.commit("main", "M0", {"a.txt": "0\n"})
 		pr = h.commit("pr", "P", {"p.txt": "p\n"}, main)
-		chain = [pr]  # chain[k] = the PR after k merges of the base
+		chain, mains = [pr], [main]  # chain[k] = the PR after k merges of the base, mains[k] = the last base merged
 		for k in range(1, 4):
 			main = h.commit("main", f"M{k}", {f"m{k}.txt": f"{k}\n"}, main)
 			pr = h.commit("pr", f"merge main {k}", {f"m{k}.txt": f"{k}\n"}, pr, main)
 			chain.append(pr)
-		sha = h.write(cls.rig.repo.root)
-		cls.chain = [sha[m] for m in chain]
+			mains.append(main)
+		sha = h.write(RIG)
+		cls.chain, cls.mains = ([sha[m] for m in row] for row in (chain, mains))
 
 	def test_the_limit_is_20(self):
 		"""at most 20 steps"""
@@ -590,12 +687,14 @@ class CarriedLimitTest(ShipCase):
 
 	def test_merges_up_to_the_limit_keep_the_approval(self):
 		"""at most 20 steps: 20 are carried (here: the limit is 2)"""
+		self.origin.move("main", self.mains[2])
 		self.pr(self.chain[2], comments=[*passed(self.chain[0])])
 		with mock.patch.object(ship, "MAX_CARRY_STEPS", 2):
 			self.assertEqual("PR=7 MERGED", self.only())
 
 	def test_one_merge_more_does_not(self):
 		"""at most 20 steps: 21 are not (here: 3 with the limit 2)"""
+		self.origin.move("main", self.mains[3])
 		self.pr(self.chain[3], comments=[*passed(self.chain[0])])
 		with mock.patch.object(ship, "MAX_CARRY_STEPS", 2):
 			self.assertEqual("PR=7 BLOCKED head not approved", self.only())

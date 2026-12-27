@@ -1,0 +1,466 @@
+"""ship tests an approved PR together with the newest main before it merges it (#243): what it builds, what it pushes, what a
+failed, cut or killed gate leaves, and who gets the next turn. The rig (a real origin, a fake GitHub and clock) is test_ship's."""
+from __future__ import annotations
+
+import subprocess
+import time
+import unittest
+from unittest import mock
+
+import test_ship
+from factory import host
+from factory.errors import Die
+from factory.ports import MergeResult, Unverified
+from line import combination, gate, ship, worktree
+from test_ship import NAMED, History, ShipCase, passed
+
+MADE: dict[str, str] = {}  # name -> commit
+
+
+def setUpModule():
+	test_ship.setUpModule()
+	h = History()
+	p = h.commit("p", "the PR", {"p.txt": "p\n"})
+	moved = h.commit("moved", "main moved", {"m.txt": "m\n"})
+	marks = {"P": p, "MOVED": moved,
+		"EXTRA": h.commit("extra", "more work", {"p.txt": "p\nmore\n"}, p),
+		"Q": h.commit("q", "a PR that needs the first one", {"q.txt": "q\n", "checks/needs_p": "[ -e p.txt ]\n"}),
+		"AGAIN": h.commit("again", "main moved again", {"n.txt": "n\n"}, moved),
+		"NO_P": h.commit("no_p", "main has a new test", {"checks/no_p": "! [ -e p.txt ]\n"}),
+		"CLASH": h.commit("clash", "main has its own p.txt", {"p.txt": "other\n"}),
+		"SLOW": h.commit("slow", "main has a slow test", {"checks/slow": "sleep 3\n"})}
+	MADE.update({name: sha for sha, name in zip(map(h.write(test_ship.RIG).get, marks.values()), marks)})
+
+
+def tearDownModule():
+	test_ship.tearDownModule()
+
+
+class NewestMainCase(ShipCase):
+	"""PR 7 is P; PR 8, for item 5, is Q. Both were approved with a green gate, on the main the repository starts with."""
+
+	def first(self, **kw) -> int:
+		return self.pr(MADE["P"], comments=passed(MADE["P"]), **kw)
+
+	def second(self, sha: str | None = None) -> int:
+		sha = sha or MADE["Q"]
+		self.gh.add_issue(number=5, labels=["factory:approved"])
+		return self.pr(sha, comments=passed(sha), number=8, branch="factory/5-work", body=NAMED.replace("3", "5"))
+
+	def main(self, name: str) -> None:
+		self.origin.move("main", MADE[name])
+
+	def parents(self, sha: str) -> list[str]:
+		return self.rig.git("rev-list", "--parents", "-n", "1", sha).split()[1:]
+
+	def last_comment(self, n: int = 7) -> str:
+		return self.gh.comments(n)[-1]
+
+	def stays_approved(self, n: int = 7) -> None:
+		self.assertEqual({"factory:approved"}, self.labels(n))
+		self.assertEqual([], self.rig.alerts)
+
+	def folders(self) -> list:
+		return list((self.rig.ctx.state_dir / "ship").iterdir())
+
+
+class CombinationTest(NewestMainCase):
+	def test_a_PR_that_breaks_a_test_main_got_meanwhile_is_not_merged_and_the_comment_names_the_test(self):
+		self.first()
+		self.main("NO_P")
+		self.assertEqual("PR=7 BLOCKED gate", self.only())
+		self.assertFalse(self.merged())
+		self.assertEqual({"factory:needs-human"}, self.labels())
+		self.assertEqual([("pr#7", "blocked:gate-not-green")], self.results())
+		self.assertEqual(1, len(self.rig.alerts))
+		self.assertIn("`checks.no_p.test_it`", self.last_comment())
+		self.assertEqual(MADE["NO_P"], self.origin.tip("main"))
+
+	def test_a_main_that_moved_is_merged_in_gated_and_exactly_that_commit_lands_with_no_new_review(self):
+		self.first()
+		self.main("MOVED")
+		checkout = lambda: (worktree.branch(self.rig.root), worktree.head(self.rig.root), self.rig.git("status", "--porcelain"))
+		before = checkout()
+		with mock.patch.object(self.rig.forge, "merge", wraps=self.rig.forge.merge) as merge:
+			self.assertEqual("PR=7 MERGED", self.only())
+		(tested,) = self.gated
+		merge.assert_called_once_with("7", tested)
+		self.assertEqual([MADE["P"], MADE["MOVED"]], self.parents(tested))
+		self.assertEqual([("pr#7", "carried"), ("pr#7", "merged")], self.results())
+		self.assertEqual([], self.review_comments())
+		self.assertEqual(before, checkout())
+		self.assertEqual([], self.folders())
+
+	def test_a_PR_with_the_newest_main_and_a_green_gate_is_not_gated_again(self):
+		self.first()
+		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual([], self.gated)
+
+	def test_the_second_PR_is_tested_with_the_first_already_in_main(self):
+		self.first()
+		self.second()
+		self.assertEqual(["PR=7 MERGED", "PR=8 MERGED"], self.ship())  # Q's own test fails without P
+		self.assertEqual(1, len(self.gated))
+
+	def test_a_main_that_moves_during_the_gate_makes_its_result_worthless(self):
+		self.first()
+		self.main("MOVED")
+		self.during = lambda: self.main("AGAIN")
+		self.assertEqual("PR=7 MERGED", self.only())
+		old, new = self.gated
+		self.assertEqual([old, MADE["AGAIN"]], self.parents(new))
+		self.assertEqual(new, self.gh.items[7]["head_sha"])
+
+	def test_after_a_conflict_the_branch_is_as_it_was_and_the_next_PR_gets_its_turn(self):
+		self.first()
+		self.second(test_ship.A)
+		self.main("CLASH")
+		self.assertEqual(["PR=7 BLOCKED merge (conflict)", "PR=8 MERGED"], self.ship())
+		self.assertEqual(MADE["P"], self.origin.tip("factory/3-work"))
+		self.assertEqual({"factory:needs-human"}, self.labels())
+		self.assertIn(("pr#7", "blocked:merge"), self.results())
+
+	def test_after_a_failed_gate_the_next_PR_gets_its_turn(self):
+		self.first()
+		self.second(test_ship.A)
+		self.main("NO_P")
+		self.assertEqual(["PR=7 BLOCKED gate", "PR=8 MERGED"], self.ship())
+
+	def test_a_PR_that_leaves_approved_during_the_gate_is_left_alone(self):
+		self.first()
+		self.main("MOVED")
+		self.during = lambda: self.rig.forge.set_stage("7", "rework")
+		self.assertRegex(self.only(), "^PR=7 LEFT ")
+		self.assertFalse(self.merged())
+		self.assertEqual({"factory:rework"}, self.labels())
+
+	def test_a_PR_that_starts_to_close_another_issue_during_the_gate_is_not_merged(self):
+		self.first()
+		self.main("MOVED")
+		self.during = lambda: self.gh.items[7].update(closes=[3, 13])
+		self.assertEqual("PR=7 BLOCKED merge would close another issue", self.only())
+		self.assertFalse(self.merged())
+
+	def test_what_landed_is_compared_with_what_was_tested(self):
+		self.first()
+		self.patch(self.origin, "squash", lambda sha: MADE["AGAIN"])  # main moved in the second before the merge
+		self.assertEqual("PR=7 MERGED", self.only())
+		(line,) = [r for r in self.rig.runs() if r["result"] == "merged"]
+		self.assertEqual(f"main now differs from the tested commit {MADE['P'][:12]}", line["note"])
+
+
+class PushTest(NewestMainCase):
+	def before_the_push(self, happens) -> None:
+		def scan(repo, base, binary, commits):
+			happens()
+			return 0, ["== scan"]
+		self.patch(gate, "scan_secrets", scan)
+		self.first()
+		self.main("MOVED")
+
+	def test_a_branch_that_got_a_commit_or_was_rewound_meanwhile_stays_as_it_is_and_goes_to_review(self):
+		for name, sha in (("a commit", MADE["EXTRA"]), ("rewound", self.rig.start)):
+			with self.subTest(name):
+				self.setUp()
+				self.before_the_push(lambda: self.origin.move("factory/3-work", sha))
+				self.assertEqual("PR=7 BLOCKED head not approved", self.only())
+				self.assertEqual(sha, self.origin.tip("factory/3-work"))
+				self.assertEqual([], self.gated)
+
+	def test_a_branch_deleted_meanwhile_is_not_made_again(self):
+		def delete():
+			self.origin.delete("factory/3-work")
+			self.gh.items[7]["state"] = "closed"  # GitHub closes the PR of a deleted branch
+		self.before_the_push(delete)
+		self.assertRegex(self.only(), "^PR=7 LEFT ")
+		self.assertEqual("", self.origin.tip("factory/3-work"))
+
+	def test_a_push_that_fails_for_any_other_reason_is_not_the_PRs_fault(self):
+		self.first()
+		self.second()
+		self.main("MOVED")
+		real = host.git
+		self.patch(host, "git", lambda repo, *args, **kw: subprocess.CompletedProcess(args, 1, "", "no network")
+			if args[0] == "push" and args[-1].endswith("factory/3-work") else real(repo, *args, **kw))
+		waiting, second = self.ship(code=1)
+		self.assertRegex(waiting, "^PR=7 WAITING not tested: .*no network")
+		self.assertEqual("PR=8 BLOCKED gate", second)  # it had its turn; its test needs PR 7
+		self.assertEqual({"factory:approved"}, self.labels())
+		self.assertRegex(self.printed.splitlines()[-1], "^ship: PR #7 was not tested: ")  # the line the run log keeps of a failed command
+
+	def test_while_GitHub_still_shows_the_old_HEAD_ship_waits_and_builds_nothing_new(self):
+		self.before_the_push(lambda: setattr(self.origin, "behind", 8))
+		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual(1, len(self.gated))
+		self.assertGreater(self.naps, 0)
+
+	def test_a_PR_whose_branch_is_not_in_this_repository_is_blocked(self):
+		self.first()
+		self.main("MOVED")
+		self.origin.delete("factory/3-work")
+		self.assertEqual("PR=7 BLOCKED merge (conflict?)", self.only())
+		self.assertIn("its HEAD is not what origin has as its branch", self.rig.alerts[0][1])
+		self.assertEqual("", self.origin.tip("factory/3-work"))
+
+
+class KilledTest(NewestMainCase):
+	def test_a_run_killed_during_the_gate_is_finished_by_the_next_one(self):
+		def killed():
+			raise KeyboardInterrupt
+		self.first()
+		self.main("MOVED")
+		self.during = killed
+		with self.assertRaises(KeyboardInterrupt):
+			self.ship()
+		self.assertEqual("pending", self.gh.statuses[self.gated[0]][-1]["state"])
+		self.stays_approved()
+		self.during = lambda: None
+		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual(self.gated[0], self.gated[1])  # the pushed merge, not another one on top of it
+		self.assertEqual(1, sum("the approval stands" in c for c in self.gh.comments(7)))
+
+	def test_a_run_killed_after_the_gate_leaves_only_the_merge_to_do(self):
+		self.first()
+		self.main("MOVED")
+		with mock.patch.object(self.rig.forge, "required_checks", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+			self.ship()
+		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual(1, len(self.gated))
+
+	def test_what_a_dead_run_left_is_removed_and_a_folder_still_held_does_not_stop_the_run(self):
+		ships = self.rig.ctx.state_dir / "ship"
+		(ships / "half-removed").mkdir(parents=True)
+		self.rig.git("worktree", "add", "-q", "--detach", str(ships / "7-old"), "main")
+		real = host.remove_tree
+
+		def held(path):
+			if path.name == "half-removed":
+				raise PermissionError("in use")
+			real(path)
+		self.first()
+		with mock.patch.object(host, "remove_tree", held):
+			self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual(["half-removed"], [f.name for f in self.folders()])
+		self.assertNotIn("7-old", self.rig.git("worktree", "list"))
+		self.ship()
+		self.assertEqual([], self.folders())
+
+
+class FaultTest(NewestMainCase):
+	"""What is the PR's fault blocks it; what is not leaves it at approved and ends the run with exit 1, which wakes the Medic."""
+
+	def scan(self, code: int, finding=lambda repo: "") -> None:
+		def scan(repo, base, binary, commits):
+			if self.rig.ctx.state_dir / "ship" not in repo.parents or not repo.name.startswith("7-"):
+				return 0, ["== scan"]
+			commits.add(finding(repo))
+			return code, ["== scan", "RuleID:      some-rule"]
+		self.patch(gate, "scan_secrets", scan)
+		self.first()
+		self.second(test_ship.A)
+		self.main("MOVED")
+
+	def test_a_secret_that_came_in_with_main(self):
+		self.scan(1, worktree.head)
+		waiting, second = self.ship(code=1)
+		self.assertRegex(waiting, "^PR=7 WAITING not tested: the secret scan found something that is already on main")
+		self.assertEqual("PR=8 MERGED", second)
+		self.stays_approved()
+		self.assertEqual(MADE["P"], self.origin.tip("factory/3-work"))
+
+	def test_a_secret_in_the_PRs_own_commit(self):
+		self.scan(1, lambda repo: MADE["P"])
+		self.assertEqual(["PR=7 BLOCKED gate", "PR=8 MERGED"], self.ship())
+		self.assertIn("the secret scan stopped it", self.last_comment())
+		self.assertNotIn("some-rule", self.last_comment())
+		self.assertNotIn(MADE["P"][:12], self.last_comment())
+		self.assertEqual(MADE["P"], self.origin.tip("factory/3-work"))
+
+	def test_a_scanner_error(self):
+		self.scan(2)
+		waiting, second = self.ship(code=1)
+		self.assertRegex(waiting, "^PR=7 WAITING not tested: the gate ended with fail:scanner")
+		self.assertEqual("PR=8 MERGED", second)
+		self.stays_approved()
+
+	def test_a_main_that_cannot_be_read_merges_nothing(self):
+		self.first()
+		real = host.git
+		self.patch(host, "git", lambda repo, *args, **kw: subprocess.CompletedProcess(args, 128, "", "no network")
+			if args[0] == "fetch" else real(repo, *args, **kw))
+		with self.assertRaisesRegex(Unverified, "could not fetch main from origin: no network"):
+			self.ship()
+		self.stays_approved()
+
+	def test_a_second_ship_does_nothing(self):
+		self.first()
+		with host.lock(self.rig.ctx.state_dir / "ship.lock") as held, self.assertRaisesRegex(Die, "another `factory ship` is running"):
+			self.assertTrue(held)
+			self.ship()
+		self.stays_approved()
+
+	def test_in_a_chat_ship_merges_what_is_ready_and_names_the_row_to_change(self):
+		self.first()
+		self.second()
+		self.env = {"ORCA_AGENT_SESSION_ID": "abc"}
+		merged, waiting = self.ship(code=1)
+		self.assertEqual("PR=7 MERGED", merged)
+		self.assertRegex(waiting, "^PR=8 WAITING ")
+		self.assertIn("`ship` row of factory/stations.tsv", self.printed)
+		self.assertEqual([], self.gated)
+
+	def test_a_chat_that_is_told_when_it_stops_runs_the_gate(self):
+		self.first()
+		self.main("MOVED")
+		self.env["ORCA_AGENT_SESSION_ID"] = "abc"
+		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual(1, len(self.gated))
+
+
+class RequiredCheckTest(NewestMainCase):
+	def setUp(self):
+		super().setUp()
+		self.gh.protected = ["verify"]
+
+	def test_no_merge_is_tried_until_the_check_has_reported_and_passed(self):
+		self.first()
+		naps = []
+
+		def report(real=self.sleep):
+			naps.append(self.gh.called("PUT", "merge"))
+			if len(naps) == 2:
+				self.gh.add_check_run(MADE["P"], "verify", None)
+			if len(naps) == 3:
+				self.gh.check_runs.clear()
+				self.gh.add_check_run(MADE["P"], "verify")
+		self.sleep = lambda seconds, real=self.sleep: (real(seconds), report())
+		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual([[], [], []], naps)
+
+	def test_a_check_that_failed_blocks_the_PR_and_the_comment_names_it(self):
+		self.first()
+		self.gh.add_check_run(MADE["P"], "verify", "FAILURE")
+		self.assertEqual("PR=7 BLOCKED required check failed", self.only())
+		self.assertIn("`verify`", self.last_comment())
+		self.assertEqual([("pr#7", "blocked:check-failed")], self.results())
+		self.assertEqual({"factory:needs-human"}, self.labels())
+
+	def test_a_check_that_hangs_for_a_whole_run_blocks_the_PR(self):
+		self.first()
+		self.assertEqual("PR=7 BLOCKED check stuck", self.only())
+		self.assertEqual([("pr#7", "blocked:check-stuck")], self.results())
+		self.assertIn("FACTORY_LEASE_TTL", self.rig.alerts[0][1])
+
+	def test_a_check_still_running_when_time_is_up_after_the_gate_leaves_the_PR_for_the_next_run(self):
+		self.first()
+		self.main("MOVED")
+		self.assertRegex(self.only(), "^PR=7 WAITING ")
+		self.stays_approved()
+		self.gh.add_check_run(self.gated[0], "verify")
+		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual(1, len(self.gated))
+
+	def test_a_merge_the_forge_refuses_at_first_is_tried_again(self):
+		self.gh.protected = []
+		self.first()
+		real = self.rig.forge.merge
+		with mock.patch.object(self.rig.forge, "merge", side_effect=[MergeResult.REFUSED, MergeResult.HEAD_MOVED]) as merge:
+			self.sleep = lambda seconds, nap=self.sleep: (nap(seconds), merge.call_count == 2 and setattr(merge, "side_effect", real))
+			self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual([("pr#7", "merged")], self.results())
+
+
+class TimeTest(NewestMainCase):
+	def gate_takes(self, minutes: float) -> None:
+		self.during = lambda: setattr(self, "clock", self.clock + minutes * 60)
+
+	def stopped(self) -> None:
+		self.patch(gate, "_verify", lambda repo, out, stop: self.gated.append(worktree.head(repo)))
+
+	def test_a_gate_that_had_the_whole_run_and_did_not_finish_blocks_the_PR(self):
+		"""The real verify.sh, really stopped."""
+		self.first()
+		self.main("SLOW")
+		self.env["FACTORY_STOP_AT"] = str(int(self.clock) + ship.MARGIN + 1)
+		began = time.monotonic()
+		self.assertEqual("PR=7 BLOCKED gate timeout", self.only())
+		self.assertEqual([("pr#7", "blocked:gate-timeout")], self.results())
+		self.assertEqual("pending", self.gh.statuses[self.gated[0]][-1]["state"])
+		self.assertIn("FACTORY_LEASE_TTL", self.rig.alerts[0][1])
+		self.assertLess(time.monotonic() - began, 30)
+		while self.folders():  # on Windows what verify.sh started may live on for its 3 seconds and hold the folder
+			self.assertLess(time.monotonic() - began, 60)
+			time.sleep(0.2)
+			combination.sweep(self.rig.ctx)
+
+	def test_a_gate_cut_after_another_PRs_gate_leaves_the_PR_for_the_next_run(self):
+		self.first()
+		self.second()
+		self.main("MOVED")
+		self.during = self.stopped
+		merged, waiting = self.ship()
+		self.assertEqual("PR=7 MERGED", merged)
+		self.assertRegex(waiting, "^PR=8 WAITING this run's time was up")
+		self.stays_approved(8)
+		self.assertIn(("pr#8", "waiting"), self.results())
+
+	def test_no_gate_starts_when_the_wait_of_an_earlier_PR_used_up_the_time(self):
+		self.gh.protected = ["verify"]
+		self.first()
+		self.second()
+		self.gh.statuses.pop(MADE["Q"])  # PR 8 needs a gate, PR 7 only its check
+		self.assertEqual(["PR=7 BLOCKED check stuck", "PR=8 WAITING too little time left in this run for its gate"], self.ship())
+		self.assertEqual([], self.gated)
+
+	def test_another_gate_starts_only_when_the_longest_one_still_fits(self):
+		for minutes, count in ((25, 2), (35, 1)):
+			with self.subTest(minutes=minutes):
+				self.setUp()
+				self.first()
+				self.second()
+				self.main("MOVED")
+				self.gate_takes(minutes)
+				self.assertEqual("PR=7 MERGED", self.ship()[0])
+				self.assertEqual(count, len(self.gated))
+
+	def test_the_stop_time_is_taken_out_of_the_environment(self):
+		ship.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [], self.env, lambda: self.clock, self.sleep)
+		self.assertEqual({}, self.env)
+
+
+class FailedNamesTest(NewestMainCase):
+	def comment_for(self, output: str) -> str:
+		"""What ship writes about a PR whose failed gate printed this."""
+		self.setUp()
+		for old in self.rig.ctx.logs.glob("gate-*"):
+			old.unlink()
+		self.first(gate=False)
+		self.gh.add_status(MADE["P"], "failure")
+		(self.rig.ctx.logs / f"gate-{MADE['P'][:12]}-fail-20260101T000000Z.log").write_text(f"== {gate.VERIFY}\n{output}\n", encoding="utf-8")
+		self.assertEqual("PR=7 BLOCKED gate", self.only())
+		return self.last_comment()
+
+	def test_the_comment_holds_only_names_in_a_fixed_form(self):
+		token = "ghp_" + "x" * 36
+		got = self.comment_for("\n".join(["ok   shellcheck", "FAIL dev/python tests", f"     FAIL: test_a (test_x.C.test_a) (key='{token}')",
+			"     ERROR: setUpClass (test_y.D)", "     FAIL: test_a (test_x.C.test_a)", f"FAIL: test_b ({token})", f"FAIL {token}",
+			f"FAIL changelog file: {token}", f"AssertionError: {token}", "FAIL " + "long " * 20]))
+		self.assertIn("`dev/python tests`, `test_x.C.test_a`, `test_y.D` (log `gate-", got)
+		self.assertNotIn("ghp_", got)
+		self.assertNotIn("long", got)
+		self.assertNotIn(self.rig.ctx.logs.as_posix(), got)
+
+	def test_at_most_ten_names_then_how_many_more(self):
+		got = self.comment_for("\n".join(f"FAIL: test_{n} (t.C.test_{n})" for n in range(13)))
+		self.assertIn("`t.C.test_9` and 3 more", got)
+		self.assertNotIn("test_10", got)
+
+	def test_an_output_in_another_form_is_said_to_be_so_with_the_log(self):
+		got = self.comment_for("not ok 1 - it works")
+		self.assertIn("names no test in a form ship knows", got)
+		self.assertIn("-fail-20260101T000000Z.log`", got)
+		self.assertNotIn("it works", got)
+
+
+if __name__ == "__main__":
+	unittest.main()
