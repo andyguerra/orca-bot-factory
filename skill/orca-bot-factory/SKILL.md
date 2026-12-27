@@ -50,6 +50,8 @@ Edit the station's row in `factory/stations.tsv`. The columns are separated by t
 `key bot name chain effort cron grace precheck section task`.
 
 - `precheck` is a script in `factory/bin`, or `factory <command> [arguments]` (for example `factory next-pr qa`). Exit 0 means there is work.
+- `chain` is the models in order of preference, or `script:-` for a station with no model: its `task` is then the `factory` command to run, with its
+  arguments, `effort` is `-`, and its output goes to `nhip/<key>.log`. Only the Nhịp scheduler runs one.
 - `section` picks the role notes and the `brief.tsv` row.
 
 Commit the change, then rerun `factory/bin/factory setup-bots`. A new section also needs a row in

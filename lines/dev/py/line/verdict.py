@@ -141,11 +141,11 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 	if lent and result != "needs-mouse":
 		forge.set_flags(ChangeId(pr), remove=["qa:needs-mouse"])
 		if not alert:  # the PR left needs-human: take its Needs you flag down (#41)
-			notify.left_needs_human(notify.work_of(tracker, change)[0], "rework" if result == "changes" else "approved")
+			notify.left_needs_human(ctx, notify.work_of(tracker, change)[0], "rework" if result == "changes" else "approved")
 	runlog.append(ctx, station, f"pr#{pr}", logged, str(before))
 	if alert:
 		link, title = notify.work_of(tracker, change)
-		notify.needs_human(item or pr, alert, link=link, title=title)
+		notify.needs_human(ctx, f"pr#{pr}", item or pr, alert, link=link, title=title)
 	return logged, rounds
 
 

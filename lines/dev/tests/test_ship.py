@@ -4,17 +4,20 @@ The `carried` rule (an approved commit plus clean merges of the base) runs again
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import subprocess
 import unittest
 from unittest import mock
 
-from factory import stage
+from factory import notify, owed, stage
 from factory.errors import Usage
 from factory.ports import Unverified
 from fakegithub import Rig
-from line import ship
+from line import has_medic, ship
+from test_needs_you import FakeItems
 
+REAL_NEEDS_HUMAN = notify.needs_human  # taken before a Rig replaces it with its recorder
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 NAMED = "Closes #3\n\nAdds the thing.\n\n<!-- factory:item=3 -->"  # a body as open-pr writes it, for item 3
 
@@ -258,6 +261,38 @@ class DecidingStationTest(ShipCase):
 		self.assertEqual("PR=7 MERGED", self.only())
 
 
+class WhoseVerdictTest(ShipCase):
+	"""The verdicts of the factory's account and of the owner decide (GHSA-fgpg-4wf3-gv5w)."""
+
+	def test_a_new_HEAD_needs_a_pass_from_the_factory_or_the_owner(self):
+		self.pr(B, comments=passed(A))
+		for c in passed(B):
+			self.gh.add_comment(7, c, author="visitor")
+		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
+		self.assertFalse(self.merged())
+
+	def test_the_factorys_pass_on_HEAD_merges_whatever_others_comment(self):
+		self.pr(A, comments=passed(A))
+		for c in passed(B):
+			self.gh.add_comment(7, c, author="visitor")
+		self.assertEqual("PR=7 MERGED", self.only())
+
+	def test_the_owners_pass_merges_in_any_letter_case_of_the_login(self):
+		self.pr(A)
+		for c in passed(A):
+			self.gh.add_comment(7, c, author="Acme")
+		self.assertEqual("PR=7 MERGED", self.only())
+
+	def test_with_the_factorys_account_unreadable_nothing_merges_or_moves(self):
+		self.pr(A, comments=passed(A))
+		self.gh.fail("GET", "/user")
+		with self.assertRaisesRegex(Unverified, "account the factory runs as"):
+			self.ship()
+		self.assertFalse(self.merged())
+		self.assertEqual({"factory:approved"}, self.labels())
+		self.assertEqual(passed(A), self.gh.comments(7))
+
+
 class GateAndMergeTest(ShipCase):
 	def test_a_PR_without_a_green_gate_on_its_HEAD_goes_to_needs_human(self):
 		self.pr(A, comments=[*passed(A)], gate=False)
@@ -280,6 +315,20 @@ class GateAndMergeTest(ShipCase):
 		self.assertEqual([("pr#7", "blocked:merge")], self.results())
 		self.assertEqual([("3", "PR #7 could not be merged (conflict?)")], self.rig.alerts)
 		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/3"], [link for link, _ in self.rig.flags])  # keyed on the item: ship needs one since #74
+
+	def test_outside_a_chat_a_refused_merge_alerts_once_and_leaves_the_flag_owed(self):
+		"""#163: ship runs as a plain command. It exits 0, so the scheduler logs no failure beside ship's own blocked line."""
+		self.pr(A, comments=[*passed(A)], mergeable=False)
+		toasts = []
+		toast = lambda cmd, **_: toasts.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")
+		with mock.patch.object(notify, "needs_human", functools.partial(REAL_NEEDS_HUMAN, runner=toast, orca=FakeItems(me=None).orca())), \
+				contextlib.redirect_stderr(io.StringIO()):
+			self.assertEqual("PR=7 BLOCKED merge (conflict?)", self.only())
+		self.assertEqual(1, len(toasts))
+		self.assertEqual(1, sum(has_medic.needs_medic(r["station"], r["result"]) for r in self.rig.runs()))
+		(flag,) = owed.flags(self.rig.ctx)
+		self.addCleanup(owed.drop, self.rig.ctx, flag["link"])
+		self.assertEqual(("pr#7", f"https://github.com/{self.rig.settings.repo}/issues/3"), (flag["ref"], flag["link"]))
 
 	def test_a_merge_closes_the_item_the_forge_left_open(self):
 		"""#40: GitHub closes the item only through `Closes #N`, which a hand-edited body can lose; a Jira-like tracker has no such keyword."""
