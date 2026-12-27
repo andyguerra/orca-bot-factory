@@ -1358,7 +1358,6 @@ class PushesTheBranchAlone(unittest.TestCase):
 		self.assertTrue(RIG.remote_has("factory/test-tag"))
 		self.assertEqual("", RIG.git("ls-remote", "--tags", "origin"))
 
-
 	def test_a_submodule_s_own_branch_is_not_pushed(self):
 		rig = BuilderRig()
 		self.addCleanup(rig.close)
@@ -1403,6 +1402,27 @@ class PushesTheScannedCommit(unittest.TestCase):
 
 	def test_the_branch_still_follows_its_own_branch_on_origin(self):
 		self.assertEqual("origin/factory/test-moved", RIG.git("rev-parse", "--abbrev-ref", "factory/test-moved@{u}").strip())
+
+
+class ScansTheCommitItPushes(unittest.TestCase):
+	"""The scan reads the commit the gate read at the start, also when the branch is rewritten before the scan begins."""
+
+	def test_a_branch_rewritten_before_the_scan_is_scanned_as_it_was_read(self):
+		binary = real_gitleaks()
+		RIG.reset()
+		RIG.fresh_branch("factory/test-rewritten", pushed=True)
+		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+
+		def rewrite_the_branch(ctx):
+			RIG.git("reset", "-q", "--hard", "main")
+			RIG.commit("clean.txt", "clean\n", "clean")
+			return binary
+		out = io.StringIO()
+		with mock.patch.object(gitleaks, "find", side_effect=rewrite_the_branch), contextlib.redirect_stdout(out):
+			rc = gate.gate(RIG.ctx, RIG.forge, RIG.root)
+		self.assertEqual(1, rc, out.getvalue())
+		self.assertIn("GATE=fail:secret (not pushed)", out.getvalue())
+		self.assertFalse(RIG.remote_has("factory/test-rewritten"))
 
 
 class OnlyTheGatePushes(unittest.TestCase):

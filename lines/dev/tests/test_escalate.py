@@ -170,6 +170,13 @@ class EscalateTest(unittest.TestCase):
 		self.rig.commit()
 		self.assert_stops_and_changes_nothing("GATE=fail:scanner")
 
+	def test_the_scan_keeps_the_log_the_gate_wrote_for_the_commit(self):
+		sha = self.rig.commit()
+		log = self.rig.ctx.logs / f"gate-{sha[:12]}.log"
+		log.write_text("the gate's\n", encoding="utf-8")
+		self.escalate()
+		self.assertEqual("the gate's\n", log.read_text(encoding="utf-8"))
+
 	def test_a_tag_on_the_branch_is_not_pushed(self):
 		self.rig.commit()
 		self.rig.git("config", "push.followTags", "true")
