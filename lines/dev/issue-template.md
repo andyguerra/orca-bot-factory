@@ -3,6 +3,9 @@
 <!-- Only when another open issue must merge first; otherwise delete the line below. -->
 **Depends on: #N (merge first).**
 
+<!-- Only for a problem in work that has already merged: the pull request that brought it in, or `unknown` or `private` (PLAYBOOK, Navigator step 3). For new work delete the line below. -->
+Caused by: #N
+
 ## Why
 
 <!-- The problem, who has it, and what shows it: what was seen, where and when. -->

@@ -34,6 +34,7 @@ class RoleNeedsTest(unittest.TestCase):
 		for station in ("builder-opus", "builder-sonnet"):
 			with self.subTest(station):
 				self.assertIn(open_pr.CHECKED_FORMAT, role(station))
+		self.assertIn(open_pr.CHECKED_FORMAT, (FACTORY_DIR / "PLAYBOOK.md").read_text(encoding="utf-8"))
 
 	def test_start_for_the_build_station_prints_the_builders_needs_in_their_steps(self):
 		with TempRepo() as r:
