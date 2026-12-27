@@ -147,8 +147,10 @@ class InterruptedTest(RunCase):
 		def sleep(_seconds):
 			if (self.dir / "hanging").exists():
 				raise KeyboardInterrupt
+		begin = time.monotonic()
 		with mock.patch.object(time, "sleep", sleep), self.assertRaises(KeyboardInterrupt):
 			testrun.run(self.dir, "test_*.py", io.StringIO())
+		self.assertLess(time.monotonic() - begin, 30, "the run waited for the hung test instead of killing it")
 		self.assert_nothing_left()
 
 	def test_the_run_is_killed(self):
