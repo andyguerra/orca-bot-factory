@@ -11,7 +11,7 @@ The empty `<state>/gate-<workspace>.lock` is what a gate holds while it runs the
 |---|---|---|
 | Run log: claims, gates, verdicts, stage moves, dispatches | `<state>/runs.jsonl`, one JSON line per event (`engine/spec/bot-run-log-v1.schema.json`); `ws` names the run's worktree, `session` its Orca chat (lines before #76 have none) | UTC, `2026-12-14T14:24:19Z` |
 | Errors the Medic reads | `<state>/logs/errors.log` | UTC, `2026-12-14T15:09:31Z` at the line's start |
-| Gate output | `<state>/logs/gate-<sha12>.log`, and `gate-<sha12>-2.log` and so on for more runs on the commit; a failure is also kept as `<that name>-fail-<time>.log` | UTC in the failure file's name, `20261214T142419Z` |
+| Gate output | `<state>/logs/gate-<sha12>.log`, and `gate-<sha12>-2.log` and so on for more runs on the commit; a scan by `factory escalate` also takes a number there, and a refused one shows in `factory where` as the gate's result on that commit; a failure is also kept as `<that name>-fail-<time>.log` | UTC in the failure file's name, `20261214T142419Z` |
 | Scheduler (Nhịp) | `<state>/nhip/last` and `<station>.slot`: epoch seconds; `<station>.lease`: JSON, its fields in `engine/py/factory/lease.py`; `error.log`: tick errors | UTC: epoch, `2026-12-14T15:09:31Z` in `error.log` |
 | What a script station's command printed (ship, digest: no chat, no model) | `<state>/nhip/<station>.log`, every run appended after a `--- <time> factory <command>` line; a failure is also a `failed` line of station `nhip` in the run log | UTC, `2026-12-24T12:25:00Z` on that line |
 | Needs you flags no bot's chat has raised yet | `<state>/owed-flags/*.json` (`engine/py/factory/owed.py`) | epoch seconds (UTC) |
