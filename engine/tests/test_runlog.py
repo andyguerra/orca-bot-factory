@@ -38,6 +38,11 @@ qa|stale-sha|pr#1|qa stale qa
 qa-mouse|released|pr#1|qa released -
 shipper|merged|pr#1|ship merged done
 shipper|blocked:merge|pr#1|ship blocked ship
+shipper|blocked:check-failed|pr#1|ship blocked ship
+shipper|blocked:check-stuck|pr#1|ship blocked ship
+shipper|blocked:gate-timeout|pr#1|ship blocked ship
+shipper|waiting|pr#1|ship skipped ship
+gate|stopped|0123456789abcdef0123456789abcdef01234567|gate info -
 shipper|item-not-closed|issue#3|ship needs-human human
 nhip|lease-skipped|review|schedule skipped -
 nhip|failed|ship|schedule failed -

@@ -16,9 +16,11 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
+from typing import IO, Iterator
 
 from factory import host, runlog
 from factory.context import Context
@@ -29,6 +31,7 @@ from . import decoded, gitleaks, worktree
 
 VERIFY = "tools/dev/verify.sh"
 KEEP_FAIL_LOGS = 20
+STOP_WAIT = 30  # seconds a stopped verify.sh has to end
 # Git prints each file's own lines and whole path whatever attributes, drivers and settings this machine's git config holds, and a
 # commit's message in UTF-8 (COMMIT_TEXT_KEYS reads it).
 GITLEAKS_LOG_OPTS = ("--text", "--encoding=UTF-8", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/",
@@ -92,6 +95,17 @@ COMMIT_TEXT_KEYS = ("RuleID", "File", "Message")
 
 class ScannerError(Exception):
 	"""A scan that proves nothing: it stops the gate."""
+
+
+class PushFailed(Die):
+	"""The commit did not reach origin, so nothing was tested."""
+
+
+@dataclass(frozen=True)
+class Outcome:
+	result: str  # pass, fail:secret, fail:scanner, fail:verify, fail:workspace-gone, or stopped (the time ran out)
+	log: Path
+	commits: frozenset[str] = frozenset()  # fail:secret: the commits the findings are in
 
 
 @contextlib.contextmanager
@@ -171,8 +185,9 @@ def commit_texts(gitdir: Path, commits: str, own: Path) -> Path | None:
 
 
 @_stored_history()
-def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[str]]:
-	"""(0 clean | 1 secret found | 2 scanner error, the lines to log). The lines never hold a matched value."""
+def scan_secrets(repo: Path, base: str, binary: str | None, commits_found: set[str] | None = None) -> tuple[int, list[str]]:
+	"""(0 clean | 1 secret found | 2 scanner error, the lines to log). The lines never hold a matched value. The commits the
+	findings are in are added to `commits_found`."""
 	lines = ["== secret scan (before push)"]
 	if not binary:
 		return 2, [*lines, f"scanner error: gitleaks {gitleaks.VERSION} is not set up: run `{gitleaks.SETUP}`"]
@@ -209,6 +224,8 @@ def scan_secrets(repo: Path, base: str, binary: str | None) -> tuple[int, list[s
 		return 2, [*lines, f"scanner error: {e}"]
 	if not found:
 		return 0, lines
+	if commits_found is not None:
+		commits_found.update(commit for _, _, commit in found)
 	facts = [f"{key + ':':<13}{value}" for finding in sorted(found) for key, value in zip(FACT_KEYS, finding)]
 	unread = [f"{odd} more finding(s) could not be read"] if odd else []
 	# The verdict comes last, so the printed tail of a long list still holds it.
@@ -296,15 +313,19 @@ def gate(ctx: Context, forge: Forge, repo: Path) -> int:
 			raise Die(f"another gate has been running in this workspace since {since:%Y-%m-%dT%H:%M:%SZ}: do not start one, wait for "
 				"the GATE=pass or GATE=fail line in its output")
 		os.utime(running)  # the start time a refused gate reads
-		return _run(ctx, forge, repo, base, branch)
+		return 0 if run_on(ctx, forge, repo, branch).result == "pass" else 1
 
 
-def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
-	sha = worktree.head(repo)
+def run_on(ctx: Context, forge: Forge, repo: Path, branch: str, over: str = "", limit: float | None = None) -> Outcome:
+	"""The gate on the HEAD of `repo`, which is pushed to `branch`. With `over`, `repo` may be detached, and the push happens
+	only while origin's branch is still that commit. verify.sh is stopped `limit` seconds from now; the status then stays pending."""
+	stop = None if limit is None else time.monotonic() + limit
+	base, sha = worktree.base(ctx), worktree.head(repo)
 	log = _new_log(ctx, sha)
 	print(f"GATE=started {sha[:12]} LOG={log.as_posix()}", flush=True)
 
-	found, facts = scan_secrets(repo, base, gitleaks.find(ctx))
+	leaking: set[str] = set()
+	found, facts = scan_secrets(repo, base, gitleaks.find(ctx), leaking)
 	log.write_text("\n".join(facts) + "\n", encoding="utf-8", newline="\n")
 	if found:
 		why = "secret" if found == 1 else "scanner"
@@ -312,12 +333,13 @@ def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
 		runlog.append(ctx, "gate", sha, f"fail:{why}", "0", kept.as_posix())
 		print(f"GATE=fail:{why} (not pushed) LOG={kept.as_posix()}")
 		_tail(log)
-		return 1
+		return Outcome(f"fail:{why}", kept, frozenset(leaking))
 
+	target = (f"--force-with-lease=refs/heads/{branch}:{over}", "origin", f"{sha}:refs/heads/{branch}") if over else ("-u", "origin", branch)
 	with _stored_history():
-		pushed = host.git(repo, "push", "-q", "--no-follow-tags", "-u", "origin", branch)
+		pushed = host.git(repo, "push", "-q", "--no-follow-tags", *target)
 	if pushed.returncode != 0:
-		raise Die(f"could not push {branch}: {(pushed.stderr or pushed.stdout).strip()}")
+		raise PushFailed(f"could not push {branch}: {(pushed.stderr or pushed.stdout).strip()}")
 	try:
 		already_passed = forge.check(sha) == CheckState.SUCCESS
 	except Unverified as e:
@@ -328,12 +350,16 @@ def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
 		out.write(f"== {VERIFY}\n".encode())
 		out.flush()
 		# One file for both streams, as the script wrote them, and growing while it runs.
-		verify = subprocess.run([host.find_bash(), VERIFY], cwd=repo, stdout=out, stderr=subprocess.STDOUT)
-	if verify.returncode == 0:
+		code = _verify(repo, out, stop)
+	if code is None:
+		runlog.append(ctx, "gate", sha, "stopped", "0", log.as_posix())
+		print(f"GATE=stopped LOG={log.as_posix()}")
+		return Outcome("stopped", log)
+	if code == 0:
 		_post(forge, sha, CheckState.SUCCESS, f"verify.sh green · log {log.name}")
 		runlog.append(ctx, "gate", sha, "pass")
 		print(f"GATE=pass LOG={log.as_posix()}")
-		return 0
+		return Outcome("pass", log)
 	# Cleanup deleted the workspace: Orca removes the files, then .git, then the folder, which on Windows stays while a gate runs
 	# in it (removeHostCheckout in src/main/filesystem/host-tree-removal.ts in github.com/stablyai/orca, v1.4.323; #138).
 	if not (repo / ".git").exists():
@@ -343,13 +369,26 @@ def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
 		runlog.append(ctx, "gate", sha, "fail:workspace-gone", "0", kept.as_posix())
 		print(f"GATE=fail:workspace-gone LOG={kept.as_posix()}")
 		_tail(log)
-		return 1
+		return Outcome("fail:workspace-gone", kept)
 	kept = keep_fail_log(ctx, log)
 	_post(forge, sha, CheckState.FAILURE, f"failed: verify · log {kept.name}")
 	runlog.append(ctx, "gate", sha, "fail:verify", "0", kept.as_posix())
 	print(f"GATE=fail:verify LOG={kept.as_posix()}")
 	_tail(log)
-	return 1
+	return Outcome("fail:verify", kept)
+
+
+def _verify(repo: Path, out: IO[bytes], stop: float | None) -> int | None:
+	"""verify.sh's exit code, or None when it was still running at `stop` (time.monotonic) and was killed."""
+	p = subprocess.Popen([host.find_bash(), VERIFY], cwd=repo, stdout=out, stderr=subprocess.STDOUT,
+		start_new_session=stop is not None and not host.WINDOWS)  # its own process group, which kill_tree needs
+	try:
+		return p.wait(None if stop is None else max(0, stop - time.monotonic()))
+	except subprocess.TimeoutExpired:
+		host.kill_tree(p.pid)
+		with contextlib.suppress(subprocess.TimeoutExpired):
+			p.wait(STOP_WAIT)
+		return None
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
