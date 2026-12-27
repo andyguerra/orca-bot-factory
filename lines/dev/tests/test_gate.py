@@ -1178,6 +1178,8 @@ class RealGitleaksSubmoduleName(NameCase, unittest.TestCase):
 
 	@classmethod
 	def plant(cls):
+		RIG.git("config", "core.worktree", RIG.root.as_posix())  # git then reads .gitmodules from the git directory too
+		cls.addClassCleanup(RIG.git, "config", "--unset", "core.worktree")
 		RIG.write(".gitmodules", f'[submodule "s"]\n\tpath = "{REAL_KEY[:8]}""{REAL_KEY[8:]}"\n\turl = ../s\n\tignore = all\n')
 		RIG.git("add", ".gitmodules")
 		RIG.git("update-index", "--add", "--cacheinfo", f"160000,{worktree.head(RIG.root)},{REAL_KEY}")

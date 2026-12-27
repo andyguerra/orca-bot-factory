@@ -169,7 +169,9 @@ def _name_lines(paths: Iterable[bytes]) -> bytes:
 def _added_names(gitdir: Path, ids: bytes) -> dict[bytes, list[bytes]] | None:
 	"""The paths each commit in `ids` adds, a renamed file's new one included; for a merge, those that none of its parents has.
 	None when git fails."""
-	r = _git_bytes(gitdir, "diff-tree", "--stdin", "-r", "-z", "--root", "-c", stdin=ids)
+	# With core.worktree set (a project that is itself a submodule) git reads the checkout's .gitmodules, which can leave a submodule
+	# out of a diff; the last option keeps it in (checked with git 2.56).
+	r = _git_bytes(gitdir, "diff-tree", "--stdin", "-r", "-z", "--root", "-c", "--ignore-submodules=none", stdin=ids)
 	if r.returncode != 0:
 		return None
 	names: dict[bytes, list[bytes]] = {}
@@ -205,7 +207,7 @@ def commit_texts(gitdir: Path, commits: str, own: Path) -> Path | None:
 	names = _added_names(gitdir, ids.stdout)
 	if ids.returncode != 0 or texts.returncode != 0 or names is None:
 		return None
-	found, at = [], 0
+	entries, at = [], 0
 	while at < len(texts.stdout):
 		head = texts.stdout.index(b"\n", at) + 1
 		commit, _, size = texts.stdout[at:head].split()
@@ -213,8 +215,8 @@ def commit_texts(gitdir: Path, commits: str, own: Path) -> Path | None:
 		text = texts.stdout[head:at - 1]
 		if b"\0" in text:
 			raise ScannerError(f"the text of commit {commit.decode()} holds a NUL byte, which `git commit` never writes: make that commit again")
-		found.append((commit, [(COMMIT_TEXT.encode(), text), (NAME_TEXT.encode(), _name_lines(names.get(commit, ())))]))
-	return _text_repository(own, found)
+		entries.append((commit, [(COMMIT_TEXT.encode(), text), (NAME_TEXT.encode(), _name_lines(names.get(commit, ())))]))
+	return _text_repository(own, entries)
 
 
 def _hide_names(binary: str, found: set[tuple[str, ...]]) -> set[tuple[str, ...]]:
