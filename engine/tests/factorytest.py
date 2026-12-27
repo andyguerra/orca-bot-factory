@@ -25,7 +25,7 @@ class TempRepo:
 		subprocess.run(["git", "init", "-q", "-b", "main", str(self.root)], check=True)
 		# On Windows each file costs about 4 ms to write and delete, so leave out what most tests never read: tests/, changelog/
 		# and py/, which install_code adds for a test that starts the launcher (#60).
-		# project.env holds the owner's board and digest issue (#146).
+		# Leave out project.env too: it holds the owner's board and digest issue, which no test may see (#146).
 		shutil.copytree(FACTORY_DIR, self.root / "factory", ignore=shutil.ignore_patterns("py", "tests", "changelog", "project.env"))
 		self.factory = self.root / "factory"
 		# Start from the line's shipped settings, never the owner's edited config.sh and stations.tsv (#9).

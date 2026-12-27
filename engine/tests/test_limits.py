@@ -8,8 +8,10 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 from factory import cli, limits
+from factorytest import TempRepo
 
 NOW = 1_800_000_000.0
 PROBE = 60  # FACTORY_CODEX_PROBE_MIN
@@ -97,11 +99,12 @@ class LaneTest(unittest.TestCase):
 
 	def test_command_line(self):
 		"""`factory lane` exits with the turn, or with the precheck's own exit code when it is this model's turn"""
-		self.assertEqual(1, cli.main(["lane", "opus,sonnet", "sonnet"]))
-		self.assertEqual(1, cli.main(["lane", "opus,sonnet", "haiku"]))
-		self.assertEqual(0, cli.main(["lane", "opus", "opus"]))
-		self.assertEqual(3, cli.main(["lane", "opus", "opus", sys.executable, "-c", "import sys; sys.exit(3)"]))
-		self.assertEqual(2, cli.main(["lane", "opus"]))  # a usage error
+		with TempRepo() as repo, mock.patch.object(cli, "FACTORY_DIR", repo.factory):
+			self.assertEqual(1, cli.main(["lane", "opus,sonnet", "sonnet"]))
+			self.assertEqual(1, cli.main(["lane", "opus,sonnet", "haiku"]))
+			self.assertEqual(0, cli.main(["lane", "opus", "opus"]))
+			self.assertEqual(3, cli.main(["lane", "opus", "opus", sys.executable, "-c", "import sys; sys.exit(3)"]))
+			self.assertEqual(2, cli.main(["lane", "opus"]))  # a usage error
 
 
 if __name__ == "__main__":

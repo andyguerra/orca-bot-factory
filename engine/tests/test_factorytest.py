@@ -1,4 +1,5 @@
-"""The test rig itself: a temp repo starts from the line's shipped settings (#9, #146) and catches a launcher started without its code (#60)."""
+"""The test rig itself: a temp repo starts from the line's shipped settings (#9), leaves out the owner's project.env
+(#146) and catches a launcher started without its code (#60)."""
 from __future__ import annotations
 
 import shutil
