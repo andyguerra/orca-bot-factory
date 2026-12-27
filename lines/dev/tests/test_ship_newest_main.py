@@ -2,6 +2,7 @@
 failed, cut or killed gate leaves, and who gets the next turn. The rig (a real origin, a fake GitHub and clock) is test_ship's."""
 from __future__ import annotations
 
+import os
 import subprocess
 import time
 import unittest
@@ -249,11 +250,11 @@ class KilledTest(NewestMainCase):
 class FaultTest(NewestMainCase):
 	"""What is the PR's fault blocks it; what is not leaves it at approved and ends the run with exit 1, which wakes the Medic."""
 
-	def scan(self, code: int, finding=lambda repo: "") -> None:
+	def scan(self, code: int, findings=lambda repo: []) -> None:
 		def scan(repo, base, binary, commits):
 			if self.rig.ctx.state_dir / "ship" not in repo.parents or not repo.name.startswith("7-"):
 				return 0, ["== scan"]
-			commits.add(finding(repo))
+			commits.update(findings(repo))
 			return code, ["== scan", "RuleID:      some-rule"]
 		self.patch(gate, "scan_secrets", scan)
 		self.first()
@@ -261,7 +262,7 @@ class FaultTest(NewestMainCase):
 		self.main("MOVED")
 
 	def test_a_secret_that_came_in_with_main(self):
-		self.scan(1, worktree.head)
+		self.scan(1, lambda repo: [worktree.head(repo)])
 		waiting, second = self.ship(code=1)
 		self.assertRegex(waiting, "^PR=7 WAITING not tested: the secret scan found something that is already on main")
 		self.assertEqual("PR=8 MERGED", second)
@@ -269,7 +270,7 @@ class FaultTest(NewestMainCase):
 		self.assertEqual(MADE["P"], self.origin.tip("factory/3-work"))
 
 	def test_a_secret_in_the_PRs_own_commit(self):
-		self.scan(1, lambda repo: MADE["P"])
+		self.scan(1, lambda repo: [MADE["P"], worktree.head(repo)])  # and one that came with main
 		self.assertEqual(["PR=7 BLOCKED gate", "PR=8 MERGED"], self.ship())
 		self.assertIn("the secret scan stopped it", self.last_comment())
 		self.assertNotIn("some-rule", self.last_comment())
@@ -292,6 +293,19 @@ class FaultTest(NewestMainCase):
 			self.ship()
 		self.stays_approved()
 
+	def test_a_main_that_can_be_read_the_second_time_is_enough(self):
+		self.first()
+		real, fetches = host.git, []
+
+		def git(repo, *args, **kw):
+			if args[0] == "fetch":
+				fetches.append(args)
+				if len(fetches) == 1:
+					return subprocess.CompletedProcess(args, 128, "", "no network")
+			return real(repo, *args, **kw)
+		self.patch(host, "git", git)
+		self.assertEqual("PR=7 MERGED", self.only())
+
 	def test_a_second_ship_does_nothing(self):
 		self.first()
 		with host.lock(self.rig.ctx.state_dir / "ship.lock") as held, self.assertRaisesRegex(Die, "another `factory ship` is running"):
@@ -308,6 +322,14 @@ class FaultTest(NewestMainCase):
 		self.assertRegex(waiting, "^PR=8 WAITING ")
 		self.assertIn("`ship` row of factory/stations.tsv", self.printed)
 		self.assertEqual([], self.gated)
+
+	def test_in_a_chat_ship_does_not_wait_for_a_check(self):
+		self.first()
+		self.gh.protected = ["verify"]
+		self.env = {"ORCA_AGENT_SESSION_ID": "abc"}
+		self.assertRegex(self.only(code=1), "^PR=7 WAITING ")
+		self.assertEqual(0, self.naps)
+		self.stays_approved()
 
 	def test_a_chat_that_is_told_when_it_stops_runs_the_gate(self):
 		self.first()
@@ -351,23 +373,46 @@ class RequiredCheckTest(NewestMainCase):
 		self.assertEqual([("pr#7", "blocked:check-stuck")], self.results())
 		self.assertIn("FACTORY_LEASE_TTL", self.rig.alerts[0][1])
 
-	def test_a_check_still_running_when_time_is_up_after_the_gate_leaves_the_PR_for_the_next_run(self):
+	def test_a_check_that_hangs_from_the_gates_push_to_the_end_of_the_run_blocks_the_PR(self):
+		"""Were it left for the next run, a main that moved by then would start it all over, with nobody told."""
 		self.first()
 		self.main("MOVED")
-		self.assertRegex(self.only(), "^PR=7 WAITING ")
-		self.stays_approved()
-		self.gh.add_check_run(self.gated[0], "verify")
-		self.assertEqual("PR=7 MERGED", self.only())
-		self.assertEqual(1, len(self.gated))
+		self.assertEqual("PR=7 BLOCKED check stuck", self.only())
+
+	def test_a_check_still_running_when_time_is_up_leaves_a_PR_that_shared_the_run_for_the_next_one(self):
+		self.first()
+		self.gh.add_check_run(MADE["P"], "verify")
+		self.gh.statuses.pop(MADE["P"])  # so that PR 7 has a gate of its own first
+		self.second()
+		blocked, waiting = self.ship()
+		self.assertEqual("PR=7 MERGED", blocked)
+		self.assertRegex(waiting, "^PR=8 WAITING waited for the required check `verify`")
+		self.stays_approved(8)
+		self.gh.add_check_run(self.gated[1], "verify")
+		self.assertEqual("PR=8 MERGED", self.only())
+		self.assertEqual(2, len(self.gated))
 
 	def test_a_merge_the_forge_refuses_at_first_is_tried_again(self):
 		self.gh.protected = []
 		self.first()
+		self.main("MOVED")
 		real = self.rig.forge.merge
 		with mock.patch.object(self.rig.forge, "merge", side_effect=[MergeResult.REFUSED, MergeResult.HEAD_MOVED]) as merge:
 			self.sleep = lambda seconds, nap=self.sleep: (nap(seconds), merge.call_count == 2 and setattr(merge, "side_effect", real))
 			self.assertEqual("PR=7 MERGED", self.only())
-		self.assertEqual([("pr#7", "merged")], self.results())
+		self.assertEqual([("pr#7", "carried"), ("pr#7", "merged")], self.results())  # carried is said once, not at every try
+
+	def test_one_refusal_at_the_end_of_a_long_wait_does_not_block_the_PR(self):
+		self.first()
+		self.patch(self.rig.forge, "merge", lambda id, sha: MergeResult.REFUSED)
+
+		def nap(seconds, real=self.sleep):
+			real(seconds)
+			if self.clock > 1_000_000 + 3600 - 120 - 300:
+				self.gh.add_check_run(MADE["P"], "verify")
+		self.sleep = nap
+		self.assertRegex(self.only(), "^PR=7 WAITING could not be merged")
+		self.stays_approved()
 
 
 class TimeTest(NewestMainCase):
@@ -392,6 +437,20 @@ class TimeTest(NewestMainCase):
 			self.assertLess(time.monotonic() - began, 60)
 			time.sleep(0.2)
 			combination.sweep(self.rig.ctx)
+
+	def test_ship_stops_two_minutes_before_it_would_be_stopped(self):
+		self.gh.protected = ["verify"]
+		self.first()
+		self.env["FACTORY_STOP_AT"] = str(int(self.clock) + 120 + 10)
+		self.assertEqual("PR=7 BLOCKED check stuck", self.only())
+		self.assertEqual(0, self.naps)
+
+	def test_a_second_gate_of_the_same_PR_starts_only_when_it_still_fits(self):
+		self.first()
+		self.main("MOVED")
+		self.during = lambda: (setattr(self, "clock", self.clock + 35 * 60), self.main("AGAIN"))
+		self.assertEqual("PR=7 WAITING too little time left in this run for its gate", self.only())
+		self.assertEqual(1, len(self.gated))
 
 	def test_a_gate_cut_after_another_PRs_gate_leaves_the_PR_for_the_next_run(self):
 		self.first()
@@ -429,14 +488,18 @@ class TimeTest(NewestMainCase):
 
 
 class FailedNamesTest(NewestMainCase):
-	def comment_for(self, output: str) -> str:
-		"""What ship writes about a PR whose failed gate printed this."""
+	def comment_for(self, output: str, later: str = "") -> str:
+		"""What ship writes about a PR whose failed gate printed this. `later`: the kept log of another gate on the commit."""
 		self.setUp()
 		for old in self.rig.ctx.logs.glob("gate-*"):
 			old.unlink()
 		self.first(gate=False)
 		self.gh.add_status(MADE["P"], "failure")
-		(self.rig.ctx.logs / f"gate-{MADE['P'][:12]}-fail-20260101T000000Z.log").write_text(f"== {gate.VERIFY}\n{output}\n", encoding="utf-8")
+		log = self.rig.ctx.logs / f"gate-{MADE['P'][:12]}-fail-20260101T000000Z.log"
+		log.write_text(f"== {gate.VERIFY}\n{output}\n", encoding="utf-8")
+		os.utime(log, (1_700_000_000, 1_700_000_000))
+		if later:
+			log.with_name(f"gate-{MADE['P'][:12]}-2-fail-20260101T000100Z.log").write_text(later, encoding="utf-8")
 		self.assertEqual("PR=7 BLOCKED gate", self.only())
 		return self.last_comment()
 
@@ -454,6 +517,9 @@ class FailedNamesTest(NewestMainCase):
 		got = self.comment_for("\n".join(f"FAIL: test_{n} (t.C.test_{n})" for n in range(13)))
 		self.assertIn("`t.C.test_9` and 3 more", got)
 		self.assertNotIn("test_10", got)
+
+	def test_a_later_gate_that_never_ran_the_tests_does_not_hide_the_names(self):
+		self.assertIn("`t.C.test_1`", self.comment_for("FAIL: test_1 (t.C.test_1)", later="== secret scan (before push)\nscanner error\n"))
 
 	def test_an_output_in_another_form_is_said_to_be_so_with_the_log(self):
 		got = self.comment_for("not ok 1 - it works")

@@ -142,7 +142,7 @@ class Ship:
 	def ship(self, id: str) -> str:
 		"""Take one approved change as far as it goes. Returns its line of output: `PR=<id> MERGED`, or `BLOCKED <why>`,
 		`WAITING <why>` (it stays at `approved` for the next run) or `LEFT <why>`."""
-		first = None                # whether this wait is the run's first slow step; None while not waiting
+		first = None                # whether this wait, or the gate whose push began it, is the run's first slow step; None before either
 		refused, since = "", 0.0
 		try:
 			while True:
@@ -150,7 +150,7 @@ class Ship:
 				if isinstance(step, Gate):
 					step = self._gate(step)
 				if step is None:
-					first = None
+					first = self._slow == 1  # the required checks run since the gate's push, so they had the time of the gate too
 					continue
 				if isinstance(step, str):
 					return step
@@ -162,9 +162,9 @@ class Ship:
 				if step.refused != refused:
 					refused, since = step.refused, self.now()
 				out_of_time = self.now() + WAIT > self.stop_at
-				if refused and (self.now() - since >= REFUSED_FOR or (out_of_time and first)):
+				if refused and self.now() - since >= REFUSED_FOR:
 					return self._block(step.change, "blocked:merge", "merge (conflict?)", f"PR #{id} {step.why}")
-				if out_of_time and first:
+				if out_of_time and first and not refused:
 					return self._block(step.change, "blocked:check-stuck", "check stuck", f"PR #{id} {step.why} for a whole run of ship. {TOO_SLOW}")
 				if out_of_time:
 					return self._waiting(id, step.why)
@@ -253,13 +253,13 @@ class Ship:
 		id, head = change.id, change.head_sha
 		if self.in_chat:
 			return self._not_in_a_chat(id, "the gate has to run on it")
+		self._end_gate()  # an earlier one of this change counts for what still fits
 		if self._slow and self.stop_at - self.now() <= self._longest:
 			return self._waiting(id, "too little time left in this run for its gate")
 		if combination.tip(ctx, change.branch) != head:  # the forge still shows the old HEAD, or the branch is another repository's
 			return Wait(change, "could not be tested: its HEAD is not what origin has as its branch", refused=head)
 		first = self._slow == 0
 		self._slow += 1
-		self._end_gate()
 		self._gate_began = self.now()
 		try:
 			with combination.checkout(ctx, id, step.commit) as folder:

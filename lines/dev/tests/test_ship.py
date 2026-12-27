@@ -396,9 +396,9 @@ class GateAndMergeTest(ShipCase):
 
 	def test_a_gate_that_is_green_on_another_commit_does_not_count(self):
 		self.pr(A, comments=[*passed(A)], gate=False)
-		self.gh.add_status(A, "failure")
 		self.gh.add_status(B, "success")
-		self.assertEqual("PR=7 BLOCKED gate", self.only())
+		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual([A], self.gated)
 
 	def test_a_merge_the_forge_refuses_goes_to_needs_human(self):
 		self.pr(A, comments=[*passed(A)], mergeable=False)

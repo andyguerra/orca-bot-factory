@@ -390,6 +390,7 @@ def _verify(repo: Path, out: IO[bytes], stop: float | None) -> int | None:
 			p.wait(STOP_WAIT)
 		return None
 	except BaseException:  # Ctrl-C: verify.sh ends with the gate
+		host.kill_tree(p.pid)  # does nothing on POSIX to a verify.sh without a group of its own
 		p.kill()
 		raise
 
