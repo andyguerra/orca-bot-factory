@@ -27,7 +27,7 @@ from factory import host
 from factory.cli import FACTORY_DIR
 from factory.errors import Die, Usage
 from factory.ports import CheckState
-from line import gate, gitleaks, worktree
+from line import escalate, gate, gitleaks, worktree
 from linerig import BuilderRig
 
 MARKER = "sk-" + "Q" * 24
@@ -1371,7 +1371,7 @@ class PushesTheBranchAlone(unittest.TestCase):
 
 
 class PushesTheScannedCommit(unittest.TestCase):
-	"""The gate pushes the commit it read at the start and writes the status on it, also when the branch moves on meanwhile."""
+	"""When the branch moves on during the scan, the gate pushes only the commit it scanned, and stops before verify.sh (#323)."""
 
 	@classmethod
 	def setUpClass(cls):
@@ -1386,22 +1386,87 @@ class PushesTheScannedCommit(unittest.TestCase):
 		with mock.patch.object(gate, "run_gitleaks", side_effect=commit_during_the_scan):
 			cls.rc, cls.out, cls.why = run_gate(passing_gitleaks())
 
+	def test_the_gate_fails_before_verify_and_says_why(self):
+		self.assertEqual((1, ""), (self.rc, self.why), self.out)
+		self.assertRegex(self.out, rf"(?m)^GATE=fail:moved \(the branch has moved off {self.sha[:12]}: run the gate again\) LOG=.+-fail-")
+		self.assertNotIn("== tools/dev/verify.sh", all_gate_logs())
+		self.assertEqual(["fail:moved"], [r["result"] for r in RIG.runs() if r["station"] == "gate"])
+
 	def test_the_remote_holds_only_the_scanned_commit(self):
-		self.assertEqual((0, ""), (self.rc, self.why), self.out)
 		self.assertEqual(f"{self.sha}\trefs/heads/factory/test-moved\n", RIG.git("ls-remote", "origin", "refs/heads/factory/test-moved"))
 		later = worktree.head(RIG.root)
 		self.assertNotEqual(self.sha, later)
 		sent = RIG.git("--git-dir", RIG.remote.as_posix(), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").split()
 		self.assertNotIn(later, sent)
 
-	def test_the_status_is_on_the_scanned_commit_alone(self):
-		self.assertEqual([self.sha], list(RIG.gh.statuses))
+	def test_no_commit_gets_a_status(self):
+		self.assertEqual({}, RIG.gh.statuses)
 
 	def test_the_output_names_the_commit_that_stayed_here(self):
 		self.assertIn(f"factory/test-moved is now at {worktree.head(RIG.root)[:12]}: only {self.sha[:12]} was scanned and pushed", self.out)
 
 	def test_the_branch_still_follows_its_own_branch_on_origin(self):
 		self.assertEqual("origin/factory/test-moved", RIG.git("rev-parse", "--abbrev-ref", "factory/test-moved@{u}").strip())
+
+
+class BranchMovesDuringVerify(unittest.TestCase):
+	"""verify.sh ran on files of another commit than the one the gate would call green (#323)."""
+
+	def gate_a_verify_that_commits(self, name: str, code: int = 0) -> str:
+		RIG.reset()
+		RIG.fresh_branch(f"factory/test-{name}", pushed=True)
+		return RIG.commit("tools/dev/verify.sh", f"#!/bin/sh\n# {name}\ngit commit -q --allow-empty -m later\nexit {code}\n", name)
+
+	def states(self, sha: str) -> list[str]:
+		return [s["state"] for s in RIG.gh.statuses[sha]]
+
+	def test_the_gate_fails_and_leaves_no_pending_status_whatever_verify_says(self):
+		for code in (0, 3):
+			with self.subTest(verify_exits=code):
+				sha = self.gate_a_verify_that_commits(f"moves-{code}", code)
+				rc, out, why = run_gate(passing_gitleaks())
+				self.assertEqual((1, ""), (rc, why), out)
+				self.assertIn(f"GATE=fail:moved (the branch has moved off {sha[:12]}: run the gate again) LOG=", out)
+				self.assertEqual([sha], list(RIG.gh.statuses))
+				self.assertEqual(["pending", "failure"], self.states(sha))
+				self.assertEqual(["fail:moved"], [r["result"] for r in RIG.runs() if r["station"] == "gate"])
+
+	def test_a_commit_that_was_green_before_stays_green(self):
+		sha = self.gate_a_verify_that_commits("was-green")
+		RIG.forge.set_check(sha, CheckState.SUCCESS, "an earlier gate")
+		rc, out, _ = run_gate(passing_gitleaks())
+		self.assertEqual(1, rc, out)
+		self.assertEqual(["success"], self.states(sha))
+
+
+class UpstreamNotSet(unittest.TestCase):
+	def test_a_git_config_that_fails_is_said(self):
+		RIG.reset()
+		RIG.fresh_branch("factory/test-upstream", pushed=True)
+		RIG.commit("clean.txt", "upstream\n", "clean")
+		real = gate.host.git
+		for key in ("remote", "merge"):
+			def git(repo, *args, key=key, **kw):
+				if args[:2] == ("config", f"branch.factory/test-upstream.{key}"):
+					return subprocess.CompletedProcess(["git", *args], 255, "", "error: could not lock config file")
+				return real(repo, *args, **kw)
+			with self.subTest(key), mock.patch.object(gate.host, "git", side_effect=git):
+				rc, out, why = run_gate(passing_gitleaks())
+				self.assertEqual((0, ""), (rc, why), out)
+				self.assertIn(f"could not set branch.factory/test-upstream.{key}", out)
+				self.assertIn("could not lock config file", out)
+
+
+class BadGitConfigCount(unittest.TestCase):
+	def test_the_gate_command_stops_with_a_scanner_error(self):
+		"""The real command: git refuses the value before the gate has a checkout or a log."""
+		for count in ("abc", "-1"):
+			with self.subTest(count):
+				r = subprocess.run([sys.executable, "-I", str(FACTORY_DIR / "py" / "run.py"), "gate"], cwd=FACTORY_DIR, capture_output=True,
+					text=True, env={**os.environ, "GIT_CONFIG_COUNT": count})
+				self.assertEqual(1, r.returncode)
+				self.assertRegex(r.stdout, r"\AGATE=fail:scanner \(not pushed\): GIT_CONFIG_COUNT .*run the gate again\n\Z")
+				self.assertEqual("", r.stderr)
 
 
 class ScansTheCommitItPushes(unittest.TestCase):
@@ -1594,6 +1659,27 @@ class OverlappingGatesTest(unittest.TestCase):
 		self.assertEqual(Path(started[1]), self.reported_log("a"))
 		self.assertEqual((["pending", "success"], ["pass"]), (self.states(), self.results()))
 
+	def test_escalate_is_refused_while_a_gate_runs_and_works_after_it(self):
+		"""#323: the gate would post its status on a commit the branch has already left."""
+		RIG.git("branch", "-M", "factory/7-overlap")
+		RIG.quietly("push", "-q", "origin", "--delete", "factory/7-overlap")
+		RIG.gh.add_issue(number=7, title="Add the thing", labels=["factory:building", "builder:sonnet"])
+		RIG.gh.add_pr(number=8, labels=["factory:building", "builder:sonnet"], branch="factory/7-overlap", body="Closes #7")
+
+		def hand_over(pr: str = "") -> str:
+			with mock.patch.object(gitleaks, "find", return_value=self.gitleaks), contextlib.redirect_stdout(io.StringIO()):
+				return escalate.escalate(RIG.ctx, RIG.tracker, RIG.forge, "7", "stuck", pr, RIG.root)
+		a = self.start("a")
+		self.wait_for("a", "up")
+		for pr in ("", "8"):
+			with self.subTest(pr=pr), self.assertRaisesRegex(Die, "another gate has been running in this workspace since"):
+				hand_over(pr)
+		self.assertEqual([], [c for verb in ("POST", "PATCH", "PUT", "DELETE") for c in RIG.gh.called(verb)])
+		self.assertEqual({"factory:building", "builder:sonnet"}, RIG.gh.labels(7))
+		self.assertEqual(0, self.finish("a", a), self.out("a"))
+		self.assertEqual("8", hand_over())
+		self.assertIn("factory:rework", RIG.gh.labels(8))
+
 	def test_a_refused_gate_names_when_the_running_one_started(self):
 		earlier_gates_lock = RIG.ctx.state_dir / f"gate-{RIG.root.name}.lock"
 		earlier_gates_lock.touch()
@@ -1675,8 +1761,10 @@ class RefusalsTest(unittest.TestCase):
 		RIG.fresh_branch("factory/test-detached")
 		RIG.commit("d.txt", "d\n", "d")
 		RIG.git("checkout", "-q", "--detach")
-		rc, _, why = run_gate(passing_gitleaks())
-		self.assertEqual((1, "no branch is checked out: nothing pushed"), (rc, why))
+		logs = set(RIG.ctx.logs.glob("gate-*"))
+		rc, out, why = run_gate(passing_gitleaks())
+		self.assertEqual((1, "", "no branch is checked out: nothing pushed"), (rc, out, why))
+		self.assertEqual(logs, set(RIG.ctx.logs.glob("gate-*")))
 		self.assertFalse(RIG.remote_has("HEAD"))
 
 	def test_not_with_uncommitted_changes(self):

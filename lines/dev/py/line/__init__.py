@@ -54,6 +54,15 @@ def _command(module):
 	return command
 
 
+def _gate(args: list[str]) -> int:
+	"""Its environment first: with one git refuses, even the factory's state folder cannot be found (#323)."""
+	problem = gate.git_env_problem()
+	if problem:
+		print(f"GATE=fail:scanner (not pushed): {problem}: unset it, then run the gate again")
+		return 1
+	return _command(gate)(args)
+
+
 def _local(module):
 	"""A command that reads only the factory's own state: `module.run(ctx, args)`, no tracker and no forge."""
 	def command(args: list[str]) -> int:
@@ -66,7 +75,7 @@ COMMANDS = {
 	"comments": _command(comments),
 	"digest": _command(digest),
 	"escalate": _command(escalate),
-	"gate": _command(gate),
+	"gate": _gate,
 	"has-liaison": _command(has_liaison),
 	"has-medic": _local(has_medic),
 	"has-qa-batch": _command(has_qa_batch),
