@@ -389,6 +389,9 @@ def _verify(repo: Path, out: IO[bytes], stop: float | None) -> int | None:
 		with contextlib.suppress(subprocess.TimeoutExpired):
 			p.wait(STOP_WAIT)
 		return None
+	except BaseException:  # Ctrl-C: verify.sh ends with the gate
+		p.kill()
+		raise
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
