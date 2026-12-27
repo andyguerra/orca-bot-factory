@@ -147,6 +147,17 @@ class Orca:
 		except (OSError, KeyError, TypeError):
 			return None
 
+	def list_worktrees(self, repo: str) -> list[dict] | None:
+		"""`orca worktree list --repo path:<repo> --json`: Orca's record of each workspace of the project at `repo`; None when
+		Orca does not answer. A workspace whose delete failed stays listed after git forgot it, until its folder is gone
+		(withUnregisteredRemovalCheckouts in src/main/workspaces/removal/worktree-removal-listing.ts in
+		github.com/stablyai/orca); one with `removing` is being deleted now (src/shared/worktree/types.ts)."""
+		try:
+			p = self._call("worktree", "list", "--repo", f"path:{repo}", "--json")
+			return list(self._json(p)["result"]["worktrees"]) if p.returncode == 0 else None
+		except (OSError, KeyError, TypeError):
+			return None
+
 	def agents(self, path: str) -> list[dict] | None:
 		"""`orca agent list --worktree path:<path> --json`: the chat and terminal agents of the workspace at `path`, each
 		with its `state`: working, blocked, waiting, or done (finished its turn) (docs/site/content/docs/cli/reference.mdx

@@ -5,7 +5,7 @@ UTC time beside it. Read a log by hand only for what it does not show. `<state>`
 (`git rev-parse --git-common-dir`); on this install that is `D:/SPT/orca-bot-factory/.git/factory/`.
 
 The empty `runs.jsonl.lock`, `errors.log.lock` and `error.log.lock` beside three of these logs are what writers lock while they append (#19).
-The empty `<state>/gate-<workspace>.lock` is what a gate holds while it runs there; its modified time is when the last gate started (#196).
+The empty `<state>/gate-<workspace>.lock` is what a gate holds while it runs there; its modified time is when the last gate started (#196). `factory cleanup` holds it while it deletes that workspace (#138).
 
 | What | Where | Clock |
 |---|---|---|

@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
-from factory import host, runlog
+from factory import cleanup, host, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import CheckState, Forge, Refused, Tracker, Unverified
@@ -289,7 +289,7 @@ def gate(ctx: Context, forge: Forge, repo: Path) -> int:
 		changes = host.git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip()
 	if changes:
 		raise Die("uncommitted changes")
-	running = ctx.state_dir / f"gate-{repo.name}.lock"
+	running = cleanup.gate_lock(ctx, repo)
 	with host.lock(running) as held:
 		if not held:
 			since = datetime.fromtimestamp(running.stat().st_mtime, timezone.utc)

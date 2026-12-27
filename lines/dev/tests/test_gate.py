@@ -20,12 +20,14 @@ import tempfile
 import time
 import unittest
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from factory import host
+from factory import cleanup, host
 from factory.errors import Die, Usage
 from factory.ports import CheckState
+from fakes import FakeOrca
 from line import gate, gitleaks, worktree
 from linerig import BuilderRig
 
@@ -1401,8 +1403,8 @@ class OverlappingGatesTest(unittest.TestCase):
 		self.sha = RIG.commit("tools/dev/verify.sh", WAITING_VERIFY + f"# {self._testMethodName}\n", self._testMethodName)
 		self.gitleaks = passing_gitleaks()
 
-	def second_workspace_on_the_commit(self) -> Path:
-		path = RIG.repo.tmp / "other-workspace"
+	def second_workspace_on_the_commit(self, name: str = "other-workspace") -> Path:
+		path = RIG.repo.tmp / name
 		RIG.quietly("push", "-q", "origin", "--delete", "factory/test-other")
 		RIG.git("worktree", "add", "-q", "-B", "factory/test-other", str(path), self.sha)
 		self.addCleanup(RIG.quietly, "worktree", "prune")
@@ -1519,6 +1521,26 @@ class OverlappingGatesTest(unittest.TestCase):
 		self.assertIn("GATE=fail:workspace-gone LOG=", self.out("b"))
 		self.assertIn(f"the workspace is gone: {other}", self.reported_log("b").read_text(encoding="utf-8"))
 		self.assertEqual(["pass", "fail:workspace-gone"], self.results())
+
+	def test_cleanup_waits_for_the_gate_before_it_deletes_the_workspace(self):
+		"""#138: the end of a run finds a second gate still running in its workspace."""
+		ws = self.second_workspace_on_the_commit("bot-builder")
+		a = self.start("a", ws)
+		self.wait_for("a", "up")
+		out = io.StringIO()
+		with ThreadPoolExecutor(1) as pool:
+			cleaned = pool.submit(cleanup.run, RIG.ctx, [str(ws)], main=RIG.root, here=RIG.repo.tmp, out=out, err=out, orca=FakeOrca())
+			try:
+				deadline = time.monotonic() + 60
+				while "waiting for the gate" not in out.getvalue():
+					self.assertLess(time.monotonic(), deadline, out.getvalue())
+					time.sleep(0.05)
+				self.assertTrue((ws / ".git").exists())
+			finally:  # also lets the cleanup end
+				rc = self.finish("a", a)
+			self.assertEqual((0, 0), (rc, cleaned.result(timeout=60)), self.out("a") + out.getvalue())
+		self.assertFalse(ws.exists())
+		self.assertEqual((["pending", "success"], ["pass"]), (self.states(), self.results()))
 
 
 class KeepFailLogsTest(unittest.TestCase):

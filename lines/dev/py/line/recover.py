@@ -135,7 +135,8 @@ def _drop_workspace(ctx: Context, orca: Orca, ws: Path, id: str) -> None:
 	"""Remove the dead workspace through `factory cleanup`, best effort: the issue has already moved. One kept for its
 	unsaved work lets go of the issue's branch, pushed or not (detached HEAD, the files stay), so the next claim can check it out."""
 	try:
-		cleanup.run(ctx, [ws.as_posix()], main=ctx.repo_root, out=io.StringIO(), err=io.StringIO(), orca=orca)
+		cleanup.run(ctx, [ws.as_posix()], main=ctx.repo_root, out=io.StringIO(), err=io.StringIO(), orca=orca,
+			patient=False)
 		if ws.exists() and _on_branch(ws, id):
 			host.git(ws, "switch", "-q", "--detach", check=True)
 	except Exception as e:
