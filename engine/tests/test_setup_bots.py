@@ -190,6 +190,47 @@ class StationsModeTest(SetupCase):
 		self.assertRegex(digest["precheck"], r"slot\.sh\"? --wait$")  # grace 720: a daily job waits its turn
 
 
+class ListTest(SetupCase):
+	"""No answer from Orca is not an empty list: setup-bots stops before it changes anything (#166)."""
+
+	def test_no_list_from_orca_stops_before_any_change(self):
+		home = self.bots / "laurie"
+		home.mkdir()
+		(home / "bot.json").write_text('{"name": "Laurie"}', encoding="utf-8")
+		nhip = self.repo.ctx().state_dir / "nhip"
+		nhip.mkdir(parents=True, exist_ok=True)
+		kept = {nhip / "qa.lease": "{}", nhip / "qa.slot": "1", nhip / "awake": "{}"}
+		for f, text in kept.items():
+			f.write_text(text)
+			self.addCleanup(f.unlink, missing_ok=True)
+		not_started = mock.Mock(side_effect=FileNotFoundError("orca"))
+		for mode in ("nhip", "stations"):
+			for answer in (None, {}, {"ok": False, "error": {"message": "no"}}, {"result": {}}, {"result": {"automations": {}}}, not_started):
+				with self.subTest(mode=mode, answer=answer):
+					self.orca, self.said = FakeOrca(), []
+					self.orca.listing = answer
+					if answer is not_started:
+						self.orca.automations = not_started
+					with self.assertRaisesRegex(setup_bots.SetupError, "Orca did not give the list of automations.*run setup-bots again"):
+						self.run_setup(self.ctx(f'FACTORY_SCHEDULER="{mode}"\n'))
+					self.assertEqual([], [e for e in self.orca.events if e != ("list",)])
+					self.assertEqual([], self.said)
+					self.assertFalse((home / ".claude").exists())
+					self.assertEqual(kept, {f: f.read_text() for f in nhip.iterdir() if f in kept})
+
+	def test_a_second_run_leaves_one_of_each_name(self):
+		for mode in ("nhip", "stations"):
+			with self.subTest(mode=mode):
+				self.orca = FakeOrca()
+				ctx = self.ctx(f'FACTORY_SCHEDULER="{mode}"\n')
+				self.run_setup(ctx)
+				made = [c["name"] for c in self.orca.created]
+				self.orca.listing = {"result": {"automations": [{"id": f"a{i}", "name": n} for i, n in enumerate(made)]}}
+				self.run_setup(ctx)
+				self.assertEqual(made, [c["name"] for c in self.orca.created])
+				self.assertEqual([f"a{i}" for i in range(len(made))], [id_ for id_, _ in self.orca.edited])
+
+
 class PstackHookTest(SetupCase):
 	"""setup-bots turns pstack's session hook off in the station bots' homes, keeping what their settings already hold (#47)."""
 
