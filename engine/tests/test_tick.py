@@ -310,7 +310,8 @@ class ChatIdleTest(unittest.TestCase):
 		self.assertEqual(5.0, orca_saying("done").chat_idle_since("Dinesh", "chat-1"))
 		self.assertEqual(5.0, orca_saying(None, []).chat_idle_since("Dinesh", "chat-1"), "no turn state, and open nowhere")
 		self.assertIsNone(orca_saying(None, ["waiting"]).chat_idle_since("Dinesh", "chat-1"), "no turn state: it waits on a question")
-		self.assertIsNone(orca_saying("!agent_unknown").chat_idle_since("Dinesh", "chat-1"))
+		for code in "!agent_unknown", "!agent_unavailable":
+			self.assertIsNone(orca_saying(code).chat_idle_since("Dinesh", "chat-1"), code)
 
 	def test_a_chat_missing_from_the_bots_list_is_no_answer(self):
 		self.assertIsNone(orca_saying("done", listed="chat-2").chat_idle_since("Dinesh", "chat-1"))

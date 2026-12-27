@@ -204,7 +204,9 @@ class Orca:
 			"said": said[-1] if said else "", "updated": None}, ""
 
 	def _agent(self, command: str, session: str, *args: str) -> dict | ChatState:
-		"""The `result` of `orca agent <command>` for a chat, or which of the two answers without one it is."""
+		"""The `result` of `orca agent <command>` for a chat, or which of the two answers without one it is. The code
+		is one of AGENT_CONVERSATION_REFUSAL_CODES in src/shared/agent-conversations/agent-conversation-contracts.ts in
+		github.com/stablyai/orca, v1.4.323."""
 		try:
 			p = self.run("agent", command, f"orca_session_id:{session}", *args, "--json", timeout=CHAT_TIMEOUT)
 			d = self._json(p)
@@ -218,8 +220,9 @@ class Orca:
 		"""Whether the chat with this Orca session id is still in a turn. `orca agent read` gives the state of its latest turn;
 		it gives none while the chat waits on an approval or a question, and none after a turn that failed or was cut off
 		(journalTurnState in src/main/native-chat/agent-session-wire/publication/history/agent-read-journal-page.ts in
-		github.com/stablyai/orca, v1.4.323), so no state is not an ended turn. Then `orca agent show` decides, by every place
-		the chat is open in: a chat resumed in two places may work in the one updated earlier."""
+		github.com/stablyai/orca, v1.4.323): "Absent means unknown, never done" (AgentReadResult in the contracts file `_agent`
+		names). Then `orca agent show` decides, by every place the chat is open in (AgentShowResult there): a chat resumed in
+		two places may work in the one updated earlier."""
 		read = self._agent("read", session, "--limit", "1")
 		if isinstance(read, ChatState):
 			return read
