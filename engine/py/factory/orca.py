@@ -67,7 +67,7 @@ class Orca:
 			try:
 				out, err = p.communicate(input, timeout=timeout or CALL_TIMEOUT)
 			except BaseException:  # the timeout, and Ctrl-C, which does not reach the command's own session on POSIX
-				host.kill_tree(p)
+				host.kill_tree(p.pid)
 				p.communicate()
 				raise
 		return subprocess.CompletedProcess(cmd, p.returncode, out, err)
