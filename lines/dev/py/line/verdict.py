@@ -158,11 +158,11 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		forge.set_flags(ChangeId(pr), remove=["qa:needs-mouse"])
 		if not alert:  # the PR no longer waits on the owner: take its Needs you flag down (#41)
 			where = "the Navigator" if entry == WITH_NAVIGATOR else "rework" if result == "changes" else "approved"
-			notify.left_needs_human(notify.work_of(tracker, change)[0], where)
+			notify.left_needs_human(ctx, notify.work_of(tracker, change)[0], where)
 	runlog.append(ctx, station, f"pr#{pr}", entry, str(before), note)
 	if alert:
 		link, title = notify.work_of(tracker, change)
-		notify.needs_human(item or pr, alert, link=link, title=title)
+		notify.needs_human(ctx, f"pr#{pr}", item or pr, alert, link=link, title=title)
 	return given, rounds
 
 
