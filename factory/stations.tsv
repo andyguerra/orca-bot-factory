@@ -14,4 +14,4 @@ ship	Laurie	Ship	script:-	-	25,55 8-23 * * *	10	factory next-pr approved	shipper
 medic	Laurie	Medic	opus:opus	medium	5 8-23 * * *	10	factory has-medic	medic	-
 improve	Laurie	Improve	opus:opus	high	0 20 * * *	720	factory has-improve	improver	-
 digest	Laurie	Digest	script:-	-	0 21 * * *	720	-	shipper	digest
-improve-week	Laurie	Weekly improve	opus:opus	high	0 17 * * 5	720	factory has-orca-news	improver	the weekly review: read the last 7 days of runs.jsonl; clean old worktrees with factory/bin/factory cleanup; then the weekly watch (PLAYBOOK section "Improver")
+improve-week	Laurie	Weekly improve	opus:opus	high	0 17 * * 5	720	-	improver	the weekly review: read the last 7 days of runs.jsonl; clean old worktrees with factory/bin/factory cleanup. Skip the whole Weekly watch of PLAYBOOK section "Improver" (Orca releases, upstream commits and their marks): it is not part of this run, because the "Orca watch" and "Upstream watch" automations do it
