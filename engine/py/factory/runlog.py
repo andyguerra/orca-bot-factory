@@ -49,7 +49,7 @@ def _place(role: str, word: str, outcome: str, ref: str) -> str | None:
 	if role == "gate":
 		return "build"
 	if role == "build":
-		if word == "recovered" and ref.startswith("pr#"):  # back to rework, not to ready
+		if word == "recovered" and ref.startswith("pr#"):
 			return "build"
 		return {"opened": "review", "recovered": "ready", "recovered-pr": "review"}.get(word, "build")
 	return None

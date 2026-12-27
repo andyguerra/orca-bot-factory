@@ -271,7 +271,7 @@ def recover_rework(ctx: Context, tracker: Tracker, forge: Forge, lane: str, *,
 			return 0
 		orca = orca or Orca()
 		for change in dead:
-			fresh = forge.get(change.id)  # it may have moved while we waited for the lock
+			fresh = forge.get(change.id)
 			why = _rework_gone(ctx, tracker, lane, fresh, now)
 			if why:
 				_send_back(ctx, forge, orca, lane, fresh, why)

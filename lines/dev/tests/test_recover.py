@@ -260,8 +260,6 @@ class RecoverTest(unittest.TestCase):
 			self.assertEqual(0, has_work.run(self.ctx, self.rig.tracker, self.rig.forge, ["opus"]))
 		self.assertIn("factory:ready", self.gh.labels(7))
 
-	# A sent-back PR whose builder is gone (#239).
-
 	def sent_back(self, claimed: datetime | None = None) -> str:
 		"""PR 8 of issue 7, sent back once and claimed again in bot-builder-opus-1; returns its pushed HEAD."""
 		sha = self.push_work()
@@ -279,13 +277,13 @@ class RecoverTest(unittest.TestCase):
 
 	def assert_untouched(self) -> None:
 		self.assertIn("factory:building", self.gh.labels(8))
-		self.assertEqual(1, len(self.gh.comments(8)))  # the review's
+		self.assertEqual(1, len(self.gh.comments(8)))
 		self.assertEqual([], self.runs("recovered"))
 
 	def test_has_work_sends_a_PR_whose_builder_is_gone_back_to_rework_and_the_next_claim_takes_it(self):
 		self.sent_back(self.claimed - timedelta(hours=2))
 		returns = len(verdicts_in(self.rig.forge.comments("8")))
-		roomy = dataclasses.replace(self.ctx, cfg=Config({"FACTORY_WIP_OPUS": "5"}, {}))  # looked for in a lane with room too
+		roomy = dataclasses.replace(self.ctx, cfg=Config({"FACTORY_WIP_OPUS": "5"}, {}))
 		with contextlib.redirect_stdout(io.StringIO()) as out:
 			self.assertEqual(0, has_work.run(roomy, self.rig.tracker, self.rig.forge, ["opus"]))
 		self.assertEqual("rework\n", out.getvalue())
@@ -334,7 +332,6 @@ class RecoverTest(unittest.TestCase):
 				self.assertEqual(1, len(self.gh.comments(8)))
 
 	def test_a_PR_whose_issue_waits_for_a_person_is_left_alone(self):
-		"""A builder that gives up on a rework moves the issue to needs-human and leaves the PR at building."""
 		self.sent_back()
 		self.rig.tracker.set_stage("7", "needs-human")
 		self.assertEqual(0, self.recover_rework())
