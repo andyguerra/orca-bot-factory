@@ -14,7 +14,7 @@ git clone -q "$tmp/origin.git" "$tmp/repo" 2>/dev/null; repo="$tmp/repo"
 mkdir -p "$repo/tools/dev"
 printf '#!/usr/bin/env bash\necho "verify: failed on purpose"; exit 1\n' >"$repo/tools/dev/verify.sh"; chmod +x "$repo/tools/dev/verify.sh"
 git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t commit -qm one && git -C "$repo" push -q origin HEAD:main
-cp -R "$src" "$repo/factory"
+cp -R "$src" "$repo/factory" && rm -f "$repo/factory/project.env"
 printf 'FACTORY_BASE="main"\nFACTORY_MAIN_CHECKOUT="%s"\n' "$repo" >>"$repo/factory/config.sh"
 # The project's release command records where it ran and which commit it got.
 # shellcheck disable=SC2016 # the release command expands $(pwd -P) and $FACTORY_RELEASE_SHA when it runs, not here
