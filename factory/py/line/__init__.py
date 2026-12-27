@@ -10,11 +10,12 @@ from factory.cli import FACTORY_DIR
 from factory.errors import Die
 from factory.ports import Refused, Unverified
 
-from . import (claim, digest, escalate, gate, gitleaks, has_liaison, has_medic, has_qa_batch, has_work, liaison_feed, liaison_post, mouse,
-	next_pr, open_pr, post, propose, ship, still_mine, verdict, where)
+from . import (claim, comments, digest, escalate, gate, gitleaks, has_liaison, has_medic, has_qa_batch, has_work, liaison_feed,
+	liaison_post, mouse, next_pr, open_pr, post, propose, ship, still_mine, verdict, where)
 
 USAGE = """dev line:
   claim <lane>                                      take work for builder lane opus|sonnet: prints MODE, ISSUE, PR and BRANCH lines
+  comments [pr] <id>                                print the trusted comments of an item or (pr) a PR, the ones a run acts on
   digest                                            post the daily digest on the digest thread and print it
   escalate <item> "<reason>" [pr]                   hand builder:sonnet's work to builder:opus
   gate                                              scan for secrets, push, run tools/dev/verify.sh, write the factory/checks status
@@ -36,8 +37,9 @@ USAGE = """dev line:
   ship                                              merge the approved PRs whose HEAD passed review and QA and the gate; print PR=<id> lines
   still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale; a QA run's
                                                     mouse is given back); 2 when unreadable
-  verdict <pr> <station> <verdict> [report.md]      a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse);
-                                                    a QA verdict gives back the mouse this run holds for the PR
+  verdict <pr> <station> <verdict> [report] [sha]   a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse);
+                                                    review and QA pass the PR HEAD read when the run started; a QA verdict
+                                                    gives back the mouse this run holds for the PR
   where <item>                                      what happened to an item and its run: stage, claim, workspace, gate, change, chat"""
 
 
@@ -61,6 +63,7 @@ def _local(module):
 
 COMMANDS = {
 	"claim": _command(claim),
+	"comments": _command(comments),
 	"digest": _command(digest),
 	"escalate": _command(escalate),
 	"gate": _command(gate),

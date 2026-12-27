@@ -55,7 +55,7 @@ def feed(ctx: Context, tracker: Tracker, forge: Forge, now: datetime) -> dict:
 		"qa_reports": [{"number": c.id, "qa": _last_qa(forge.comments(c.id))} for c in merged],
 		"in_progress": [{"number": i.id, "title": i.title} for i in sorted(working.values(), key=lambda i: (i.created_at, i.id))],
 		"marketing_feedback_issues": [_item(i) for i in feedback],
-		"marketing_comments_on_liaison_issue": [{"author": c.author, "body": c.body, "createdAt": c.created_at, "url": c.url}
+		"marketing_comments_on_liaison_issue": [{"author": c.author, "body": c.body, "createdAt": c.created_at, "url": c.url, "trusted": c.trusted}
 			for c in talk if c.created_at > since and OWN_COMMENT not in c.body],
 	}
 
