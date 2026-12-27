@@ -2,11 +2,11 @@
 
 The scheduler writes it when it dispatches a run: {"at", "slot", "automation_id", "model"}. `at` is the dispatch time in
 epoch seconds and is unique per run, so a token "<key>:<at>" names one run's lease. A dispatched run starts only when its
-station's lease is its own (`factory start`, #167); a lease that cannot be read is nobody's, here and in the scheduler. The
-run marks it started before its workspace is made, with the Orca session it runs in (`session`) and the workspace's folder
-name (`ws`: the sweep of cleanup.py leaves that one alone), and releases it when it finishes. A token whose <at> differs from
-the file's belongs to an older run that was already released (past its TTL, which counts from the return when the computer
-was off (awake.py), or its model ran out of limit), so it changes nothing.
+station's lease is its own (`factory start`, #167). The run marks it started before its workspace is made, with the Orca
+session it runs in (`session`) and the workspace's folder name (`ws`: the sweep of cleanup.py leaves that one alone), and
+releases it when it finishes. A token whose <at> differs from the file's belongs to a run whose create timed out, or to an
+older run that was already released (past its TTL, which counts from the return when the computer was off (awake.py), or
+its model ran out of limit), so it changes nothing.
 """
 from __future__ import annotations
 

@@ -5,8 +5,8 @@ origin/<base branch> for this run (`orca worktree create`, so it shows under the
 `WORKTREE=<path>`, then the brief (brief.py). An Orca error stops the run: the factory always runs under Orca.
 Everything else it says goes to stderr, so a caller that captures stdout gets only those. <key>:<at> is the value of the
 prompt's "Lease: ..." line when the scheduler dispatched the run. It is a condition for starting (#167): when the station's
-lease is not that run's, `start` stops before it touches anything, because another run has the station or will get it.
-When it is, `start` marks it started and names the workspace in it.
+lease is not that run's, `start` stops before the sweep, the fetch and the workspace, because another run has the station or will get it.
+Otherwise `start` marks it started and names the workspace in it.
 """
 from __future__ import annotations
 
@@ -85,9 +85,8 @@ def station_of(name: str) -> str:
 	return m[1] if m else ""
 
 
-def _stop_without_lease(ctx: Context, station: str, tok: lease.Token) -> None:
-	"""Stop a run whose lease is not the station's current one, and leave that lease alone. The message says what to do next,
-	because RUN.md is part of the brief this run never gets."""
+def _stop_lost_lease(ctx: Context, station: str, tok: lease.Token) -> None:
+	"""The message says what to do next, because RUN.md is part of the brief this run never gets."""
 	d = lease.read(ctx.state_dir, tok.key)
 	if d:
 		why = f"it belongs to the run {tok.key}:{d['at']}"
@@ -114,7 +113,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 	orca = orca or Orca()
 
 	def mark_lease(ws: str) -> bool:
-		"""False when the lease is not this run's. A mark that cannot be written only warns: the lease still holds the station."""
+		"""Whether this run holds the lease. A mark that cannot be written only warns: the lease still holds the station."""
 		try:
 			return lease.start(ctx.state_dir, tok, session=os.environ.get(lease.SESSION_ENV, ""), ws=ws)
 		except OSError as e:
@@ -123,7 +122,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 
 	name = run_name(station, now or datetime.now())
 	if tok and not mark_lease(name):
-		_stop_without_lease(ctx, station, tok)
+		_stop_lost_lease(ctx, station, tok)
 
 	# Clean old worktrees before the fetch (a full disk breaks the fetch too). A failed cleanup warns and goes on: it must
 	# not fail the run, so any error stops here, not only the one it reports through its exit code.
