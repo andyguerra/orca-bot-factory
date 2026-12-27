@@ -13,7 +13,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, owed, runlog, script_station, setup_bots, stage, status, testrun, tick, workspace
+from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, owed, runlog, script_station, setup_bots, squeeze, stage, status, testrun, tick, workspace
 from .config import Config
 from .errors import Die, Usage
 from .orca import Orca
@@ -38,6 +38,7 @@ USAGE = """usage: factory <command> [arguments]
   resume                                            resume the Nhịp scheduler after pause
   run-script <key>:<at> <minutes> <command>...      the scheduler's own: run a script station's command, log a failure, release its lease
   setup-bots                                        create or update the Orca automation that runs the scheduler (FACTORY_SCHEDULER)
+  squeeze "<what you need>" [-- <command>...]       run the command (or read stdin); a long output comes back shortened by Haiku, the full text saved
   stage issue|pr <id> <stage> [reason]              move an item or a change to a stage; the reason is commented and logged
   start <station> [<key>:<at>]                      make this run's worktree; print WORKTREE=<path> and the brief
   stations check <file>                             check a station table: exit 1 with one "line N: problem" per line
@@ -217,6 +218,10 @@ def _run_script(args: list[str]) -> int:
 	return script_station.run(context.load(FACTORY_DIR), _find, args)
 
 
+def _squeeze(args: list[str]) -> int:
+	return squeeze.run(context.load(FACTORY_DIR), args)
+
+
 def _cleanup(args: list[str]) -> int:
 	"""RUN.md step 5 (with the run's worktree) and the sweep `start` runs (with none)."""
 	return cleanup.run(context.load(FACTORY_DIR), args)
@@ -250,7 +255,7 @@ def _test(args: list[str]) -> int:
 COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "has-improve": _ported(has_improve),
 	"has-orca-news": _has_orca_news, "improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
 	"log-error": _log_error, "log-run": _log_run, "notify": notify.run, "pause": _pause(False),
-	"raise-owed": _ported(owed), "resume": _pause(True), "run-script": _run_script, "setup-bots": _setup_bots,
+	"raise-owed": _ported(owed), "resume": _pause(True), "run-script": _run_script, "setup-bots": _setup_bots, "squeeze": _squeeze,
 	"stage": _ported(stage), "start": _start, "stations": _stations, "status": _status, "test": _test, "tick": _tick}
 
 

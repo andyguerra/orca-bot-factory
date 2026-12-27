@@ -23,6 +23,7 @@ Every `factory` command and station step, and how to check it. `verify.sh <step>
 | `tick`, `setup-bots`, `status`, `pause`, `resume` | tests; never `tick`, `setup-bots`, `pause` or `resume` by hand against real Orca: they create, edit or pause the owner's automations (`status` only reads them) |
 | `run-script`, `raise-owed` | tests; by hand on the scratch install: `factory run-script verify:1 1 has-medic` runs nothing without its lease (exit 1), `raise-owed` prints nothing when no flag is owed |
 | `where` | tests; by hand on the scratch install: `factory where 1` only reads, and prints the stage and change as unknown (HTTP 401: the dummy token) |
+| `squeeze` | tests, with a fake in place of Haiku; by hand on the scratch install: `factory squeeze "which tests failed" -- factory/bin/factory test` makes one real Haiku call |
 | `test` | the gate (`tools/dev/verify.sh`) |
 
 ## Station steps
