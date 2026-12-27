@@ -118,7 +118,7 @@ def _stored_history() -> Iterator[None]:
 def git_env_problem() -> str:
 	"""Why git runs no command in this environment: a GIT_CONFIG_COUNT it cannot read. "" when it can."""
 	count = os.environ.get("GIT_CONFIG_COUNT", "").strip()
-	return "" if not count or count.removeprefix("+").isdecimal() else "GIT_CONFIG_COUNT in this environment is not a number, so git does not run"
+	return "" if not count or count.removeprefix("+").isdecimal() else "GIT_CONFIG_COUNT in this environment is not a count git accepts, so git does not run"
 
 
 def _git_bytes(repo: Path, *args: str, stdin: bytes = b"", env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
