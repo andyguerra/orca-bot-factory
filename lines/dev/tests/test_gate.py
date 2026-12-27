@@ -1389,7 +1389,8 @@ class PushesTheScannedCommit(unittest.TestCase):
 	def test_the_gate_fails_before_verify_and_says_why(self):
 		self.assertEqual((1, ""), (self.rc, self.why), self.out)
 		self.assertRegex(self.out, rf"(?m)^GATE=fail:moved \(the branch has moved off {self.sha[:12]}: run the gate again\) LOG=.+-fail-")
-		self.assertNotIn("== tools/dev/verify.sh", all_gate_logs())
+		log = (RIG.ctx.logs / f"gate-{self.sha[:12]}.log").read_text(encoding="utf-8")
+		self.assertEqual("== secret scan (before push)\n", log)
 		self.assertEqual(["fail:moved"], [r["result"] for r in RIG.runs() if r["station"] == "gate"])
 
 	def test_the_remote_holds_only_the_scanned_commit(self):
