@@ -4,8 +4,9 @@ Bots run from their home (~/.orca/bots/<name>), not inside the repo. `start` mak
 origin/<base branch> for this run (`orca worktree create`, so it shows under the bot in Orca's sidebar) and prints
 `WORKTREE=<path>`, then the brief (brief.py). An Orca error stops the run: the factory always runs under Orca.
 Everything else it says goes to stderr, so a caller that captures stdout gets only those. <key>:<at> is the value of the
-prompt's "Lease: ..." line when the scheduler dispatched the run; `start` marks that lease started and names
-the workspace in it.
+prompt's "Lease: ..." line when the scheduler dispatched the run. It is a condition for starting (#167): when the station's
+lease is not that run's, `start` stops before it touches anything, because another run has the station or will get it.
+When it is, `start` marks it started and names the workspace in it.
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TextIO
 
-from . import brief, cleanup, host, lease
+from . import brief, cleanup, host, lease, runlog
 from .context import Context
 from .errors import Die
 from .orca import Orca
@@ -84,11 +85,16 @@ def station_of(name: str) -> str:
 	return m[1] if m else ""
 
 
-def _comment(station: str) -> str:
-	"""The workspace's Orca comment: the station, and the Orca session id of the chat running it (ORCA_AGENT_SESSION_ID), which
-	`orca agent show <id>` resolves to that chat. Orca has no link from a workspace to the chat that made it (#68)."""
-	session = os.environ.get(lease.SESSION_ENV, "")
-	return f"{station} run" + (f" · orca_session_id:{session}" if session else "")
+def _stop_without_lease(ctx: Context, station: str, tok: lease.Token) -> None:
+	"""Stop a run whose lease is not the station's current one, and leave that lease alone. The message says what to do next,
+	because RUN.md is part of the brief this run never gets."""
+	d = lease.read(ctx.state_dir, tok.key)
+	if d:
+		why = f"it belongs to the run {tok.key}:{d['at']}"
+	else:
+		why = "its file cannot be read" if lease.path(ctx.state_dir, tok.key).exists() else "it is gone"
+	runlog.append(ctx, station, tok.key, "lease-lost", note=f"{tok}: {why}")
+	raise Die(f"lease {tok} is not the station's current one: {why}. End now with NO_REPLY; do not run it again without the lease")
 
 
 def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO | None = None,
@@ -100,18 +106,24 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 	main, base = ctx.cfg.get("FACTORY_MAIN_CHECKOUT"), ctx.cfg.get("FACTORY_BASE")
 	if not main or not base:
 		raise Die("FACTORY_MAIN_CHECKOUT and FACTORY_BASE must be set in factory/config.sh")
+	try:
+		tok = None if token is None else lease.Token.parse(token)
+	except lease.BadToken:
+		raise Die(f"the lease must look like <key>:<number>, not '{token}': pass the prompt's value unchanged, never leave it out") from None
 	main = Path(host.native_path(main))
 	orca = orca or Orca()
 
-	def mark_lease(ws: str) -> None:
+	def mark_lease(ws: str) -> bool:
+		"""False when the lease is not this run's. A mark that cannot be written only warns: the lease still holds the station."""
 		try:
-			lease.start(ctx.state_dir, lease.Token.parse(token), session=os.environ.get(lease.SESSION_ENV, ""), ws=ws)
-		except (lease.BadToken, OSError) as e:
-			print(f"factory: warning: could not mark lease {token} started: {e}", file=err)
+			return lease.start(ctx.state_dir, tok, session=os.environ.get(lease.SESSION_ENV, ""), ws=ws)
+		except OSError as e:
+			print(f"factory: warning: could not mark lease {tok} started: {e}", file=err)
+			return True
 
 	name = run_name(station, now or datetime.now())
-	if token:
-		mark_lease(name)
+	if tok and not mark_lease(name):
+		_stop_without_lease(ctx, station, tok)
 
 	# Clean old worktrees before the fetch (a full disk breaks the fetch too). A failed cleanup warns and goes on: it must
 	# not fail the run, so any error stops here, not only the one it reports through its exit code.
@@ -127,7 +139,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 	host.git(main, "fetch", "-q", "origin", check=True)
 	try:
 		path, why = orca.create_worktree(repo=main.as_posix(), base=f"origin/{base}",
-			name=name, comment=_comment(station))
+			name=name, comment=f"{station} run")
 	except subprocess.TimeoutExpired as e:  # logged: Die is not, and the Medic should see a hung Orca
 		msg = f"orca worktree create timed out after {e.timeout:g}s"
 		ctx.log_error(f"factory start: {msg}")
@@ -135,7 +147,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 	if not path:
 		raise Die(f"orca worktree create failed: {why}")
 	worktree = Path(host.native_path(path))
-	if token and worktree.name != name:
+	if tok and worktree.name != name:
 		mark_lease(worktree.name)
 	_share_build_folder(ctx, main, station, worktree, err)
 

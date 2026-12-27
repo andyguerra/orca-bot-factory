@@ -32,6 +32,11 @@ from .orca import Orca, last_run_at
 
 _NO_WAIT = 9999999999  # sorts after any real wait: a station that never waited goes after the ones that did
 _UNREAD = object()
+# Seconds from the start of a one-off run's create to the run itself. Orca starts it at `--by`, never before (onceDueAt in
+# src/shared/automation-once.ts, automationIsDue in src/main/automations/automation-due-runs.ts, both in
+# github.com/stablyai/orca). The run stops when its lease is not on disk yet (`factory start`, #167), and the lease is
+# written once the create answers, so this must stay above the time limit of Orca.create (orca.CALL_TIMEOUT).
+START_DELAY = 60
 CHAT_QUIET = 45 * 60  # seconds; longer than the 30 minutes Orca itself waits for a run's background work (bot-run-results.ts)
 
 
@@ -361,7 +366,7 @@ class Tick:
 		last = len(st.chain) - 1  # the first model not out of limit; the last always runs
 		link = next(c for i, c in enumerate(st.chain) if i == last or not lim.get(c.label))
 		prompt = stations.run_prompt(self.P, self.M, self.repo, st.section, st.task, f"{st.key}:{self.now}")
-		by = datetime.fromtimestamp(self.d.wall() + 60, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+		by = datetime.fromtimestamp(self.d.wall() + START_DELAY, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 		effort = st.effort_for(report)
 		made = self.d.orca.create(bot=st.bot, name=f"{self.P} · {st.name} · {self.fmt(s)}",
 			agent="codex" if link.label == "codex" else "claude", model=link.model, effort=effort, prompt=prompt,

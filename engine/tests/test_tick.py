@@ -17,7 +17,8 @@ from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from factory import cli, host, lease, script_station, setup_bots, stations, tick
+from factory import cli, host, lease, orca, script_station, setup_bots, stations, tick, workspace
+from factory.errors import Die
 from factory.orca import Orca
 from factorytest import TempRepo
 from fakes import FakeOrca
@@ -659,6 +660,34 @@ class CreateFailsTest(TickCase):
 		r.orca.fail_create = False
 		r.tick("2026-11-30 10:06")
 		self.assertEqual(2, r.creates())
+
+
+class CreateTimesOutTest(unittest.TestCase):
+	"""#167: Orca made the run although its create gave no id, so the next tick dispatches the station again."""
+
+	def test_only_the_run_that_holds_the_lease_works(self):
+		r = Rig()
+		self.addCleanup(r.close)
+		r.repo.publish()
+		r.repo.append_config(f'FACTORY_MAIN_CHECKOUT="{r.repo.root.as_posix()}"\n')
+		r.table(QA)
+		r.setslot("qa", "2026-11-30 09:45")
+		r.orca.fail_create = True
+		r.tick("2026-11-30 10:01")
+		r.orca.fail_create = False
+		r.tick("2026-11-30 10:06")
+		first, second = (re.search(r"Lease: (\S+:\d+)", c["prompt"])[1] for c in r.orca.created)
+
+		def start(token: str) -> Path:
+			return workspace.start(r.repo.ctx(), "qa", token, out=io.StringIO(), err=io.StringIO(), orca=r.orca)
+		with self.assertRaises(Die):
+			start(first)
+		self.assertEqual([], r.orca.worktrees)
+		self.assertTrue(start(second).is_dir())
+		self.assertIn("started", lease.read(r.state, "qa"))
+
+	def test_a_run_starts_only_after_its_create_has_answered_or_timed_out(self):
+		self.assertGreater(tick.START_DELAY, orca.CALL_TIMEOUT)
 
 
 class HasMedicTest(TickCase):
