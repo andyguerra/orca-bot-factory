@@ -11,6 +11,7 @@ import json
 import re
 import subprocess
 import sys
+from enum import Enum
 from typing import Iterator, NamedTuple
 
 from . import host
@@ -23,6 +24,14 @@ class Result(NamedTuple):
 	ok: bool            # the command exited 0
 	id: str | None      # the automation id in its JSON answer, when it has one
 	err: str            # what it wrote to stderr
+
+
+class ChatState(str, Enum):
+	"""What Orca says of a chat (`Orca.chat_state`)."""
+	LIVE = "live"                  # in a turn, or waiting on a person
+	ENDED = "ended"                # its last turn is over
+	UNKNOWN_CHAT = "unknown-chat"  # Orca answered that it does not know this chat
+	NO_ANSWER = "no-answer"        # the command failed, timed out or answered what cannot be read
 
 
 def walk(o) -> Iterator[dict]:
@@ -194,22 +203,52 @@ class Orca:
 		return {"state": f"open nowhere; its last turn: {read.get('state') or 'unknown'}", "title": "",
 			"said": said[-1] if said else "", "updated": None}, ""
 
-	def chat_idle_since(self, bot: str, session: str) -> float | None:
-		"""When `bot`'s chat `session` was last active (epoch seconds), or None while its turn runs and when Orca does not
-		answer or know the chat. `orca agent read` gives the state of the chat's latest turn, also for a chat `agent list` no
-		longer shows: `working` while it runs, `done` after it, and none when the agent's process died in the middle of it
-		(agentReadPage in src/main/native-chat/agent-session-wire/host/structured-agent-session-conversation-reads.ts in
-		github.com/stablyai/orca). The last activity is the end of the chat's last turn, else its creation
-		(botChatLastActivityAt in src/main/bots/bot-finished-chat-close.ts)."""
+	def _agent(self, command: str, session: str, *args: str) -> dict | ChatState:
+		"""The `result` of `orca agent <command>` for a chat, or which of the two answers without one it is."""
 		try:
-			ps = [self.run(*a, "--json", timeout=CHAT_TIMEOUT) for a in (
-				("agent", "read", f"orca_session_id:{session}", "--limit", "1"), ("bot", "chats", "--bot", bot, "--all"))]
-			if any(p.returncode != 0 for p in ps):
+			p = self.run("agent", command, f"orca_session_id:{session}", *args, "--json", timeout=CHAT_TIMEOUT)
+			d = self._json(p)
+			if p.returncode != 0:
+				return ChatState.UNKNOWN_CHAT if d["error"]["code"] == "agent_unknown" else ChatState.NO_ANSWER
+			return d["result"] if d["result"]["orcaSessionId"] == session else ChatState.NO_ANSWER
+		except (OSError, subprocess.SubprocessError, KeyError, TypeError):
+			return ChatState.NO_ANSWER
+
+	def chat_state(self, session: str) -> ChatState:
+		"""Whether the chat with this Orca session id is still in a turn. `orca agent read` gives the state of its latest turn;
+		it gives none while the chat waits on an approval or a question, and none after a turn that failed or was cut off
+		(journalTurnState in src/main/native-chat/agent-session-wire/publication/history/agent-read-journal-page.ts in
+		github.com/stablyai/orca, v1.4.323), so no state is not an ended turn. Then `orca agent show` decides, by every place
+		the chat is open in: a chat resumed in two places may work in the one updated earlier."""
+		read = self._agent("read", session, "--limit", "1")
+		if isinstance(read, ChatState):
+			return read
+		if "state" in read:
+			states = {read["state"]}
+		else:
+			shown = self._agent("show", session)
+			if isinstance(shown, ChatState):
+				return shown
+			try:
+				states = {p["state"] for p in shown["places"]}
+			except (KeyError, TypeError):
+				return ChatState.NO_ANSWER
+		if states & {"working", "blocked", "waiting"}:
+			return ChatState.LIVE
+		return ChatState.ENDED if states <= {"done"} else ChatState.NO_ANSWER
+
+	def chat_idle_since(self, bot: str, session: str) -> float | None:
+		"""When `bot`'s chat `session` was last active (epoch seconds), or None unless `chat_state` says it has ended: a chat
+		in a turn or waiting on a person is not idle, and no answer is not an end. The last activity is the end of the chat's
+		last turn, else its creation (botChatLastActivityAt in src/main/bots/bot-finished-chat-close.ts in
+		github.com/stablyai/orca)."""
+		if self.chat_state(session) is not ChatState.ENDED:
+			return None
+		try:
+			p = self.run("bot", "chats", "--bot", bot, "--all", "--json", timeout=CHAT_TIMEOUT)
+			if p.returncode != 0:
 				return None
-			turn, chats = (self._json(p)["result"] for p in ps)
-			if turn["orcaSessionId"] != session or turn.get("state", "done") != "done":
-				return None
-			return next((c["lastActivityAt"] / 1000 for c in chats["chats"] if c["id"] == session), None)
+			return next((c["lastActivityAt"] / 1000 for c in self._json(p)["result"]["chats"] if c["id"] == session), None)
 		except (OSError, subprocess.SubprocessError, KeyError, TypeError):
 			return None
 

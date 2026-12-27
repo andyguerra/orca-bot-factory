@@ -283,11 +283,12 @@ class Tick:
 		(skipped_*/dispatch_failed, e.g. bot paused): release with `lease-skipped`. (c) the run has not started after 15
 		minutes: not fired (still listed, lastRunAt empty: remove it) or no longer listed; fired but not marked started is
 		kept until the TTL. (d) the run's model is out of limit (that run died of the limit; the next model takes it this
-		tick). (e) a started run whose own chat (the lease's `session`) has no turn running and stayed quiet for
-		CHAT_QUIET has died or was closed without releasing its lease: release with `lease-ended`. The automation is no sign
-		of it: Orca calls a run `completed` when its turn ends (src/main/bots/bot-run-results.ts in github.com/stablyai/orca)
-		and then removes it (removeFinishedWait in src/main/automations/automation-due-runs.ts), while a run waiting on a
-		background command ends its turn and wakes again. No session in the lease, or no clear answer: kept until the TTL.
+		tick). (e) a started run whose own chat (the lease's `session`) has ended (Orca.chat_state) and stayed quiet for
+		CHAT_QUIET has died or was closed without releasing its lease: release with `lease-ended`. A chat that waits on an
+		unanswered question or approval has not ended (#151). The automation is no sign of an end: Orca calls a run
+		`completed` when its turn ends (src/main/bots/bot-run-results.ts in github.com/stablyai/orca) and then removes it
+		(removeFinishedWait in src/main/automations/automation-due-runs.ts), while a run waiting on a background command ends
+		its turn and wakes again. No session in the lease, or no clear answer: kept until the TTL.
 		(a) is `factory lease done`. A script station's run releases its own lease, also at its time limit; here only when it
 		died before that: logged as `failed`.
 		Every limit on a model's run counts from the later of its own start and `back`, when the computer was last back
