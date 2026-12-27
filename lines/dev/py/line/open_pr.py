@@ -32,7 +32,7 @@ def _summary(ctx: Context, item: str) -> str:
 	needs.require(text, str(path))
 	if not CHECKED.search(text):
 		raise Die(f"{path} has no `{CHECKED_FORMAT}` line (or `Checked: nothing found`; when the helper failed, "
-			"`Checked: no helper (<why>), read it myself: …`): PLAYBOOK §Builder step 7a. Nothing written.")
+			"`Checked: no helper (<why>), read it myself: <what you found> → <what was done>`): PLAYBOOK §Builder step 7a. Nothing written.")
 	others = [n for n in dict.fromkeys(re.findall(r"\d+", " ".join(CLOSING.findall(text)))) if n != item]
 	if others:  # ship asks GitHub for the real list; refusing here spares a review and QA round
 		raise Die(f"{path} has a closing word before {', '.join('#' + n for n in others)}, which GitHub would close with item {item} "

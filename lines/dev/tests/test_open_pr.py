@@ -84,7 +84,7 @@ class OpenPrTest(unittest.TestCase):
 				with self.assertRaises(Die) as caught:
 					self.open()
 				self.assertEqual(f"{self.rig.ctx.state_dir / 'summary-7.md'} has no `Checked: <what the helper found> → <what was done>` line "
-					"(or `Checked: nothing found`; when the helper failed, `Checked: no helper (<why>), read it myself: …`): "
+					"(or `Checked: nothing found`; when the helper failed, `Checked: no helper (<why>), read it myself: <what you found> → <what was done>`): "
 					"PLAYBOOK §Builder step 7a. Nothing written.",
 					str(caught.exception))
 				self.assertEqual([], self.gh.called("POST"))
