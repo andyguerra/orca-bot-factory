@@ -115,7 +115,26 @@ class ProposeTest(unittest.TestCase):
 		self.assertEqual([f"ISSUE={next(iter(self.gh.items))}\n"], out)
 		self.assertEqual([], self.cards.items)
 		self.assertIn("orca bot item add: refused", err)
-		self.assertEqual(["proposed"], [r["result"] for r in self.rig.runs()])
+		(line,) = self.rig.runs()
+		self.assertEqual("proposed", line["result"])
+		self.assertIn("no item on the filing bot's card either", line["note"])
+
+	def test_the_run_log_says_when_the_filed_issue_could_not_be_read(self):
+		self.gh.fail("GET", "/issues/")
+		self.propose("Check the lease first", self.body_file(BODY))
+		self.assertEqual([], self.cards.items)
+		(line,) = self.rig.runs()
+		self.assertIn("no item made: could not read the issue", line["note"])
+
+	def test_a_propose_stopped_after_filing_still_leaves_its_run_log_line(self):
+		def stop(*args, **kwargs):
+			raise KeyboardInterrupt
+		orca = self.cards.orca()
+		orca.run = stop
+		with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+			propose.run(self.ctx, self.rig.tracker, self.rig.forge, ["Check the lease first", self.body_file(BODY)], orca=orca)
+		self.assertEqual([(f"issue#{next(iter(self.gh.items))}", "proposed", "propose stopped before Orca answered")],
+			[(r["ref"], r["result"], r["note"]) for r in self.rig.runs()])
 
 	def test_a_body_without_a_needs_line_is_refused_and_files_nothing(self):
 		with self.assertRaises(Die) as e:

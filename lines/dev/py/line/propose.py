@@ -32,8 +32,9 @@ def _hand_in(ctx: Context, orca: Orca, tracker: Tracker, item: ItemId, title: st
 	if not why:
 		return ""
 	number = orca.add_item(f"Approve: {title}", approve_description(link, ASK), link)
-	if number is not None:
-		orca.set_item(number, "needs-you", ASK)
+	if number is None:
+		return f"could not give it to {bot}: {why}; no item on the filing bot's card either"
+	orca.set_item(number, "needs-you", ASK)
 	return f"could not give it to {bot}: {why}"
 
 
@@ -43,5 +44,9 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str], orca: Orc
 	title, body = args[0].strip(), needs.read(args[1])
 	item = tracker.create(title, body, [IDEA])
 	print(f"ISSUE={item}")
-	runlog.append(ctx, "propose", f"issue#{item}", "proposed", note=_hand_in(ctx, orca or Orca(), tracker, item, title))
+	note = "propose stopped before Orca answered"
+	try:
+		note = _hand_in(ctx, orca or Orca(), tracker, item, title)
+	finally:
+		runlog.append(ctx, "propose", f"issue#{item}", "proposed", note=note)
 	return 0
