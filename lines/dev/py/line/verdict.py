@@ -81,7 +81,7 @@ def _tell_navigator(ctx: Context, tracker: Tracker, forge: Forge, change: Change
 	return notify.hand_over(bot, f"PR {change.id} came back {rounds} times",
 		f"Project {ctx.cfg.get('FACTORY_REPO')}. This PR came back {rounds} times and waits at needs-human for you, the Navigator.\n\n"
 		f"PR: {change.url}\n{issue}Last report: {report}\n\n"
-		"What to do: factory/PLAYBOOK.md, Navigator, \"A PR that came back twice\". The owner was not alerted.\n")
+		"What to do: factory/PLAYBOOK.md, Navigator, \"A PR sent back past the round limit\". The owner was not alerted.\n")
 
 
 def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str, result: str, report: str = "",
@@ -141,7 +141,10 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 			_stage(tracker, forge, pr, item, "needs-human", "needs-human")
 			given = "stuck"
 			bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT", "Monica")
-			untold = _tell_navigator(ctx, tracker, forge, change, bot, rounds)
+			try:
+				untold = _tell_navigator(ctx, tracker, forge, change, bot, rounds)
+			except Exception as e:  # the PR is already stopped: whatever failed, the owner hears of it instead
+				untold = f"{type(e).__name__}: {e}"
 			if untold:
 				entry, note = given, f"could not tell {bot}: {untold}"
 				alert = f"{station} sent PR #{pr} back {rounds} times, past the round limit; {note}"
@@ -161,7 +164,10 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 			notify.left_needs_human(ctx, notify.work_of(tracker, change)[0], where)
 	runlog.append(ctx, station, f"pr#{pr}", entry, str(before), note)
 	if alert:
-		link, title = notify.work_of(tracker, change)
+		try:
+			link, title = notify.work_of(tracker, change)
+		except Exception:  # the read that kept the message from going out can fail here again
+			link, title = notify.own_work(change)
 		notify.needs_human(ctx, f"pr#{pr}", item or pr, alert, link=link, title=title)
 	return given, rounds
 

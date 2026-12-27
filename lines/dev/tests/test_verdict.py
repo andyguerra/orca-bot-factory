@@ -416,6 +416,32 @@ class RoundsTest(VerdictCase):
 			self.assertEqual(0, self.give("review", "changes")[0])
 		self.assertIn(f"Last report: https://github.com/{self.rig.settings.repo}/pull/7\n", self.rig.handed[0][2])
 
+	def not_told(self, why: str) -> None:
+		"""The second `changes` from review stopped the PR, the message was never sent, and the owner was alerted instead."""
+		self.assertEqual((0, "PR=7 STATION=review VERDICT=stuck ROUNDS=2\n"), self.give("review", "changes"))
+		self.assertEqual("builder:opus,factory:needs-human", self.labels(7))
+		self.assertEqual((2, []), (len(self.gh.comments(7)), self.rig.handed))
+		(line,) = self.results("stuck")
+		self.assertEqual(f"could not tell Monica: {why}", line["note"])
+		((number, reason),) = self.rig.alerts
+		self.assertEqual("12", number)
+		self.assertIn(why, reason)
+		self.assertEqual(1, len(self.rig.flags))
+
+	def test_reports_that_fail_to_read_in_any_way_leave_the_owner_alerted(self):
+		self.pr("factory:review", "builder:opus")
+		self.earlier_changes(1)
+		answers = [self.rig.forge.comments("7")]
+		with mock.patch.object(self.rig.forge, "comments", side_effect=lambda id: answers.pop() if answers else int("x")):
+			self.not_told("ValueError: invalid literal for int() with base 10: 'x'")
+
+	def test_an_issue_that_fails_to_read_in_any_way_leaves_the_owner_alerted_with_the_PRs_link(self):
+		self.pr("factory:review", "builder:opus")
+		self.earlier_changes(1)
+		with mock.patch.object(self.rig.tracker, "get", side_effect=ValueError("bad JSON")):
+			self.not_told("ValueError: bad JSON")
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/pull/7"], [link for link, _ in self.rig.flags])
+
 	def test_the_bot_is_FACTORY_NAVIGATOR_BOT(self):
 		self.pr("factory:review", "builder:opus")
 		self.earlier_changes(1)

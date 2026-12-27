@@ -177,8 +177,8 @@ labels them, and routes UI work through design and bigger changes through archit
 idea → [design] → [arch] → ready → building → review → qa → approved → merged
 ```
 
-You only step in when an issue or PR gets `factory:needs-human`, except a PR that came back twice: the
-Navigator takes that one. Every evening the digest issue sums up
+You only step in when an issue or PR gets `factory:needs-human`, except a PR sent back past the round
+limit (`FACTORY_MAX_ROUNDS`): the Navigator takes that one. Every evening the digest issue sums up
 the day.
 
 ## 9. Watch it and see what it costs
