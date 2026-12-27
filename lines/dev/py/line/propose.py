@@ -1,7 +1,7 @@
 """propose <title> <body-file>: the one way the Improver, the codebase health check and the Medic file an issue (#51).
 
-The issue is always created at `idea`, with no builder or size flag: a bot changing the factory's own rules waits until
-someone else decides, who approves it by moving it to `ready` and adding those flags. The gate is this command, not a
+The issue is always created at `idea`, with no builder or size flag: a bot changing the factory's own rules waits for the
+Navigator or the owner, who approves it by moving it to `ready` and adding those flags. The gate is this command, not a
 sentence in a role file that an agent can forget. The Navigator's bot (FACTORY_NAVIGATOR_BOT) gets a planned item in Orca
 and checks the proposal before the owner hears of it (#291); when Orca can't give it that item, the filing bot's own card
 gets a Needs you item for the owner."""
