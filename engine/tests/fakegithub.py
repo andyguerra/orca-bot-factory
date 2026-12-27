@@ -106,7 +106,7 @@ class FakeGitHub:
 	def comments(self, n: int) -> list[str]:
 		return [c["body"] for c in self.items[n]["comments"]]
 
-	def add_comment(self, n: int, body: str, author: str = "factory-bot") -> None:
+	def add_comment(self, n: int, body: str, author: str | None = "factory-bot") -> None:
 		with self._lock:
 			self.items[n]["comments"].append({"user": author, "body": body, "created_at": self._now()})
 
@@ -147,6 +147,8 @@ class FakeGitHub:
 		segs = [urllib.parse.unquote(s) for s in path.strip("/").split("/")]
 		if segs == ["graphql"] and method == "POST":
 			return self._graphql(body)
+		if segs == ["user"] and method == "GET":
+			return 200, {}, {"login": self.actor}
 		if segs[:3] != ["repos", *self.repo.split("/")]:
 			return 404, {}, {"message": "Not Found"}
 		route = segs[3:]
@@ -191,7 +193,7 @@ class FakeGitHub:
 				return 201, {}, {"body": body["body"]}
 			if rest == ["comments"] and method == "GET":
 				since = q.get("since", "")
-				rows = [{"user": {"login": c["user"]}, "body": c["body"], "created_at": c["created_at"],
+				rows = [{"user": {"login": c["user"]} if c["user"] else None, "body": c["body"], "created_at": c["created_at"],
 					"html_url": f"https://github.com/{self.repo}/issues/{it['number']}#c"}
 					for c in it["comments"] if c["created_at"] >= since]
 				return self._list(rows, query, path)
