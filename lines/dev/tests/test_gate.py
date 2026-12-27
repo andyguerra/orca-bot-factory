@@ -1051,6 +1051,195 @@ class RealGitleaksCommitTextLogEncoding(CommitTextCase, unittest.TestCase):
 		cls.sha = RIG.commit("a.txt", "a\n", cls.MESSAGE)
 
 
+class NameCase(RealGitleaksOwn):
+	"""The names of the files and folders that every commit of the branch adds are scanned, and the log prints none that has a
+	finding (GHSA-3prw-mgmj-c3h5)."""
+	label = gate.NAME_TEXT
+	rules = ("aws-access-token",)
+
+	def test_the_log_names_the_commit_and_says_it_is_a_name(self):
+		for rule in self.rules:
+			self.assertIn(f"RuleID:      {rule}\nFile:        {self.label}\nCommit:      {self.sha}\n", self.out)
+		self.assertIn(f"secret found (value masked): {len(self.rules)} finding(s)", self.out)
+
+
+class RealGitleaksFileName(NameCase, unittest.TestCase):
+	name = "gitleaks/file name"
+	rules = ("aws-access-token", "generic-api-key")
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit(f"aws_key={REAL_KEY}.txt", "x\n", "a")
+
+
+class RealGitleaksFolderName(NameCase, unittest.TestCase):
+	name = "gitleaks/folder name"
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit(f"docs/aws_key = {REAL_KEY}/x.txt", "x\n", "a")
+
+
+class RealGitleaksNonAsciiName(NameCase, unittest.TestCase):
+	"""Names are read as git stores them, not as it quotes them."""
+	name = "gitleaks/non-ASCII name"
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit(f"é{REAL_KEY}é.txt", "x\n", "a")
+
+
+class RealGitleaksNameBeforeExtension(NameCase, unittest.TestCase):
+	"""A key whose rule wants a space or the end of the line after it."""
+	name = "gitleaks/name before an extension"
+	marker = "sk_" + "live_" + "Zx9qT4mKp7LwB2vN8rJd5hYc"
+	rules = ("stripe-access-token",)
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit(f"{cls.marker}.txt", "x\n", "a")
+
+
+class RealGitleaksRenamedToName(NameCase, unittest.TestCase):
+	name = "gitleaks/renamed to the name"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("a.txt", "a\n" * 20, "a")
+		RIG.git("mv", "a.txt", f"{REAL_KEY}.txt")
+		RIG.git("commit", "-q", "-m", "rename")
+		cls.sha = worktree.head(RIG.root)
+
+
+class RealGitleaksRemovedName(NameCase, unittest.TestCase):
+	"""An older commit's name, which a later commit removes."""
+	name = "gitleaks/removed name"
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit(f"{REAL_KEY}.txt", "x\n", "a")
+		RIG.git("rm", "-q", f"{REAL_KEY}.txt")
+		RIG.git("commit", "-q", "-m", "remove")
+
+
+class RealGitleaksCleanedName(NameCase, unittest.TestCase):
+	"""An older commit's name, which a later commit changes to a clean one."""
+	name = "gitleaks/cleaned name"
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit(f"{REAL_KEY}.txt", "x\n", "a")
+		RIG.git("mv", f"{REAL_KEY}.txt", "clean.txt")
+		RIG.git("commit", "-q", "-m", "rename")
+
+
+class RealGitleaksMergeName(NameCase, unittest.TestCase):
+	"""A name only the merge commit itself adds."""
+	name = "gitleaks/merge commit's name"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "side6", "main")
+		RIG.commit("side6.txt", "side6\n", "side6")
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.git("merge", "-q", "--no-ff", "--no-commit", "side6")
+		cls.sha = RIG.commit(f"{REAL_KEY}.txt", "x\n", "merge")
+
+
+class RealGitleaksMergedInName(NameCase, unittest.TestCase):
+	"""A name in a commit that only a merge brings in; the merge itself is not a second finding."""
+	name = "gitleaks/merged-in commit's name"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "side7", "main")
+		cls.sha = RIG.commit(f"{REAL_KEY}.txt", "x\n", "side7")
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.commit("a.txt", "a\n", "a")
+		RIG.git("merge", "-q", "--no-ff", "-m", "merge", "side7")
+
+
+class RealGitleaksRootCommitName(NameCase, unittest.TestCase):
+	"""A name in the first commit of an unrelated history that the branch merges."""
+	name = "gitleaks/root commit's name"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "--orphan", "other-root2")
+		cls.sha = RIG.commit(f"{REAL_KEY}.txt", "x\n", "root")
+		RIG.git("checkout", "-q", "-f", "factory/test")
+		RIG.git("merge", "-q", "--allow-unrelated-histories", "-s", "ours", "-m", "merge", "other-root2")
+		RIG.git("branch", "-q", "-D", "other-root2")
+
+
+class RealGitleaksSubmoduleName(NameCase, unittest.TestCase):
+	"""A submodule's name counts too, also when the branch's .gitmodules says to leave it out of a diff."""
+	name = "gitleaks/submodule name"
+
+	@classmethod
+	def plant(cls):
+		RIG.write(".gitmodules", f'[submodule "s"]\n\tpath = "{REAL_KEY[:8]}""{REAL_KEY[8:]}"\n\turl = ../s\n\tignore = all\n')
+		RIG.git("add", ".gitmodules")
+		RIG.git("update-index", "--add", "--cacheinfo", f"160000,{worktree.head(RIG.root)},{REAL_KEY}")
+		RIG.git("commit", "-q", "-m", "submodule")
+		cls.sha = worktree.head(RIG.root)
+
+
+class RealGitleaksNameAndContent(NameCase, unittest.TestCase):
+	"""A finding in the content of a file whose name has one too."""
+	name = "gitleaks/name and content"
+	label = gate.HIDDEN_NAME
+	encoding = "utf-8"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("a.txt", "a\n", "a")
+		cls.sha = RIG.commit(f"é{REAL_KEY}é/x.txt", f'aws_key = "{REAL_KEY}"\n'.encode(cls.encoding), "b")
+
+
+class RealGitleaksNameAndUtf16Content(RealGitleaksNameAndContent):
+	name = "gitleaks/name and UTF-16 content"
+	encoding = "utf-16"
+
+
+class RealGitleaksNameBesideOtherContent(RealGitleaksOwn, unittest.TestCase):
+	"""Only the file with such a name loses its name in the log."""
+	name = "gitleaks/name beside other content"
+
+	@classmethod
+	def plant(cls):
+		cls.shas = {path: RIG.commit(path, f'aws_key = "{REAL_KEY}"\n', "a") for path in ("d.txt", f"{REAL_KEY}.txt")}
+
+	def test_the_log_names_the_other_file(self):
+		for path, sha in self.shas.items():
+			file = path if path == "d.txt" else gate.HIDDEN_NAME
+			self.assertIn(f"RuleID:      aws-access-token\nFile:        {file}\nCommit:      {sha}\n", self.out)
+
+
+class RealGitleaksNulInCommitText(RealGitleaksOwn, unittest.TestCase):
+	"""A commit text with a NUL byte is refused, and the log names the commit."""
+	name = "gitleaks/NUL in commit text"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("a.txt", "a\n", "a")
+		text = subprocess.run(["git", "-C", str(RIG.root), "cat-file", "commit", "HEAD"], capture_output=True, check=True).stdout
+		made = subprocess.run(["git", "-C", str(RIG.root), "hash-object", "-t", "commit", "-w", "--literally", "--stdin"],
+			input=text + f'aws_key = "{REAL_KEY}"\n'.encode("utf-16"), capture_output=True, check=True)
+		cls.sha = made.stdout.decode().strip()
+		RIG.git("reset", "-q", "--hard", cls.sha)
+
+	def test_the_log_names_the_commit(self):
+		self.assertIn(f"scanner error: the text of commit {self.sha} holds a NUL byte", self.out)
+
+
+class NameLines(unittest.TestCase):
+	def test_every_part_of_a_path_has_a_line_of_its_own(self):
+		lines = gate._name_lines(["d é/api_key=k-1.old.txt".encode()]).decode().split("\n/\n")
+		self.assertEqual({"d é/api_key=k-1.old.txt", "d é", "api_key=k-1.old.txt", "d", "api_key=k-1", "old", "txt", ""}, set(lines))
+
+
 def _entropy(text: str) -> float:
 	return -sum(n / len(text) * math.log2(n / len(text)) for n in Counter(text).values())
 
@@ -1292,6 +1481,29 @@ class RealGitleaksClean(unittest.TestCase):
 		RIG.fresh_branch("factory/test")
 		RIG.commit("yarn.lock", "kept\n", "remove")
 		self.assertEqual(0, gate.scan_secrets(RIG.root, "main", binary)[0])
+
+	def test_a_name_on_main_is_clean_when_the_branch_edits_the_file_or_merges_main(self):
+		binary = real_gitleaks()
+		RIG.reset()
+		main = RIG.git("rev-parse", "main").strip()
+		self.addCleanup(RIG.git, "push", "-q", "-f", "origin", "main")
+		self.addCleanup(RIG.git, "checkout", "-q", "-f", "-B", "main", main)
+		RIG.fresh_branch("factory/test")
+		RIG.commit("a.txt", "a\n", "a")
+		RIG.git("checkout", "-q", "-f", "main")
+		RIG.commit(f"{REAL_KEY}.txt", "x\n", "name on main")
+		RIG.git("push", "-q", "origin", "main")
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.git("merge", "-q", "--no-ff", "-m", "merge main", "main")
+		RIG.commit(f"{REAL_KEY}.txt", "y\n", "edit")
+		self.assertEqual((0, ["== secret scan (before push)"]), gate.scan_secrets(RIG.root, "main", binary))
+
+	def test_ordinary_names_are_clean(self):
+		self.assert_clean({"src/auth/token.service.spec.ts": "a\n", "docs/api key = value.md": "b\n", "assets/index-DkX9f2Lq.js": "c\n",
+			"añadir/clave.txt": "d\n", "migrations/20261227_add_secret_key.sql": "e\n", "snap/3f786850e387550fdab836ed7e6dc881de23001b.json": "f\n"}, 2)
+
+	def test_a_secret_is_not_made_of_two_names(self):
+		self.assert_clean({"api_token=/Zx9qT4mKp7LwB2vN8rJd5hYc3G": "a\n", "b/secret=": "b\n", "c/Kx7Qm2Lp9Rt4Vw8Yz3Bn6Cd5Fg": "c\n"})
 
 	def test_a_key_on_main_in_a_utf_16_file_the_branch_adds_a_line_to_is_clean(self):
 		binary = real_gitleaks()
