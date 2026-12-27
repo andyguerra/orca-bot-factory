@@ -4,7 +4,8 @@ Stations, schedules, models and prechecks live in factory/stations.tsv. Safe to 
   nhip (default): one automation "<project> · Nhịp" on Laurie whose precheck `factory tick` dispatches each station run (#118);
                   removes old station automations named in the table.
   stations (the way back, `FACTORY_SCHEDULER=stations factory setup-bots`): disables and removes Nhịp, removes one-off runs not
-                  yet run, clears leases, then recreates one automation per station (with model fallbacks through `factory lane`).
+                  yet run, clears leases and the heartbeat, then recreates one automation per station (with model fallbacks
+                  through `factory lane`).
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import shlex
 from pathlib import Path
 from typing import Callable
 
-from . import host, stations
+from . import awake, host, stations
 from .context import Context
 from .orca import Orca, find_id, walk
 
@@ -176,7 +177,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 		say(f"{verb} {name}")
 		return
 
-	# stations: disable and remove Nhịp -> remove one-off runs "<project> · <station> · dd/mm HH:MM" not yet run -> clear leases -> recreate each station.
+	# stations: disable and remove Nhịp -> remove one-off runs "<project> · <station> · dd/mm HH:MM" not yet run -> clear leases and the heartbeat -> recreate each station.
 	id_ = find_id(existing, nhip_name(P))
 	if id_:
 		if not orca.disable(id_).ok:
@@ -190,6 +191,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 			say(f"removed pending run {o.get('id')}")
 	for f in (ctx.state_dir / "nhip").glob("*.lease"):
 		f.unlink(missing_ok=True)
+	awake.clear(ctx.state_dir)
 	launcher = f"{B}/{stations.LAUNCHER}"
 	for st in table:
 		if st.script:  # an automation always starts a model; one left from when the station had one would still do so
