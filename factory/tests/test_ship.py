@@ -261,6 +261,38 @@ class DecidingStationTest(ShipCase):
 		self.assertEqual("PR=7 MERGED", self.only())
 
 
+class WhoseVerdictTest(ShipCase):
+	"""The verdicts of the factory's account and of the owner decide (GHSA-fgpg-4wf3-gv5w)."""
+
+	def test_a_new_HEAD_needs_a_pass_from_the_factory_or_the_owner(self):
+		self.pr(B, comments=passed(A))
+		for c in passed(B):
+			self.gh.add_comment(7, c, author="visitor")
+		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
+		self.assertFalse(self.merged())
+
+	def test_the_factorys_pass_on_HEAD_merges_whatever_others_comment(self):
+		self.pr(A, comments=passed(A))
+		for c in passed(B):
+			self.gh.add_comment(7, c, author="visitor")
+		self.assertEqual("PR=7 MERGED", self.only())
+
+	def test_the_owners_pass_merges_in_any_letter_case_of_the_login(self):
+		self.pr(A)
+		for c in passed(A):
+			self.gh.add_comment(7, c, author="Acme")
+		self.assertEqual("PR=7 MERGED", self.only())
+
+	def test_with_the_factorys_account_unreadable_nothing_merges_or_moves(self):
+		self.pr(A, comments=passed(A))
+		self.gh.fail("GET", "/user")
+		with self.assertRaisesRegex(Unverified, "account the factory runs as"):
+			self.ship()
+		self.assertFalse(self.merged())
+		self.assertEqual({"factory:approved"}, self.labels())
+		self.assertEqual(passed(A), self.gh.comments(7))
+
+
 class GateAndMergeTest(ShipCase):
 	def test_a_PR_without_a_green_gate_on_its_HEAD_goes_to_needs_human(self):
 		self.pr(A, comments=[*passed(A)], gate=False)
