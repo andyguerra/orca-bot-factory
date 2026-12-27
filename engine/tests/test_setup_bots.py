@@ -199,10 +199,10 @@ class ListTest(SetupCase):
 		(home / "bot.json").write_text('{"name": "Laurie"}', encoding="utf-8")
 		nhip = self.repo.ctx().state_dir / "nhip"
 		nhip.mkdir(parents=True, exist_ok=True)
-		kept = {nhip / "qa.lease": "{}", nhip / "qa.slot": "1", nhip / "awake": "{}"}
-		for f, text in kept.items():
-			f.write_text(text)
-			self.addCleanup(f.unlink, missing_ok=True)
+		for name in ("qa.lease", "qa.slot", "awake"):
+			(nhip / name).write_text("{}")
+			self.addCleanup((nhip / name).unlink, missing_ok=True)
+		before = {f: f.read_text() for f in nhip.iterdir()}
 		not_started = mock.Mock(side_effect=FileNotFoundError("orca"))
 		for mode in ("nhip", "stations"):
 			for answer in (None, {}, {"ok": False, "error": {"message": "no"}}, {"result": {}}, {"result": {"automations": {}}}, not_started):
@@ -216,7 +216,7 @@ class ListTest(SetupCase):
 					self.assertEqual([], [e for e in self.orca.events if e != ("list",)])
 					self.assertEqual([], self.said)
 					self.assertFalse((home / ".claude").exists())
-					self.assertEqual(kept, {f: f.read_text() for f in nhip.iterdir() if f in kept})
+					self.assertEqual(before, {f: f.read_text() for f in nhip.iterdir()})
 
 	def test_a_second_run_leaves_one_of_each_name(self):
 		for mode in ("nhip", "stations"):
@@ -225,6 +225,7 @@ class ListTest(SetupCase):
 				ctx = self.ctx(f'FACTORY_SCHEDULER="{mode}"\n')
 				self.run_setup(ctx)
 				made = [c["name"] for c in self.orca.created]
+				self.assertTrue(made)
 				self.orca.listing = {"result": {"automations": [{"id": f"a{i}", "name": n} for i, n in enumerate(made)]}}
 				self.run_setup(ctx)
 				self.assertEqual(made, [c["name"] for c in self.orca.created])
