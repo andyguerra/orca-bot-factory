@@ -65,7 +65,7 @@ repository. Check them, and edit the rest of `factory/config.sh`:
 | `FACTORY_RUN_APP` | the command that starts your app for QA and review, run at the worktree's top folder with `FACTORY_QA_DIR` and `TMPDIR` set |
 | `FACTORY_RELEASE` | the command that builds and installs `origin/<base>` after `verify.sh` passes; empty for no releases |
 | `FACTORY_MAX_ROUNDS` | how many times a PR may go back to its builder; the next return stops it and hands it to the Navigator (default 1) |
-| `FACTORY_NAVIGATOR_BOT` | the Orca bot that is told about such a PR (default `Monica`); you are alerted only when it can't be told |
+| `FACTORY_NAVIGATOR_BOT` | the Orca bot that is told about such a PR and checks the other bots' proposals (default `Monica`); you are asked only when it can't be told |
 | `FACTORY_REVIEW_QUEUE_MAX` | off by default (`0`); a number switches it on: builders take no new issue while that many PRs wait for review, but still take PRs sent back to them. An install whose `config.sh` already says `4` keeps that limit until its owner sets `0` |
 | `FACTORY_LIAISON_ISSUE` | the issue Jared uses to talk with a marketing team; ignore it if you have none |
 | `FACTORY_TZ` | the time zone of the schedule in `stations.tsv` (default `UTC`) |

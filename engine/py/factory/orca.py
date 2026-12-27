@@ -316,6 +316,14 @@ class Orca:
 		except (KeyError, TypeError):
 			return None
 
+	def add_item_for(self, bot: str, title: str, description: str, link: str) -> str:
+		"""A new planned item on `bot`'s card, linking `link`; "" when Orca made it, else why not. The same call sends `bot`
+		the request that wakes it; for the calling bot itself it is an ordinary item of its own, and nothing is sent (addItem
+		in src/main/runtime/rpc/methods/bots-items-add.ts in github.com/stablyai/orca, v1.4.323). Orca refuses a bot that
+		does not exist or is paused, as in `hand_over`."""
+		return self._answer("bot", "item", "add", "--for", f"bot:{bot}", "--title", title, "--description-file", "-",
+			"--link", link, input=description)[1]
+
 	def set_item(self, number: str, status: str, comment: str) -> bool:
 		return self._item_call("bot", "item", "set", number, "--status", status, "--comment-file", "-", input=comment) is not None
 
