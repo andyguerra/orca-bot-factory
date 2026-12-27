@@ -76,7 +76,7 @@ class FakeGitHub:
 			return n
 
 	def add_pr(self, title: str = "", labels=(), body: str = "", branch: str | None = None, sha: str | None = None,
-			author: str = "acme", state: str = "open", number: int | None = None, mergeable: bool = True,
+			author: str | None = "acme", state: str = "open", number: int | None = None, mergeable: bool = True,
 			merged_at: str | None = None, closes=()) -> int:
 		"""`closes`: GitHub's list of what the merge closes, whatever the body says: 13, or "acme/other#13" for another repository."""
 		with self._lock:
