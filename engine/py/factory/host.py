@@ -93,6 +93,21 @@ def kill_tree(pid: int) -> None:
 			pass
 
 
+def run_limited(cmd: list[str], timeout: float, input: str | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+	"""Run `cmd` and capture its output as text. Past `timeout` it and everything it started are killed and
+	subprocess.TimeoutExpired is raised: subprocess.run would kill only the command, then on Windows wait for the pipes its
+	children still hold."""
+	with subprocess.Popen(cmd, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE, stdout=subprocess.PIPE,
+			stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env, start_new_session=not WINDOWS) as p:
+		try:
+			out, err = p.communicate(input, timeout=timeout)
+		except BaseException:  # the timeout, and Ctrl-C, which does not reach the command's own session on POSIX
+			kill_tree(p.pid)
+			p.communicate()
+			raise
+	return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
 def git(repo: str | Path, *args: str, check: bool = False) -> subprocess.CompletedProcess:
 	"""Run `git -C <repo> <args>` and capture its output as text. A failure raises GitError, with git's own message, only
 	when `check` is set; otherwise the caller reads returncode."""

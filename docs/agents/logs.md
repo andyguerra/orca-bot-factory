@@ -13,6 +13,7 @@ The empty `<state>/gate-<workspace>.lock` is what a gate holds while it runs the
 | Errors the Medic reads | `<state>/logs/errors.log` | UTC, `2026-12-14T15:09:31Z` at the line's start |
 | Gate output | `<state>/logs/gate-<sha12>.log`, and `gate-<sha12>-2.log` and so on for more runs on the commit; a failure is also kept as `<that name>-fail-<time>.log` | UTC in the failure file's name, `20261214T142419Z` |
 | Scheduler (Nhịp) | `<state>/nhip/last` and `<station>.slot`: epoch seconds; `<station>.lease`: JSON, its fields in `engine/py/factory/lease.py`; `error.log`: tick errors | UTC: epoch, `2026-12-14T15:09:31Z` in `error.log` |
+| An outage of GitHub access: since when, checks failed, day of the last desktop alert, whether its Needs you flag is up | `<state>/nhip/outage`, there only while it lasts (`engine/py/factory/access.py`); the run log keeps `blocked:remote` or `blocked:auth` and `access-back`, station `nhip`, ref `github` | epoch seconds (UTC); the day is in `FACTORY_TZ` |
 | What a script station's command printed (ship, digest: no chat, no model) | `<state>/nhip/<station>.log`, every run appended after a `--- <time> factory <command>` line; a failure is also a `failed` line of station `nhip` in the run log | UTC, `2026-12-24T12:25:00Z` on that line |
 | Needs you flags no bot's chat has raised yet | `<state>/owed-flags/*.json` (`engine/py/factory/owed.py`) | epoch seconds (UTC) |
 | Issue and PR labels, comments, checks | GitHub (`gh issue view -R <repo>`, `gh pr view`) | UTC |

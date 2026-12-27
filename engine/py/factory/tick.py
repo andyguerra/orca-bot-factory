@@ -8,8 +8,8 @@ at most once an hour. The automation wraps it (setup_bots.precheck_command), so 
 other than 1) also becomes an alarm. Any exception during a tick is written to error.log and becomes an alarm too.
   factory tick --seed   writes .slot = the latest slot for each station that has none (setup-bots calls it when switching
                         to Nhịp, so a job the old schedule just ran is not dispatched again).
-State in <state>/nhip/ (not committed): <key>.slot, <key>.lease, <key>.wait, last, begin, awake (awake.py), alarm-last, error.log, error.log.lock,
-paused, tick.lock, and a script station's <key>.log and <key>.run.lock. Tests: engine/tests/test_tick.py runs a Tick in-process with the clock, the table, Orca, the prechecks, the machine
+State in <state>/nhip/ (not committed): <key>.slot, <key>.lease, <key>.wait, last, begin, awake (awake.py),
+outage (access.py), alarm-last, error.log, error.log.lock, paused, tick.lock, and a script station's <key>.log and <key>.run.lock. Tests: engine/tests/test_tick.py runs a Tick in-process with the clock, the table, Orca, the prechecks, the machine
 slot and the limit checks replaced by fakes. In a real run the environment can replace some too: TICK_NOW=<epoch>,
 FACTORY_STATIONS=<table>, ORCA=<orca command>, SLOT=<slot.sh>, TICK_BUDGET=<seconds>.
 """
@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Mapping
 
-from . import awake, host, lease, limits, owed, runlog, script_station, stations
+from . import access, awake, host, lease, limits, notify, owed, runlog, script_station, stations
 from .context import Context
 from .orca import Orca, last_run_at
 
@@ -50,6 +50,9 @@ class Deps:
 	fable_limited: Callable[[], bool]
 	codex_limited: Callable[[], bool]
 	start_script: Callable[[lease.Token, int, list[str]], object]  # a script station's lease, time limit in minutes and command
+	access: Callable[[], access.Failure | None]  # None: git reaches origin and the GitHub sign-in works
+	alert: Callable[[str, str], str]           # a desktop alert's title and text -> "", or why it was not shown
+	flag: access.Flag
 	budget: float = 90                         # seconds; stations not reached wait for the next tick (the precheck has 120)
 	monotonic: Callable[[], float] = time.monotonic
 	wall: Callable[[], float] = time.time      # the real clock: error.log lines and the `--by` time of a one-off run
@@ -82,6 +85,9 @@ def real_deps(ctx: Context, env: Mapping[str, str] | None = None) -> Deps:
 		fable_limited=lambda: limits.fable_limited(probe)[0],
 		codex_limited=lambda: limits.codex_limited(probe)[0],
 		start_script=lambda tok, minutes, words: script_station.start(ctx, tok, minutes, words),
+		access=lambda: access.check(ctx.repo_root, env),
+		alert=lambda title, text: notify.show(title, text, timeout=access.LIMIT),
+		flag=access.Flag(Orca(env.get("ORCA") or None), f"https://github.com/{ctx.cfg.get('FACTORY_REPO')}"),
 		budget=float(env.get("TICK_BUDGET") or 90),
 	)
 
@@ -120,10 +126,10 @@ class Tick:
 	def _may_alarm(self) -> bool:
 		return self.now - _read_int(self.N / "alarm-last", 0) >= 3600
 
-	def alarm(self, reason: str) -> None:
-		"""Reason -> error.log; this tick becomes an alarm if none was raised in the last hour."""
+	def alarm(self, reason: str, always: bool = False) -> None:
+		"""Reason -> error.log; this tick becomes an alarm if none was raised in the last hour, or `always`."""
 		self.err(f"alarm: {reason}")
-		if self._may_alarm():
+		if always or self._may_alarm():
 			self.put("alarm-last", self.now)
 			self.alarmed = True
 
@@ -220,13 +226,22 @@ class Tick:
 				(N / f"{st.key}.wait").unlink(missing_ok=True)
 		due.sort(key=lambda t: (t[0], t[1]))
 
+		held = bool(due) and access.held(self)
 		# Model limits: read once per tick, only when a station is due or a lease exists (the rules of `factory lane`).
 		lim = {"fable": False, "codex": False}
 		if due or any(N.glob("*.lease")):
 			lim["fable"] = self._limited(self.d.fable_limited)
 			lim["codex"] = self._limited(self.d.codex_limited)
-		self._release_leases(lim)
+		if not held or self.d.monotonic() - self.start < self.d.budget:  # a hung Orca may have used up an outage's tick
+			self._release_leases(lim)
+		if not held:
+			self._dispatch_due(due, lim)
+			self._alarm_owed_flags()  # its run reads GitHub
+		self.put("last", self.now)
+		return self.verdict()
 
+	def _dispatch_due(self, due: list[tuple[int, int, stations.Station, int]], lim: dict[str, bool]) -> None:
+		N = self.N
 		noslot = False
 		for _, _, st, s in due:
 			if (N / f"{st.key}.lease").is_file():  # the previous run is still going: no duplicate dispatch, .slot unchanged
@@ -248,9 +263,6 @@ class Tick:
 				where = traceback.extract_tb(e.__traceback__)[-1]
 				self.err(f"station {st.key}: error {type(e).__name__}: {e} at {Path(where.filename).name}:{where.lineno}")
 				self.alarm(f"station {st.key} failed (code 2)")
-		self._alarm_owed_flags()
-		self.put("last", self.now)
-		return self.verdict()
 
 	def _alarm_owed_flags(self) -> None:
 		"""A Needs you flag the Medic has not raised in time: the alarm run, a chat of Laurie's, does it (owed.py)."""

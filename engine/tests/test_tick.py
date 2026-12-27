@@ -79,7 +79,8 @@ class Rig:
 	def deps(self, when: str, **over) -> tick.Deps:
 		d = tick.Deps(orca=self.orca, now=at(when), table=self.table_path, precheck=self._precheck,
 			machine_slot=self._machine_slot, fable_limited=lambda: self.fable, codex_limited=lambda: self.codex,
-			start_script=lambda tok, minutes, words: script_station.start(self.ctx, tok, minutes, words), monotonic=lambda: 0.0)
+			start_script=lambda tok, minutes, words: script_station.start(self.ctx, tok, minutes, words), monotonic=lambda: 0.0,
+			access=lambda: None, alert=lambda title, text: "", flag=None)
 		return dataclasses.replace(d, **over)
 
 	def tick(self, when: str, seed: bool = False, **over) -> int:

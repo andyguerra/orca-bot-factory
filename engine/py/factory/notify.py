@@ -38,17 +38,22 @@ def call(platform: str, title: str, text: str) -> list[str]:
 	return ["notify-send", "--urgency=critical", "--hint=string:sound-name:message-new-instant", "--", title, escape(text)]
 
 
+def show(title: str, text: str, platform: str = sys.platform, runner=None, timeout: float = 60) -> str:
+	"""Show the alert; "" when it was shown, else why not."""
+	cmd = call(platform, title, text)
+	try:
+		r = (runner or subprocess.run)(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+	except (OSError, subprocess.SubprocessError) as e:
+		return f"no alert shown: {e}"
+	return f"no alert shown: {cmd[0]} exited {r.returncode}: {(r.stderr or r.stdout).strip()}" if r.returncode else ""
+
+
 def run(args: list[str], platform: str = sys.platform, runner=subprocess.run) -> int:
 	if len(args) != 2:
 		raise Usage('notify "<title>" "<text>"')
-	cmd = call(platform, *args)
-	try:
-		r = runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
-	except (OSError, subprocess.SubprocessError) as e:
-		print(f"factory: notify: no alert shown: {e}", file=sys.stderr)
-		return 0
-	if r.returncode:
-		print(f"factory: notify: no alert shown: {cmd[0]} exited {r.returncode}: {(r.stderr or r.stdout).strip()}", file=sys.stderr)
+	why = show(*args, platform, runner)
+	if why:
+		print(f"factory: notify: {why}", file=sys.stderr)
 	return 0
 
 
