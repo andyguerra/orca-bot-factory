@@ -403,6 +403,33 @@ class RoundsTest(VerdictCase):
 		self.assertIn("ROUNDS=3", self.give("qa", "changes")[1])
 
 
+class WhoseVerdictTest(VerdictCase):
+	"""The earlier verdicts of the factory's account and of the owner count (GHSA-fgpg-4wf3-gv5w)."""
+
+	def setUp(self):
+		super().setUp()
+		self.head = self.pr("factory:review", "builder:opus")
+
+	def test_the_rounds_are_the_factorys_and_the_owners_send_backs(self):
+		self.gh.add_comment(7, mark("review", "changes"), author="acme")
+		for _ in range(3):
+			self.gh.add_comment(7, mark("review", "changes"), author="visitor")
+		self.assertEqual((0, "PR=7 STATION=review VERDICT=changes ROUNDS=2\n"), self.give("review", "changes"))
+		self.assertEqual("builder:opus,factory:rework", self.labels(7))
+
+	def test_a_review_pass_skips_QA_only_after_the_factorys_own_QA_pass(self):
+		self.gh.add_comment(7, mark("qa", "pass", self.head), author="visitor")
+		self.give("review", "pass")
+		self.assertEqual("builder:opus,factory:qa", self.labels(7))
+
+	def test_with_the_factorys_account_unreadable_no_verdict_is_written(self):
+		self.gh.fail("GET", "/user")
+		self.assertEqual(1, self.give("review", "pass")[0])
+		self.assertIn("account the factory runs as", self.why)
+		self.assertEqual([], self.gh.comments(7))
+		self.assertEqual("builder:opus,factory:review", self.labels(7))
+
+
 class NeedsMouseTest(VerdictCase):
 	def test_QA_marks_the_PR_as_waiting_for_the_mouse(self):
 		self.pr("factory:qa")

@@ -106,7 +106,7 @@ class FakeGitHub:
 	def comments(self, n: int) -> list[str]:
 		return [c["body"] for c in self.items[n]["comments"]]
 
-	def add_comment(self, n: int, body: str, author: str = "factory-bot") -> None:
+	def add_comment(self, n: int, body: str, author: str | None = "factory-bot") -> None:
 		with self._lock:
 			self.items[n]["comments"].append({"user": author, "body": body, "created_at": self._now()})
 
@@ -147,6 +147,8 @@ class FakeGitHub:
 		segs = [urllib.parse.unquote(s) for s in path.strip("/").split("/")]
 		if segs == ["graphql"] and method == "POST":
 			return self._graphql(body)
+		if segs == ["user"] and method == "GET":
+			return 200, {}, {"login": self.actor}
 		if segs[:3] != ["repos", *self.repo.split("/")]:
 			return 404, {}, {"message": "Not Found"}
 		route = segs[3:]
@@ -191,7 +193,7 @@ class FakeGitHub:
 				return 201, {}, {"body": body["body"]}
 			if rest == ["comments"] and method == "GET":
 				since = q.get("since", "")
-				rows = [{"user": {"login": c["user"]}, "body": c["body"], "created_at": c["created_at"],
+				rows = [{"user": {"login": c["user"]} if c["user"] else None, "body": c["body"], "created_at": c["created_at"],
 					"html_url": f"https://github.com/{self.repo}/issues/{it['number']}#c"}
 					for c in it["comments"] if c["created_at"] >= since]
 				return self._list(rows, query, path)
@@ -304,7 +306,7 @@ class Rig:
 		self.lowered: list[tuple[str, str]] = []
 		self._alerting = mock.patch.object(notify, "needs_human", self._alert)
 		self._alerting.start()
-		self._lowering = mock.patch.object(notify, "left_needs_human", lambda link, stage: self.lowered.append((link, stage)))
+		self._lowering = mock.patch.object(notify, "left_needs_human", lambda ctx, link, stage: self.lowered.append((link, stage)))
 		self._lowering.start()
 		self.approved: list[tuple[str, str]] = []   # the Approve items taken down by a stage move, as (link, stage)
 		self.sweeps: list = []                      # each digest's `decided(link)`, in place of a sweep of real items
@@ -327,7 +329,7 @@ class Rig:
 		for f in self.ctx.state_dir.glob("*.lock"):
 			f.unlink()
 
-	def _alert(self, number: str, reason: str, runner=None, *, link: str = "", title: str = "", orca=None) -> None:
+	def _alert(self, ctx, ref: str, number: str, reason: str, runner=None, *, link: str = "", title: str = "", orca=None) -> None:
 		self.alerts.append((number, reason))
 		if link:
 			self.flags.append((link, title))
