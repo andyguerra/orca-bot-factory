@@ -32,7 +32,7 @@ USAGE = """dev line:
   open-pr <item>                                    open the PR for this branch (the gate must be green on HEAD); prints PR=<id>
   post new <file> "<title>" [label ...]            file it as a new issue at factory:idea (a report: no stage); prints ISSUE=<id>
   post <item> <file>                                comment the file on an item; both refuse a file without its Needs: line
-  propose <title> <body-file>                       file a proposal as a factory:idea issue for the owner to approve; prints ISSUE=<id>
+  propose <title> <body-file>                       file a proposal as a factory:idea issue for the Navigator to check; prints ISSUE=<id>
   setup-gitleaks                                    install the pinned gitleaks the gate runs (SHA-256 checked) in the state folder
   ship                                              merge the approved PRs whose HEAD passed review and QA and the gate; print PR=<id> lines
   still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale; a QA run's

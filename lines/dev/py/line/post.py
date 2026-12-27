@@ -12,7 +12,7 @@ from factory.ports import Forge, ItemId, Tracker
 from . import needs
 
 IDEA = STAGE_PREFIX + "idea"
-REPORTS = {"factory:compass", "factory:polish", "factory:report"}  # not work: at idea the digest asks the owner to approve them
+REPORTS = {"factory:compass", "factory:polish", "factory:report"}  # not work: at idea the digest lists them as ideas to approve
 USAGE = 'post new <file> "<title>" [label ...] | post <item> <file>'
 
 

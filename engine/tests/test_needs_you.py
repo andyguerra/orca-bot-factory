@@ -24,6 +24,7 @@ class FakeItems:
 		self.items: list[dict] = []
 		self.calls: list[list[str]] = []
 		self.sent: list[dict] = []
+		self.woken: list[str] = []    # the bots an item was added for by another bot: Orca sends them the request
 		self.fail: set[str] = set()   # subcommands (add, set, done, list) that fail
 
 	def orca(self) -> Orca:
@@ -58,7 +59,12 @@ class FakeItems:
 			found = [i for i in self.items if i["bot"] == bot and opts.get("--link", i["links"][0]) in i["links"] and i["status"] not in ("done", "canceled")]
 			return self._answer(0, {"items": found})
 		if cmd == "add":
-			it = self.item(self.me, opts["--title"], text("--description-file"), opts["--link"], "planned")
+			name = opts.get("--for", f"bot:{self.me}").removeprefix("bot:")
+			if name not in self.names:
+				return self._answer(1, error=f"There is no bot named {name} on this computer")
+			if name != self.me:
+				self.woken.append(name)
+			it = self.item(name, opts["--title"], text("--description-file"), opts["--link"], "planned")
 			return self._answer(0, {"item": it})
 		it = next(i for i in self.items if str(i["number"]) == args[3])
 		if it["bot"] != self.me:
