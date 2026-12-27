@@ -2,6 +2,7 @@
 # The factory gate's check for this repo: ShellCheck every tracked shell script outside factory/ (any finding fails,
 # since an unquoted $var is only a note), then the changelog file a factory change must add (#59), then install every
 # line fresh and run all its tests (test.sh), then check the verification map against stations.tsv (test_verify_map.py),
+# then that the nine souls share one section and name no script we lack (test_souls.py),
 # then the Bot Factory plugin's tests, so a change to the engine cannot break the panel unnoticed.
 cd "$(dirname "$0")/../.." || exit 1
 command -v shellcheck >/dev/null || { echo "FAIL shellcheck not found: install it (scoop install shellcheck, brew install shellcheck or apt install shellcheck)"; exit 1; }
@@ -20,6 +21,8 @@ else echo "FAIL changelog file: $why"; fail=1; fi
 bash test.sh || fail=1
 if out=$(python tools/dev/test_verify_map.py 2>&1); then echo "ok   verification map"
 else echo "FAIL verification map"; echo "$out"; fail=1; fi
+if out=$(python tools/dev/test_souls.py 2>&1); then echo "ok   souls"
+else echo "FAIL souls"; echo "$out"; fail=1; fi
 if [ -n "${CI:-}" ] && ! command -v "${ORCA:-orca}" >/dev/null; then echo "skip plugin tests: no Orca CLI on this CI runner"
 elif "${ORCA:-orca}" plugin test .; then echo "ok   plugin tests"
 else echo "FAIL plugin tests (orca plugin test)"; fail=1; fi
