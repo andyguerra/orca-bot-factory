@@ -44,7 +44,7 @@ Every station (`stations.tsv`) but the script ones starts with `factory start` a
 | improve-week | has-orca-news | has-orca-news → improver-mark | tests |
 | liaison | has-liaison | has-liaison → liaison-feed → liaison-post | tests |
 | liaison-week | - | liaison-feed → liaison-post | tests |
-| security, compass, health | - | none between start and cleanup (they read the code and file issues) | `verify.sh start cleanup` |
+| security, compass, health | - | none between start and cleanup (they read the code and file issues; compass also changes the list of small findings) | `verify.sh start cleanup` |
 | the scheduler (Nhịp) | | tick → lane → the station's precheck | tests |
 
 The station list and the Precheck column (the precheck's command, not its arguments) are checked against `stations.tsv` by `tools/dev/test_verify_map.py` (run by `tools/dev/verify.sh`): a station added, removed or given another precheck command there must change here.
