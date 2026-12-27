@@ -12,10 +12,10 @@ that folder a link (symlink, or a junction on Windows) to the station's shared b
 the link and never what it points at: git for Windows stops at a junction and leaves it behind, and a delete that followed
 one would wipe the shared build, so every link goes first (host.drop_links).
 
-In use (#138): on Windows a folder some process works in cannot be deleted. Orca then has removed the files and git's record,
-and still lists the workspace. So a delete refused for that is tried again for a short time, no workspace goes while a gate runs
-in it (the end of a run waits for the gate, a sweep passes by), and a sweep also removes the bot-* workspaces that Orca lists,
-git does not, and whose folder is empty or gone.
+In use (#138): Windows cannot delete a folder some process works in. Orca has then removed the files and git's record, and
+still lists the workspace (Orca.list_worktrees). The end of a run first waits for a gate that still runs there, and retries a
+delete refused as in use. A sweep does neither, as the next one tries again; it also removes the bot-* workspaces that Orca
+lists, git does not, and whose folder is empty or gone.
 
 Workers: a worktree that stays keeps its workers. A worker's workspace goes only once Orca shows its agent finished;
 until then it and every workspace above it stay. A worker that stays keeps its build folder too: its agent may be using it.
@@ -35,12 +35,12 @@ from .errors import Die
 from .orca import Orca
 
 GATE_WAIT = 30 * 60  # seconds the end of a run waits for a gate in its workspace: a background command's limit (RUN.md)
-# In Orca's messages for a workspace in use: the first at first, one of the others once git's record is gone, for an empty folder
-# too (removalFailureMessage and buildNonEmptyLeftoverError in src/main/filesystem/host-tree-removal-failure.ts in
+# In Orca's messages for a workspace in use: the first on the first try, one of the others on a retry once git's record is gone,
+# even for an empty folder (removalFailureMessage and buildNonEmptyLeftoverError in src/main/filesystem/host-tree-removal-failure.ts in
 # github.com/stablyai/orca; seen with v1.4.323).
 IN_USE = ("open in another program", "another process may still be writing to it", "Processes still running in this folder")
 IN_USE_RETRIES = 6
-IN_USE_PAUSE = 5     # seconds before each retry
+IN_USE_PAUSE_SECONDS = 5
 
 
 def main_checkout(ctx: Context) -> Path:
@@ -63,9 +63,10 @@ def gate_lock(ctx: Context, workspace: Path) -> Path:
 
 @contextlib.contextmanager
 def _no_gate(ctx: Context, d: Path, wait: float, out: TextIO) -> Iterator[bool]:
-	"""Keeps gates out of `d` for the block; yields False when one still runs there after `wait` seconds."""
+	"""Holds the gate lock of `d`, if a gate ever made one, for the block; yields False when a gate still runs there after `wait`
+	seconds."""
 	lock = gate_lock(ctx, d)
-	if not lock.exists():  # no gate ever ran there
+	if not lock.exists():
 		yield True
 		return
 	with host.lock(lock) as free:
@@ -111,7 +112,7 @@ def _empty_or_gone(d: Path) -> bool:
 		return not any(d.iterdir())
 	except FileNotFoundError:
 		return True
-	except OSError:  # not a folder, or it cannot be read
+	except OSError:
 		return False
 
 
@@ -141,7 +142,7 @@ def _remove_worktree(orca: Orca, d: Path, retries: int) -> str:
 	host.drop_links(d)
 	why = orca.remove_worktree(f"path:{d.as_posix()}")
 	while retries and any(m in why for m in IN_USE):
-		time.sleep(IN_USE_PAUSE)
+		time.sleep(IN_USE_PAUSE_SECONDS)
 		why = orca.remove_worktree(f"path:{d.as_posix()}")
 		retries -= 1
 	if why:
@@ -177,12 +178,12 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 	hours = ctx.cfg.int("FACTORY_WT_MAX_AGE_HOURS", 3) if hours is None else hours
 	build = ctx.cfg.get("FACTORY_SHARED_TARGET") or "target"
 	bots = bot_worktrees(main)
-	gate_wait = GATE_WAIT if worktrees and patient else 0
+	gate_wait, retries = (GATE_WAIT, IN_USE_RETRIES) if worktrees and patient else (0, 0)
 	failed = False
 
 	def remove(d: Path) -> None:
 		nonlocal failed
-		why = _remove_worktree(orca, d, IN_USE_RETRIES if patient else 0)
+		why = _remove_worktree(orca, d, retries)
 		if not why:
 			print(f"removed {d.as_posix()}", file=out)
 		else:  # still there (e.g. locked): log it for the Medic, go on with the next

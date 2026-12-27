@@ -1523,7 +1523,7 @@ class OverlappingGatesTest(unittest.TestCase):
 		self.assertEqual(["pass", "fail:workspace-gone"], self.results())
 
 	def test_cleanup_waits_for_the_gate_before_it_deletes_the_workspace(self):
-		"""#138: the end of a run finds a second gate still running in its workspace."""
+		"""#138: the end of a run finds a gate still running in its workspace."""
 		ws = self.second_workspace_on_the_commit("bot-builder")
 		a = self.start("a", ws)
 		self.wait_for("a", "up")

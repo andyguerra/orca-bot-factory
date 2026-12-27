@@ -149,7 +149,7 @@ class Orca:
 
 	def list_worktrees(self, repo: str) -> list[dict] | None:
 		"""`orca worktree list --repo path:<repo> --json`: Orca's record of each workspace of the project at `repo`; None when
-		Orca does not answer. A workspace whose delete failed stays listed after git forgot it, until its folder is gone
+		Orca does not answer. A workspace whose delete failed stays listed after git forgot it
 		(withUnregisteredRemovalCheckouts in src/main/workspaces/removal/worktree-removal-listing.ts in
 		github.com/stablyai/orca); one with `removing` is being deleted now (src/shared/worktree/types.ts)."""
 		try:

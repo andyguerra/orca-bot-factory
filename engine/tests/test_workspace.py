@@ -437,7 +437,7 @@ class OrcaRefusesRemovalTest(ScenarioTest):
 		self.assertIn(f"could not remove {self.done.as_posix()}: cannot remove a locked working tree", log)
 
 
-@mock.patch.object(cleanup, "IN_USE_PAUSE", 0)
+@mock.patch.object(cleanup, "IN_USE_PAUSE_SECONDS", 0)
 class InUseTest(ScenarioTest):
 	"""#138: a process works in the workspace's folder, so Orca's delete fails after it removed the files and git's record."""
 
@@ -467,9 +467,10 @@ class InUseTest(ScenarioTest):
 		self.assertEqual(1, self.errors().count("another process may still be writing to it"))
 		self.assertEqual((0, "gone"), (self.clean(), self.swept(self.ws)))
 
-	def test_an_impatient_caller_gets_one_try(self):
-		self.orca.in_use = 1
+	def test_an_impatient_caller_and_a_sweep_get_one_try(self):
+		self.orca.in_use = 2
 		self.assertEqual((1, "kept"), (self.clean(self.ws, patient=False), self.swept(self.ws)))
+		self.assertEqual((1, "kept"), (self.clean(), self.swept(self.ws)))
 
 
 class ForgottenWorkspaceTest(ScenarioTest):
@@ -500,7 +501,7 @@ class ForgottenWorkspaceTest(ScenarioTest):
 
 
 class GateRunningTest(ScenarioTest):
-	"""#138: a workspace stays, with its build folder, while a gate runs in it. test_gate.py has the wait with a real gate."""
+	"""#138: a workspace stays, with its build folder, while a gate runs in it."""
 
 	def test_neither_a_sweep_nor_a_wait_that_runs_out_removes_it(self):
 		r = self.build()
