@@ -65,7 +65,7 @@ class FakeGitHub:
 	def _number(self, number: int | None) -> int:
 		return number or max(self.items, default=0) + 1
 
-	def add_issue(self, title: str = "", labels=(), body: str = "", author: str = "acme", state: str = "open",
+	def add_issue(self, title: str = "", labels=(), body: str = "", author: str | None = "acme", state: str = "open",
 			number: int | None = None) -> int:
 		with self._lock:
 			n = self._number(number)
@@ -76,7 +76,7 @@ class FakeGitHub:
 			return n
 
 	def add_pr(self, title: str = "", labels=(), body: str = "", branch: str | None = None, sha: str | None = None,
-			author: str = "acme", state: str = "open", number: int | None = None, mergeable: bool = True,
+			author: str | None = "acme", state: str = "open", number: int | None = None, mergeable: bool = True,
 			merged_at: str | None = None, closes=()) -> int:
 		"""`closes`: GitHub's list of what the merge closes, whatever the body says: 13, or "acme/other#13" for another repository."""
 		with self._lock:
@@ -245,7 +245,7 @@ class FakeGitHub:
 
 	def _issue(self, it):
 		j = {"number": it["number"], "title": it["title"], "body": it["body"] or None, "state": it["state"],
-			"user": {"login": it["user"]}, "labels": [{"name": n} for n in it["labels"]],
+			"user": {"login": it["user"]} if it["user"] else None, "labels": [{"name": n} for n in it["labels"]],
 			"assignees": [{"login": a} for a in it["assignees"]], "node_id": f"I_{it['number']}",
 			"created_at": it["created_at"], "updated_at": it["updated_at"],
 			"html_url": f"https://github.com/{self.repo}/{'pull' if it['pr'] else 'issues'}/{it['number']}"}
