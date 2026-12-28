@@ -274,7 +274,7 @@ class Tick:
 		try:
 			return bool(check())
 		except Exception as e:  # noqa: BLE001 a check that fails to run counts as usable, as a failing script did
-			self.err(f"could not check the limit of {model}, taken as usable: {type(e).__name__}: {e}")
+			self.ctx.log_error(f"factory tick: could not check the limit of {model}, taken as usable: {type(e).__name__}: {e}")
 			return False
 
 	# --- leases ---

@@ -719,7 +719,9 @@ class AlarmTest(TickCase):
 		r.setslot("a", "2026-11-30 09:50")
 		r.tick("2026-11-30 10:01", codex_limited=broken)
 		self.assertEqual(1, r.creates())
-		self.assertIn("could not check the limit of codex, taken as usable: PermissionError: session.jsonl", r.error_log())
+		self.assertIn("could not check the limit of codex, taken as usable: PermissionError: session.jsonl",
+			(r.ctx.logs / "errors.log").read_text(encoding="utf-8"))
+		self.assertEqual("", r.error_log())  # a line there would start the Medic
 
 	def test_station_that_crashes_alarms_and_the_next_one_still_runs(self):
 		r = self.r
