@@ -4,13 +4,16 @@ what the stations did. A section that cannot be read stops the digest: a digest 
 was only unreadable would mislead."""
 from __future__ import annotations
 
+import sys
 from collections import Counter
 from datetime import datetime, timedelta
 
-from factory import clock, runlog
+from factory import clock, notify, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import Forge, Tracker
+from factory.ports import Forge, ItemId, Tracker, Unverified
+
+from . import mouse
 
 PIPELINE = ("ready", "building", "review", "qa", "approved")
 BUILDERS = {"builder:opus", "builder:sonnet"}
@@ -28,12 +31,34 @@ def build(ctx: Context, tracker: Tracker, forge: Forge, since: str, today: str) 
 	out += [f"- 🎨 #{i.id} {i.title} (design to be chosen)" for i in waiting("design")]
 	out += [f"- 🏛 #{i.id} {i.title} (architecture to be closed)" for i in waiting("arch")]
 	out += [f"- 💡 #{i.id} {i.title} (idea to approve)" for i in waiting("idea")]
+	if held := mouse.holder(ctx):
+		out.append(f"- 🖱 PR #{held.pr}: {held.run or 'an unnamed run'} has held the real mouse since {held.since}. If that "
+			f"run has stopped, free the mouse from the main checkout: `factory/bin/factory mouse release pr#{held.pr}`")
 	out += ["", "**In the pipeline**"]
 	out += [f"- {stage}: {len(waiting(stage))}" for stage in PIPELINE]
 	out += ["", "**Runs in the last 24 hours**"]
 	runs = Counter(f"{r.get('station')} {r.get('result')}" for r in runlog.read(ctx) if str(r.get("time", "")) >= since)
 	out += [f"- {runs[k]} {k}" for k in sorted(runs)]
 	return "\n".join(out) + "\n"
+
+
+def _decided(tracker: Tracker, link: str) -> str | None:
+	"""Why the proposal at `link` no longer waits at idea (closed, or moved on), or None while it waits, cannot be read or is
+	another project's (the bots and their cards are shared by every project on the computer)."""
+	number = link.rstrip("/").rsplit("/", 1)[-1]
+	try:
+		item = tracker.get(ItemId(number))
+	except Unverified as e:
+		print(f"factory: digest: Approve item for {link} stays: could not read the issue: {e}", file=sys.stderr)
+		return None
+	if item.url != link:
+		print(f"factory: digest: Approve item for {link} stays: not an issue of this project", file=sys.stderr)
+		return None
+	if not item.open:
+		return "Decided: the issue was closed."
+	if "idea" not in item.stages:
+		return f"Decided: the issue moved to {', '.join(sorted(item.stages)) or 'no stage'}."
+	return None
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str], now: datetime | None = None) -> int:
@@ -49,4 +74,5 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str], now: date
 	(folder / f"{now.astimezone():%Y-%m-%d}.md").write_text(text, encoding="utf-8", newline="\n")
 	tracker.comment(thread, text)
 	print(text, end="")
+	notify.sweep_approvals(lambda link: _decided(tracker, link))
 	return 0

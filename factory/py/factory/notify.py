@@ -9,9 +9,10 @@ import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from . import orca as orcas
+from . import orca as orcas, owed
+from .context import Context
 from .errors import Usage
-from .ports import Change, Tracker, Unverified
+from .ports import Change, Tracker, Unverified, branch_item
 
 SCRIPT = Path(__file__).resolve().parent.parent.parent / "bin" / "notify.ps1"  # factory/py/factory → factory/bin
 QUOTES = {'"': "&quot;", "'": "&apos;"}
@@ -51,28 +52,50 @@ def run(args: list[str], platform: str = sys.platform, runner=subprocess.run) ->
 	return 0
 
 
-def needs_human(number: str, reason: str, runner=None, *, link: str = "", title: str = "", orca=None) -> None:
-	"""The alert for a move to needs-human. Every engine move to needs-human sends it itself, so no bot has to remember.
-	With the work's `link`, the calling bot's card in Orca also gets the Needs you flag, which stays until the owner
-	answers (#41)."""
+def needs_human(ctx: Context, ref: str, number: str, reason: str, runner=None, *, link: str = "", title: str = "", orca=None) -> None:
+	"""The alert for a move of `ref` (pr#<id> or issue#<id>) to needs-human. Every engine move to needs-human sends it
+	itself, so no bot has to remember. With the work's `link`, the calling bot's card in Orca also gets the Needs you flag,
+	which stays until the owner answers (#41); a flag Orca does not take, as from a command outside a bot's chat, is owed
+	(owed.py)."""
 	reason = reason or "(no reason given)"
 	run([f"needs-human: #{number}", reason], runner=runner or subprocess.run)
 	if link:
-		orcas.raise_needs_you(orca or orcas.Orca(), link, title or f"#{number}", reason)
+		title = title or f"#{number}"
+		if orcas.raise_needs_you(orca or orcas.Orca(), link, title, reason):
+			owed.drop(ctx, link)
+		else:
+			owed.owe(ctx, ref, link, title, reason)
 
 
-def left_needs_human(link: str, stage: str, orca=None) -> None:
-	"""The work at `link` moved out of needs-human to `stage`: take its Needs you flag down."""
+def left_needs_human(ctx: Context, link: str, stage: str, orca=None) -> None:
+	"""The work at `link` moved out of needs-human to `stage`: take its Needs you flag down, owed or raised."""
+	owed.drop(ctx, link)
 	orcas.close_needs_you(orca or orcas.Orca(), link, stage)
 
 
+def left_idea(link: str, stage: str, orca=None) -> None:
+	"""The proposal at `link` moved out of idea to `stage`: take its Approve item down (#125)."""
+	orcas.close_approvals(orca or orcas.Orca(), link, f"Decided: the issue moved to {stage}.")
+
+
+def sweep_approvals(decided, orca=None) -> None:
+	"""Take down the Approve items whose proposal `decided(link)` says was decided, on GitHub or anywhere."""
+	orcas.sweep_approvals(orca or orcas.Orca(), decided)
+
+
+def own_work(change: Change) -> tuple[str, str]:
+	"""The link and title of a change's own flag: for a change whose item is missing or not to be trusted (#104)."""
+	return change.url, f"PR #{change.id}: {change.title}"
+
+
 def work_of(tracker: Tracker, change: Change) -> tuple[str, str]:
-	"""The link and title a change's flag is keyed on: its item's, when it has one, so a move of the issue and a verdict
-	on its PR find the same flag; else the change's own."""
-	if change.item:
+	"""The link and title a change's flag is keyed on: its item's (the one its branch names), when it has one, so a move of
+	the issue and a verdict on its PR find the same flag; else the change's own."""
+	item_id = branch_item(change.branch)
+	if item_id:
 		try:
-			item = tracker.get(change.item)
+			item = tracker.get(item_id)
 			return item.url, f"#{item.id}: {item.title}"
 		except Unverified:
 			pass
-	return change.url, f"PR #{change.id}: {change.title}"
+	return own_work(change)

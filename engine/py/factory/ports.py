@@ -82,6 +82,7 @@ class Comment:
 	body: str
 	created_at: str
 	url: str
+	trusted: bool              # written by the account the factory runs as, or by the owner (the adapter decides how to tell)
 
 
 class CheckState(str, Enum):
@@ -100,15 +101,25 @@ class MergeResult(str, Enum):
 def queue_key(item: Item) -> tuple:
 	"""The order builders take items in, for every tracker: priority (high, normal, low), then oldest created, then the id,
 	shorter first and then as text (so numbers go by value and "ABC-9" before "ABC-10"). The one place that owns it;
-	`sorted(items, key=queue_key)`."""
-	return (item.priority, item.created_at, len(item.id), item.id)
+	`sorted(items, key=queue_key)`. `change_queue_key` puts changes in the same order."""
+	return _queue_order(item.priority, item.created_at, item.id)
+
+
+def change_queue_key(change: Change, priority: Priority) -> tuple:
+	"""`queue_key` for a change waiting at a stage: its item's priority, then the change's own age and id."""
+	return _queue_order(priority, change.created_at, change.id)
+
+
+def _queue_order(priority: Priority, created_at: str, id: str) -> tuple:
+	return (priority, created_at, len(id), id)
 
 
 def verdicts_in(comments: Iterable[Comment]) -> list[Verdict]:
-	"""Verdicts in comment order. Only a comment that opens with the mark counts; a mark quoted inside another comment does not."""
+	"""Verdicts in comment order. Only a trusted comment that opens with the mark counts; a mark quoted inside another comment
+	does not."""
 	out = []
 	for c in comments:
-		m = VERDICT_MARK.match(c.body)
+		m = c.trusted and VERDICT_MARK.match(c.body)
 		if m:
 			out.append(Verdict(m.group(1), m.group(2), m.group(3), c.body))
 	return out
@@ -149,7 +160,7 @@ class Tracker(Protocol):
 	def set_stage(self, id: ItemId, stage: str) -> None: ...    # idempotent; drops every other stage
 	def set_flags(self, id: ItemId, add: Iterable[str] = (), remove: Iterable[str] = ()) -> None: ...
 	def comment(self, id: ItemId, markdown: str) -> None: ...
-	def comments(self, id: ItemId, since: str | None = None) -> list[Comment]: ...
+	def comments(self, id: ItemId, since: str | None = None) -> list[Comment]: ...  # raises Unverified
 	def create(self, title: str, body: str, flags: Iterable[str]) -> ItemId: ...  # a new open item with these labels
 	def assign_owner(self, id: ItemId) -> None: ...
 	def close(self, id: ItemId) -> None: ...                    # its done state; nothing when already closed
@@ -170,7 +181,7 @@ class Forge(Protocol):
 	def set_flags(self, id: ChangeId, add: Iterable[str] = (), remove: Iterable[str] = ()) -> None: ...
 	def take_flag(self, id: ChangeId, flag: str) -> bool: ...   # remove once; True only for the caller that removed it
 	def comment(self, id: ChangeId, markdown: str) -> None: ...
-	def comments(self, id: ChangeId) -> list[Comment]: ...
+	def comments(self, id: ChangeId) -> list[Comment]: ...                # raises Unverified
 	def set_check(self, sha: str, state: CheckState, description: str) -> None: ...
 	def check(self, sha: str) -> CheckState: ...
 	def merge(self, id: ChangeId, expected_sha: str) -> MergeResult: ...  # squash, then delete the branch

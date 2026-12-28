@@ -1,31 +1,41 @@
 """propose <title> <body-file>: the one way the Improver, the codebase health check and the Medic file an issue (#51).
 
-The issue is always created at `idea`, with no builder or size flag: a bot changing the factory's own rules waits for a
-person, who approves it by moving it to `ready` and adding those flags. The gate is this command, not a sentence in a
-role file that an agent can forget. The filing bot's card in Orca gets a Needs you item, so the owner hears about it."""
+The issue is always created at `idea`, with no builder or size flag: a bot changing the factory's own rules waits for the
+Navigator or the owner, who approves it by moving it to `ready` and adding those flags. The gate is this command, not a
+sentence in a role file that an agent can forget. The Navigator's bot (FACTORY_NAVIGATOR_BOT) gets a planned item in Orca
+and checks the proposal before the owner hears of it (#291); when Orca can't give it that item, the filing bot's own card
+gets a Needs you item for the owner."""
 from __future__ import annotations
 
 from factory import runlog
 from factory.context import Context
 from factory.errors import Usage
-from factory.orca import Orca
+from factory.orca import Orca, approve_description
 from factory.ports import Forge, ItemId, Tracker, Unverified
 
 from . import needs
 
 IDEA = "factory:idea"  # the only label: never another stage, no builder or size flag
+CHECK = "Check it, then approve it or ask the owner on this same item: factory/PLAYBOOK.md, Navigator, \"A bot's proposal\"."
 ASK = "Approve it by moving it to factory:ready and adding its builder and size labels, or close it."
 
 
-def _ask_owner(orca: Orca, tracker: Tracker, item: ItemId, title: str) -> None:
-	"""The Needs you item. Orca's calls log why they fail and never raise, so the filed issue stands without it."""
+def _hand_in(ctx: Context, orca: Orca, tracker: Tracker, item: ItemId, title: str) -> str:
+	"""Put the proposal on the Navigator's card, else ask the owner on the filing bot's; "" or why the Navigator didn't get
+	it, for the run log. Orca's calls never raise, so the filed issue stands without an item."""
 	try:
 		link = tracker.get(item).url
-	except Unverified:
-		return
-	number = orca.add_item(f"Approve: {title}", f"A bot proposes {link}. {ASK}", link)
-	if number is not None:
-		orca.set_item(number, "needs-you", ASK)
+	except Unverified as e:
+		return f"no item made: could not read the issue: {e}"
+	bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT", "Monica")
+	why = orca.add_item_for(bot, f"Proposal: {title}", approve_description(link, CHECK), link)
+	if not why:
+		return ""
+	number = orca.add_item(f"Approve: {title}", approve_description(link, ASK), link)
+	if number is None:
+		return f"could not give it to {bot}: {why}; no item on the filing bot's card either"
+	orca.set_item(number, "needs-you", ASK)
+	return f"could not give it to {bot}: {why}"
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str], orca: Orca | None = None) -> int:
@@ -33,7 +43,10 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str], orca: Orc
 		raise Usage("propose <title> <body-file>")
 	title, body = args[0].strip(), needs.read(args[1])
 	item = tracker.create(title, body, [IDEA])
-	runlog.append(ctx, "propose", f"issue#{item}", "proposed")
 	print(f"ISSUE={item}")
-	_ask_owner(orca or Orca(), tracker, item, title)
+	note = "propose stopped before Orca answered"
+	try:
+		note = _hand_in(ctx, orca or Orca(), tracker, item, title)
+	finally:
+		runlog.append(ctx, "propose", f"issue#{item}", "proposed", note=note)
 	return 0

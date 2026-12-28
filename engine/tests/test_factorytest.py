@@ -1,13 +1,15 @@
-"""The test rig starts from the line's shipped settings, so an owner's edits to config.sh or stations.tsv never fail a test (#9)."""
+"""The test rig itself: a temp repo starts from the line's shipped settings (#9) and catches a launcher started without its code (#60)."""
 from __future__ import annotations
 
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import factorytest
+from factory import host
 from factory.cli import FACTORY_DIR
 
 
@@ -24,3 +26,22 @@ class OwnerEditsTest(unittest.TestCase):
 				table = (repo.factory / "stations.tsv").read_text(encoding="utf-8")
 		self.assertEqual("main", base)
 		self.assertIn("build-opus\t", table)
+
+
+class LauncherWithoutCodeTest(unittest.TestCase):
+	def launch(self, repo: factorytest.TempRepo) -> int:
+		launcher = repo.factory / "bin" / ("factory.cmd" if host.WINDOWS else "factory")
+		return subprocess.run([str(launcher), "no-such-command"], env=repo.fake_orca_env(), capture_output=True).returncode
+
+	def test_a_launcher_started_without_install_code_fails_the_test(self):
+		repo = factorytest.TempRepo()
+		self.assertNotEqual(0, self.launch(repo))  # all a test that expects a failure would see
+		with self.assertRaisesRegex(AssertionError, "install_code"):
+			repo.close()
+		self.assertFalse(repo.tmp.exists())
+
+	def test_a_launcher_with_its_code_closes_quietly(self):
+		repo = factorytest.TempRepo()
+		repo.install_code()
+		self.assertNotEqual(0, self.launch(repo))
+		repo.close()

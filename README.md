@@ -65,8 +65,8 @@ steps, for a repository Orca already knows.
    bot's SOUL.md (the old one is kept as SOUL.orig.md).
 5. **GitHub**: `setup-github.sh` (labels, board, digest issue). For the dev line, also run
    `factory/bin/factory setup-gitleaks` in a terminal, once per clone: the panel does not run it.
-6. **Go live**: once `factory/` is committed and pushed, `factory setup-bots` creates the one Nhịp
-   automation. **Pause** and **Resume** stop and restart dispatching.
+6. **Go live**: once `factory/` and `.github/ISSUE_TEMPLATE/factory.md` are committed and pushed,
+   `factory setup-bots` creates the one Nhịp automation. **Pause** and **Resume** stop and restart dispatching.
 
 ```sh
 orca plugin install andyguerra/orca-bot-factory      # then again with --approve <fingerprint>

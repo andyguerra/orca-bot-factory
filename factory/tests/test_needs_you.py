@@ -8,16 +8,17 @@ import json
 import subprocess
 import unittest
 
-from factory import notify, orca as orcas
+from factory import notify, orca as orcas, owed
 from factory.orca import MARK, Orca
+from factorytest import TempRepo
 
 LINK = "https://github.com/acme/app/issues/41"
 
 
 class FakeItems:
-	"""`orca bot ...` and `orca orchestration send`, answered from memory, as the bot `me` calls them."""
+	"""`orca bot ...` and `orca orchestration send`, answered from memory, as the bot `me` calls them; None: from no bot's chat."""
 
-	def __init__(self, me: str = "Gilfoyle", bots=("Gilfoyle", "Monica")):
+	def __init__(self, me: str | None = "Gilfoyle", bots=("Gilfoyle", "Monica")):
 		self.me, self.names = me, list(bots)
 		self.items: list[dict] = []
 		self.calls: list[list[str]] = []
@@ -43,6 +44,8 @@ class FakeItems:
 		cmd = args[2] if args[:2] == ["bot", "item"] else args[1]
 		if cmd in self.fail:
 			return self._answer(1, error="refused")
+		if self.me is None and args[:2] == ["bot", "item"] and "--bot" not in opts:
+			return self._answer(1, error="Only a bot writes items, from one of its own chats.")
 		if args[:2] == ["bot", "list"]:
 			return self._answer(0, {"bots": [{"name": n} for n in self.names]})
 		if args[:2] == ["orchestration", "send"]:
@@ -50,7 +53,7 @@ class FakeItems:
 			return self._answer(0, {})
 		if cmd == "list":
 			bot = opts.get("--bot", self.me)
-			found = [i for i in self.items if i["bot"] == bot and opts["--link"] in i["links"] and i["status"] not in ("done", "canceled")]
+			found = [i for i in self.items if i["bot"] == bot and opts.get("--link", i["links"][0]) in i["links"] and i["status"] not in ("done", "canceled")]
 			return self._answer(0, {"items": found})
 		if cmd == "add":
 			it = self.item(self.me, opts["--title"], text("--description-file"), opts["--link"], "planned")
@@ -131,7 +134,14 @@ class CloseTest(unittest.TestCase):
 		self.assertEqual("needs-you", theirs["status"])
 		(sent,) = fake.sent
 		self.assertEqual(("bot:Gilfoyle", "1"), (sent["to"], sent["item"]))
+		self.assertIn(LINK, sent["body"])
 		self.assertIn("orca bot item done 1 --force", sent["body"])
+
+	def test_without_a_link_no_item_is_taken_down(self):
+		fake = FakeItems()
+		flag = fake.item("Gilfoyle", status="needs-you")
+		orcas.close_needs_you(fake.orca(), "", "ready")
+		self.assertEqual("needs-you", flag["status"])
 
 	def test_items_the_factory_did_not_raise_stay_open(self):
 		fake = FakeItems()
@@ -140,7 +150,77 @@ class CloseTest(unittest.TestCase):
 		self.assertEqual(("in-progress", []), (own["status"], fake.sent))
 
 
+APPROVE = orcas.approve_description(LINK, "Approve it.")
+
+
+class ApproveTest(unittest.TestCase):
+	"""#125: the Approve item is open exactly while its issue is open at factory:idea."""
+
+	def test_a_move_out_of_idea_closes_the_item_saying_where_the_issue_went(self):
+		fake = FakeItems(me="Laurie", bots=("Laurie",))
+		it = fake.item("Laurie", "Approve: t", APPROVE, status="needs-you")
+		orcas.close_approvals(fake.orca(), LINK, "Decided: the issue moved to ready.")
+		self.assertEqual(("done", ["Decided: the issue moved to ready."]), (it["status"], it["comments"]))
+
+	def test_another_bots_item_is_handed_to_that_bot_to_close(self):
+		fake = FakeItems(me="Monica", bots=("Monica", "Laurie"))
+		theirs = fake.item("Laurie", "Approve: t", APPROVE, status="needs-you")
+		quietly(orcas.close_approvals, fake.orca(), LINK, "Decided: the issue moved to ready.")
+		self.assertEqual("needs-you", theirs["status"])
+		(sent,) = fake.sent
+		self.assertEqual(("bot:Laurie", "1"), (sent["to"], sent["item"]))
+		self.assertIn("orca bot item done 1 --force", sent["body"])
+
+	def test_a_bots_own_item_and_a_needs_human_flag_for_the_same_issue_stay_open(self):
+		fake = FakeItems(me="Laurie", bots=("Laurie",))
+		own = fake.item("Laurie", "Review of #41", description="my notes")
+		flag = fake.item("Laurie", "#41: t", description=MARK, status="needs-you")
+		orcas.close_approvals(fake.orca(), LINK, "Decided: the issue moved to ready.")
+		self.assertEqual([("in-progress", []), ("needs-you", [])], [(i["status"], i["comments"]) for i in (own, flag)])
+
+	def sweep(self, fake: FakeItems, decided) -> list[str]:
+		asked = []
+		quietly(orcas.sweep_approvals, fake.orca(), lambda link: asked.append(link) or decided(link))
+		return asked
+
+	def test_the_sweep_closes_an_item_whose_issue_was_decided_and_keeps_one_still_at_idea(self):
+		fake = FakeItems(me="Laurie", bots=("Laurie",))
+		other = "https://github.com/acme/app/issues/42"
+		done = fake.item("Laurie", "Approve: a", APPROVE, status="needs-you")
+		waiting = fake.item("Laurie", "Approve: b", APPROVE.replace(LINK, other), link=other, status="needs-you")
+		asked = self.sweep(fake, lambda link: "Decided: the issue was closed." if link == LINK else None)
+		self.assertEqual({LINK, other}, set(asked))
+		self.assertEqual([("done", ["Decided: the issue was closed."]), ("needs-you", [])],
+			[(i["status"], i["comments"]) for i in (done, waiting)])
+
+	def test_the_sweep_leaves_other_items_alone_and_does_not_ask_about_them(self):
+		fake = FakeItems(me="Laurie", bots=("Laurie",))
+		fake.item("Laurie", "Review of #41", description="my notes")
+		fake.item("Laurie", "#41: t", description=MARK, status="needs-you")
+		self.assertEqual([], self.sweep(fake, lambda link: "Decided"))
+		self.assertEqual(2, len(fake.open()))
+
+	def test_the_sweep_hands_another_bots_item_to_that_bot(self):
+		fake = FakeItems(me="Monica", bots=("Monica", "Laurie"))
+		fake.item("Laurie", "Approve: t", APPROVE, status="needs-you")
+		self.sweep(fake, lambda link: "Decided: the issue was closed.")
+		self.assertEqual(["bot:Laurie"], [s["to"] for s in fake.sent])
+
+	def test_when_orca_refuses_the_sweep_logs_why_and_raises_nothing(self):
+		fake = FakeItems(me="Laurie", bots=("Laurie",))
+		it = fake.item("Laurie", "Approve: t", APPROVE, status="needs-you")
+		fake.fail = {"done", "send"}
+		err = quietly(orcas.sweep_approvals, fake.orca(), lambda link: "Decided: closed.")
+		self.assertEqual("needs-you", it["status"])
+		self.assertIn("orca bot item done: refused", err)
+
+
 class UnreachableTest(unittest.TestCase):
+	def ctx(self):
+		repo = TempRepo()
+		self.addCleanup(repo.close)
+		return repo.ctx()
+
 	def orca(self, error: Exception) -> Orca:
 		o = Orca(exe="orca")
 		def run(*a, **kw):
@@ -150,13 +230,15 @@ class UnreachableTest(unittest.TestCase):
 
 	def test_needs_human_still_alerts_and_logs_why_there_is_no_flag(self):
 		alerts = []
-		err = quietly(notify.needs_human, "41", "why", lambda cmd, **kw: alerts.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""),
+		ctx = self.ctx()
+		err = quietly(notify.needs_human, ctx, "issue#41", "41", "why", lambda cmd, **kw: alerts.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""),
 			link=LINK, title="#41: t", orca=self.orca(FileNotFoundError("no orca here")))
 		self.assertEqual(1, len(alerts))
 		self.assertIn("factory: needs-you: could not run orca: no orca here", err)
+		self.assertEqual([("issue#41", LINK, "why")], [(f["ref"], f["link"], f["reason"]) for f in owed.flags(ctx)])
 
 	def test_a_hung_orca_is_logged_not_raised(self):
-		err = quietly(notify.left_needs_human, LINK, "ready", orca=self.orca(subprocess.TimeoutExpired("orca", 30)))
+		err = quietly(notify.left_needs_human, self.ctx(), LINK, "ready", orca=self.orca(subprocess.TimeoutExpired("orca", 30)))
 		self.assertIn("factory: needs-you: could not run orca", err)
 
 	def test_a_refusal_is_logged_with_orcas_reason(self):

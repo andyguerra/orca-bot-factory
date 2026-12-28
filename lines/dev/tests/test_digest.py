@@ -8,11 +8,12 @@ import io
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from factory import runlog
+from factory import host, runlog
 from factory.errors import Die, Usage
 from factory.ports import Unverified
 from fakegithub import Rig
-from line import digest
+from line import digest, mouse
+from linerig import as_run
 
 NOW = datetime(2023, 11, 14, 22, 15, tzinfo=timezone.utc)  # just after the fake's clock, which starts at 1_700_000_000
 
@@ -27,6 +28,7 @@ class DigestCase(unittest.TestCase):
 		cls.rig.close()
 
 	def setUp(self):
+		self.addCleanup(host.remove_tree, mouse.lock_dir(self.rig.ctx))  # Rig.reset cannot remove a lock directory
 		self.rig.reset()
 		self.gh = self.rig.gh
 
@@ -42,6 +44,47 @@ class DigestCase(unittest.TestCase):
 
 	def today(self) -> str:
 		return NOW.astimezone().strftime("%Y-%m-%d")
+
+
+class ApproveSweepTest(DigestCase):
+	"""#125: after posting, the digest takes down the Approve items whose proposal was decided."""
+
+	def decided(self) -> str | None:
+		(decided,) = self.rig.sweeps
+		return decided
+
+	def setUp(self):
+		super().setUp()
+		self.digest_thread()
+		self.gh.add_issue(number=20, labels=["factory:ready"])
+		self.gh.add_issue(number=21, labels=["factory:idea"])
+		self.gh.add_issue(number=22, labels=["factory:idea"], state="closed")
+		self.link = lambda n: f"https://github.com/{self.rig.settings.repo}/issues/{n}"
+		self.run_digest()
+
+	def test_an_issue_that_moved_on_or_closed_is_decided_and_one_at_idea_is_not(self):
+		decided = self.decided()
+		self.assertEqual("Decided: the issue moved to ready.", decided(self.link(20)))
+		self.assertEqual("Decided: the issue was closed.", decided(self.link(22)))
+		self.assertIsNone(decided(self.link(21)))
+
+	def test_an_issue_that_cannot_be_read_is_not_decided_and_the_reason_is_logged(self):
+		err = io.StringIO()
+		with contextlib.redirect_stderr(err):
+			self.assertIsNone(self.decided()(self.link(99)))
+		self.assertIn("Approve item", err.getvalue())
+		self.assertIn("stays", err.getvalue())
+
+	def test_another_projects_issue_is_not_decided_by_this_projects_issue_of_the_same_number(self):
+		for n in (20, 22):
+			link = f"https://github.com/other/repo/issues/{n}"
+			err = io.StringIO()
+			with self.subTest(link=link), contextlib.redirect_stderr(err):
+				self.assertIsNone(self.decided()(link))
+			self.assertIn(f"Approve item for {link} stays: not an issue of this project", err.getvalue())
+
+	def test_the_digest_is_posted_before_the_sweep(self):
+		self.assertEqual(1, len(self.gh.comments(151)))
 
 
 class PostingTest(DigestCase):
@@ -102,6 +145,14 @@ class PostingTest(DigestCase):
 			self.run_digest()
 		self.assertEqual([], self.gh.comments(151))
 
+	def test_a_held_mouse_is_one_line_under_Waiting_on_the_owner(self):
+		self.digest_thread()
+		self.gh.add_pr(number=7, labels=["factory:qa", "qa:mouse-ok"])
+		mouse.claim(as_run(self.rig.ctx, "bot-qa-20260101T090000"), self.rig.forge, "7")
+		waiting = self.run_digest()[1].split("**Waiting on the owner**\n")[1].split("\n\n")[0]
+		self.assertRegex(waiting, r"^- 🖱 PR #7: bot-qa-20260101T090000 has held the real mouse since 20\S+Z\. If that run has "
+			r"stopped, free the mouse from the main checkout: `factory/bin/factory mouse release pr#7`$")
+
 	def test_a_digest_of_an_empty_factory_has_empty_sections(self):
 		self.digest_thread()
 		_, text = self.run_digest()
@@ -111,6 +162,9 @@ class PostingTest(DigestCase):
 	def test_arguments_are_a_usage_error(self):
 		with self.assertRaises(Usage):
 			self.run_digest("now")
+
+
+IDEA = "- 💡 #15 Check the lease first (idea to approve)\n"  # ContentTest's one open proposal
 
 
 class ContentTest(DigestCase):
@@ -147,6 +201,8 @@ class ContentTest(DigestCase):
 - PR #6 Stuck change
 - 🎨 #10 Logo (design to be chosen)
 - 🏛 #11 Storage (architecture to be closed)
+
+**Waiting on the Navigator**
 - 💡 #15 Check the lease first (idea to approve)
 
 **In the pipeline**
@@ -160,6 +216,39 @@ class ContentTest(DigestCase):
 - 1 qa pass
 - 2 shipper merged
 """, text)
+
+	def sections(self) -> tuple[str, str]:
+		"""(what waits on the owner, what waits on the Navigator) in a digest built now."""
+		text = self.run_digest()[1]
+		owner = text.split("**Waiting on the owner**\n")[1].split("**In the pipeline**")[0]
+		owner, _, navigator = owner.partition("**Waiting on the Navigator**\n")
+		return owner, navigator
+
+	def test_a_PR_the_Navigator_was_told_about_waits_on_the_Navigator_with_its_issue(self):
+		"""#236"""
+		self.gh.add_issue(number=30, title="Unclear work", labels=["factory:needs-human"])
+		self.gh.add_pr(number=31, title="Came back twice", labels=["factory:needs-human"], branch="factory/30-work")
+		runlog.append(self.rig.ctx, "review", "pr#31", "stuck:navigator")
+		runlog.append(self.rig.ctx, "qa", "pr#31", "stale")  # another run's late verdict, refused: nothing moved
+		owner, navigator = self.sections()
+		self.assertEqual(f"- #30 Unclear work\n- PR #31 Came back twice\n{IDEA}\n", navigator)
+		self.assertNotIn("Unclear work", owner)
+		self.assertNotIn("Came back twice", owner)
+		self.assertIn("- PR #6 Stuck change", owner)
+
+	def test_it_waits_on_the_owner_when_the_message_failed_or_the_Navigator_asked_the_owner(self):
+		self.gh.add_issue(number=30, title="Unclear work", labels=["factory:needs-human"])
+		self.gh.add_pr(number=31, title="Came back twice", labels=["factory:needs-human"], branch="factory/30-work")
+		for after in ([("review", "pr#31", "stuck")], [("review", "pr#31", "stuck:navigator"), ("stage", "pr#31", "needs-human")],
+				[("review", "pr#31", "stuck:navigator"), ("stage", "issue#30", "needs-human")]):
+			with self.subTest(after=after):
+				self.rig.ctx.runs.write_text("", encoding="utf-8")
+				for line in after:
+					runlog.append(self.rig.ctx, *line)
+				owner, navigator = self.sections()
+				self.assertEqual(f"{IDEA}\n", navigator)
+				self.assertIn("- #30 Unclear work", owner)
+				self.assertIn("- PR #31 Came back twice", owner)
 
 	def test_it_is_posted_printed_and_kept_in_the_state_folder(self):
 		_, text = self.run_digest()

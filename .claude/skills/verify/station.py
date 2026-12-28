@@ -45,7 +45,9 @@ def labels(n: int, has: str, lacks: str) -> None:
 
 fake = lambda ctx: github.pair(github.Settings.from_config(ctx.cfg), gh.transport, lambda: gh.token)  # noqa: E731
 with mock.patch.object(trackers, "load", fake), mock.patch.object(notify, "needs_human", lambda *a, **k: None), \
-		mock.patch.object(notify, "left_needs_human", lambda *a, **k: None):
+		mock.patch.object(notify, "left_needs_human", lambda *a, **k: None), \
+		mock.patch.object(notify, "left_idea", lambda *a, **k: None), \
+		mock.patch.object(notify, "sweep_approvals", lambda *a, **k: None):
 	issue = gh.add_issue("verify: a ready task", ["factory:ready", "builder:opus", "size:M"], author=owner)
 	command("has-work opus", 0)
 	command("claim opus", 0, "MODE=new", f"ISSUE={issue}", "BRANCH=")
