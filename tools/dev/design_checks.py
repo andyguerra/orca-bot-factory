@@ -1,8 +1,7 @@
 """The design checks of the factory's own Python code (engine/py and lines/*/py), run by verify.sh:
 
 - Ruff, with the rules in pyproject.toml.
-- Exceptions to a rule can only shrink: no rule has more of them than main had where the branch left it. So a lower limit
-  comes with simpler code, not with new exceptions.
+- Exceptions to a rule can only shrink: no rule has more of them than main had where the branch left it.
 
 Usage: python -I design_checks.py <main's ref>
 """
@@ -22,7 +21,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import setup_ruff
 
 SETTINGS = "pyproject.toml"
-# Clears what the settings, and .gitignore, except file by file.
 NO_FILE_EXCEPTIONS = ("--no-respect-gitignore", "--config", "lint.per-file-ignores={}", "--config", "exclude=[]",
 	"--config", "lint.exclude=[]", "--config", 'include=["*.py"]')
 
