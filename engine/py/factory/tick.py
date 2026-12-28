@@ -55,20 +55,20 @@ class Deps:
 	wall: Callable[[], float] = time.time      # the real clock: error.log lines and the `--by` time of a one-off run
 
 
-def run_precheck(bin_dir: Path, words: list[str]) -> str | None:
+def run_precheck(bin_dir: Path, words: list[str], factory: Callable[[list[str]], int]) -> str | None:
 	"""A station's precheck: exit 0 means there is work, and what it prints may pick the run's effort (Station.effort_for);
-	None when there is none. `factory <command>` runs in this process, with no spawn and one GitHub token for every station;
+	None when there is none. `factory <command>` runs in this process through `factory` (cli.main, which imports this module and
+	so hands itself over), with no spawn and one GitHub token for every station;
 	any other first word is a script in factory/bin, run with Git's bash."""
 	if words[0] == "factory":
-		from . import cli
 		out = io.StringIO()
 		with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-			return out.getvalue() if cli.main(words[1:]) == 0 else None
+			return out.getvalue() if factory(words[1:]) == 0 else None
 	r = host.run_bash(bin_dir / words[0], *words[1:])
 	return r.stdout if r.returncode == 0 else None
 
 
-def real_deps(ctx: Context, env: Mapping[str, str] | None = None) -> Deps:
+def real_deps(ctx: Context, factory: Callable[[list[str]], int], env: Mapping[str, str] | None = None) -> Deps:
 	env = os.environ if env is None else env
 	bin_dir = ctx.factory_dir / "bin"
 	probe = ctx.cfg.int("FACTORY_CODEX_PROBE_MIN", 60)
@@ -77,7 +77,7 @@ def real_deps(ctx: Context, env: Mapping[str, str] | None = None) -> Deps:
 		orca=Orca(env.get("ORCA") or None),
 		now=int(env["TICK_NOW"]) if env.get("TICK_NOW") else int(time.time()),
 		table=Path(env.get("FACTORY_STATIONS") or ctx.factory_dir / "stations.tsv"),
-		precheck=lambda words: run_precheck(bin_dir, words),
+		precheck=lambda words: run_precheck(bin_dir, words, factory),
 		machine_slot=lambda: not slot.is_file() or host.run_bash(slot).returncode == 0,
 		fable_limited=lambda: limits.fable_limited(probe)[0],
 		codex_limited=lambda: limits.codex_limited(probe)[0],

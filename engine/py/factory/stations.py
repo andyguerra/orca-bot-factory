@@ -8,6 +8,7 @@ precheck prints that word gets that effort; any other run, and setup-bots, get t
 from __future__ import annotations
 
 import datetime
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -201,3 +202,14 @@ def run_prompt(project: str, main: str, repo: str, section: str, task: str = "",
 	start = f"{main}/factory/bin/{LAUNCHER} start {section}" + (f" {lease}" if lease else "")
 	return (f"{p} Start with this one command; its first line WORKTREE=<path> is this run's worktree, "
 		f"then it prints everything this station must read: {start}")
+
+
+def run_name(station: str, now: datetime.datetime) -> str:
+	"""The folder name of a run's workspace."""
+	return f"bot-{station}-{now:%Y%m%dT%H%M%S}"
+
+
+def station_of(name: str) -> str:
+	"""The station whose run made the workspace folder `name` (the inverse of run_name), or "" for any other folder."""
+	m = re.match(r"bot-(.+)-\d{8}T\d{6}$", name)
+	return m[1] if m else ""

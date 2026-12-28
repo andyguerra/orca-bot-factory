@@ -6,8 +6,7 @@ from __future__ import annotations
 
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.github import DEFAULT_STAGES, STAGE_PREFIX
-from factory.ports import Forge, ItemId, Tracker
+from factory.ports import DEFAULT_STAGES, STAGE_PREFIX, Forge, ItemId, Tracker
 
 from . import needs
 

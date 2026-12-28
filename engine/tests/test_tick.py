@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from factory import cli, host, lease, script_station, setup_bots, stations, tick
+from factory import cli, github, host, lease, limits, script_station, setup_bots, stations, tick
 from factory.orca import Orca
 from factorytest import TempRepo
 from fakes import FakeOrca
@@ -767,10 +767,10 @@ class AlarmTest(TickCase):
 	def test_environment_still_sets_the_clock_table_and_orca(self):
 		"""TICK_NOW, FACTORY_STATIONS, ORCA, SLOT and TICK_BUDGET are honored"""
 		r = self.r
-		d = tick.real_deps(r.ctx, {"TICK_NOW": "1234", "FACTORY_STATIONS": "x.tsv", "ORCA": "my-orca", "SLOT": "my-slot", "TICK_BUDGET": "7"})
+		d = tick.real_deps(r.ctx, cli.main, {"TICK_NOW": "1234", "FACTORY_STATIONS": "x.tsv", "ORCA": "my-orca", "SLOT": "my-slot", "TICK_BUDGET": "7"})
 		self.assertEqual((1234, Path("x.tsv"), "my-orca", 7.0), (d.now, d.table, d.orca.exe, d.budget))
 		self.assertTrue(d.machine_slot())  # no such slot.sh: nothing gates the machine
-		self.assertEqual(r.ctx.factory_dir / "stations.tsv", tick.real_deps(r.ctx, {}).table)
+		self.assertEqual(r.ctx.factory_dir / "stations.tsv", tick.real_deps(r.ctx, cli.main, {}).table)
 
 
 	def test_a_factory_command_precheck_runs_in_this_process_and_prints_nothing(self):
@@ -779,16 +779,38 @@ class AlarmTest(TickCase):
 			print("oldest PR: 7")
 			return 0 if argv == ["next-pr", "qa"] else 1
 		out = io.StringIO()
-		with mock.patch("factory.cli.main", side_effect=main), contextlib.redirect_stdout(out):
-			self.assertEqual("oldest PR: 7\n", tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "qa"]))
-			self.assertIsNone(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "review"]))
+		with contextlib.redirect_stdout(out):
+			self.assertEqual("oldest PR: 7\n", tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "qa"], main))
+			self.assertIsNone(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "review"], main))
 		self.assertEqual("", out.getvalue())
+
+	def test_factory_tick_runs_its_factory_prechecks_in_this_process_with_one_github_token(self):
+		r, ran, asked, real = self.r, [], [], subprocess.run
+		r.table(*(f"{key}|Big Head|QA|opus:opus|high|*/15 * * * *|10|factory probe {key}|qa|-" for key in ("one", "two")))
+
+		def probe(args):
+			ran.append((*args, os.getpid(), github.default_token()))
+			return 1  # no work: nothing is dispatched
+
+		def run(cmd, *args, **kw):
+			if cmd[0] != "gh":
+				return real(cmd, *args, **kw)
+			asked.append(cmd)
+			return subprocess.CompletedProcess(cmd, 0, "a-token\n", "")
+		env = {"TICK_NOW": str(at("2026-11-30 10:03")), "FACTORY_STATIONS": str(r.table_path), "ORCA": "no-orca", "GH_TOKEN": "", "GITHUB_TOKEN": ""}
+		with mock.patch.dict(os.environ, env), mock.patch.object(cli, "FACTORY_DIR", r.ctx.factory_dir), \
+				mock.patch.dict(cli.COMMANDS, {"probe": probe}), mock.patch.object(github, "_gh_token", []), \
+				mock.patch.object(subprocess, "run", run), mock.patch.object(limits, "fable_limited", return_value=(False, "")), \
+				mock.patch.object(limits, "codex_limited", return_value=(False, "")):
+			self.assertEqual(1, cli.main(["tick"]))
+		self.assertEqual([("one", os.getpid(), "a-token"), ("two", os.getpid(), "a-token")], ran)
+		self.assertEqual(1, len(asked))
 
 	def test_a_script_precheck_hands_back_what_it_prints(self):
 		with tempfile.TemporaryDirectory() as d:
 			Path(d, "pre.sh").write_text('echo rework; exit "$1"\n', encoding="utf-8", newline="\n")
-			self.assertEqual("rework\n", tick.run_precheck(Path(d), ["pre.sh", "0"]))
-			self.assertIsNone(tick.run_precheck(Path(d), ["pre.sh", "1"]))
+			self.assertEqual("rework\n", tick.run_precheck(Path(d), ["pre.sh", "0"], cli.main))
+			self.assertIsNone(tick.run_precheck(Path(d), ["pre.sh", "1"], cli.main))
 
 
 class SeedTest(TickCase):

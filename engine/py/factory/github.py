@@ -19,13 +19,11 @@ from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from .config import Config
 from .errors import Die
-from .ports import (CheckState, ChangeId, Change, Comment, ITEM_MARK, Item, ItemId, MergeResult, Refused, Unverified,
-	Priority, dependencies_in, item_in, queue_key)
+from .ports import (DEFAULT_STAGES, ITEM_MARK, STAGE_PREFIX, CheckState, ChangeId, Change, Comment, Item, ItemId, MergeResult,
+	Refused, Unverified, Priority, dependencies_in, item_in, queue_key)
 
 API = "https://api.github.com"
-STAGE_PREFIX = "factory:"
 PRIORITY_LABELS = {"priority:high": Priority.HIGH, "priority:low": Priority.LOW}  # no label: NORMAL; both: the higher; any case
-DEFAULT_STAGES = "idea ready building review approved needs-human"  # what the engine assumes when config.sh names none
 
 Transport = Callable[[str, str, Mapping[str, str], "bytes | None"], "tuple[int, Mapping[str, str], bytes]"]
 

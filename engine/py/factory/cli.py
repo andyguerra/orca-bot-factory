@@ -117,7 +117,7 @@ def _tick(args: list[str]) -> int:
 		raise Usage("tick [--seed]")
 	try:
 		ctx = context.load(FACTORY_DIR)
-		return tick.Tick(ctx, tick.real_deps(ctx)).run(seed=bool(args))
+		return tick.Tick(ctx, tick.real_deps(ctx, main)).run(seed=bool(args))
 	except Exception as e:
 		print(f"factory: tick failed: {type(e).__name__}: {e}", file=sys.stderr)
 		now = int(os.environ.get("TICK_NOW") or time.time())
@@ -165,7 +165,7 @@ def _setup_bots(args: list[str]) -> int:
 		raise Usage("setup-bots")
 	ctx = context.load(FACTORY_DIR)
 	try:
-		setup_bots.run(ctx, Orca(), tick.Tick(ctx, tick.real_deps(ctx)).seed)
+		setup_bots.run(ctx, Orca(), tick.Tick(ctx, tick.real_deps(ctx, main)).seed)
 	except (setup_bots.SetupError, tick.TickError) as e:
 		raise Die(str(e)) from e
 	return 0
