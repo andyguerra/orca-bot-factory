@@ -8,9 +8,10 @@ import functools
 import io
 import subprocess
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
-from factory import notify, owed, stage
+from factory import notify, owed, runlog, stage
 from factory.errors import Usage
 from factory.ports import Unverified
 from fakegithub import Rig
@@ -294,41 +295,24 @@ class WhoseVerdictTest(ShipCase):
 
 
 class GateAndMergeTest(ShipCase):
-	def test_a_PR_without_a_green_gate_on_its_HEAD_goes_to_needs_human(self):
-		self.pr(A, comments=[*passed(A)], gate=False)
-		self.assertEqual("PR=7 BLOCKED gate", self.only())
-		self.assertIn("factory:needs-human", self.labels())
-		self.assertFalse(self.merged())
-		self.assertEqual([("pr#7", "blocked:gate-not-green")], self.results())
-		self.assertEqual([("3", "the gate is not green on PR #7's HEAD, so it was not merged")], self.rig.alerts)
-		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/3"], [link for link, _ in self.rig.flags])
-
 	def test_a_gate_that_is_green_on_another_commit_does_not_count(self):
 		self.pr(A, comments=[*passed(A)], gate=False)
 		self.gh.add_status(B, "success")
 		self.assertEqual("PR=7 BLOCKED gate", self.only())
 
-	def test_a_merge_the_forge_refuses_goes_to_needs_human(self):
-		self.pr(A, comments=[*passed(A)], mergeable=False)
-		self.assertEqual("PR=7 BLOCKED merge (conflict?)", self.only())
-		self.assertIn("factory:needs-human", self.labels())
-		self.assertEqual([("pr#7", "blocked:merge")], self.results())
-		self.assertEqual([("3", "PR #7 could not be merged (conflict?)")], self.rig.alerts)
-		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/3"], [link for link, _ in self.rig.flags])  # keyed on the item: ship needs one since #74
-
-	def test_outside_a_chat_a_refused_merge_alerts_once_and_leaves_the_flag_owed(self):
+	def test_outside_a_chat_a_block_that_asks_the_owner_alerts_once_and_leaves_the_flag_owed(self):
 		"""#163: ship runs as a plain command. It exits 0, so the scheduler logs no failure beside ship's own blocked line."""
-		self.pr(A, comments=[*passed(A)], mergeable=False)
+		self.pr(A, comments=[*passed(A)], body="Closes #3")
 		toasts = []
 		toast = lambda cmd, **_: toasts.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")
 		with mock.patch.object(notify, "needs_human", functools.partial(REAL_NEEDS_HUMAN, runner=toast, orca=FakeItems(me=None).orca())), \
 				contextlib.redirect_stderr(io.StringIO()):
-			self.assertEqual("PR=7 BLOCKED merge (conflict?)", self.only())
+			self.assertEqual("PR=7 BLOCKED no item mark", self.only())
 		self.assertEqual(1, len(toasts))
 		self.assertEqual(1, sum(has_medic.needs_medic(r["station"], r["result"]) for r in self.rig.runs()))
 		(flag,) = owed.flags(self.rig.ctx)
 		self.addCleanup(owed.drop, self.rig.ctx, flag["link"])
-		self.assertEqual(("pr#7", f"https://github.com/{self.rig.settings.repo}/issues/3"), (flag["ref"], flag["link"]))
+		self.assertEqual(("pr#7", f"https://github.com/{self.rig.settings.repo}/pull/7"), (flag["ref"], flag["link"]))
 
 	def test_a_merge_closes_the_item_the_forge_left_open(self):
 		"""#40: GitHub closes the item only through `Closes #N`, which a hand-edited body can lose; a Jira-like tracker has no such keyword."""
@@ -376,6 +360,136 @@ class GateAndMergeTest(ShipCase):
 	def test_arguments_are_a_usage_error(self):
 		with self.assertRaises(Usage):
 			ship.run(self.rig.ctx, self.rig.tracker, self.rig.forge, ["7"])
+
+
+class BlockedMergeTest(ShipCase):
+	"""#353: a merge the Medic can unblock stays at `approved` and is tried again; the 6th block in a row goes to the Navigator."""
+
+	KINDS = (("blocked:merge", {"mergeable": False}), ("blocked:gate-not-green", {"gate": False}))
+
+	def setUp(self):
+		super().setUp()
+		(self.rig.ctx.state_dir / "medic-last").unlink(missing_ok=True)
+
+	def blocked_pr(self, **why) -> None:
+		self.pr(A, comments=passed(A), **(why or {"mergeable": False}))
+
+	def ship_times(self, n: int) -> None:
+		for _ in range(n):
+			self.ship()
+
+	def medic(self) -> int:
+		return has_medic.run(self.rig.ctx, [])
+
+	def move(self, stage_name: str) -> None:
+		stage.run(self.rig.ctx, self.rig.tracker, self.rig.forge, ["pr", "7", stage_name])
+
+	def asked_the_owner(self) -> tuple[list, list]:
+		return self.rig.alerts, self.rig.flags
+
+	def test_a_blocked_PR_stays_approved_and_wakes_the_medic_not_the_owner(self):
+		for result, why in self.KINDS:
+			with self.subTest(result):
+				self.setUp()
+				self.blocked_pr(**why)
+				self.assertIn("BLOCKED", self.only())
+				self.assertFalse(self.merged())
+				self.assertEqual({"factory:approved"}, self.labels())
+				self.assertEqual([("pr#7", result)], self.results())
+				self.assertEqual(([], []), self.asked_the_owner())
+				self.assertEqual(0, self.medic())
+
+	def test_a_PR_still_blocked_after_the_medics_run_wakes_the_medic_again(self):
+		self.blocked_pr()
+		runlog.append(self.rig.ctx, "shipper", "pr#7", "blocked:merge", now=datetime(2023, 11, 14, 10, tzinfo=timezone.utc))
+		(self.rig.ctx.state_dir / "medic-last").write_text("2023-11-14T11:00:00Z\n", encoding="utf-8")
+		self.assertEqual(1, self.medic())
+		self.ship()
+		self.assertEqual(0, self.medic())
+
+	def test_the_sixth_block_of_either_kind_goes_to_the_navigator_once_and_not_to_the_owner(self):
+		self.blocked_pr(gate=False, mergeable=False)
+		self.ship_times(3)
+		self.gh.add_status(A, "success")  # from here on the merge is what fails
+		self.ship_times(2)
+		self.assertEqual(({"factory:approved"}, []), (self.labels(), self.rig.handed))
+		self.ship_times(2)  # the 7th run finds nothing at approved
+		self.assertEqual({"factory:needs-human"}, self.labels())
+		self.assertEqual({"factory:approved"}, self.labels(3))  # the Navigator moves only the PR on
+		((bot, subject, body),) = self.rig.handed
+		self.assertEqual(("Monica", "PR 7 could not be merged 6 times"), (bot, subject))
+		repo = f"https://github.com/{self.rig.settings.repo}"
+		for part in (self.rig.settings.repo, f"{repo}/pull/7", f"{repo}/issues/3", "conflict", "Tries: 6", self.rig.forge.comments("7")[-1].url):
+			self.assertIn(part, body)
+		self.assertEqual(([], []), self.asked_the_owner())
+		self.assertEqual(["blocked:gate-not-green"] * 3 + ["blocked:merge"] * 2 + ["stuck:navigator"], [r for _, r in self.results()])
+		self.assertEqual("blocked:merge, try 6; told Monica", self.rig.runs()[-1]["note"])
+
+	def test_a_message_that_cannot_be_sent_alerts_and_flags_the_owner(self):
+		self.blocked_pr()
+		self.ship_times(5)
+		self.rig.hand_over_fails = "There is no bot named Monica"
+		self.ship()
+		self.assertEqual({"factory:needs-human"}, self.labels())
+		((number, reason),) = self.rig.alerts
+		self.assertEqual("3", number)
+		self.assertIn("PR #7 is approved but could not be merged", reason)
+		self.assertIn("nobody could be told: There is no bot named Monica", reason)
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/3"], [link for link, _ in self.rig.flags])
+		self.assertEqual("stuck", self.results()[-1][1])
+
+	def test_a_stage_move_or_a_verdict_starts_the_count_again(self):
+		for name, restart in (("stage", lambda: self.move("approved")),
+				("verdict", lambda: runlog.append(self.rig.ctx, "qa", "pr#7", "pass"))):
+			with self.subTest(name):
+				self.setUp()
+				self.blocked_pr()
+				self.ship_times(5)
+				restart()
+				self.ship_times(5)
+				self.assertEqual(({"factory:approved"}, []), (self.labels(), self.rig.handed))
+				self.ship()
+				self.assertEqual(1, len(self.rig.handed))
+
+	def test_the_navigator_moving_it_back_to_approved_starts_the_count_at_one(self):
+		self.blocked_pr()
+		self.ship_times(6)
+		self.move("approved")
+		self.ship()
+		self.assertEqual({"factory:approved"}, self.labels())
+		self.assertEqual((1, "blocked:merge"), (len(self.rig.handed), self.results()[-1][1]))
+
+	def test_a_run_refused_as_stale_and_other_PRs_do_not_change_the_count(self):
+		self.blocked_pr()
+		self.ship_times(5)
+		for station, ref, result in (("qa", "pr#7", "stale"), ("review", "pr#7", "stale-sha"), ("stage", "pr#8", "approved")):
+			runlog.append(self.rig.ctx, station, ref, result)
+		self.ship()
+		self.assertEqual(1, len(self.rig.handed))
+
+	def test_a_run_log_that_cannot_be_read_counts_as_the_sixth(self):
+		for error in (PermissionError("denied"), UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")):
+			with self.subTest(type(error).__name__):
+				self.setUp()
+				self.blocked_pr()
+				with mock.patch.object(runlog, "read", side_effect=error):
+					self.ship()
+				self.assertEqual({"factory:needs-human"}, self.labels())
+				((_, _, body),) = self.rig.handed
+				self.assertIn("Tries: unknown", body)
+
+	def test_a_good_PR_behind_a_blocked_one_merges_in_the_same_run(self):
+		self.gh.add_issue(number=5, labels=["factory:approved"])
+		self.blocked_pr()
+		self.pr(B, comments=passed(B), number=8, branch="factory/5-work", body=NAMED.replace("3", "5"))
+		self.assertEqual(["PR=7 BLOCKED merge (conflict?)", "PR=8 MERGED"], self.ship())
+		self.assertEqual({"factory:approved"}, self.labels())
+
+	def test_it_merges_by_itself_once_the_conflict_is_gone(self):
+		self.blocked_pr()
+		self.ship()
+		self.gh.items[7]["mergeable"] = True
+		self.assertEqual("PR=7 MERGED", self.only())
 
 
 class ItemMarkTest(ShipCase):
@@ -523,6 +637,14 @@ class CarriedTest(ShipCase):
 			"(merged by git, no hand edits): the approval stands; only the gate must be green on this HEAD.", comment)
 		(carried,) = [r for r in self.rig.runs() if r["result"] == "carried"]
 		self.assertEqual(f"approved {self.P[:12]} → HEAD {self.MG[:12]} (clean merge of main)", carried["note"])
+
+	def test_a_blocked_carried_HEAD_is_commented_and_logged_once(self):
+		"""#353: a blocked PR stays at approved, so ship meets the same HEAD at every run."""
+		self.pr(self.MG, comments=passed(self.P), mergeable=False)
+		for _ in range(3):
+			self.assertEqual("PR=7 BLOCKED merge (conflict?)", self.only())
+		self.assertEqual(1, sum("plus clean merges" in c for c in self.gh.comments(7)))
+		self.assertEqual(1, self.results().count(("pr#7", "carried")))
 
 	def test_the_gate_must_still_be_green_on_the_new_HEAD(self):
 		self.pr(self.MG, comments=[*passed(self.P)], gate=False)

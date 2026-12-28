@@ -181,8 +181,8 @@ idea → [design] → [arch] → ready → building → review → qa → approv
 ```
 
 You only step in when an issue or PR gets `factory:needs-human`, except a PR sent back past the round
-limit (`FACTORY_MAX_ROUNDS`): the Navigator takes that one. Every evening the digest issue sums up
-the day.
+limit (`FACTORY_MAX_ROUNDS`) and an approved PR whose merge stays blocked: the Navigator takes those.
+Every evening the digest issue sums up the day.
 
 ## 9. Watch it and see what it costs
 
