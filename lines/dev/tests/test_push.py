@@ -204,12 +204,14 @@ class RunTextsTest(unittest.TestCase):
 		for path in texts:
 			name = path.relative_to(FACTORY_DIR).as_posix()
 			for sentence in re.split(r"(?<=[.:;])\s+", path.read_text(encoding="utf-8").replace(THE_RULE, "")):
-				if not re.search(r"\bpush\w*", sentence, re.I):
+				rest = sentence
+				for known in self.NO_INSTRUCTION.get(name, []):
+					rest = rest.replace(known, "")
+				if not re.search(r"\bpush\w*", rest, re.I):
 					continue
 				with self.subTest(name, sentence=sentence):
-					if not any(known in sentence for known in self.NO_INSTRUCTION.get(name, [])):
-						self.assertRegex(sentence, r"factory (push|gate|escalate)\b")
-						self.assertNotRegex(sentence, r"\bgit\b[^`]*\bpush")
+					self.assertRegex(sentence, r"factory (push|gate|escalate)\b")
+					self.assertNotRegex(sentence, r"\bgit\b[^`]*\bpush")
 
 	def test_every_station_reads_the_rule(self):
 		self.assertIn(THE_RULE, (FACTORY_DIR / "RUN.md").read_text(encoding="utf-8"))
