@@ -18,11 +18,22 @@ export type Env = {
   src: string
 }
 
+/** Orca starts the worker in its own install folder (Orca's src/main/plugins/workers/parent-process/plugin-host-process.ts),
+ *  and Windows looks in the current folder before PATH, so a bare `orca` there is the app, Orca.exe. */
+function windowsOrca(): string {
+  const isCurrentFolder = (d: string) => path.relative(process.cwd(), d) === ''
+  const onPath = (process.env.PATH ?? '').split(path.delimiter)
+    .filter((d) => !isCurrentFolder(d))
+    .map((d) => path.resolve(d, 'orca.exe'))
+    .find((f) => fs.existsSync(f))
+  return onPath ?? path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'orca', 'resources', 'bin', 'orca.exe')
+}
+
 export function defaultEnv(): Env {
   const app = '/Applications/Orca.app/Contents/Resources/bin/orca'
   return {
     home: process.env.BOT_FACTORY_HOME || os.homedir(),
-    orca: process.env.ORCA || (fs.existsSync(app) ? app : 'orca'),
+    orca: process.env.ORCA || (WIN ? windowsOrca() : fs.existsSync(app) ? app : 'orca'),
     src: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
   }
 }
@@ -95,13 +106,15 @@ export type RepoInfo = {
   installed: { engine: string; line: string; managed: boolean } | null
   /** Files the dev line needs in the repo, missing ones listed. */
   missing: string[]
-  /** factory/ has changes not committed, or is not on origin/<base> yet. */
+  /** What station runs need on origin/<base>: factory/, and the dev line's issue template when the repo has it. */
+  toCommit: string[]
+  /** toCommit has changes not committed, or is not on origin/<base> yet. */
   uncommitted: boolean
   notPushed: boolean
 }
 
 export async function repoInfo(repo: string): Promise<RepoInfo> {
-  const info: RepoInfo = { path: repo, ok: false, name: path.basename(repo), slug: null, base: null, installed: null, missing: [], uncommitted: false, notPushed: false }
+  const info: RepoInfo = { path: repo, ok: false, name: path.basename(repo), slug: null, base: null, installed: null, missing: [], toCommit: ['factory'], uncommitted: false, notPushed: false }
   if (!repo || !path.isAbsolute(repo) || !fs.existsSync(repo)) return { ...info, problem: 'No such folder.' }
   const top = await run('git', ['-C', repo, 'rev-parse', '--show-toplevel'])
   if (top.code) return { ...info, problem: 'Not a git repository.' }
@@ -119,19 +132,22 @@ export async function repoInfo(repo: string): Promise<RepoInfo> {
       }
   const ver = read(path.join(repo, 'factory', '.factory-version'))
   if (ver) {
-    const v = Object.fromEntries(ver.trim().split('\n').map((l) => l.split(' ') as [string, string]))
+    const v = Object.fromEntries(ver.trim().split(/\r?\n/).map((l) => l.split(' ') as [string, string]))
     info.installed = { engine: v.engine ?? '?', line: v.line ?? '?', managed: true }
   } else if (fs.existsSync(path.join(repo, 'factory', 'bin', 'lib.sh'))) {
     const line = /^FACTORY_LINE="?(\w+)"?/m.exec(read(path.join(repo, 'factory', 'config.sh')) ?? '')
     info.installed = { engine: 'its own copy', line: line ? line[1] : '?', managed: false }
   }
-  if (info.installed?.line === 'dev')
-    info.missing = ['tools/dev/verify.sh', 'AGENTS.md', '.github/ISSUE_TEMPLATE/factory.md'].filter((f) => !fs.existsSync(path.join(repo, f)))
+  if (info.installed?.line === 'dev') {
+    const template = '.github/ISSUE_TEMPLATE/factory.md'
+    info.missing = ['tools/dev/verify.sh', 'AGENTS.md', template].filter((f) => !fs.existsSync(path.join(repo, f)))
+    if (!info.missing.includes(template)) info.toCommit.push(template)
+  }
   if (info.installed) {
-    info.uncommitted = Boolean((await run('git', ['-C', repo, 'status', '--porcelain', '--', 'factory'])).out)
+    info.uncommitted = Boolean((await run('git', ['-C', repo, 'status', '--porcelain', '--', ...info.toCommit])).out)
     if (info.base) {
       const onBase = await run('git', ['-C', repo, 'cat-file', '-e', `origin/${info.base}:factory/config.sh`])
-      const diff = await run('git', ['-C', repo, 'diff', '--quiet', `origin/${info.base}`, 'HEAD', '--', 'factory'])
+      const diff = await run('git', ['-C', repo, 'diff', '--quiet', `origin/${info.base}`, 'HEAD', '--', ...info.toCommit])
       info.notPushed = onBase.code !== 0 || diff.code !== 0
     }
   }
@@ -143,6 +159,17 @@ export async function repoInfo(repo: string): Promise<RepoInfo> {
 // ---------- what this machine has ----------
 
 export type Check = { id: string; label: string; ok: boolean; detail: string; fix?: string; optional?: boolean }
+
+export function orcaProblem(orca: string, r: { out: string; stdout: string }): string {
+  try {
+    const answer: unknown = JSON.parse(r.stdout)
+    if (isObj(answer) && isObj(answer.error) && typeof answer.error.message === 'string') return answer.error.message
+  } catch {
+    /* no JSON answer */
+  }
+  const said = r.out.split(/\r?\n/)
+  return said.find((l) => /error/i.test(l)) || said[0] || `${orca} did not start or did not answer`
+}
 
 export async function checks(env: Env): Promise<Check[]> {
   const has = async (cmd: string, args: string[]) => run(cmd, args)
@@ -166,7 +193,7 @@ export async function checks(env: Env): Promise<Check[]> {
     { id: 'jq', label: 'jq', ok: !jq.code, detail: jq.code ? 'not found' : first(jq.out), fix: fix.jq },
     { id: 'git', label: 'git', ok: !git.code, detail: git.code ? 'not found' : first(git.out), fix: fix.git },
     { id: 'python3', label: 'Python 3', ok: !py.code, detail: py.code ? 'not found' : first(py.out), fix: fix.py },
-    { id: 'orca', label: 'Orca CLI', ok: !orca.code, detail: orca.code ? 'cannot reach Orca' : env.orca, fix: fix.orca },
+    { id: 'orca', label: 'Orca CLI', ok: !orca.code, detail: orca.code ? `cannot reach Orca: ${orcaProblem(env.orca, orca).slice(0, 200)}` : env.orca, fix: fix.orca },
     { id: 'claude', label: 'Claude Code', ok: !claude.code, detail: claude.code ? 'not found' : first(claude.out), fix: 'Install Claude Code and sign in', optional: true },
     { id: 'codex', label: 'Codex', ok: !codex.code, detail: codex.code ? 'not found (remove codex: models from stations.tsv)' : first(codex.out), optional: true }
   ]
@@ -246,6 +273,8 @@ export function orcaBots(env: Env): Map<string, string> {
   return out
 }
 
+const sameText = (a: string, b: string | null) => a.replace(/\r\n/g, '\n') === b?.replace(/\r\n/g, '\n')
+
 /** `stations` is the repository's station table as `factory status` reports it. */
 export function botStates(env: Env, stations: { key: string; bot: string }[] = []): BotState[] {
   const have = orcaBots(env)
@@ -255,7 +284,7 @@ export function botStates(env: Env, stations: { key: string; bot: string }[] = [
     const home = have.get(b.name.toLowerCase()) ?? null
     const mine = read(path.join(env.src, 'bots', b.folder, 'SOUL.md'))
     const theirs = home ? read(path.join(home, 'SOUL.md')) : null
-    return { ...b, home, soul: theirs === null ? 'none' : theirs === mine ? 'factory' : 'other', stations: byBot.get(b.name.toLowerCase()) ?? [] }
+    return { ...b, home, soul: theirs === null ? 'none' : sameText(theirs, mine) ? 'factory' : 'other', stations: byBot.get(b.name.toLowerCase()) ?? [] }
   })
 }
 
@@ -265,7 +294,9 @@ const q = (s: string) => `"${s.replace(/(["\\$`])/g, '\\$1')}"`
 export function botPrompt(env: Env, names?: string[]): string {
   const want = botStates(env).filter((b) => !b.home && (!names || names.includes(b.name)))
   if (!want.length) return ''
-  const cmds = want.map((b) => `${env.orca} bot create --offer --name ${q(b.name)} --purpose ${q(b.purpose)}`)
+  // On Windows a full path pasted into a chat breaks in Bash (backslashes); a bot's own shell finds orca on PATH
+  // (Orca's src/main/cli/launchers/orca-cli-child-path.ts).
+  const cmds = want.map((b) => `${WIN ? 'orca' : env.orca} bot create --offer --name ${q(b.name)} --purpose ${q(b.purpose)}`)
   return [
     `Please offer me these ${want.length} bots for my Orca Bot Factory team, one card each, by running these commands exactly as written. Do not change the names. Then stop; I will press Create bot on each card.`,
     '',

@@ -64,7 +64,9 @@ repository. Check them, and edit the rest of `factory/config.sh`:
 | `FACTORY_APP` | the app window QA records (an app name, or `pid:N`); empty for none |
 | `FACTORY_RUN_APP` | the command that starts your app for QA and review, run at the worktree's top folder with `FACTORY_QA_DIR` and `TMPDIR` set |
 | `FACTORY_RELEASE` | the command that builds and installs `origin/<base>` after `verify.sh` passes; empty for no releases |
-| `FACTORY_MAX_ROUNDS` | how many times a PR may be sent back before it needs you (default 2) |
+| `FACTORY_MAX_ROUNDS` | how many times a PR may go back to its builder; the next return stops it and hands it to the Navigator (default 1) |
+| `FACTORY_NAVIGATOR_BOT` | the Orca bot that is told about such a PR and checks the other bots' proposals (default `Monica`); you are asked only when it can't be told |
+| `FACTORY_REVIEW_QUEUE_MAX` | off by default (`0`); a number switches it on: builders take no new issue while that many PRs wait for review, but still take PRs sent back to them. An install whose `config.sh` already says `4` keeps that limit until its owner sets `0` |
 | `FACTORY_LIAISON_ISSUE` | the issue Jared uses to talk with a marketing team; ignore it if you have none |
 | `FACTORY_TZ` | the time zone of the schedule in `stations.tsv` (default `UTC`) |
 | `FACTORY_CHAT_LANGUAGE` | the language of the bots' chat summaries; everything in the repo stays English |
@@ -123,7 +125,8 @@ Every scheduled job is one row of `factory/stations.tsv`: which bot runs it, on 
 which models, and which script decides whether there is work at all. The `chain` column lists models
 in order of preference: `fable:claude-fable-5-2,codex:gpt-6.2-astra,opus:opus` means Fable, then GPT
 through Codex when Fable is out of limit, then Opus. **Without Codex, remove the `codex:` entries.**
-A chain may be a single model.
+A chain may be a single model. The chain `script:-` means no model at all: the `task` column is the
+`factory` command to run (`ship`, `digest`).
 
 ## 6. Adapt it to your project
 
@@ -136,9 +139,9 @@ These parts are specific to each project. Fill them in for your repo:
   not install releases on the factory's machine.
 - **The comments in `factory/config.sh`**: each setting says what it is for; set the ones that apply.
 - **`factory/roles/`**: each role's project notes. Some are empty slots for your project to fill in.
-- **Files the playbook expects in your repo:** an `AGENTS.md` at the root (bots read it first), an
-  issue template at `.github/ISSUE_TEMPLATE/factory.md`, and your product goals in
-  `docs/product/GOALS.md`.
+- **Files the playbook expects in your repo:** an `AGENTS.md` at the root (bots read it first) and
+  your product goals in `docs/product/GOALS.md`. `install.sh` creates the issue template,
+  `.github/ISSUE_TEMPLATE/factory.md`, when it is missing; edit it to suit your project.
 
 Then check the scripts:
 
@@ -174,7 +177,8 @@ labels them, and routes UI work through design and bigger changes through archit
 idea → [design] → [arch] → ready → building → review → qa → approved → merged
 ```
 
-You only step in when an issue or PR gets `factory:needs-human`. Every evening the digest issue sums up
+You only step in when an issue or PR gets `factory:needs-human`, except a PR sent back past the round
+limit (`FACTORY_MAX_ROUNDS`): the Navigator takes that one. Every evening the digest issue sums up
 the day.
 
 ## 9. Watch it and see what it costs

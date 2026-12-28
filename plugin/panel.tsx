@@ -280,7 +280,7 @@ function GoLive() {
       {installed && needPush ? (
         <Stack gap="xs">
           <Text size="sm">Station runs work from origin/{info?.base ?? 'main'}, so commit and push factory/ first:</Text>
-          <CodeView code={`git -C ${info?.path} add factory\ngit -C ${info?.path} commit -m "Add the bot factory"\ngit -C ${info?.path} push`} language="shell" label="Commit and push" />
+          <CodeView code={`git -C ${info?.path} add ${info?.toCommit.join(' ')}\ngit -C ${info?.path} commit -m "Add the bot factory"\ngit -C ${info?.path} push`} language="shell" label="Commit and push" />
         </Stack>
       ) : null}
       {lv && !lv.ok ? <Callout tone="warning" title="Cannot read the scheduler">{lv.problem}</Callout> : null}
