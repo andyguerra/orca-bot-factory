@@ -57,8 +57,7 @@ class Deps:
 
 def run_precheck(bin_dir: Path, words: list[str], factory: Callable[[list[str]], int]) -> str | None:
 	"""A station's precheck: exit 0 means there is work, and what it prints may pick the run's effort (Station.effort_for);
-	None when there is none. `factory <command>` runs in this process through `factory` (cli.main, which imports this module and
-	so hands itself over), with no spawn and one GitHub token for every station;
+	None when there is none. `factory <command>` runs in this process, with no spawn and one GitHub token for every station;
 	any other first word is a script in factory/bin, run with Git's bash."""
 	if words[0] == "factory":
 		out = io.StringIO()

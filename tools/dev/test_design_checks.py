@@ -199,8 +199,6 @@ class ExceptionsOnlyShrink(Repo):
 
 
 class Layers(Repo):
-	"""Each test plants one mistake in small made-up modules; `a`, `b` and `c` are engine modules."""
-
 	def setUp(self):
 		super().setUp()
 		self.write("engine/py/factory/__init__.py", "")
@@ -225,6 +223,7 @@ class Layers(Repo):
 		self.assertFails("lines/dev/py/line/b.py:2: layers: a line imports lines/docs/py/line/only_here.py")
 
 	def test_a_line_may_import_the_engine_and_itself(self):
+		self.write("lines/docs/py/line/__init__.py", "from line import b\n")  # lines/dev has a line.b too
 		self.write("lines/docs/py/line/b.py", "")
 		self.write("lines/dev/py/line/c.py", "")
 		self.write("lines/dev/py/line/b.py", "from factory.a import x\nfrom line import c\nfrom . import c\n")

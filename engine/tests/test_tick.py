@@ -790,7 +790,7 @@ class AlarmTest(TickCase):
 
 		def probe(args):
 			ran.append((*args, os.getpid(), github.default_token()))
-			return 1  # no work: nothing is dispatched
+			return 1
 
 		def run(cmd, *args, **kw):
 			if cmd[0] != "gh":

@@ -35,7 +35,7 @@ UNCOUNTED_COMMENT = re.compile(r"(?i:noqa)\s*:\s*(?:[A-Z]+[0-9]+[,\s]+)*RUF100|(
 ENGINE = "engine/py"
 GITHUB, ORCA, HOST = (f"{ENGINE}/factory/{name}.py" for name in ("github", "orca", "host"))
 MAY_IMPORT_GITHUB = {GITHUB, f"{ENGINE}/factory/cli.py", f"{ENGINE}/factory/trackers.py",
-	f"{ENGINE}/factory/has_orca_news.py"}  # has_orca_news.py: the one exception, to delete with the file (#175)
+	f"{ENGINE}/factory/has_orca_news.py"}  # the one exception, until #175 deletes that file
 PROGRAM = re.compile(r"(?:.*[\\/])?(gh|orca)(?:\.exe|\.cmd)?", re.I | re.S)
 API = re.compile(r"://api\.github\.com|^api\.github\.com$", re.I)
 STARTS = {"run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput", "system", "popen"}
@@ -66,7 +66,7 @@ def findings(ruff: Path, tree: Path, *args: str) -> Counter[tuple[str, str, int]
 
 
 def exceptions(ruff: Path, tree: Path) -> dict[str, list[str]]:
-	"""Where each rule's exceptions are. Ruff's comments, of every form, are what --ignore-noqa counts."""
+	"""Ruff's comments, of every form, are what --ignore-noqa counts."""
 	places = defaultdict(list)
 	for code, file, line in sorted((findings(ruff, tree, "--ignore-noqa", *NO_FILE_EXCEPTIONS) - findings(ruff, tree)).elements()):
 		places[code].append(f"{file}:{line}")
@@ -80,7 +80,6 @@ def uncounted(ruff: Path, tree: Path) -> bool:
 
 
 def uncounted_comments(tree: Path) -> list[str]:
-	"""The comments that hide a useless `# noqa` from Ruff."""
 	found = []
 	for root in roots(tree):
 		for p in sorted(root.rglob("*.py")):
@@ -150,7 +149,7 @@ def imported(node: ast.AST, package: str) -> Iterator[list[str]]:
 
 def program(node: ast.AST, shell: bool = False) -> str | None:
 	"""gh or orca, when `node` stands for that program: its name or path (in a shell command, the first word), a call that
-	finds it, or the `exe` of an Orca object."""
+	finds it, or an `exe` attribute, which only Orca objects have."""
 	if isinstance(node, ast.JoinedStr) and node.values:
 		node = node.values[0]
 	if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -170,15 +169,15 @@ def called(node: ast.Call) -> str:
 def runs(code: ast.Module) -> Iterator[tuple[int, str, bool]]:
 	"""(line, gh or orca, whether it is only looked for) for each command written out in the code: a list that begins with the
 	program, or the first argument of a call that starts one. A command put together in another way isn't seen."""
-	data = set()  # lists that are looped over or searched, not commands
+	not_commands = set()  # looped over or searched
 	for node in ast.walk(code):
 		if isinstance(node, (ast.For, ast.comprehension)):
-			data.add(id(node.iter))
+			not_commands.add(id(node.iter))
 		elif isinstance(node, ast.Compare):
-			data.update(map(id, node.comparators))
+			not_commands.update(map(id, node.comparators))
 	for node in ast.walk(code):
 		found, finds = None, False
-		if isinstance(node, ast.List) and node.elts and id(node) not in data:
+		if isinstance(node, ast.List) and node.elts and id(node) not in not_commands:
 			found = program(node.elts[0])
 		elif isinstance(node, ast.Call) and called(node) in STARTS and node.args:
 			first = node.args[0]
@@ -190,7 +189,6 @@ def runs(code: ast.Module) -> Iterator[tuple[int, str, bool]]:
 
 
 def doors(file: str, code: ast.Module) -> Iterator[str]:
-	"""The calls to GitHub and Orca that are not in their one module."""
 	docs = {id(n.value) for n in ast.walk(code) if isinstance(n, ast.Expr)}
 	for node in ast.walk(code):
 		if file != GITHUB and isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs \
