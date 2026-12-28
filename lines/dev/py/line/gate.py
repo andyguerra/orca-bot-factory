@@ -346,8 +346,9 @@ def _stop_before_push(ctx: Context, sha: str, log: Path, why: str) -> None:
 
 
 @_stored_history()
-def _base_script(repo: Path, base: str, sha: str) -> tuple[bytes, str, str]:
-	"""VERIFY as origin/<base> has it, the log line that names its commit, and a note when `sha` changes the script ("" when not)."""
+def _base_script(repo: Path, base: str, sha: str) -> tuple[bytes, str, str, str]:
+	"""VERIFY as origin/<base> has it, the log line that names its commit, a note when `sha` changes the script ("" when not), and
+	one for a failed run when the base has changed it since `sha` last had the base ("" when not, or when git cannot tell)."""
 	try:
 		commit, script = host.read_base(repo, base, VERIFY)
 	except host.GitError as e:
@@ -356,9 +357,13 @@ def _base_script(repo: Path, base: str, sha: str) -> tuple[bytes, str, str]:
 		raise NoScript(f"origin/{base} has no {VERIFY}: it has to be merged there first")
 	if b"BASH_SOURCE" in script:  # empty in _run_script, so a script that reads it can pass with no check run
 		raise NoScript(f"{VERIFY} on origin/{base} names BASH_SOURCE, which is empty in the gate: it has to use $0")
-	changed = host.git(repo, "diff", "--quiet", f"{commit}...{sha}", "--", VERIFY).returncode == 1
-	note = f"this branch changes {VERIFY}: the change takes effect only after it merges\n" if changed else ""
-	return script, f"== {VERIFY} from origin/{base} at {commit}\n", note
+
+	def changed(since: str, by: str) -> bool:
+		return host.git(repo, "diff", "--quiet", f"{since}...{by}", "--", VERIFY).returncode == 1
+	note = f"this branch changes {VERIFY}: the change takes effect only after it merges\n" if changed(commit, sha) else ""
+	behind = (f"{base}'s {VERIFY} has changed since this branch last had {base}: merge origin/{base} into the branch, then run the "
+		"gate again\n") if changed(sha, commit) else ""
+	return script, f"== {VERIFY} from origin/{base} at {commit}\n", note, behind
 
 
 def _run_script(script: bytes, repo: Path, out: BinaryIO) -> int:
@@ -438,7 +443,7 @@ def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
 	log = _new_log(ctx, sha)
 	print(f"GATE=started {sha[:12]} LOG={log.as_posix()}", flush=True)
 	try:
-		script, source, note = _base_script(repo, base, sha)
+		script, source, note, behind = _base_script(repo, base, sha)
 	except NoScript as e:
 		log.write_text(f"{e}. The branch's own copy is never run instead.\n", encoding="utf-8", newline="\n")
 		_stop_before_push(ctx, sha, log, "verify-source")
@@ -470,10 +475,12 @@ def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
 		print(f"GATE=fail:workspace-gone LOG={kept.as_posix()}")
 		_tail(log)
 		return 1
+	with open(log, "ab") as out:
+		out.write(behind.encode())
 	kept = keep_fail_log(ctx, log)
 	_post(forge, sha, CheckState.FAILURE, f"failed: verify · log {kept.name}")
 	runlog.append(ctx, "gate", sha, "fail:verify", "0", kept.as_posix())
-	print(f"GATE=fail:verify LOG={kept.as_posix()}\n{note}", end="")
+	print(f"GATE=fail:verify LOG={kept.as_posix()}\n{note}{behind}", end="")
 	_tail(log)
 	return 1
 
