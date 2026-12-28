@@ -21,12 +21,15 @@ IGNORE = re.compile(r"# type: ignore\[([\w-]+(?:, ?[\w-]+)*)\]  # \S.*")
 EXCEPTS = re.compile(r"#\s*(?:type:\s*ignore|mypy:)")
 
 
-def _run(mypy: Path, tree: Path, platform: str, code: list[str]) -> tuple[int, list[str]]:
+def _run(mypy: Path, tree: Path, platform: str, code: list[str]) -> list[str]:
 	# host.WINDOWS is how the code asks for its platform, and mypy knows only sys.platform and os.name by themselves.
 	windows = "--always-true" if platform == "win32" else "--always-false"
 	r = subprocess.run([sys.executable, "-P", "-m", "mypy", *SETTINGS, "--platform", platform, windows, "WINDOWS", *code], cwd=tree,
-		env={**os.environ, "PYTHONPATH": str(mypy), "MYPYPATH": os.pathsep.join(code)}, capture_output=True, text=True, encoding="utf-8")
-	return r.returncode, (r.stdout + r.stderr).splitlines()
+		env={**os.environ, "PYTHONPATH": str(mypy), "MYPYPATH": os.pathsep.join(code), "PYTHONUTF8": "1"},
+		capture_output=True, text=True, encoding="utf-8")
+	if r.returncode == 0:  # what it says then is only notes
+		return []
+	return (r.stdout + r.stderr).splitlines() or [f"mypy exited {r.returncode} and said nothing"]
 
 
 def errors(mypy: Path, tree: Path) -> list[str]:
@@ -35,8 +38,8 @@ def errors(mypy: Path, tree: Path) -> list[str]:
 	with ThreadPoolExecutor() as pool:
 		results = list(pool.map(lambda job: _run(mypy, tree, *job), jobs))
 	on: dict[str, set[str]] = {}
-	for (platform, _), (code, lines) in zip(jobs, results):
-		for line in lines or ([f"mypy exited {code} and said nothing"] if code else []):
+	for (platform, _), lines in zip(jobs, results):
+		for line in lines:
 			on.setdefault(line, set()).add(PLATFORMS[platform])
 	return [line if len(where) == len(PLATFORMS) else f"{line} (on {where.pop()} only)" for line, where in on.items()]
 

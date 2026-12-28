@@ -198,6 +198,16 @@ class Types(Repo):
 		self.assertRegex(windows, r"a\.py:5: .*\(on Windows only\)$")
 		self.assertRegex(linux, r"a\.py:8: .*\(on Linux only\)$")
 
+	def test_an_error_that_quotes_text_outside_the_windows_code_page_names_its_line(self):
+		self.on_main("")
+		self.write(MODULE, "from typing import Literal\nx: Literal['→'] = 'ế'\n")
+		self.assertFails("a.py:2", "→")
+
+	def test_a_note_without_an_error_passes(self):
+		self.on_main("")
+		self.write(MODULE, "def f():\n\tx: int = 1\n")
+		self.assertPasses()
+
 	def test_an_ignore_no_longer_needed_fails(self):
 		self.on_main(self.WRONG)
 		self.assertPasses()
@@ -227,6 +237,26 @@ class Types(Repo):
 
 
 class SetupMypy(Repo):
+	def test_only_a_file_with_the_pinned_checksum_is_installed(self):
+		self.on_main("")
+		wheel = self.tmp / "x-1-py3-none-any.whl"
+		with zipfile.ZipFile(wheel, "w") as z:
+			z.writestr("x.py", "")
+			z.writestr("x-1.dist-info/METADATA", "Metadata-Version: 2.1\nName: x\nVersion: 1\n")
+			z.writestr("x-1.dist-info/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+			z.writestr("x-1.dist-info/RECORD", "")
+		pinned = self.tmp / "requirements.txt"
+		with mock.patch.object(setup_mypy, "REQUIREMENTS", pinned):
+			pinned.write_text(f"x @ {wheel.as_uri()} --hash=sha256:{'0' * 64}\n", encoding="utf-8")
+			tools = setup_mypy.path(self.repo).parent
+			with self.assertRaises(SystemExit):
+				setup_mypy.install(self.repo)
+			self.assertEqual([], list(tools.glob("mypy-*")))
+			pinned.write_text(f"x @ {wheel.as_uri()} --hash=sha256:{hashlib.sha256(wheel.read_bytes()).hexdigest()}\n", encoding="utf-8")
+			target = setup_mypy.install(self.repo)
+			self.assertTrue((target / "x.py").is_file())
+			self.assertEqual([target], list(tools.glob("mypy-*")))
+
 	def test_another_pinned_set_is_not_found_where_the_old_one_is(self):
 		self.on_main("")
 		other = self.tmp / "requirements.txt"

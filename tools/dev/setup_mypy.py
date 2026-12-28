@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -16,7 +17,8 @@ import setup_ruff
 
 REQUIREMENTS = Path(__file__).resolve().with_name("mypy-requirements.txt")
 # With this very interpreter: another one may be another version of Python, whose mypy this one can't find.
-SETUP = f'"{Path(sys.executable).as_posix()}" tools/dev/setup_mypy.py'
+PYTHON = Path(sys.executable).as_posix()
+SETUP = (f'"{PYTHON}"' if " " in PYTHON else PYTHON) + " tools/dev/setup_mypy.py"  # quoted, PowerShell needs `&` before it
 
 
 def path(repo: Path) -> Path:
@@ -31,15 +33,17 @@ def install(repo: Path) -> Path:
 	if target.is_dir():
 		return target
 	part = target.with_name(f"{target.name}.{os.getpid()}.part")  # renamed when complete, so a half-made install isn't found
-	r = subprocess.run([sys.executable, "-I", "-m", "pip", "install", "--isolated", "--disable-pip-version-check", "--quiet",
-		"--no-deps", "--require-hashes", "--only-binary", ":all:", "--target", str(part), "-r", str(REQUIREMENTS)])
-	if r.returncode != 0:
-		sys.exit(f"pip could not install the pinned mypy (exit {r.returncode}): its message is above")
 	try:
+		r = subprocess.run([sys.executable, "-I", "-m", "pip", "install", "--isolated", "--disable-pip-version-check", "--quiet",
+			"--no-deps", "--require-hashes", "--only-binary", ":all:", "--target", str(part), "-r", str(REQUIREMENTS)])
+		if r.returncode != 0:
+			sys.exit(f"pip could not install the pinned mypy (exit {r.returncode}): its message is above")
 		os.rename(part, target)
 	except OSError as e:
 		if not target.is_dir():  # else another setup was first
 			sys.exit(f"could not install {target}: {e}")
+	finally:
+		shutil.rmtree(part, ignore_errors=True)
 	return target
 
 
