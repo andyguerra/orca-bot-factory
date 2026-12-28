@@ -179,11 +179,12 @@ class ExceptionsOnlyShrink(Repo):
 			"for the file": "# ruff: noqa: RUF100\n" + useless,
 			"every rule, for the file": "# ruff: noqa\n" + useless,
 			"flake8's form": "# flake8: noqa: RUF100\n" + useless,
+			"with words after the codes": function("f", 15, "  # noqa: C901 RUF100 will flag this"),
 		}.items():
 			with self.subTest(form):
 				self.write(MODULE, code)
 				self.assertFails(f"{MODULE}:1", "hides")
-		self.write(MODULE, 'TEXT = "# noqa: C901, RUF100"\n')
+		self.write(MODULE, '# Ruff: noqa comments are counted\nTEXT = "# noqa: C901, RUF100"\n')
 		self.assertPasses()
 
 	def test_settings_in_another_file_fail(self):

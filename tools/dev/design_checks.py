@@ -239,16 +239,15 @@ def apart(tree: Path) -> list[str]:
 			problems += doors(file, code)
 			for node in ast.walk(code):
 				for candidates in imported(node, package):
-					to = next(((r, layers[r][c]) for c in candidates for r in order if c in layers[r]), None)
-					if not to:
+					owner, target = next(((r, layers[r][c].relative_to(tree).as_posix()) for c in candidates for r in order
+						if c in layers[r]), (None, ""))
+					if not owner:
 						continue
-					target = to[1].relative_to(tree).as_posix()
 					graph[file].setdefault(target, node.lineno)
-					if to[0] not in (root, engine):
-						who, fix = ("the engine", "have the line pass it in, or move it to the engine") if root == engine \
-							else ("a line", "move what both lines need to the engine")
-						problems.append(f"{file}:{node.lineno}: layers: {who} imports {target}, of a{'nother' if root != engine else ''} line. "
-							f"{fix[0].upper()}{fix[1:]}")
+					if owner not in (root, engine):
+						problems.append(f"{file}:{node.lineno}: layers: " + (
+							f"the engine imports {target}, of a line. Have the line pass it in, or move it to the engine" if root == engine
+							else f"a line imports {target}, of another line. Move what both need to the engine"))
 					if target == GITHUB and file not in MAY_IMPORT_GITHUB:
 						problems.append(f"{file}:{node.lineno}: one door to GitHub: imports {GITHUB}. Use the Tracker and the Forge of "
 							"ports.py, which the command is handed")
