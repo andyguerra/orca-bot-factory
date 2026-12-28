@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from factory import cli, host, lease, script_station, setup_bots, stations, tick
+from factory import awake, cli, host, lease, script_station, setup_bots, stations, tick
 from factory.orca import Orca
 from factorytest import TempRepo
 from fakes import FakeOrca
@@ -965,6 +965,12 @@ class BrokenSettingsTest(unittest.TestCase):
 		self.assertEqual([1], self.ticks("2026-11-30 12:15"))
 		self.pc('FACTORY_WIP_OPUS="two"\n')
 		self.assertEqual([0], self.ticks("2026-11-30 12:20"))
+
+	def test_broken_settings_are_not_taken_for_a_computer_that_was_off(self):
+		self.ticks("2026-11-30 10:00")
+		self.pc('FACTORY_WIP_OPUS="two"\n')
+		self.ticks("2026-11-30 10:10", "2026-11-30 10:20")
+		self.assertEqual(0, awake.back(self.N.parent, at("2026-11-30 10:20")))
 
 	def test_a_missing_address_is_not_set_up_and_starts_nothing(self):
 		(self.r.factory / "config.sh").write_text("", encoding="utf-8")

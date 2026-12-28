@@ -14,6 +14,7 @@ Every `factory` command and station step, and how to check it. `verify.sh <step>
 | `start` | `verify.sh install start`: a real Orca workspace and the brief |
 | `cleanup` | `verify.sh install start cleanup`: gone from disk and Orca |
 | `config-set` | `verify.sh install` sets five keys and reads one back |
+| `settings`, `settings check` | tests; by hand on the scratch install: `factory settings` shows each value and where it comes from |
 | `stations check` | `verify.sh install` on the shipped `stations.tsv` |
 | `has-work`, `claim`, `next-pr`, `still-mine`, `stage` | `verify.sh install station`, over the fake GitHub |
 | `notify` | `verify.sh install notify`: watch for the toast |

@@ -95,6 +95,7 @@ def settings_broken(at: Place, reason: str) -> int:
 	with host.lock(N / "tick.lock", 0) as held:
 		if not held:
 			return 1
+		awake.beat(at.state_dir, int(os.environ.get("TICK_NOW") or time.time()), at.log_error)  # the computer is on (#228)
 		told = N / "settings-told"
 		if told.is_file() and reason in told.read_text(encoding="utf-8").splitlines():
 			return 1
