@@ -84,8 +84,7 @@ def _twelve(sha: str) -> str:
 
 
 def ship_one(ctx: Context, tracker: Tracker, forge: Forge, change: Change, closes: list[str]) -> str:
-	"""Decide one approved change; `closes` is what `Forge.closes` says of it. Returns its line of output: `PR=<id> MERGED`,
-	or `PR=<id> BLOCKED <why>`."""
+	"""Decide one approved change. Returns its line of output: `PR=<id> MERGED`, or `PR=<id> BLOCKED <why>`."""
 	base = ctx.cfg.get("FACTORY_BASE")
 	id = change.id
 	ref = f"pr#{id}"
@@ -183,7 +182,7 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 		raise Usage("ship")
 	code = 0
 	for listed in in_queue_order(tracker, forge.query("approved")):
-		try:  # only these reads: a merge that raises Unverified may have merged, so it is never a skip
+		try:
 			change, closes = forge.get(listed.id), forge.closes(listed.id)
 		except Unverified as e:
 			runlog.append(ctx, "shipper", f"pr#{listed.id}", "skipped:unreadable", "0", str(e))

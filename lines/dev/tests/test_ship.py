@@ -88,7 +88,7 @@ class ShipCase(unittest.TestCase):
 		return n
 
 	def ship(self, code: int = 0) -> list[str]:
-		"""The PR= lines `factory ship` prints; it must exit with `code`"""
+		"""The PR= lines `factory ship` prints"""
 		out = io.StringIO()
 		with contextlib.redirect_stdout(out):
 			self.assertEqual(code, ship.run(self.rig.ctx, self.rig.tracker, self.rig.forge, []))
@@ -484,8 +484,6 @@ class ItemMarkTest(ShipCase):
 
 
 class UnreadableTest(ShipCase):
-	"""#194: one approved PR that cannot be read does not hold up the ones behind it."""
-
 	def test_the_next_PR_ships_and_the_unreadable_one_stays_as_it_was(self):
 		for what, method, path in (("closing list", "POST", "graphql"), ("details", "GET", "/pulls/7")):
 			with self.subTest(what):
@@ -502,6 +500,13 @@ class UnreadableTest(ShipCase):
 				self.assertEqual([("pr#7", "skipped:unreadable"), ("pr#9", "merged")], self.results())
 				(row,) = [r for r in self.rig.runs() if r["ref"] == "pr#7"]
 				self.assertIn("HTTP 503", row["note"])
+
+	def test_a_merge_that_may_have_happened_stops_the_run_and_is_not_a_skip(self):
+		self.pr(A, comments=passed(A))
+		self.gh.fail("PUT", "/pulls/7/merge")
+		with self.assertRaisesRegex(Unverified, "may or may not have merged"):
+			self.ship()
+		self.assertEqual([], self.results())
 
 
 class CarriedTest(ShipCase):
