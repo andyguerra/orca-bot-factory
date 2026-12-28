@@ -165,8 +165,8 @@ def _close(ctx: Context, tracker: Tracker, change: Change) -> None:
 			item = tracker.get(change.item)
 			tracker.set_stage(item.id, "needs-human")  # #41 lowers a flag only when work leaves needs-human
 			flag = {"link": item.url, "title": f"#{item.id}: {item.title}"}
-		except (Refused, Unverified) as unmoved:
-			note += f"; no Needs you flag, the item could not move to needs-human: {unmoved}"
+		except Exception as unmoved:  # the PR is already merged: whatever failed, the owner still hears of the open item (#187)
+			note += f"; no Needs you flag, the item could not move to needs-human: {type(unmoved).__name__}: {unmoved}"
 		runlog.append(ctx, "shipper", f"issue#{change.item}", "item-not-closed", "0", note)  # the PR is done; its item waits
 		why = f"PR #{change.id} merged, but its item {change.item} could not be closed: {e}"
 		notify.needs_human(ctx, f"issue#{change.item}", change.item, why, **flag)

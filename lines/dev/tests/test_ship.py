@@ -303,6 +303,14 @@ class GateAndMergeTest(ShipCase):
 		self.assertEqual([("3", "the gate is not green on PR #7's HEAD, so it was not merged")], self.rig.alerts)
 		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/3"], [link for link, _ in self.rig.flags])
 
+	def test_a_PR_stopped_at_the_gate_takes_both_links_down_when_it_leaves_needs_human(self):
+		"""#187: the flag is on the item's link, not the PR's own"""
+		self.pr(A, comments=[*passed(A)], gate=False)
+		self.ship()
+		stage.run(self.rig.ctx, self.rig.tracker, self.rig.forge, ["pr", "7", "rework", "fixed"])
+		repo = f"https://github.com/{self.rig.settings.repo}"
+		self.assertCountEqual([(f"{repo}/issues/3", "rework"), (f"{repo}/pull/7", "rework")], self.rig.lowered)
+
 	def test_a_gate_that_is_green_on_another_commit_does_not_count(self):
 		self.pr(A, comments=[*passed(A)], gate=False)
 		self.gh.add_status(B, "success")
@@ -355,6 +363,28 @@ class GateAndMergeTest(ShipCase):
 		self.assertEqual([], self.rig.flags)
 		(row,) = [r for r in self.rig.runs() if r["result"] == "item-not-closed"]
 		self.assertIn("no Needs you flag, the item could not move to needs-human", row["note"])
+
+	def test_an_unexpected_error_after_a_failed_close_still_logs_and_alerts(self):
+		"""#187: the merge is done, so nobody else would hear that the item stayed open"""
+		for broken in ("get", "set_stage"):
+			with self.subTest(broken):
+				self.setUp()
+				self.pr(A, comments=[*passed(A)])
+				self.gh.fail("PATCH", "issues/3")
+				real = getattr(self.rig.tracker, broken)
+
+				def breaks_once_merged(*args):
+					if self.merged():
+						raise RuntimeError("boom")
+					return real(*args)
+
+				with mock.patch.object(self.rig.tracker, broken, breaks_once_merged):
+					self.assertEqual("PR=7 MERGED", self.only())
+				self.assertEqual([("pr#7", "merged"), ("issue#3", "item-not-closed")], self.results())
+				self.assertEqual(["3"], [n for n, _ in self.rig.alerts])
+				self.assertEqual([], self.rig.flags)
+				(row,) = [r for r in self.rig.runs() if r["result"] == "item-not-closed"]
+				self.assertIn("RuntimeError: boom", row["note"])
 
 	def test_only_approved_PRs_are_looked_at_oldest_first(self):
 		self.pr(A, comments=[*passed(A)], number=9)
