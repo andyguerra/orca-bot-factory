@@ -1669,7 +1669,8 @@ class OnlyTheGatePushes(unittest.TestCase):
 				if path.is_file() and path.suffix not in (".pyc", ".toml"):
 					found = re.findall(r"""["']push["']|\bgit\b[^|;&\n]*\spush\b""", path.read_text(encoding="utf-8", errors="replace"))
 					pushes[path.relative_to(FACTORY_DIR).as_posix()] += len(found)
-		self.assertEqual({"py/line/gate.py": 1, "bin/evidence.sh": 1}, dict(+pushes))
+		# In __init__.py and push.py: the name of the `push` command, in COMMANDS and in its usage error.
+		self.assertEqual({"py/line/gate.py": 1, "bin/evidence.sh": 1, "py/line/__init__.py": 1, "py/line/push.py": 1}, dict(+pushes))
 
 
 class VerifyFailsTest(unittest.TestCase):
