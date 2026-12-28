@@ -29,7 +29,7 @@ The `orca` command ships inside the app: `/Applications/Orca.app/Contents/Resour
 4. Go through `factory/stations.tsv` with the owner: which bot runs each station, which models (the `chain`
    column, `label:model` in order of preference), and the hours. Remove the `codex:` entries if Codex is not
    signed in. Remove the stations they do not want.
-5. Dev line only: the repo needs `tools/dev/verify.sh` (build and test, non-zero on failure; `factory gate` runs it
+5. Dev line only: the repo's base branch needs `tools/dev/verify.sh` (build and test, non-zero on failure; `factory gate` runs it
    instead of CI) and an `AGENTS.md` at the root. `install.sh` creates `.github/ISSUE_TEMPLATE/factory.md` when missing;
    commit it with `factory/`.
 6. Run the tests: `factory/bin/factory test`, then `for t in factory/tests/*-test.sh; do bash "$t" >/dev/null || echo "FAILED $t"; done`.
@@ -50,6 +50,8 @@ Edit the station's row in `factory/stations.tsv`. The columns are separated by t
 `key bot name chain effort cron grace precheck section task`.
 
 - `precheck` is a script in `factory/bin`, or `factory <command> [arguments]` (for example `factory next-pr qa`). Exit 0 means there is work.
+- `chain` is the models in order of preference, or `script:-` for a station with no model: its `task` is then the `factory` command to run, with its
+  arguments, `effort` is `-`, and its output goes to `nhip/<key>.log`. Only the Nhịp scheduler runs one.
 - `section` picks the role notes and the `brief.tsv` row.
 
 Commit the change, then rerun `factory/bin/factory setup-bots`. A new section also needs a row in

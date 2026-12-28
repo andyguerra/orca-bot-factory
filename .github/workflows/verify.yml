@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # the changelog check diffs against origin/main (lines/dev/py/line/changelog.py)
+          fetch-depth: 0  # the changelog and design checks compare with origin/main (changelog.py, design_checks.py)
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -47,6 +47,8 @@ jobs:
           java-version: "17"
       - name: install the pinned TLC
         run: python tools/dev/setup_tlc.py
+      - name: install the pinned Ruff
+        run: python tools/dev/setup_ruff.py
       - run: bash tools/dev/verify.sh
         env:
           FACTORY_REQUIRE_GITLEAKS: "1"

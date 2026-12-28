@@ -17,16 +17,17 @@ Every `factory` command and station step, and how to check it. `verify.sh <step>
 | `stations check` | `verify.sh install` on the shipped `stations.tsv` |
 | `has-work`, `claim`, `next-pr`, `still-mine`, `stage` | `verify.sh install station`, over the fake GitHub |
 | `notify` | `verify.sh install notify`: watch for the toast |
-| `label`, `escalate`, `verdict`, `ship`, `open-pr`, `gate`, `post` | tests (`lines/dev/tests/`); they write to GitHub or push, so no real run |
+| `label`, `escalate`, `verdict`, `ship`, `open-pr`, `gate`, `push`, `post` | tests (`lines/dev/tests/`); they write to GitHub or push, so no real run |
 | `has-improve`, `has-orca-news`, `improver-mark`, `has-liaison`, `liaison-feed`, `liaison-post`, `digest`, `has-medic`, `has-qa-batch` | tests; by hand on the scratch install, the ones that read GitHub (`has-liaison`, `has-improve`, `has-qa-batch`) fail with HTTP 401: the dummy token, never the owner's. `has-orca-news` exits 0 there with no output; `has-medic` reads only local state and exits 1 there |
 | `lease start/done`, `log-error`, `log-run`, `limited`, `lane`, `mouse` | tests; by hand on the scratch install: `factory lease start verify:1`, then `lease done verify:1` (state lives in `scratch/.git/factory/`) |
 | `tick`, `setup-bots`, `status`, `pause`, `resume` | tests; never `tick`, `setup-bots`, `pause` or `resume` by hand against real Orca: they create, edit or pause the owner's automations (`status` only reads them) |
+| `run-script`, `raise-owed` | tests; by hand on the scratch install: `factory run-script verify:1 1 has-medic` runs nothing without its lease (exit 1), `raise-owed` prints nothing when no flag is owed |
 | `where` | tests; by hand on the scratch install: `factory where 1` only reads, and prints the stage and change as unknown (HTTP 401: the dummy token) |
 | `test` | the gate (`tools/dev/verify.sh`) |
 
 ## Station steps
 
-Every station (`stations.tsv`) starts with `factory start` and ends with `factory cleanup` and `lease done`; `start` and `cleanup` are checked by `verify.sh`. Between them:
+Every station (`stations.tsv`) but the script ones starts with `factory start` and ends with `factory cleanup` and `lease done`; `start` and `cleanup` are checked by `verify.sh`. Between them:
 
 | Station (stations.tsv) | Precheck | Commands it runs | Checked by |
 |---|---|---|---|
@@ -35,15 +36,15 @@ Every station (`stations.tsv`) starts with `factory start` and ends with `factor
 | review | next-pr | next-pr → still-mine → verdict | next-pr, still-mine: `verify.sh station`; verdict: tests |
 | qa | next-pr | next-pr → still-mine → verdict (mouse) | next-pr, still-mine: `verify.sh station`; verdict, mouse: tests |
 | qa-batch | has-qa-batch | has-qa-batch → verdict | tests |
-| ship | next-pr | ship | tests |
-| digest | - | digest | tests (`digest-test.sh`) |
+| ship | next-pr | ship, started by the tick with no run around it (`script:-`) | tests |
+| digest | - | digest, started by the tick (`script:-`) | tests (`digest-test.sh`) |
 | release | - | `factory/bin/release.sh` | tests (`release-test.sh`) |
 | medic | has-medic | has-medic → ship | tests |
 | improve | has-improve | has-improve → improver-mark | tests |
 | improve-week | has-orca-news | has-orca-news → improver-mark | tests |
 | liaison | has-liaison | has-liaison → liaison-feed → liaison-post | tests |
 | liaison-week | - | liaison-feed → liaison-post | tests |
-| security, compass, health | - | none between start and cleanup (they read the code and file issues) | `verify.sh start cleanup` |
+| security, compass, health | - | none between start and cleanup (they read the code and file issues; compass also changes the list of small findings) | `verify.sh start cleanup` |
 | the scheduler (Nhịp) | | tick → lane → the station's precheck | tests |
 
 The station list and the Precheck column (the precheck's command, not its arguments) are checked against `stations.tsv` by `tools/dev/test_verify_map.py` (run by `tools/dev/verify.sh`): a station added, removed or given another precheck command there must change here.
