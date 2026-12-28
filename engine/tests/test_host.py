@@ -83,6 +83,35 @@ class ReadBaseTest(unittest.TestCase):
 	def test_a_file_the_base_lacks_is_none_not_an_error(self):
 		self.assertEqual((self.sha, None), self.read("no such file.txt"))
 
+	def test_the_commit_is_the_remote_s_when_the_fetch_leaves_the_tracking_ref(self):
+		self.repo.git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/elsewhere/*")
+		self.addCleanup(self.repo.git, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+		self.assertEqual((self.sha, b"new\r\n\xff\n"), self.read("f.txt"))
+
+	def test_the_commit_is_the_branch_s_when_a_tag_has_its_name(self):
+		self.repo.git("push", "-q", "origin", "main~1:refs/tags/main")
+		self.addCleanup(self.repo.git, "push", "-q", "origin", ":refs/tags/main")
+		self.assertEqual((self.sha, b"new\r\n\xff\n"), self.read("f.txt"))
+
+	def test_the_file_is_the_stored_one_when_the_object_is_replaced(self):
+		self.repo.git("replace", "main:f.txt", "main:factory/config.sh")
+		self.addCleanup(self.repo.git, "replace", "-d", self.repo.git("rev-parse", "main:f.txt").strip())
+		self.assertEqual((self.sha, b"new\r\n\xff\n"), self.read("f.txt"))
+
+	def test_another_fetch_in_the_same_worktree_does_not_change_the_commit(self):
+		real = host.git
+
+		def git(repo, *args, **kw):
+			r = real(repo, *args, **kw)
+			if args[0] == "fetch":
+				real(repo, "fetch", "-q", "origin", "refs/heads/other", check=True)
+			return r
+
+		self.repo.git("push", "-q", "origin", "main~1:refs/heads/other")
+		with mock.patch.object(host, "git", git):
+			self.assertEqual(self.sha, host.read_base(self.repo.root, "main", "f.txt")[0])
+		self.assertEqual("", self.repo.git("for-each-ref", "refs/factory"))
+
 	def test_three_refused_fetches_are_tried_again(self):
 		self.assertEqual(self.sha, self.read("f.txt", refusals=3)[0])
 

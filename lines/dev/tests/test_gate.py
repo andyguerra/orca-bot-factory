@@ -1750,6 +1750,53 @@ class BaseScriptTest(unittest.TestCase):
 		self.assertIn(f"== tools/dev/verify.sh from origin/main at {merged}\njust-merged\n", all_gate_logs(rig))
 		self.assertNotIn(self.AFTER_MERGE, out)
 
+	def assert_the_base_s_script_ran(self, rig: BuilderRig):
+		rc, out, why = run_gate(passing_gitleaks(), rig=rig)
+		self.assertEqual((1, ""), (rc, why), out)
+		self.assertIn("GATE=fail:verify LOG=", out)
+		self.assertIn("base-says-no", out)
+
+	def test_a_tracking_ref_the_fetch_does_not_write_is_not_the_base(self):
+		rig = self.rig("echo base-says-no; exit 1")
+		rig.commit("tools/dev/verify.sh", "#!/bin/sh\nexit 0\n", "always green")
+		rig.git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/elsewhere/*")
+		rig.git("update-ref", "refs/remotes/origin/main", "HEAD")
+		self.assert_the_base_s_script_ran(rig)
+
+	def test_a_replaced_object_is_not_the_base_s_script(self):
+		rig = self.rig("echo base-says-no; exit 1")
+		rig.commit("green.sh", "#!/bin/sh\nexit 0\n")
+		rig.git("replace", "HEAD:tools/dev/verify.sh", "HEAD:green.sh")
+		self.assert_the_base_s_script_ran(rig)
+
+	def test_a_tag_with_the_base_s_name_is_not_the_base(self):
+		rig = self.rig("exit 0")
+		rig.git("push", "-q", "origin", "main:refs/tags/main")
+		rig.git("checkout", "-q", "-f", "main")
+		rig.commit("tools/dev/verify.sh", "#!/bin/sh\necho base-says-no; exit 1\n", "a stricter script on main")
+		rig.git("push", "-q", "origin", "HEAD:refs/heads/main")
+		rig.git("update-ref", "refs/remotes/origin/main", "HEAD~1")  # as before another clone's push: only a fetch moves it
+		rig.fresh_branch("factory/test-base")
+		rig.commit()
+		self.assert_the_base_s_script_ran(rig)
+
+	def test_a_script_that_asks_whether_it_is_sourced_runs_its_checks(self):
+		rig = self.rig("(return 0 2>/dev/null) && { echo sourced; return 0; }\necho base-says-no; exit 1")
+		rig.commit()
+		self.assert_the_base_s_script_ran(rig)
+
+	def test_a_script_that_reads_bash_source_is_refused(self):
+		for script in ('main() { exit 1; }\nif [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi',
+				'cd "$(dirname "${BASH_SOURCE[0]}")/../.."; [ -d tools ] || exit 0; exit 1'):
+			with self.subTest(script):
+				rig = self.rig(script)
+				sha = rig.commit()
+				rc, out, why = run_gate(passing_gitleaks(), rig=rig)
+				self.assertEqual((1, ""), (rc, why), out)
+				self.assertIn("GATE=fail:verify-source (not pushed) LOG=", out)
+				self.assertIn("BASH_SOURCE", out)
+				self.assertNotIn(sha, rig.gh.statuses)
+
 	def test_a_base_without_the_script_fails_and_the_branch_s_copy_does_not_run(self):
 		rig = self.rig(None)
 		sha = rig.commit("tools/dev/verify.sh", "#!/bin/sh\necho branch-copy-ran\n", "the first script")
