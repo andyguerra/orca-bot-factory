@@ -110,21 +110,30 @@ class NoScript(Exception):
 def _stored_history() -> Iterator[None]:
 	"""Every git this process starts in the block, gitleaks' own included, reads the commits as they are stored
 	(GHSA-6mwg-55mf-873w, GHSA-3prw-mgmj-c3h5). The scan and the push both run in it, so that the push sends what the scan read."""
-	with tempfile.TemporaryDirectory(prefix="factory-git-") as own:
-		# The path names no file.
-		env = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": str(Path(own) / "none")}
-		count = int(os.environ.get("GIT_CONFIG_COUNT") or 0)  # added after the settings the environment already holds
-		env |= {"GIT_CONFIG_COUNT": str(count + 1), f"GIT_CONFIG_KEY_{count}": "core.commitGraph", f"GIT_CONFIG_VALUE_{count}": "false"}
-		before = {name: os.environ.get(name) for name in env}
-		os.environ.update(env)
-		try:
-			yield
-		finally:
-			for name, value in before.items():
-				if value is None:
-					del os.environ[name]
-				else:
-					os.environ[name] = value
+	# The path can name no file, since this file is not a folder; it needs no temporary folder, whose failure is the scan's to report.
+	env = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": str(Path(__file__).resolve() / "none")}
+	count = int(os.environ.get("GIT_CONFIG_COUNT") or 0)  # added after the settings the environment already holds
+	env |= {"GIT_CONFIG_COUNT": str(count + 1), f"GIT_CONFIG_KEY_{count}": "core.commitGraph", f"GIT_CONFIG_VALUE_{count}": "false"}
+	before = {name: os.environ.get(name) for name in env}
+	os.environ.update(env)
+	try:
+		yield
+	finally:
+		for name, value in before.items():
+			if value is None:
+				del os.environ[name]
+			else:
+				os.environ[name] = value
+
+
+@contextlib.contextmanager
+def _temp_folder(prefix: str) -> Iterator[Path]:
+	"""A temporary folder of the scan's own. One that cannot be made, written or removed is a scanner error that says so (#262)."""
+	try:
+		with tempfile.TemporaryDirectory(prefix=prefix) as own:
+			yield Path(own)
+	except OSError as e:
+		raise ScannerError(f"could not use the gate's temporary folder ({e})") from e
 
 
 def _git_bytes(repo: Path, *args: str, stdin: bytes = b"", env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
@@ -151,16 +160,19 @@ def _findings(report: str, keys: tuple[str, ...]) -> tuple[set[tuple[str, ...]],
 def run_gitleaks(binary: str, gitdir: Path, log_opts: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
 	"""Gitleaks' scan of the commits `log_opts` names in `gitdir`, with the factory's settings, from a folder of the factory's.
 	Its JSON report is on stdout."""
-	with tempfile.TemporaryDirectory(prefix="factory-gitleaks-") as own:
-		config = Path(own) / "gitleaks.toml"
+	with _temp_folder("factory-gitleaks-") as own:
+		config = own / "gitleaks.toml"
 		config.write_text(f"[extend]\npath = '''{GITLEAKS_DEFAULTS.as_posix()}'''\n{GITLEAKS_EXEMPT}", encoding="utf-8")
 		# The source is the git directory and the working folder is the factory's: gitleaks always reads <source>/.gitleaksignore,
 		# so a source inside the checkout would read the branch's file (checked with gitleaks 8.30.1, GHSA-6mwg-55mf-873w).
 		# `--report-path -` writes the JSON report to stdout (checked with gitleaks 8.30.1, #66). `--platform=none` skips the links
 		# to findings, whose lookup logs an error for an ordinary remote such as user@host:path (checked with gitleaks 8.30.1).
-		return subprocess.run([binary, "git", f"--log-opts={' '.join(log_opts)}", f"--config={config}", "--ignore-gitleaks-allow",
-			"--redact", "--report-format", "json", "--report-path", "-", "--platform=none", "--no-banner", str(gitdir)], cwd=own, env=env,
-			capture_output=True, text=True, encoding="utf-8", errors="replace")
+		try:
+			return subprocess.run([binary, "git", f"--log-opts={' '.join(log_opts)}", f"--config={config}", "--ignore-gitleaks-allow",
+				"--redact", "--report-format", "json", "--report-path", "-", "--platform=none", "--no-banner", str(gitdir)], cwd=own, env=env,
+				capture_output=True, text=True, encoding="utf-8", errors="replace")
+		except OSError as e:
+			raise ScannerError(f"could not run gitleaks ({type(e).__name__}): delete {Path(binary).parent.as_posix()} and run `{gitleaks.SETUP}`") from e
 
 
 def _name_lines(paths: Iterable[bytes]) -> bytes:
@@ -226,8 +238,8 @@ def commit_texts(gitdir: Path, commits: str, own: Path) -> Path | None:
 def _hide_names(binary: str, found: set[tuple[str, ...]]) -> set[tuple[str, ...]]:
 	"""`found` with HIDDEN_NAME for each file whose path, as the log would print it, matches a rule itself."""
 	files = sorted({file for _, file, _ in found})
-	with tempfile.TemporaryDirectory(prefix="factory-names-") as own:
-		names = _text_repository(Path(own), ((b"%d" % i, [(NAME_TEXT.encode(), _name_lines([file.encode()]))]) for i, file in enumerate(files)))
+	with _temp_folder("factory-names-") as own:
+		names = _text_repository(own, ((b"%d" % i, [(NAME_TEXT.encode(), _name_lines([file.encode()]))]) for i, file in enumerate(files)))
 		if not names:
 			raise ScannerError("could not check the names of the files with a finding")
 		secret, _ = _scan(binary, names, (COMMIT_TEXTS,), COMMIT_TEXT_KEYS, decoded.copy_env(), "the copy of the files' names")
@@ -257,9 +269,9 @@ def scan_secrets(repo: Path, base: str, binary: str | None, commit: str = "HEAD"
 		return 2, [*lines, "scanner error: the git directory holds a .gitleaksignore file; remove it"]
 	try:
 		found, odd = _scan(binary, gitdir, (commits,), FACT_KEYS)
-		with tempfile.TemporaryDirectory(prefix="factory-decoded-") as own:
+		with _temp_folder("factory-decoded-") as own:
 			try:
-				copy = decoded.copy(gitdir, commits, Path(own))
+				copy = decoded.copy(gitdir, commits, own)
 			except (OSError, decoded.Failed) as e:
 				raise ScannerError(f"could not decode the branch's files ({e})") from e
 			if copy:
@@ -270,8 +282,8 @@ def scan_secrets(repo: Path, base: str, binary: str | None, commit: str = "HEAD"
 		if found:
 			found = _hide_names(binary, found)
 		else:
-			with tempfile.TemporaryDirectory(prefix="factory-commits-") as own:
-				texts = commit_texts(gitdir, commits, Path(own))
+			with _temp_folder("factory-commits-") as own:
+				texts = commit_texts(gitdir, commits, own)
 				if not texts:
 					raise ScannerError("could not read the text of the branch's commits")
 				found, odd = _scan(binary, texts, (COMMIT_TEXTS,), COMMIT_TEXT_KEYS, decoded.copy_env(), "the copy of the commits' texts")
@@ -293,10 +305,7 @@ def _scan(binary: str, gitdir: Path, commits: tuple[str, ...], keys: tuple[str, 
 	log_opts = [*GITLEAKS_LOG_OPTS, *commits]
 	if _git_bytes(gitdir, "log", "-n", "1", "--format=", *log_opts, env=env).returncode != 0:
 		raise ScannerError(f"git does not accept the log options for gitleaks in {where}")
-	try:
-		r = run_gitleaks(binary, gitdir, log_opts, env)
-	except OSError as e:
-		raise ScannerError(f"could not run gitleaks ({type(e).__name__}): delete {Path(binary).parent.as_posix()} and run `{gitleaks.SETUP}`") from e
+	r = run_gitleaks(binary, gitdir, log_opts, env)
 	# Gitleaks logs an ERR line when git reports a problem during the scan; the gate then stops, whatever gitleaks' exit code
 	# (checked with gitleaks 8.30.1, GHSA-gx6x-c6f5-p47q). Its stderr can quote anything git printed, so none of it is logged:
 	# the person runs git's part of the scan by hand, with the commits themselves left out.
@@ -338,9 +347,10 @@ def keep_fail_log(ctx: Context, log: Path) -> Path:
 	return kept
 
 
-def _stop_before_push(ctx: Context, sha: str, log: Path, why: str) -> None:
+def _stop_before_push(ctx: Context, sha: str, log: Path, why: str, result: str = "") -> None:
+	"""`result`: the run log's result, `fail:<why>` by default."""
 	kept = keep_fail_log(ctx, log)
-	runlog.append(ctx, "gate", sha, f"fail:{why}", "0", kept.as_posix())
+	runlog.append(ctx, "gate", sha, result or f"fail:{why}", "0", kept.as_posix())
 	print(f"GATE=fail:{why} (not pushed) LOG={kept.as_posix()}")
 	_tail(log)
 
@@ -392,10 +402,12 @@ def scan_and_push(ctx: Context, repo: Path, base: str, branch: str, sha: str, lo
 	if branch in ("", "HEAD"):
 		raise Die("no branch is checked out: nothing pushed")
 	log = log or _new_log(ctx, sha)
-	found, facts = scan_secrets(repo, base, gitleaks.find(ctx), sha)
+	binary = gitleaks.find(ctx)
+	found, facts = scan_secrets(repo, base, binary, sha)
 	log.write_text("\n".join(facts) + "\n", encoding="utf-8", newline="\n")
 	if found:
-		_stop_before_push(ctx, sha, log, "secret" if found == 1 else "scanner")
+		# A clone where setup has not run is no incident for the digest and the Improver to count (#262).
+		_stop_before_push(ctx, sha, log, "secret" if found == 1 else "scanner", "" if binary else "not-set-up")
 		return None
 	pushed = host.git(repo, "push", "-q", "--no-follow-tags", "--no-recurse-submodules", "origin", f"{sha}:refs/heads/{branch}")
 	if pushed.returncode != 0:
