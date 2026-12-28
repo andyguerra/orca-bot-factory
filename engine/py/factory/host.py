@@ -63,6 +63,18 @@ def find_orca() -> str:
 	return "/Applications/Orca.app/Contents/Resources/bin/orca"
 
 
+def orca_data_dir() -> Path:
+	"""Orca's data folder, by the rule of getDefaultUserDataPath in src/cli/runtime/profile/metadata.ts
+	(github.com/stablyai/orca)."""
+	if os.environ.get("ORCA_USER_DATA_PATH"):
+		return Path(os.environ["ORCA_USER_DATA_PATH"])
+	if WINDOWS:
+		return Path(os.environ["APPDATA"]) / "orca"
+	if sys.platform == "darwin":
+		return Path.home() / "Library" / "Application Support" / "orca"
+	return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "orca"
+
+
 def orca_program(exe: str) -> str:
 	"""The program to start for the Orca command `exe`. On Windows a batch file stands for the .exe of the same name beside
 	it, where Orca installs one (config/electron-builder.config.cjs in github.com/stablyai/orca), and without one it is
@@ -150,12 +162,12 @@ def wait_for_exit_of_parent(pid: int) -> None:
 			threading.Event().wait(0.5)  # not time.sleep, which a test may have replaced
 
 
-def write_atomic(path: Path, text: str) -> None:
+def write_atomic(path: Path, text: str | bytes) -> None:
 	"""Write a whole file so a reader never sees half of it: a temporary file, then a rename over the old one. Windows refuses
 	the rename while another process (a virus scanner, an indexer) has the old file open: try again for up to 2 seconds. The
 	longest refusal measured was 36 ms (#105)."""
 	tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
-	tmp.write_text(text, encoding="utf-8", newline="\n")
+	tmp.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
 	deadline = time.monotonic() + 2
 	while True:
 		try:

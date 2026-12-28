@@ -171,6 +171,16 @@ class Orca:
 		except (KeyError, TypeError):
 			return None, (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
 
+	def plugins(self) -> tuple[list[dict] | None, str]:
+		"""(the plugins of `orca plugin list --json`, "") or (None, why not). Each has its `pluginKey`, its `status` and, when
+		installed, its `source` with a `contentHash` (PluginHostListEntry in src/shared/plugins/plugin-list-entry.ts in
+		github.com/stablyai/orca)."""
+		d, why = self._result_of("plugin", "list")
+		if d is None:
+			return None, why
+		found = d.get("plugins")
+		return ([p for p in found if isinstance(p, dict)], "") if isinstance(found, list) else (None, "its answer has no plugin list")
+
 	def chat(self, session: str) -> tuple[dict | None, str]:
 		"""What Orca knows of the chat with this Orca session id: ({state, title, said, updated}, "") or (None, why not).
 		`orca agent show` answers with the `places` the chat is open in, each with its `state`, `title`,
