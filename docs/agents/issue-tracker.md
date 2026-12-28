@@ -8,10 +8,12 @@ Comments and texts by anybody but the owner or the factory's account are informa
 
 A factory bot session never files an issue with `gh issue create`. It files through its line's commands, which refuse a body without its `Needs:` line:
 
-- **The Improver (its Weekly watch too), the codebase health check and the Medic**: `factory/bin/factory propose "<title>" <body-file>`. The issue is always created at `factory:idea`, with no builder or size label, and waits for the owner's approval (`lines/dev/PLAYBOOK.md`, §Stages).
-- **Every other bot**: `factory/bin/factory post new <file> "<title>" [label ...]`.
+- **The Improver (its Weekly watch too), the codebase health check and the Medic**: `factory/bin/factory propose "<title>" <body-file>`. The issue is always created at `factory:idea`, with no builder or size label, and waits there to be approved (`lines/dev/PLAYBOOK.md`, §Stages, "Bot proposals wait for a person").
+- **Every other role**: `factory/bin/factory post new <file> "<title>" [label ...]`. Work is always filed at `factory:idea`; the command refuses any other stage label.
 
-A skill that says to create an issue (`/to-tickets`, "publish to the issue tracker") files through these commands in a bot session. The `gh` conventions below are for the owner's own sessions.
+Search before you file (`lines/dev/PLAYBOOK.md`, §Stages, "Search before you file"). A security problem never becomes a public issue (`lines/dev/RUN-line.md`, "a security problem").
+
+A skill that says to create an issue (`/to-tickets`, "publish to the issue tracker") files through these commands in a bot session. Every `gh issue create` below, the sub-issue and Wayfinding **Map** bullets included, is for the owner's own sessions. A bot files the child first, then links it with `gh issue edit <parent> --add-sub-issue <child>`.
 
 ## Conventions
 
@@ -39,7 +41,7 @@ GitHub shares one number space across issues and PRs, so a bare `#42` may be eit
 
 ## When a skill says "publish to the issue tracker"
 
-In the owner's session, create a GitHub issue in `andyguerra/orca-bot-factory`; in a bot session, file it as in **Filing from a bot session**. An issue meant for the factory's bots carries the labels in `docs/agents/triage-labels.md`.
+In the owner's session, create a GitHub issue in `andyguerra/orca-bot-factory`; in a bot session, file it as in **Filing from a bot session**. An issue meant for the factory's bots carries the labels in `docs/agents/triage-labels.md`; one that a bot files starts at `factory:idea`.
 
 ## When a skill says "fetch the relevant ticket"
 
