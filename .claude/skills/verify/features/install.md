@@ -11,7 +11,7 @@
 
 ## How to get to it (user POV)
 
-- An owner runs `install.sh [--line dev] <repo>`; after a merge here, `sh install.sh --force .` refreshes this repo's own `factory/`.
+- An owner runs `install.sh [--line dev] <repo>`; after a merge here, `sh install.sh --force .` refreshes this repo's own `factory/`. `--force` also replaces `factory/stations.tsv`, so put this install's copy back with `git checkout -- factory/stations.tsv` before committing.
 
 ## Driving it with verify.sh
 
