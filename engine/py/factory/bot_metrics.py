@@ -20,7 +20,8 @@ from .orca import Orca
 PLUGIN = "ngoclinh93qt.bot-metrics"
 SWITCHED_ON = ("running", "idle", "restarting")  # the others: pending (not approved), disabled, errored, invalid
 RUNNER = Path(__file__).with_name("bot_metrics.mjs")
-REFRESH_TIMEOUT = 90  # seconds, under a bot's 2 minutes per command; a first scan of 1 GB of transcripts took 7
+REFRESH_TIMEOUT = 75  # seconds: with Orca's 30, under a bot's 2 minutes per command; a first scan of 1 GB of transcripts took 7
+SUMMARY = "summary.json"
 MAX_STATIONS, MAX_IDEAS = 20, 8  # keep the output under 40 lines
 
 
@@ -54,26 +55,32 @@ def refresh(main: Path, state: Path, timeout: float) -> None:
 	node = shutil.which("node")
 	if not node:
 		raise Die("bot-metrics: Node.js is not on PATH, and the plugin's code needs it")
-	before = _files(state)
+	try:
+		before = _files(state)
+	except OSError as e:
+		raise Die(f"bot-metrics: cannot read the plugin's files in {state}: {e}") from e
 	hidden = {"creationflags": subprocess.CREATE_NO_WINDOW} if host.WINDOWS else {}
-	why = "the refresh was stopped"
-	done = False
 	try:
 		p = subprocess.run([node, str(RUNNER), str(main)], stdin=subprocess.DEVNULL, capture_output=True, text=True,
 			encoding="utf-8", errors="replace", timeout=timeout, **hidden)
-		done = p.returncode == 0
+		if p.returncode == 0:
+			return
 		why = f"the refresh failed: {_line(p.stderr, 300) or f'exit code {p.returncode}'}"
 	except subprocess.TimeoutExpired:
 		why = f"the refresh took more than {timeout:g} seconds"
-	finally:
-		if not done:
-			_put_back(state, before)
-	if not done:
-		raise Die(f"bot-metrics: {why}")
+	except OSError as e:
+		why = f"could not start {node}: {e}"
+	try:
+		_put_back(state, before)
+	except OSError as e:
+		why += f"; and could not put back the plugin's files: {e}"
+	raise Die(f"bot-metrics: {why}")
 
 
 def _files(state: Path) -> dict[Path, bytes]:
-	return {f: f.read_bytes() for f in state.iterdir() if f.is_file()} if state.is_dir() else {}
+	"""The plugin's files but summary.json: that one is written whole, after a full scan, so a change to it during a failed
+	run is most likely the open panel's own refresh, and must stay."""
+	return {f: f.read_bytes() for f in state.iterdir() if f.is_file() and f.name != SUMMARY} if state.is_dir() else {}
 
 
 def _put_back(state: Path, before: dict[Path, bytes]) -> None:
@@ -136,7 +143,7 @@ def run(orca: Orca, args: list[str], home: Path, data: Path, timeout: float = RE
 		raise Usage("bot-metrics")
 	main = plugin_main(orca, data)
 	state = home / ".orca" / "state" / "bot-metrics"
-	file = state / "summary.json"
+	file = state / SUMMARY
 	try:
 		old = _made(_read(file))
 	except (OSError, ValueError, KeyError):  # none yet, or one that says nothing about its age

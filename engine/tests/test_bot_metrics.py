@@ -15,10 +15,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from factory import bot_metrics
+from factory import bot_metrics, cli
 from factory.errors import Die
 from factory.orca import Orca
-from factorytest import TempRepo
 
 INSTALLED, OLDER = "1" * 64, "f" * 64  # by name and by date (see setUp) the older one looks like the newest
 RUN_MAIN = "import runpy, sys\nrunpy.run_path(sys.argv[1])\n"  # in place of bot_metrics.mjs: run the plugin's main file
@@ -65,14 +64,10 @@ class Case(unittest.TestCase):
 		(self.plugin / content / "orca-plugin.json").write_text(json.dumps({"main": main}), encoding="utf-8")
 		(self.plugin / content / main).write_text(code, encoding="utf-8")
 
-	def run_command(self, orca: Orca | None = None, timeout: float = 30) -> str:
+	def run_command(self) -> str:
 		out = io.StringIO()
 		with contextlib.redirect_stdout(out):
-			try:
-				self.assertEqual(bot_metrics.run(orca or FakePlugins(listed()), [], self.home, self.data, timeout), 0)
-			except Die:
-				self.assertEqual(out.getvalue(), "", "a refusal printed something")
-				raise
+			self.assertEqual(bot_metrics.run(FakePlugins(listed()), [], self.home, self.data), 0)
 		return out.getvalue()
 
 
@@ -93,10 +88,13 @@ class BotMetricsTest(Case):
 			f"state = pathlib.Path({str(self.state)!r})\n(state / 'summary.json').write_text(json.dumps(d))\n{then}\n")
 
 	def refused(self, reason: str, orca: Orca | None = None, timeout: float = 30) -> None:
-		"""The command refuses in one line that says `reason`; cli.main turns a Die into that line and exit 1."""
-		with self.assertRaisesRegex(Die, reason) as e:
-			self.run_command(orca, timeout)
-		self.assertNotIn("\n", str(e.exception))
+		"""`factory bot-metrics` exits 1, says `reason` in one line and prints nothing else."""
+		out, err = io.StringIO(), io.StringIO()
+		command = {"bot-metrics": lambda args: bot_metrics.run(orca or FakePlugins(listed()), args, self.home, self.data, timeout)}
+		with mock.patch.dict(cli.COMMANDS, command), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+			self.assertEqual(cli.main(["bot-metrics"]), 1)
+		self.assertEqual(out.getvalue(), "")
+		self.assertRegex(err.getvalue(), rf"\Afactory: bot-metrics: .*{reason}.*\n\Z")
 
 	def test_refreshes_then_prints_the_new_numbers(self):
 		self.summary.write_text(json.dumps(OLD), encoding="utf-8")
@@ -138,12 +136,6 @@ class BotMetricsTest(Case):
 		orca.run = mock.Mock(side_effect=subprocess.TimeoutExpired("orca", 30))
 		self.refused("Orca did not list its plugins", orca)
 
-	def test_a_refusal_is_one_line_and_exit_1(self):
-		with TempRepo() as repo:
-			p = repo.run_factory("bot-metrics")  # its Orca is a fake that knows no plugins
-		self.assertEqual((p.returncode, p.stdout), (1, b""))
-		self.assertRegex(p.stderr.decode().strip(), r"\Afactory: bot-metrics: Orca did not list its plugins: .*\Z")
-
 	def test_a_failed_refresh_prints_no_old_number_and_leaves_the_plugins_files(self):
 		files = {"summary.json": json.dumps(OLD).encode(), "cache-v9.json": b'{"v": 9}'}
 		half_done = "(state / 'cache-v9.json').unlink(); (state / 'cache-v10.json').write_text('new')"
@@ -151,9 +143,15 @@ class BotMetricsTest(Case):
 			with self.subTest(reason):
 				for name, data in files.items():
 					(self.state / name).write_bytes(data)
-				self.worker(numbers(), f"{half_done}; {end}")
+				self.worker(OLD, f"{half_done}; {end}")
 				self.refused(reason, timeout=2)
 				self.assertEqual({f.name: f.read_bytes() for f in self.state.iterdir()}, files)
+
+	def test_a_failed_refresh_keeps_the_numbers_the_open_panel_wrote_meanwhile(self):
+		self.summary.write_text(json.dumps(OLD), encoding="utf-8")
+		self.worker(numbers(generatedAt=2000), "sys.exit('broke')")
+		self.refused("broke")
+		self.assertEqual(json.loads(self.summary.read_text(encoding="utf-8"))["generatedAt"], 2000)
 
 	def test_refuses_without_node(self):
 		with mock.patch.object(bot_metrics.shutil, "which", return_value=None):
@@ -188,7 +186,7 @@ def node_runs_typescript() -> bool:
 @unittest.skipUnless(node_runs_typescript(), "needs Node 22.18, 23.6 or later")
 class RealNodeTest(Case):
 	WORKER = """import type { Api } from 'orca/worker'
-import { write } from './store'
+import { write } from './store.js'
 export default function activate(orca: Api): void {
   orca.commands.register('x', async () => '')
   orca.panels.handle('canvas.get', async ({ refresh }: { refresh: boolean }) => {
@@ -199,15 +197,19 @@ export default function activate(orca: Api): void {
 }
 """
 	STORE = """import * as fs from 'node:fs'
+import { made } from './numbers'
 export const write = (file: string, ok: boolean): void => {
   if (!ok) throw new Error('not a refresh')
-  fs.writeFileSync(file, JSON.stringify({ ...NUMBERS, generatedAt: Date.now() }))
+  fs.writeFileSync(file, JSON.stringify(made(Date.now())))
 }
 """
 
 	def test_runs_a_typescript_worker_and_waits_for_its_scan(self):
 		self.install(INSTALLED, "worker.ts", self.WORKER.replace("FILE", json.dumps(str(self.summary))))
-		(self.plugin / INSTALLED / "store.ts").write_text(self.STORE.replace("NUMBERS", json.dumps(numbers())), encoding="utf-8")
+		(self.plugin / INSTALLED / "store.ts").write_text(self.STORE, encoding="utf-8")
+		(self.plugin / INSTALLED / "numbers").mkdir()
+		(self.plugin / INSTALLED / "numbers" / "index.ts").write_text(
+			f"export const made = (generatedAt: number) => ({{ ...{json.dumps(numbers())}, generatedAt }})\n", encoding="utf-8")
 		self.assertIn("Total: 5,000,000 tokens", self.run_command())
 
 	def test_says_why_the_worker_failed(self):

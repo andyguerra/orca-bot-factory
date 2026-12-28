@@ -14,7 +14,7 @@ async function refresh(main) {
   nodeModule.registerHooks({
     resolve(specifier, context, next) {
       if (/^\.\.?\//.test(specifier))
-        for (const name of [`${specifier}.ts`, specifier.replace(/\.js$/, '.ts'), `${specifier}/index.ts`]) {
+        for (const name of [specifier.replace(/(\.js)?$/, '.ts'), `${specifier}/index.ts`]) {
           const url = new URL(name, context.parentURL)
           if (existsSync(fileURLToPath(url))) return next(url.href, context)
         }
