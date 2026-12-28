@@ -7,7 +7,7 @@ import sys
 from factory import workspace
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import Change, Forge, Priority, Tracker, Unverified, branch_item, change_queue_key
+from factory.ports import Change, Forge, Priority, Tracker, Unverified, change_queue_key, item_of
 
 from . import mouse, ws
 
@@ -32,7 +32,7 @@ def in_queue_order(tracker: Tracker, changes: list[Change]) -> list[Change]:
 	except Unverified as e:
 		print(f"factory: {e}", file=sys.stderr)
 		priority = {}
-	return sorted(changes, key=lambda c: change_queue_key(c, priority.get(branch_item(c.branch) or c.item, Priority.NORMAL)))
+	return sorted(changes, key=lambda c: change_queue_key(c, priority.get(item_of(c), Priority.NORMAL)))
 
 
 def pick(ctx: Context, tracker: Tracker, forge: Forge, stage: str, size: str = "") -> Change | None:
@@ -57,5 +57,5 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 		return 1
 	print(found.id, flush=True)
 	if workspace.station_of(ctx.repo_root.name) == _STATION.get(args[0]):  # any other run only looks at the queue
-		ws.show(ctx, tracker, forge, args[0], found.item or "", found.id)
+		ws.show(ctx, tracker, forge, args[0], item_of(found) or "", found.id)
 	return 0

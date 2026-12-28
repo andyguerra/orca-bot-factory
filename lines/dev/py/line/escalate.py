@@ -3,6 +3,7 @@
 With a PR: the PR goes to rework with the flag builder:opus, and Opus carries on from that branch.
 No PR yet (the gate failed on new work): a branch with commits gets a rework PR for Opus; an empty branch sends the item back to ready for Opus.
 That branch is scanned and pushed as the gate does it; when the scan stops it, the command fails and changes nothing.
+The branch, the PR's or the checked-out one, must name the item; else the command fails and changes nothing (#193).
 Already opus: there is no higher tier; the command fails so the caller moves it to needs-human.
 """
 from __future__ import annotations
@@ -12,7 +13,7 @@ from pathlib import Path
 from factory import host, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import Forge, ItemId, Tracker, branch_item
+from factory.ports import ChangeId, Forge, ItemId, Tracker, Unverified, branch_item
 
 from . import gate, worktree
 from . import lane as lanes
@@ -44,15 +45,21 @@ def _change_for_branch(ctx: Context, forge: Forge, repo: Path, title: str, item:
 def escalate(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, why: str, pr: str = "", repo: Path | None = None) -> str:
 	"""Hand the item to Opus. Returns the id of the change Opus continues on, "" when there is none (the item goes back to ready)."""
 	item = tracker.get(ItemId(item_id))
-	if not pr:
+	if pr:
+		try:
+			branch, where = forge.get(ChangeId(pr)).branch, f"PR #{pr}'s branch"
+		except Unverified as e:
+			raise Die(f"could not read PR #{pr}: {e}. Nothing changed, run again later.") from e
+	else:
 		try:
 			repo = repo or worktree.top()
 		except Die:  # no checkout to look at: nothing to push, the item goes back to ready
 			repo = None
-		branch = worktree.branch(repo) if repo else ""
-		named = branch_item(branch)
-		if named and named != item.id:  # a PR for this item from that branch would close the item the branch names
-			raise Die(f"the checked-out branch {branch} names item {named}, not {item.id}: no PR opened, nothing changed")
+		branch, where = worktree.branch(repo) if repo else "", "the checked-out branch"
+	named = branch_item(branch)
+	no_work = not pr and branch in ("", worktree.base(ctx))  # no branch of work to continue: the item goes back to ready
+	if named != item.id and not no_work:  # the PR would close the item the branch names, or be refused by ship
+		raise Die(f"{where} {branch} names {f'item {named}' if named else 'no item'}, not {item.id}: no PR opened, nothing changed")
 	lane = lanes.lane_of(item.flags)
 	if lane != "sonnet":
 		raise Die(f"issue {item.id} is already builder:{lane}, no higher tier")
