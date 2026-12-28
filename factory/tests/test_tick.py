@@ -10,13 +10,14 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from factory import cli, host, lease, setup_bots, stations, tick
+from factory import cli, host, lease, script_station, setup_bots, stations, tick
 from factory.orca import Orca
 from factorytest import TempRepo
 from fakes import FakeOrca
@@ -59,14 +60,15 @@ class Rig:
 		self.fable = self.codex = False  # out of limit
 		self.machine_slots = 99          # how many more runs the machine lets start
 		self.prechecks: list[list[str]] = []
+		self.report = ""                 # what pre-yes.sh prints
 		self.table()
 
 	def table(self, *rows: str) -> None:
 		self.table_path.write_text(HEADER + "".join(r.replace("|", "\t") + "\n" for r in rows), encoding="utf-8", newline="\n")
 
-	def _precheck(self, words: list[str]) -> bool:
+	def _precheck(self, words: list[str]) -> str | None:
 		self.prechecks.append(words)
-		return words[0] == "pre-yes.sh"
+		return self.report if words[0] == "pre-yes.sh" else None
 
 	def _machine_slot(self) -> bool:
 		if self.machine_slots <= 0:
@@ -77,11 +79,15 @@ class Rig:
 	def deps(self, when: str, **over) -> tick.Deps:
 		d = tick.Deps(orca=self.orca, now=at(when), table=self.table_path, precheck=self._precheck,
 			machine_slot=self._machine_slot, fable_limited=lambda: self.fable, codex_limited=lambda: self.codex,
-			monotonic=lambda: 0.0)
+			start_script=lambda tok, minutes, words: script_station.start(self.ctx, tok, minutes, words), monotonic=lambda: 0.0)
 		return dataclasses.replace(d, **over)
 
 	def tick(self, when: str, seed: bool = False, **over) -> int:
 		return tick.Tick(self.ctx, self.deps(when, **over)).run(seed=seed)
+
+	def ticks(self, first: str, last: str, minutes: int = 5) -> None:
+		for now in range(at(first), at(last) + 1, minutes * 60):
+			tick.Tick(self.ctx, self.deps(first, now=now)).run()
 
 	# --- the state folder, as a test reads and sets it ---
 	def setslot(self, key: str, when: str) -> None:
@@ -160,7 +166,7 @@ class DispatchTest(TickCase):
 		got = lease.read(r.state, "qa")
 		self.assertEqual(("auto-1", "codex"), (got["automation_id"], got["model"]))
 		self.assertEqual(1, len(r.runs("dispatched")))
-		self.assertEqual("codex gpt-x auto-1", r.runs("dispatched")[0]["note"])
+		self.assertEqual("codex gpt-x auto-1 effort=high", r.runs("dispatched")[0]["note"])
 		(r.N / "qa.lease").unlink()
 		r.tick("2026-11-30 10:08")
 		self.assertEqual(1, r.creates())
@@ -299,7 +305,7 @@ class LeaseTest(TickCase):
 		r.table("bs|Dinesh|Build|opus:opus|high|15,45 * * * *|10|pre-yes.sh|builder-sonnet|-")
 		r.setslot("bs", "2026-12-15 16:15")
 		self.started("bs", "2026-12-15 16:15")
-		for now, idle in (("16:25", None), ("16:30", "16:26"), ("16:34", "16:26"), ("16:40", None), ("17:05", "16:43")):
+		for now, idle in (("16:25", None), ("16:30", "16:26"), ("16:34", "16:26"), ("16:40", None), ("16:55", "16:43"), ("17:05", "16:43")):
 			r.orca.idle_since = {("Dinesh", "chat-1"): at(f"2026-12-15 {idle}")} if idle else {}
 			r.tick(f"2026-12-15 {now}")
 		self.assertIn(("chat", "Dinesh", "chat-1"), r.orca.events)
@@ -459,6 +465,7 @@ class LeaseTest(TickCase):
 		r.setslot("qa", "2026-11-30 09:45")
 		r.tick("2026-11-30 10:00")
 		lease.start(r.state, lease.Token("qa", at("2026-11-30 10:00")))
+		r.ticks("2026-11-30 10:15", "2026-11-30 12:00", minutes=15)
 		r.tick("2026-11-30 12:05")
 		self.assertEqual((1, 2), (len(r.runs("lease-ttl")), r.creates()))
 		self.assertFalse(lease.done(r.state, lease.Token("qa", at("2026-11-30 10:00"))))
@@ -480,6 +487,98 @@ class LeaseTest(TickCase):
 		self.assertFalse(lease.done(r.state, lease.Token("rv", at("2026-11-30 10:00"))))
 		r.tick("2026-11-30 10:20")
 		self.assertEqual(2, r.creates())
+
+
+class ComputerOffTest(TickCase):
+	"""#228: the computer is off from 09:20 to 10:00 the next day."""
+
+	def setUp(self):
+		super().setUp()
+		self.r.table(QA)
+		self.r.orca.listing = {"result": {"automations": [{"id": "auto-old"}]}}
+
+	def off(self, started: bool = True) -> None:
+		r = self.r
+		r.lease("qa", "2026-11-30 09:10", "codex")
+		if started:
+			lease.start(r.state, lease.Token("qa", at("2026-11-30 09:10")), session="chat-1")
+			r.orca.idle_since = {("Big Head", "chat-1"): at("2026-11-30 09:20")}
+		r.ticks("2026-11-30 09:10", "2026-11-30 09:20")
+
+	def assert_kept(self) -> None:
+		self.assertEqual((True, 0, []), (self.r.has_lease("qa"), self.r.creates(), self.r.runs()))
+
+	def test_a_run_that_comes_back_between_the_first_and_the_second_tick_keeps_its_lease(self):
+		r = self.r
+		self.off()
+		r.tick("2026-12-01 10:00")
+		self.assert_kept()
+		r.orca.idle_since = {}
+		r.ticks("2026-12-01 10:05", "2026-12-01 12:00")
+		self.assert_kept()
+
+	def test_a_run_that_stays_away_with_its_chat_over_is_released_45_minutes_after_the_return(self):
+		r = self.r
+		self.off()
+		r.ticks("2026-12-01 10:00", "2026-12-01 10:45")
+		self.assert_kept()
+		r.tick("2026-12-01 10:50")
+		self.assertEqual((1, 1), (len(r.runs("lease-ended")), r.creates()))
+
+	def test_a_run_that_stays_away_without_an_answer_is_released_at_its_limit_from_the_return(self):
+		r = self.r
+		self.off()
+		r.orca.idle_since = {}
+		r.ticks("2026-12-01 10:00", "2026-12-01 12:00")
+		self.assert_kept()
+		r.tick("2026-12-01 12:01")
+		self.assertEqual((1, 1), (len(r.runs("lease-ttl")), r.creates()))
+
+	def test_a_run_not_started_yet_gets_its_15_minutes_again(self):
+		r = self.r
+		self.off(started=False)
+		r.ticks("2026-12-01 10:00", "2026-12-01 10:15")
+		self.assert_kept()
+		r.tick("2026-12-01 10:16")
+		self.assertEqual((1, 1), (len(r.runs("lease-unstarted")), r.creates()))
+
+	def test_a_run_orca_skipped_is_released_5_minutes_after_the_return(self):
+		r = self.r
+		r.orca.listing = {"result": {"automations": [{"id": "auto-old", "lastRunAt": "2026-11-30T02:11:00Z"}]}}
+		self.off(started=False)
+		r.orca.runs["auto-old"] = ("skipped_unavailable", "botPaused")
+		r.ticks("2026-12-01 10:00", "2026-12-01 10:05")
+		self.assert_kept()
+		r.tick("2026-12-01 10:06")
+		self.assertEqual(1, len(r.runs("lease-skipped")))
+
+	def test_a_pause_of_a_day_is_not_the_computer_being_off(self):
+		r = self.r
+		self.off()
+		(r.N / "paused").touch()
+		r.ticks("2026-11-30 09:25", "2026-12-01 09:55", minutes=15)
+		(r.N / "paused").unlink()
+		r.tick("2026-12-01 10:00")
+		self.assertEqual(1, len(r.runs("lease-ttl")))
+
+	def test_a_tick_that_cannot_read_the_station_table_still_beats(self):
+		r = self.r
+		self.off()
+		for now in range(at("2026-11-30 09:35"), at("2026-11-30 12:00"), 900):
+			r.tick("2026-11-30 09:35", now=now, table=r.repo.tmp / "missing.tsv")
+		r.tick("2026-11-30 12:00")
+		self.assertEqual(1, len(r.runs("lease-ttl")))
+
+	def test_a_heartbeat_that_cannot_be_written_is_logged_and_the_tick_goes_on(self):
+		r = self.r
+		(r.N / "awake").mkdir()
+		self.assertEqual(1, r.tick("2026-11-30 10:03"))
+		self.assertEqual(1, r.creates())
+		self.assertIn("awake", r.error_log())
+
+	def test_seed_does_not_beat(self):
+		self.r.tick("2026-11-30 10:03", seed=True)
+		self.assertFalse((self.r.N / "awake").exists())
 
 
 class QueueTest(TickCase):
@@ -620,7 +719,7 @@ class AlarmTest(TickCase):
 		def precheck(words):
 			if words[0] == "boom.sh":
 				raise RuntimeError("bash is gone")
-			return True
+			return ""
 		self.assertEqual(0, r.tick("2026-11-30 10:01", precheck=precheck))
 		self.assertEqual(1, r.creates())
 		self.assertIn("station a: error RuntimeError: bash is gone", r.error_log())
@@ -675,15 +774,21 @@ class AlarmTest(TickCase):
 
 
 	def test_a_factory_command_precheck_runs_in_this_process_and_prints_nothing(self):
-		"""`factory <command>` in the precheck column: its exit code decides, its output is not the tick's"""
+		"""`factory <command>` in the precheck column: its exit code decides, its output is handed back (#155), not printed"""
 		def main(argv):
 			print("oldest PR: 7")
 			return 0 if argv == ["next-pr", "qa"] else 1
 		out = io.StringIO()
 		with mock.patch("factory.cli.main", side_effect=main), contextlib.redirect_stdout(out):
-			self.assertTrue(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "qa"]))
-			self.assertFalse(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "review"]))
+			self.assertEqual("oldest PR: 7\n", tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "qa"]))
+			self.assertIsNone(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "review"]))
 		self.assertEqual("", out.getvalue())
+
+	def test_a_script_precheck_hands_back_what_it_prints(self):
+		with tempfile.TemporaryDirectory() as d:
+			Path(d, "pre.sh").write_text('echo rework; exit "$1"\n', encoding="utf-8", newline="\n")
+			self.assertEqual("rework\n", tick.run_precheck(Path(d), ["pre.sh", "0"]))
+			self.assertIsNone(tick.run_precheck(Path(d), ["pre.sh", "1"]))
 
 
 class SeedTest(TickCase):
@@ -808,6 +913,7 @@ class WrapperTest(unittest.TestCase):
 		with TempRepo() as r:
 			table = r.tmp / "stations.tsv"
 			table.write_text(HEADER, encoding="utf-8")
+			r.install_code()
 			line = setup_bots.precheck_command(str(r.factory / "bin"))
 			env = {"TICK_NOW": str(at("2026-11-30 10:01")), "FACTORY_STATIONS": str(table)}
 			self.assertEqual(1, run_shell(line, env))
@@ -826,6 +932,43 @@ class WrapperTest(unittest.TestCase):
 				self.assertIn(b"tick failed", p.stderr)
 				codes.append(p.returncode)
 			self.assertEqual([0, 1, 1, 0], codes)
+
+
+class EffortTest(TickCase):
+	"""#155: the effort cell `medium,rework:high` picks the run's effort by the word its precheck prints."""
+	BUILD = "b|Dinesh|Build|opus:opus|{}|*/10 * * * *|10|{}|builder-opus|-"
+
+	def effort(self, cell: str, report: str, precheck: str = "pre-yes.sh opus") -> str:
+		r = self.r
+		r.reset()
+		r.table(self.BUILD.format(cell, precheck))
+		r.report = report
+		r.tick("2026-11-30 10:01")
+		self.assertEqual(1, r.creates())
+		return r.created(1)["effort"]
+
+	def test_rework_gets_the_rework_effort(self):
+		self.assertEqual("high", self.effort("medium,rework:high", "rework\n"))
+
+	def test_new_work_gets_the_first_value(self):
+		self.assertEqual("medium", self.effort("medium,rework:high", "new\n"))
+
+	def test_the_word_inside_a_longer_line_is_not_a_report(self):
+		self.assertEqual("medium", self.effort("medium,rework:high", "#12 rework login\n"))
+
+	def test_a_precheck_that_reports_nothing_gets_the_first_value(self):
+		self.assertEqual("medium", self.effort("medium,rework:high", ""))
+		self.assertEqual("medium", self.effort("medium,rework:high", "", precheck="-"))
+
+	def test_a_plain_value_is_one_effort_for_every_run(self):
+		self.assertEqual("high", self.effort("high", "rework\n"))
+		self.assertEqual("high", self.effort("high", "new\n"))
+		self.assertEqual("high", self.effort("high", ""))
+
+	def test_the_dispatched_line_shows_the_effort_used(self):
+		self.effort("medium,rework:high", "rework\n")
+		self.assertEqual("opus opus auto-1 effort=high", self.r.runs("dispatched")[0]["note"])
+
 
 if __name__ == "__main__":
 	unittest.main()

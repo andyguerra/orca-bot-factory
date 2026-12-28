@@ -1,11 +1,13 @@
 """open-pr <item>: opens the PR (or sends an existing PR back to review, its description rewritten). Requires a green gate on HEAD.
 
-The builder writes a reader summary to <state folder>/summary-<item>.md before calling it, with its `Needs:` line (needs.py).
+The builder writes a reader summary to <state folder>/summary-<item>.md before calling it, with its `Needs:` line (needs.py)
+and its `Checked:` line: what a fresh helper found in the diff and what was done about it (#234).
 Prints PR=<id>.
 """
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from factory import runlog
 from factory.context import Context
@@ -13,10 +15,12 @@ from factory.errors import Die, Usage
 from factory.ports import CheckState, Forge, ItemId, Tracker, branch_item
 
 from . import lane as lanes
-from . import needs, worktree, ws
+from . import changelog, needs, worktree, ws
 
 # A closing word and the issue numbers after it: GitHub also closes the later ones of a comma list ("fixes #3, #13").
 CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s*(#\d+(?:\s*,\s*#\d+)*)", re.IGNORECASE)
+CHECKED_FORMAT = "Checked: <what the helper found> → <what was done>"
+CHECKED = re.compile(r"^Checked: (?:(?:no helper \(\S.*\), read it myself: )?nothing found\b|[^\s→].* → \S)", re.M)
 
 
 def _summary(ctx: Context, item: str) -> str:
@@ -26,6 +30,9 @@ def _summary(ctx: Context, item: str) -> str:
 	except OSError:
 		text = ""
 	needs.require(text, str(path))
+	if not CHECKED.search(text):
+		raise Die(f"{path} has no `{CHECKED_FORMAT}` line (or `Checked: nothing found`; when the helper failed, "
+			"`Checked: no helper (<why>), read it myself: <what you found> → <what was done>`): PLAYBOOK §Builder step 7a. Nothing written.")
 	others = [n for n in dict.fromkeys(re.findall(r"\d+", " ".join(CLOSING.findall(text)))) if n != item]
 	if others:  # ship asks GitHub for the real list; refusing here spares a review and QA round
 		raise Die(f"{path} has a closing word before {', '.join('#' + n for n in others)}, which GitHub would close with item {item} "
@@ -33,8 +40,9 @@ def _summary(ctx: Context, item: str) -> str:
 	return text
 
 
-def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, branch: str, sha: str) -> str:
-	"""Open the change for `branch`, whose HEAD is `sha` (or take the one already open), and move it and its item to review."""
+def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Path, branch: str, sha: str) -> str:
+	"""Open the change for `branch`, whose HEAD is `sha` in the checkout `repo` (or take the one already open), and move it
+	and its item to review."""
 	if forge.check(sha) != CheckState.SUCCESS:
 		raise Die(f"gate not green on {sha}; run factory gate")
 	if branch_item(branch) != item_id:  # claim names the branch; opening it for another item would close that item on merge
@@ -42,6 +50,9 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, branch: 
 	item = tracker.get(ItemId(item_id))
 	lane = lanes.lane_of(item.flags)
 	summary = _summary(ctx, item.id)
+	why = changelog.missing(repo, f"origin/{worktree.base(ctx)}", sha, summary, item.id)
+	if why:
+		raise Die(f"{why}. No PR opened.")
 	context = ctx.cfg.get("FACTORY_STATUS_CONTEXT") or "factory/checks"
 	body = f"{summary}\n\n---\nBuilder·{lane} · gate `{context}` green on {sha[:12]}"
 	found = forge.find_open(branch)
@@ -63,7 +74,7 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	if len(args) != 1 or not args[0]:
 		raise Usage("open-pr <item>")
 	repo = worktree.top()
-	pr = open_pr(ctx, tracker, forge, args[0], worktree.branch(repo), worktree.head(repo))
+	pr = open_pr(ctx, tracker, forge, args[0], repo, worktree.branch(repo), worktree.head(repo))
 	print(f"PR={pr}", flush=True)
 	ws.show(ctx, tracker, forge, "review", args[0], pr)
 	return 0

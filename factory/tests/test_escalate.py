@@ -89,6 +89,16 @@ class EscalateTest(unittest.TestCase):
 		self.assertEqual([], self.gh.called("POST", "pulls"))
 		self.sent_to_opus(8, "rework")
 
+	def test_a_branch_that_names_another_item_opens_no_PR(self):
+		"""#118: `escalate 7` on factory/3-work would open the PR that closes item 3 on merge"""
+		self.rig.fresh_branch("factory/3-other")
+		self.rig.commit()
+		with self.assertRaises(Die) as caught:
+			self.escalate()
+		self.assertIn("names item 3, not 7", str(caught.exception))
+		self.assertEqual([], self.gh.called("POST", "pulls"))
+		self.assertEqual({"factory:building", "builder:sonnet", "size:M"}, self.gh.labels(7))
+
 	def test_an_empty_branch_sends_the_item_back_to_ready_for_opus(self):
 		self.assertEqual("", self.escalate())
 		self.assertEqual({"factory:ready", "builder:opus", "routed:escalated", "size:M"}, self.gh.labels(7))

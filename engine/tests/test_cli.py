@@ -205,6 +205,29 @@ class StationsCheckTest(unittest.TestCase):
 			"line 6: key qa is used twice",
 			"line 6: station qa precheck 'factory no-such-command x y' is neither a script in factory/bin nor a factory command"], self.check(bad))
 
+	def test_a_script_station_needs_a_factory_command_and_no_model(self):
+		row = "ship\tLaurie\tShip\tscript:-\t-\t0 21 * * *\t10\t-\tshipper\t"
+		self.assertEqual([], self.check(row + "status --json\n"))
+		for task in ("no-such-command", "only run factory ship", "-"):
+			(problem,) = self.check(row + task + "\n")
+			self.assertIn("is not a factory command", problem)
+		(problem,) = self.check((row + "status\n").replace("script:-", "script:-,opus:opus"))
+		self.assertIn("a script station's chain is exactly script:-", problem)
+
+	def test_names_a_malformed_effort_cell(self):
+		rows = TABLE.splitlines()
+		good = rows[1].replace("\thigh\t", "\tmedium,rework:high\t")
+		bad = "\n".join([rows[0], good, *(good.replace("medium,rework:high", e).replace("qa\t", f"q{i}\t", 1)
+			for i, e in enumerate(["medium,high", "medium,rework:", ",rework:high", "medium, rework:high", "medium,rework:high,rework:max", "medium,rework:high:x"], 3))]) + "\n"
+		form = "is not <effort> or <effort>,<word>:<effort>,..."
+		self.assertEqual([
+			f"line 3: station q3 effort 'medium,high' {form}",
+			f"line 4: station q4 effort 'medium,rework:' {form}",
+			f"line 5: station q5 effort ',rework:high' {form}",
+			f"line 6: station q6 effort 'medium, rework:high' {form}",
+			"line 7: station q7 effort 'medium,rework:high,rework:max' names rework twice",
+			f"line 8: station q8 effort 'medium,rework:high:x' {form}"], self.check(bad))
+
 	def test_the_command_exits_1_with_the_problems_on_stdout(self):
 		import subprocess
 		import sys
@@ -243,6 +266,7 @@ class ReaderLeavesEarlyTest(unittest.TestCase):
 		from factory import host
 		with TempRepo() as r:
 			r.publish()
+			r.install_code()
 			launcher = r.factory / "bin" / ("factory.cmd" if host.WINDOWS else "factory")
 			p = subprocess.Popen([str(launcher), "start", "review"], cwd=r.tmp, env=r.fake_orca_env(), stdout=subprocess.PIPE,
 				stderr=subprocess.PIPE)
@@ -254,49 +278,3 @@ class ReaderLeavesEarlyTest(unittest.TestCase):
 			self.assertEqual(0, p.returncode, err)
 			self.assertNotIn(b"failed", err)
 			self.assertFalse((r.ctx().logs / "errors.log").is_file() and "start failed" in (r.ctx().logs / "errors.log").read_text())
-
-
-class TestRunTest(unittest.TestCase):
-	"""factory test names every failed test on its last line, so a caller keeping only the tail still knows which."""
-
-	def test_the_last_line_names_each_failure_and_error(self):
-		import tempfile
-		from pathlib import Path
-		with tempfile.TemporaryDirectory() as d:
-			Path(d, "test_tailprobe.py").write_text(
-				"import unittest\n"
-				"class T(unittest.TestCase):\n"
-				"\tdef test_ok(self): pass\n"
-				"\tdef test_wrong(self): self.assertEqual(1, 2)\n"
-				"\tdef test_broken(self): raise RuntimeError('x')\n", encoding="utf-8")
-			out = io.StringIO()
-			code = cli.run_tests(Path(d), "test_tailprobe.py", out)
-		last = out.getvalue().rstrip("\n").splitlines()[-1]
-		self.assertEqual(1, code)
-		self.assertEqual("factory test: 2 failed: test_tailprobe.T.test_wrong, test_tailprobe.T.test_broken", last)
-
-	def test_a_test_that_leaves_stdout_replaced_fails_the_run(self):
-		import sys
-		import tempfile
-		from pathlib import Path
-		with tempfile.TemporaryDirectory() as d:
-			Path(d, "test_leak.py").write_text(
-				"import io, sys, unittest\nclass T(unittest.TestCase):\n\tdef test_ok(self): sys.stdout = io.StringIO()\n",
-				encoding="utf-8")
-			out = io.StringIO()
-			before = sys.stdout
-			code = cli.run_tests(Path(d), "test_leak.py", out)
-		self.assertIs(before, sys.stdout)
-		self.assertEqual(1, code)
-		self.assertEqual("factory test: 1 failed: a test left sys.stdout replaced", out.getvalue().rstrip("\n").splitlines()[-1])
-
-	def test_a_green_run_adds_no_line(self):
-		import tempfile
-		from pathlib import Path
-		with tempfile.TemporaryDirectory() as d:
-			Path(d, "test_tailgreen.py").write_text(
-				"import unittest\nclass T(unittest.TestCase):\n\tdef test_ok(self): pass\n", encoding="utf-8")
-			out = io.StringIO()
-			code = cli.run_tests(Path(d), "test_tailgreen.py", out)
-		self.assertEqual(0, code)
-		self.assertNotIn("factory test:", out.getvalue())

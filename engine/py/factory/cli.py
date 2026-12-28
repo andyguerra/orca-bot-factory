@@ -11,10 +11,9 @@ import sys
 import tempfile
 import time
 import traceback
-import unittest
 from pathlib import Path
 
-from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, runlog, setup_bots, stage, status, tick, workspace
+from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, owed, runlog, script_station, setup_bots, stage, status, testrun, tick, workspace
 from .config import Config
 from .errors import Die, Usage
 from .orca import Orca
@@ -31,10 +30,13 @@ USAGE = """usage: factory <command> [arguments]
   lane <chain> <model> [precheck command...]        run the precheck when it is this model's turn along the chain (exit 1: not its turn)
   lease start|done <key>:<at>                       mark this run's lease started, or release it
   limited codex|fable                               exit 0 when that model is out of limit
+  log-error <message>                               append one line to errors.log, where the Medic looks
   log-run <station> <ref> <result> [rounds] [note]   append one line to the run log
   notify "<title>" "<text>"                         a desktop alert with sound for the owner (never fails the caller)
   pause                                             pause the Nhịp scheduler (nhip mode only); resume undoes it
+  raise-owed                                        raise the Needs you flags a command outside a bot's chat could not (run from a bot's chat)
   resume                                            resume the Nhịp scheduler after pause
+  run-script <key>:<at> <minutes> <command>...      the scheduler's own: run a script station's command, log a failure, release its lease
   setup-bots                                        create or update the Orca automation that runs the scheduler (FACTORY_SCHEDULER)
   stage issue|pr <id> <stage> [reason]              move an item or a change to a stage; the reason is commented and logged
   start <station> [<key>:<at>]                      make this run's worktree; print WORKTREE=<path> and the brief
@@ -60,6 +62,13 @@ def _find(name: str):
 def usage() -> str:
 	line = _line()
 	return USAGE + (f"\n{line.USAGE}" if line else "")
+
+
+def _log_error(args: list[str]) -> int:
+	if len(args) != 1 or not args[0]:
+		raise Usage("log-error <message>")
+	context.load(FACTORY_DIR).log_error(args[0])
+	return 0
 
 
 def _log_run(args: list[str]) -> int:
@@ -194,8 +203,18 @@ def _start(args: list[str]) -> int:
 	"""RUN.md step 1: the run's worktree and everything the station must read."""
 	if not 1 <= len(args) <= 2:
 		raise Usage("start <station> [<key>:<at>]")
-	workspace.start(context.load(FACTORY_DIR), args[0], args[1] if len(args) > 1 else None)
+	ctx = context.load(FACTORY_DIR)
+	workspace.start(ctx, args[0], args[1] if len(args) > 1 else None)
+	if args[0] == "medic" and owed.flags(ctx):  # its chat can write items; the plain command that owed the flag could not
+		try:
+			_ported(owed)([])
+		except Exception as e:  # the run has its workspace and goes on; the flags stay owed
+			ctx.log_error(f"factory start: could not raise the owed flags: {type(e).__name__}: {e}")
 	return 0
+
+
+def _run_script(args: list[str]) -> int:
+	return script_station.run(context.load(FACTORY_DIR), _find, args)
 
 
 def _cleanup(args: list[str]) -> int:
@@ -222,28 +241,16 @@ def _improver_mark(args: list[str]) -> int:
 	return improver_mark.run(context.load(FACTORY_DIR), args)
 
 
-def run_tests(tests: Path, pattern: str, stream=None) -> int:
-	"""Runs the tests; the last line names every failed one, so a caller keeping only the tail still knows which (#16)."""
-	stream = stream or sys.stderr
-	stdout = sys.stdout
-	suite = unittest.defaultTestLoader.discover(str(tests), pattern=pattern, top_level_dir=str(tests))
-	result = unittest.TextTestRunner(stream=stream, verbosity=2).run(suite)
-	failed = [t.id() for t, _ in result.failures + result.errors]
-	if sys.stdout is not stdout:  # a redirect left behind, as #55's racing threads did, would swallow later output
-		sys.stdout = stdout
-		failed.append("a test left sys.stdout replaced")
-	if failed:
-		print(f"factory test: {len(failed)} failed: {', '.join(failed)}", file=stream)
-	return 0 if not failed and result.wasSuccessful() and result.testsRun > 0 else 1
-
-
 def _test(args: list[str]) -> int:
-	return run_tests(FACTORY_DIR / "tests", args[0] if args else "test_*.py")
+	if args[:1] == ["--file"] and len(args) == 5:  # how testrun starts the process of one file
+		return testrun.run_file(Path(args[1]), args[2], Path(args[3]), int(args[4]))
+	return testrun.run(FACTORY_DIR / "tests", args[0] if args else "test_*.py")
 
 
 COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "has-improve": _ported(has_improve),
 	"has-orca-news": _has_orca_news, "improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
-	"log-run": _log_run, "notify": notify.run, "pause": _pause(False), "resume": _pause(True), "setup-bots": _setup_bots,
+	"log-error": _log_error, "log-run": _log_run, "notify": notify.run, "pause": _pause(False),
+	"raise-owed": _ported(owed), "resume": _pause(True), "run-script": _run_script, "setup-bots": _setup_bots,
 	"stage": _ported(stage), "start": _start, "stations": _stations, "status": _status, "test": _test, "tick": _tick}
 
 

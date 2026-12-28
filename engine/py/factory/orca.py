@@ -8,8 +8,7 @@ Tests replace this class with a fake that has the same methods (engine/tests/fak
 from __future__ import annotations
 
 import json
-import os
-import signal
+import re
 import subprocess
 import sys
 from typing import Iterator, NamedTuple
@@ -62,13 +61,13 @@ class Orca:
 		argument parsing. Past `timeout` (default CALL_TIMEOUT) the command and everything it started are killed and
 		subprocess.TimeoutExpired is raised: subprocess.run would kill only the command, then on Windows wait for the pipes
 		its children still hold. The exception to `input` is the title in `set_worktree`: `--display-name` has no file form."""
-		cmd = [self.exe, *args]
+		cmd = [host.orca_program(self.exe), *args]
 		with subprocess.Popen(cmd, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE, stdout=subprocess.PIPE,
 				stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", start_new_session=not host.WINDOWS) as p:
 			try:
 				out, err = p.communicate(input, timeout=timeout or CALL_TIMEOUT)
 			except BaseException:  # the timeout, and Ctrl-C, which does not reach the command's own session on POSIX
-				_kill_tree(p)
+				host.kill_tree(p.pid)
 				p.communicate()
 				raise
 		return subprocess.CompletedProcess(cmd, p.returncode, out, err)
@@ -272,19 +271,24 @@ class Orca:
 	# bot" (src/main/bots/bot-items-writes.ts), and a caller that is no bot's chat may not write at all
 	# (src/main/runtime/rpc/methods/bots-items-caller.ts). Each answers None or False when Orca refuses or does not answer.
 
-	def _item_call(self, *args: str, input: str | None = None) -> dict | None:
+	def _answer(self, *args: str, input: str | None = None) -> tuple[dict | None, str]:
+		"""(Orca's JSON answer, "") or (None, why there is none)."""
 		try:
 			p = self.run(*args, "--json", input=input)
 		except (OSError, subprocess.SubprocessError) as e:
-			return _say(f"could not run {self.exe}: {e}")
+			return None, f"could not run {self.exe}: {e}"
 		d = self._json(p)
 		if p.returncode == 0 and isinstance(d, dict):
-			return d
+			return d, ""
 		try:
 			why = str(d["error"]["message"])
 		except (KeyError, TypeError):
 			why = (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
-		return _say(f"orca {' '.join(args[:3])}: {why}")
+		return None, f"orca {' '.join(a for a in args[:3] if not a.startswith('-'))}: {why}"
+
+	def _item_call(self, *args: str, input: str | None = None) -> dict | None:
+		d, why = self._answer(*args, input=input)
+		return d if d is not None else _say(why)
 
 	def bots(self) -> list[str] | None:
 		"""The names of the bots on this computer (`orca bot list --json`)."""
@@ -295,8 +299,8 @@ class Orca:
 			return None
 
 	def items(self, link: str, bot: str = "") -> list[dict] | None:
-		"""The open items of `bot` (default: the calling bot) that link `link`."""
-		d = self._item_call("bot", "item", "list", "--link", link, "--limit", "100", *(["--bot", bot] if bot else []))
+		"""The open items of `bot` (default: the calling bot) that link `link`; with no `link`, all its open items."""
+		d = self._item_call("bot", "item", "list", *(["--link", link] if link else []), "--limit", "100", *(["--bot", bot] if bot else []))
 		try:
 			return [i for i in d["result"]["items"] if isinstance(i, dict)]
 		except (KeyError, TypeError):
@@ -312,6 +316,14 @@ class Orca:
 		except (KeyError, TypeError):
 			return None
 
+	def add_item_for(self, bot: str, title: str, description: str, link: str) -> str:
+		"""A new planned item on `bot`'s card, linking `link`; "" when Orca made it, else why not. The same call sends `bot`
+		the request that wakes it; for the calling bot itself it is an ordinary item of its own, and nothing is sent (addItem
+		in src/main/runtime/rpc/methods/bots-items-add.ts in github.com/stablyai/orca, v1.4.323). Orca refuses a bot that
+		does not exist or is paused, as in `hand_over`."""
+		return self._answer("bot", "item", "add", "--for", f"bot:{bot}", "--title", title, "--description-file", "-",
+			"--link", link, input=description)[1]
+
 	def set_item(self, number: str, status: str, comment: str) -> bool:
 		return self._item_call("bot", "item", "set", number, "--status", status, "--comment-file", "-", input=comment) is not None
 
@@ -325,33 +337,29 @@ class Orca:
 		return self._item_call("orchestration", "send", "--to", f"bot:{bot}", "--item", number, "--type", "handoff",
 			"--subject", subject, "--body-file", "-", input=body) is not None
 
+	def hand_over(self, bot: str, subject: str, body: str) -> str:
+		"""A handoff to `bot`'s Home Chat; "" when Orca took it, else why not. Orca refuses a bot that does not exist or is
+		paused (src/main/bots/requests/bot-request-policy.ts in github.com/stablyai/orca)."""
+		return self._answer("orchestration", "send", "--to", f"bot:{bot}", "--type", "handoff", "--subject", subject,
+			"--body-file", "-", input=body)[1]
+
 
 CHAT_TIMEOUT = 15  # seconds for each read of a chat's state, inside the tick's budget
 MARK = "Raised by the factory on a move to needs-human; it closes when the work leaves needs-human."
-
-
-def _kill_tree(p: subprocess.Popen) -> None:
-	"""Kill `p` and every process it started (on POSIX, `run` makes it lead its own process group)."""
-	if host.WINDOWS:
-		subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
-	else:
-		try:
-			os.killpg(p.pid, signal.SIGKILL)
-		except (ProcessLookupError, PermissionError):  # already gone; macOS may say EPERM when only a zombie is left
-			pass
 
 
 def _say(why: str) -> None:
 	print(f"factory: needs-you: {why}", file=sys.stderr)
 
 
-def raise_needs_you(orca: Orca, link: str, title: str, reason: str) -> None:
-	"""Put the Needs you flag on the calling bot's card for the work at `link`. The factory's own open item for it (its
-	description ends with MARK) is reused, so a second move, or one after a half-done first, leaves one item. A bot's other
-	items about the same work are left alone: the factory closes what it raises, and must never close a bot's own work."""
+def raise_needs_you(orca: Orca, link: str, title: str, reason: str) -> bool:
+	"""Put the Needs you flag on the calling bot's card for the work at `link`; False when Orca did not take it. The
+	factory's own open item for it (its description ends with MARK) is reused, so a second move, or one after a half-done
+	first, leaves one item. A bot's other items about the same work are left alone: the factory closes what it raises, and
+	must never close a bot's own work."""
 	found = orca.items(link)
 	if found is None:
-		return
+		return False
 	mine = [str(i["number"]) for i in found if MARK in str(i.get("description") or "") and "number" in i]
 	if mine:
 		number = mine[0]
@@ -359,8 +367,26 @@ def raise_needs_you(orca: Orca, link: str, title: str, reason: str) -> None:
 		description = f"{reason}\n\nDecide on {link}, then move it out of needs-human (`factory stage`).\n\n{MARK}"
 		number = orca.add_item(title, description, link)
 		if number is None:
-			return
-	orca.set_item(number, "needs-you", reason)
+			return False
+	return orca.set_item(number, "needs-you", reason)
+
+
+def _hand_down(orca: Orca, bot: str, number: str, link: str, reason: str, ask: str) -> None:
+	"""Close the item, or, when Orca lets only its own bot close it, ask that bot to."""
+	if not orca.close_item(number, reason):
+		orca.ask_bot(bot, number, f"Close item {number}: {ask}",
+			f"{link}: {reason} Close your item: `orca bot item done {number} --force --reason '{reason}'`")
+
+
+def _take_down(orca: Orca, link: str, mark: str, reason: str, ask: str) -> None:
+	"""Close, with `reason`, every bot's open item for `link` that carries `mark` in its description."""
+	if not link:  # `items` without a link lists every item
+		return
+	for bot in orca.bots() or []:
+		for item in orca.items(link, bot) or []:
+			number = str(item.get("number", ""))
+			if number and mark in str(item.get("description") or ""):
+				_hand_down(orca, bot, number, link, reason, ask)
 
 
 def close_needs_you(orca: Orca, link: str, where: str) -> None:
@@ -369,12 +395,30 @@ def close_needs_you(orca: Orca, link: str, where: str) -> None:
 	items for `link` are looked up, the caller's own are closed, and any other bot is asked to close its own. Item numbers
 	are one series per computer (src/main/bots/bot-item-numbers.ts), so a number read from another bot's list names that
 	item and no other."""
-	reason = f"Left needs-human: moved to {where}."
+	_take_down(orca, link, MARK, f"Left needs-human: moved to {where}.", "its work left needs-human")
+
+
+APPROVE_MARK = "Raised by `factory propose`; it closes when its issue is no longer open at factory:idea."
+APPROVE_LINK = re.compile(r"A bot proposes (\S+?)\. ")
+
+
+def approve_description(link: str, ask: str) -> str:
+	"""The description of the Approve item for the proposal at `link`, which `sweep_approvals` reads the link back from."""
+	return f"A bot proposes {link}. {ask}\n\n{APPROVE_MARK}"
+
+
+def close_approvals(orca: Orca, link: str, reason: str) -> None:
+	"""The proposal at `link` was decided: take down its Approve item, whichever bot's card it is on (as close_needs_you).
+	A bot's own item about the same issue, or a needs-human flag for it, has another mark and stays."""
+	_take_down(orca, link, APPROVE_MARK, reason, "its proposal was decided")
+
+
+def sweep_approvals(orca: Orca, decided) -> None:
+	"""Take down every open Approve item whose proposal `decided(issue link)` answers with a reason (None: still waiting, or
+	not known). This catches a decision made on GitHub, where `factory stage` never runs."""
 	for bot in orca.bots() or []:
-		for item in orca.items(link, bot) or []:
-			number = str(item.get("number", ""))
-			if not number or MARK not in str(item.get("description") or ""):
-				continue
-			if not orca.close_item(number, reason):
-				orca.ask_bot(bot, number, f"Close item {number}: its work left needs-human",
-					f"{link} moved to {where}. Close your item: `orca bot item done {number} --force --reason '{reason}'`")
+		for item in orca.items("", bot) or []:
+			desc = str(item.get("description") or "")
+			found = APPROVE_LINK.search(desc)
+			if found and APPROVE_MARK in desc and "number" in item and (reason := decided(found.group(1))):
+				_hand_down(orca, bot, str(item["number"]), found.group(1), reason, "its proposal was decided")

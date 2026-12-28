@@ -2,7 +2,16 @@
 `origin` to push to, a feature branch to commit on, and the project's tools/dev/verify.sh."""
 from __future__ import annotations
 
+import dataclasses
+from pathlib import Path
+
+from factory.context import Context
 from fakegithub import Rig
+
+
+def as_run(ctx: Context, name: str = "bot-qa-20260101T000000") -> Context:
+	"""`ctx` as a bot run in the workspace `name` sees it: its own checkout, the state folder every run shares."""
+	return dataclasses.replace(ctx, repo_root=ctx.repo_root.parent / name)
 
 
 class BuilderRig(Rig):
@@ -39,6 +48,16 @@ class BuilderRig(Rig):
 		self.git("add", "-A")
 		self.git("commit", "-q", "-m", message)
 		return self.git("rev-parse", "HEAD").strip()
+
+	def add_submodule(self, branch: str) -> Path:
+		"""Commit a submodule on the current branch, then a commit in it that only its own `branch` here has. Returns its origin."""
+		origin = self.repo.tmp / "sub.git"
+		self.git("clone", "-q", "--bare", self.remote.as_posix(), str(origin))
+		self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", origin.as_posix(), "sub")
+		self.repo.git("checkout", "-q", "-B", branch, "origin/main", cwd=self.root / "sub")
+		self.repo.git("commit", "-q", "--allow-empty", "-m", "in the submodule", cwd=self.root / "sub")
+		self.commit("with-sub.txt", "sub\n", "submodule")
+		return origin
 
 	def remote_has(self, branch: str) -> bool:
 		try:

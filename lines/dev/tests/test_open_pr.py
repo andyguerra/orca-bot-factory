@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import contextlib
 import io
+import subprocess
+import sys
 import unittest
 from unittest import mock
 
 from factory.errors import Die, Usage
-from line import open_pr, worktree
+from line import changelog, open_pr, worktree
 from linerig import BuilderRig
 
 
-SUMMARY = "Adds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\n"
+SUMMARY = "Adds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\nChecked: the retry was never tried → tried it, it works\n"
 
 
 class OpenPrTest(unittest.TestCase):
@@ -36,7 +38,7 @@ class OpenPrTest(unittest.TestCase):
 
 	def open(self, item: str = "7") -> str:
 		root = self.rig.root
-		return open_pr.open_pr(self.rig.ctx, self.rig.tracker, self.rig.forge, item, worktree.branch(root), worktree.head(root))
+		return open_pr.open_pr(self.rig.ctx, self.rig.tracker, self.rig.forge, item, root, worktree.branch(root), worktree.head(root))
 
 	def summary(self, text: str) -> None:
 		(self.rig.ctx.state_dir / "summary-7.md").write_text(text, encoding="utf-8", newline="\n")
@@ -48,7 +50,7 @@ class OpenPrTest(unittest.TestCase):
 
 	def test_the_body_has_the_summary_the_gate_footer_and_names_the_item(self):
 		self.open()
-		self.assertEqual(f"Closes #7\n\nAdds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\n\n---\nBuilder·sonnet · gate `factory/checks` green on {self.sha[:12]}"
+		self.assertEqual(f"Closes #7\n\nAdds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\nChecked: the retry was never tried → tried it, it works\n\n---\nBuilder·sonnet · gate `factory/checks` green on {self.sha[:12]}"
 			"\n\n<!-- factory:item=7 -->", self.gh.items[8]["body"])
 
 	def test_a_summary_without_the_needs_line_opens_nothing(self):
@@ -72,6 +74,32 @@ class OpenPrTest(unittest.TestCase):
 		with self.assertRaises(Die):
 			self.open()
 		self.assertEqual({"factory:rework", "builder:sonnet"}, self.gh.labels(8))
+
+	def test_a_summary_without_the_checked_line_opens_nothing(self):
+		"""#234: the builder says what the fresh helper found in the diff and what it did about it."""
+		needs = "Adds the thing.\n\nNeeds: a cleanup pass → deslop\n"
+		for line in ("", "Checked:\n", "Checked: \nnothing found\n", "Checked: a stale label\n", "Checked: a stale label → \n", "Checked: → fixed\n"):
+			with self.subTest(line=line):
+				self.summary(needs + line)
+				with self.assertRaises(Die) as caught:
+					self.open()
+				self.assertEqual(f"{self.rig.ctx.state_dir / 'summary-7.md'} has no `Checked: <what the helper found> → <what was done>` line "
+					"(or `Checked: nothing found`; when the helper failed, `Checked: no helper (<why>), read it myself: <what you found> → <what was done>`): "
+					"PLAYBOOK §Builder step 7a. Nothing written.",
+					str(caught.exception))
+				self.assertEqual([], self.gh.called("POST"))
+				self.assertEqual({"factory:building", "builder:sonnet", "size:S"}, self.gh.labels(7))
+
+	def test_a_builder_whose_helper_failed_can_say_so_and_that_it_found_nothing(self):
+		self.summary("Adds the thing.\n\nNeeds: a cleanup pass → deslop\nChecked: no helper (timeout), read it myself: nothing found\n")
+		self.assertEqual("8", self.open())
+
+	def test_a_rework_without_the_checked_line_changes_nothing(self):
+		self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework", "builder:sonnet"], body="Closes #7")
+		self.summary("Fixed it.\n\nNeeds: a cleanup pass → deslop\n")
+		with self.assertRaises(Die):
+			self.open()
+		self.assertEqual(("Closes #7", {"factory:rework", "builder:sonnet"}), (self.gh.items[8]["body"], self.gh.labels(8)))
 
 	def test_a_closing_word_before_another_issue_opens_nothing(self):
 		"""#113: GitHub would close issue 13 when item 7's PR merges."""
@@ -123,8 +151,8 @@ class OpenPrTest(unittest.TestCase):
 		self.assertEqual(1, sum(it["pr"] for it in self.gh.items.values()))
 
 	def body(self, lane: str = "sonnet") -> str:
-		return (f"Closes #7\n\nAdds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\n\n---\nBuilder·{lane} · gate "
-			f"`factory/checks` green on {self.sha[:12]}\n\n<!-- factory:item=7 -->")
+		return (f"Closes #7\n\nAdds the thing.\n\nNeeds: a cleanup pass on my own diff → deslop\nChecked: the retry was never tried → tried it, it works\n\n---\n"
+			f"Builder·{lane} · gate `factory/checks` green on {self.sha[:12]}\n\n<!-- factory:item=7 -->")
 
 	def test_a_rework_rewrites_the_body_from_the_summary_and_names_the_item_again(self):
 		"""#40: a body edited by hand lost `Closes #N` and the mark, and the item was orphaned on merge."""
@@ -199,6 +227,112 @@ class OpenPrTest(unittest.TestCase):
 		for args in ([], ["7", "8"], [""]):
 			with self.assertRaises(Usage):
 				open_pr.run(self.rig.ctx, self.rig.tracker, self.rig.forge, args)
+
+	def test_a_project_without_the_factorys_changelog_folder_needs_no_changelog_file(self):
+		"""#59: the check is for the factory's own repo; a project's own engine/ folder is not factory code."""
+		sha = self.rig.commit("engine/physics.py", "x = 1\n")
+		self.gh.add_status(sha, "success")
+		self.assertEqual("8", self.open())
+
+
+REFUSED = ("the branch changes lines/dev/py/line/thing.py but adds no file under lines/dev/changelog/: add "
+	"lines/dev/changelog/<YYYY-MM-DD>-7.md with the one line PLAYBOOK §Builder step 7 gives, or, for a pure test or doc fix, "
+	"a line `Changelog: none (<reason>)` in both the PR summary (for open-pr) and the last commit message (for verify.sh)")
+
+
+class ChangelogTest(unittest.TestCase):
+	"""#59: a PR changing the factory's engine/ or lines/ adds a changelog file; #53 left it out and two reviewers caught it."""
+
+	@classmethod
+	def setUpClass(cls):
+		cls.rig = BuilderRig()
+		cls.rig.git("checkout", "-q", "main")
+		cls.rig.commit("lines/dev/changelog/2026-01-01-1.md", "- 2026-01-01 · owner · old\n", "changelog")
+		cls.rig.git("push", "-q", "origin", "main")
+
+	@classmethod
+	def tearDownClass(cls):
+		cls.rig.close()
+
+	def setUp(self):
+		self.rig.reset()
+		self.gh = self.rig.gh
+		self.rig.fresh_branch("factory/7-add-thing")
+		self.gh.add_issue(number=7, title="Add the thing", labels=["factory:building", "builder:opus", "size:S"])
+		self.summary = self.rig.ctx.state_dir / "summary-7.md"
+		self.summary.write_text(SUMMARY, encoding="utf-8", newline="\n")
+
+	def build(self, *paths: str, message: str = "work") -> str:
+		for p in paths:
+			sha = self.rig.commit(p, "changed\n", message)
+		self.gh.add_status(sha, "success")
+		return sha
+
+	def open(self, sha: str) -> str:
+		return open_pr.open_pr(self.rig.ctx, self.rig.tracker, self.rig.forge, "7", self.rig.root, "factory/7-add-thing", sha)
+
+	def test_line_code_without_a_changelog_file_opens_nothing_and_says_what_to_add(self):
+		sha = self.build("lines/dev/py/line/thing.py")
+		with self.assertRaises(Die) as caught:
+			self.open(sha)
+		self.assertEqual(REFUSED + ". No PR opened.", str(caught.exception))
+		self.assertEqual([], self.gh.called("POST"))
+		self.assertEqual({"factory:building", "builder:opus", "size:S"}, self.gh.labels(7))
+
+	def test_a_new_changelog_file_lets_it_open(self):
+		self.assertEqual("8", self.open(self.build("lines/dev/py/line/thing.py", "lines/dev/changelog/2026-12-21-7.md")))
+
+	def test_changelog_none_in_the_summary_lets_it_open(self):
+		self.summary.write_text(SUMMARY + "Changelog: none (a test helper rename)\n", encoding="utf-8", newline="\n")
+		self.assertEqual("8", self.open(self.build("lines/dev/py/line/thing.py")))
+
+	def test_tests_and_edits_to_existing_changelog_files_need_no_new_one(self):
+		sha = self.build("lines/dev/tests/test_thing.py", "engine/tests/test_thing.py", "lines/dev/changelog/2026-01-01-1.md")
+		self.assertEqual("8", self.open(sha))
+
+	def test_editing_an_existing_changelog_file_does_not_count_as_adding_one(self):
+		sha = self.build("lines/dev/py/line/thing.py", "lines/dev/changelog/2026-01-01-1.md")
+		with self.assertRaises(Die) as caught:
+			self.open(sha)
+		self.assertEqual(REFUSED + ". No PR opened.", str(caught.exception))
+
+	def test_changelog_none_without_a_reason_is_refused(self):
+		self.summary.write_text(SUMMARY + "Changelog: none\n", encoding="utf-8", newline="\n")
+		with self.assertRaises(Die):
+			self.open(self.build("lines/dev/py/line/thing.py"))
+
+	def test_verify_refuses_the_branch_unless_its_last_commit_says_changelog_none(self):
+		self.build("engine/py/factory/thing.py")
+		self.assertEqual(REFUSED.replace("lines/dev/py/line/thing.py", "engine/py/factory/thing.py").replace("-7.md", "-<issue>.md"),
+			changelog.on_branch(self.rig.root, "origin/main"))
+		self.rig.git("commit", "-q", "--allow-empty", "-m", "test: rename a helper\n\nChangelog: none (a test helper rename)")
+		self.assertEqual("", changelog.on_branch(self.rig.root, "origin/main"))
+
+	def test_in_ci_the_exception_is_read_past_githubs_merge_commit(self):
+		"""actions/checkout puts HEAD on a merge of the PR into the base, whose message never has the line."""
+		self.build("engine/py/factory/thing.py")
+		self.rig.git("checkout", "-q", "--detach", "origin/main")
+		self.rig.git("merge", "-q", "--no-ff", "-m", "Merge abc into def", "factory/7-add-thing")
+		self.assertTrue(changelog.on_branch(self.rig.root, "origin/main").startswith("the branch changes engine/py/factory/thing.py "))
+		self.rig.git("checkout", "-q", "factory/7-add-thing")
+		self.rig.git("commit", "-q", "--allow-empty", "-m", "test: rename a helper\n\nChangelog: none (a test helper rename)")
+		self.rig.git("checkout", "-q", "--detach", "origin/main")
+		self.rig.git("merge", "-q", "--no-ff", "-m", "Merge abc into def", "factory/7-add-thing")
+		self.assertEqual("", changelog.on_branch(self.rig.root, "origin/main"))
+
+	def test_verify_passes_on_main_and_fails_without_a_base(self):
+		self.rig.git("checkout", "-q", "main")
+		self.assertEqual("", changelog.on_branch(self.rig.root, "origin/main"))
+		self.assertTrue(changelog.on_branch(self.rig.root, "origin/nowhere").startswith("cannot check the changelog file: "))
+
+	def test_the_script_exits_1_with_the_reason(self):
+		self.build("lines/dev/py/line/thing.py")
+		r = subprocess.run([sys.executable, "-I", changelog.__file__, "origin/main"], cwd=self.rig.root, capture_output=True,
+			text=True, encoding="utf-8")
+		self.assertEqual((1, True), (r.returncode, r.stdout.startswith("the branch changes lines/dev/py/line/thing.py but ")))
+		self.build("lines/dev/changelog/2026-12-21-7.md")
+		r = subprocess.run([sys.executable, "-I", changelog.__file__, "origin/main"], cwd=self.rig.root, capture_output=True)
+		self.assertEqual((0, b""), (r.returncode, r.stdout))
 
 
 if __name__ == "__main__":

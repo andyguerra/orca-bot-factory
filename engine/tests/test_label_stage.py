@@ -163,6 +163,18 @@ class StageTest(LabelStageCase):
 		self.stage("issue", str(n), "building")
 		self.assertEqual([(f"https://github.com/{self.rig.settings.repo}/issues/{n}", "ready")], self.rig.lowered)
 
+	def test_an_issue_leaving_idea_takes_its_approve_item_down_and_other_moves_do_not(self):
+		"""#125"""
+		n = self.gh.add_issue(labels=["factory:idea"])
+		m = self.gh.add_issue(labels=["factory:building"])
+		p = self.gh.add_pr(labels=["factory:review"])
+		self.stage("issue", str(n), "idea")
+		self.stage("issue", str(m), "review")
+		self.stage("pr", str(p), "qa")
+		self.assertEqual([], self.rig.approved)
+		self.stage("issue", str(n), "ready")
+		self.assertEqual([(f"https://github.com/{self.rig.settings.repo}/issues/{n}", "ready")], self.rig.approved)
+
 	def test_a_PR_reason_is_commented_on_the_PR(self):
 		n = self.gh.add_pr(labels=["factory:review"])
 		self.stage("pr", str(n), "rework", "see the review")
