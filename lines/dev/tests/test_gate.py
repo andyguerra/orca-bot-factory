@@ -485,6 +485,15 @@ class CommitTextsGitFails(unittest.TestCase):
 	def test_commits_git_cannot_list(self):
 		self.assertIsNone(gate.commit_texts(self.gitdir, "origin/no-such-branch..HEAD", self.own))
 
+	def test_added_names_git_cannot_list(self):
+		real = gate._git_bytes
+
+		def failing(repo, *args, **kwargs):
+			r = real(repo, *args, **kwargs)
+			return subprocess.CompletedProcess(r.args, 1, r.stdout, r.stderr) if args[0] == "diff-tree" else r
+		with mock.patch.object(gate, "_git_bytes", failing):
+			self.assertIsNone(gate.commit_texts(self.gitdir, "origin/main..HEAD", self.own))
+
 	def test_a_folder_git_cannot_write_a_repository_in(self):
 		not_a_folder = self.own / "file"
 		not_a_folder.write_text("")
@@ -1202,6 +1211,18 @@ class RealGitleaksNameAndContent(NameCase, unittest.TestCase):
 class RealGitleaksNameAndUtf16Content(RealGitleaksNameAndContent):
 	name = "gitleaks/name and UTF-16 content"
 	encoding = "utf-16"
+
+
+class RealGitleaksWholeNameAndContent(NameCase, unittest.TestCase):
+	"""A finding in the content of a file in a folder whose name has one only when it is read whole."""
+	name = "gitleaks/whole name and content"
+	label = gate.HIDDEN_NAME
+	marker = "Zx9qT4mKp7LwB2vN8rJd5hYc3G"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("a.txt", "a\n", "a")
+		cls.sha = RIG.commit(f"api_token = {cls.marker}/x.txt", f'aws_key = "{REAL_KEY}"\n', "b")
 
 
 class RealGitleaksNameBesideOtherContent(RealGitleaksOwn, unittest.TestCase):
