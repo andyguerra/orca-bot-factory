@@ -65,7 +65,7 @@ def _changes(gitdir: Path, commits: str) -> dict[bytes, list[tuple[bytes, bytes 
 	return by_commit
 
 
-def _write_commit(out: IO[bytes], ref: str, message: bytes, files: list[tuple[bytes, bytes]], parent: str = "") -> None:
+def write_commit(out: IO[bytes], ref: str, message: bytes, files: list[tuple[bytes, bytes]], parent: str = "") -> None:
 	out.write(f"commit {ref}\ncommitter factory <factory> 0 +0000\ndata {len(message)}\n".encode() + message + b"\n")
 	if parent:
 		out.write(f"from {parent}\n".encode())
@@ -102,8 +102,8 @@ def copy(gitdir: Path, commits: str, own: Path) -> Path | None:
 					if was is not None:
 						before.append((path, was[start:].decode(codec, "replace").encode()))
 			for before, after in files.values():
-				_write_commit(out, f"refs/old/{count}", b"", before)
-				_write_commit(out, f"refs/new/{count}", commit, after, parent=f"refs/old/{count}")
+				write_commit(out, f"refs/old/{count}", b"", before)
+				write_commit(out, f"refs/new/{count}", commit, after, parent=f"refs/old/{count}")
 				count += 1
 	if not count:
 		return None

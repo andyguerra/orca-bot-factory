@@ -65,7 +65,7 @@ class FakeGitHub:
 	def _number(self, number: int | None) -> int:
 		return number or max(self.items, default=0) + 1
 
-	def add_issue(self, title: str = "", labels=(), body: str = "", author: str = "acme", state: str = "open",
+	def add_issue(self, title: str = "", labels=(), body: str = "", author: str | None = "acme", state: str = "open",
 			number: int | None = None) -> int:
 		with self._lock:
 			n = self._number(number)
@@ -76,7 +76,7 @@ class FakeGitHub:
 			return n
 
 	def add_pr(self, title: str = "", labels=(), body: str = "", branch: str | None = None, sha: str | None = None,
-			author: str = "acme", state: str = "open", number: int | None = None, mergeable: bool = True,
+			author: str | None = "acme", state: str = "open", number: int | None = None, mergeable: bool = True,
 			merged_at: str | None = None, closes=()) -> int:
 		"""`closes`: GitHub's list of what the merge closes, whatever the body says: 13, or "acme/other#13" for another repository."""
 		with self._lock:
@@ -245,7 +245,7 @@ class FakeGitHub:
 
 	def _issue(self, it):
 		j = {"number": it["number"], "title": it["title"], "body": it["body"] or None, "state": it["state"],
-			"user": {"login": it["user"]}, "labels": [{"name": n} for n in it["labels"]],
+			"user": {"login": it["user"]} if it["user"] else None, "labels": [{"name": n} for n in it["labels"]],
 			"assignees": [{"login": a} for a in it["assignees"]], "node_id": f"I_{it['number']}",
 			"created_at": it["created_at"], "updated_at": it["updated_at"],
 			"html_url": f"https://github.com/{self.repo}/{'pull' if it['pr'] else 'issues'}/{it['number']}"}
@@ -314,6 +314,10 @@ class Rig:
 		self._approving.start()
 		self._sweeping = mock.patch.object(notify, "sweep_approvals", lambda decided: self.sweeps.append(decided))
 		self._sweeping.start()
+		self.handed: list[tuple[str, str, str]] = []  # the jobs handed to a bot by message, as (bot, subject, body), never to a real one
+		self.hand_over_fails = ""                     # why no message can be sent; "" when it can
+		self._handing = mock.patch.object(notify, "hand_over", self._hand_over)
+		self._handing.start()
 		self.reset()
 
 	def reset(self, **fake) -> None:
@@ -326,6 +330,8 @@ class Rig:
 		self.lowered.clear()
 		self.approved.clear()
 		self.sweeps.clear()
+		self.handed.clear()
+		self.hand_over_fails = ""
 		for f in self.ctx.state_dir.glob("*.lock"):
 			f.unlink()
 
@@ -333,6 +339,11 @@ class Rig:
 		self.alerts.append((number, reason))
 		if link:
 			self.flags.append((link, title))
+
+	def _hand_over(self, bot: str, subject: str, body: str, orca=None) -> str:
+		if not self.hand_over_fails:
+			self.handed.append((bot, subject, body))
+		return self.hand_over_fails
 
 	def use_settings(self, **changes) -> None:
 		"""Rebuild the adapters over the same fake with some of their settings changed (the standing threads, for one)."""
@@ -350,4 +361,5 @@ class Rig:
 		self._lowering.stop()
 		self._approving.stop()
 		self._sweeping.stop()
+		self._handing.stop()
 		self.repo.close()

@@ -197,6 +197,11 @@ def _label(name: str) -> str:
 	return urllib.parse.quote(name, safe="")
 
 
+def _author(row: dict) -> str:
+	"""The login an issue, a pull request or a comment names, "" for none: GitHub's schema lets `user` be null."""
+	return (row["user"] or {}).get("login", "")
+
+
 class _Repo:
 	"""What the tracker and the forge share: one repository, and labels, which issues and pull requests keep alike."""
 
@@ -256,8 +261,8 @@ class _Repo:
 		q = f"?per_page=100" + (f"&since={urllib.parse.quote(since)}" if since else "")
 		trusted = {self.c.login.lower(), self.s.owner.lower()}
 		rows = self.c.all(f"{self.base}/issues/{id}/comments{q}")
-		authors = [(c["user"] or {}).get("login", "") for c in rows]  # GitHub's schema lets `user` be null
-		return [Comment(who, c["body"] or "", c["created_at"], c["html_url"], who.lower() in trusted) for who, c in zip(authors, rows)]
+		authors = [_author(c) for c in rows]
+		return [Comment(who, c["body"] or "", c["created_at"], c["html_url"], bool(who) and who.lower() in trusted) for who, c in zip(authors, rows)]
 
 
 class GitHubTracker(_Repo):
@@ -265,8 +270,9 @@ class GitHubTracker(_Repo):
 
 	def _item(self, i: dict) -> Item:
 		stages, flags = self._split(i)
+		who = _author(i)
 		return Item(ItemId(str(i["number"])), i["title"], i.get("body") or "", stages, flags,
-			i["user"]["login"].lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
+			bool(who) and who.lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
 			min((PRIORITY_LABELS[f.lower()] for f in flags if f.lower() in PRIORITY_LABELS), default=Priority.NORMAL))
 
 	@reads

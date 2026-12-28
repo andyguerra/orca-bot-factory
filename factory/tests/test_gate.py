@@ -24,6 +24,7 @@ from pathlib import Path
 from unittest import mock
 
 from factory import host
+from factory.cli import FACTORY_DIR
 from factory.errors import Die, Usage
 from factory.ports import CheckState
 from line import gate, gitleaks, worktree
@@ -484,6 +485,15 @@ class CommitTextsGitFails(unittest.TestCase):
 	def test_commits_git_cannot_list(self):
 		self.assertIsNone(gate.commit_texts(self.gitdir, "origin/no-such-branch..HEAD", self.own))
 
+	def test_added_names_git_cannot_list(self):
+		real = gate._git_bytes
+
+		def failing(repo, *args, **kwargs):
+			r = real(repo, *args, **kwargs)
+			return subprocess.CompletedProcess(r.args, 1, r.stdout, r.stderr) if args[0] == "diff-tree" else r
+		with mock.patch.object(gate, "_git_bytes", failing):
+			self.assertIsNone(gate.commit_texts(self.gitdir, "origin/main..HEAD", self.own))
+
 	def test_a_folder_git_cannot_write_a_repository_in(self):
 		not_a_folder = self.own / "file"
 		not_a_folder.write_text("")
@@ -924,6 +934,42 @@ class RealGitleaksStoredParents(RealGitleaksOwn, unittest.TestCase):
 		plant_parents(cls, sha, sha)
 
 
+class RealGitleaksStoredParentsWithCommitGraph(RealGitleaksOwn, unittest.TestCase):
+	"""A commit's parents are read from the commit itself, whatever git's commit-graph file says (GHSA-3prw-mgmj-c3h5)."""
+	name = "gitleaks/stored parents, commit-graph"
+
+	@classmethod
+	def plant(cls):
+		sha = RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		RIG.commit("e.txt", "e\n", "e")
+		RIG.git("commit-graph", "write", "--reachable")
+		graph = RIG.root / ".git/objects/info/commit-graph"
+		graph.chmod(0o644)
+		cls.addClassCleanup(graph.unlink)
+		data = bytearray(graph.read_bytes())
+		# gitformat-commit-graph: an 8-byte header, then a table of (4-byte chunk id, 8-byte offset).
+		chunks = {bytes(data[at:at + 4]): int.from_bytes(data[at + 4:at + 12], "big") for at in range(8, 8 + 12 * data[6], 12)}
+		count = int.from_bytes(data[chunks[b"OIDF"] + 255 * 4:][:4], "big")
+		ids = [data[chunks[b"OIDL"] + 20 * i:][:20].hex() for i in range(count)]
+		first_parent = chunks[b"CDAT"] + 36 * ids.index(sha) + 20
+		data[first_parent:first_parent + 4] = ids.index(sha).to_bytes(4, "big")
+		graph.write_bytes(data)
+
+
+class RealGitleaksFetchedBase(RealGitleaksOwn, unittest.TestCase):
+	"""The scan starts from the base branch as the gate's own fetch returned it (GHSA-3prw-mgmj-c3h5)."""
+	name = "gitleaks/fetched base"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+		main = RIG.git("rev-parse", "origin/main").strip()
+		RIG.git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/elsewhere/*")
+		cls.addClassCleanup(RIG.git, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+		RIG.git("update-ref", "refs/remotes/origin/main", "HEAD")
+		cls.addClassCleanup(RIG.git, "update-ref", "refs/remotes/origin/main", main)
+
+
 class PushSendsStoredParents(unittest.TestCase):
 	def test_the_push_sends_only_the_commits_the_scan_read(self):
 		RIG.reset()
@@ -1012,6 +1058,209 @@ class RealGitleaksCommitTextLogEncoding(CommitTextCase, unittest.TestCase):
 		patch.start()
 		cls.addClassCleanup(patch.stop)
 		cls.sha = RIG.commit("a.txt", "a\n", cls.MESSAGE)
+
+
+class NameCase(RealGitleaksOwn):
+	"""The names of the files and folders that every commit of the branch adds are scanned, and the log prints none that has a
+	finding (GHSA-3prw-mgmj-c3h5)."""
+	label = gate.NAME_TEXT
+	rules = ("aws-access-token",)
+
+	def test_the_log_names_the_commit_and_says_it_is_a_name(self):
+		for rule in self.rules:
+			self.assertIn(f"RuleID:      {rule}\nFile:        {self.label}\nCommit:      {self.sha}\n", self.out)
+		self.assertIn(f"secret found (value masked): {len(self.rules)} finding(s)", self.out)
+
+
+class RealGitleaksFileName(NameCase, unittest.TestCase):
+	name = "gitleaks/file name"
+	rules = ("aws-access-token", "generic-api-key")
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit(f"aws_key={REAL_KEY}.txt", "x\n", "a")
+
+
+class RealGitleaksFolderName(NameCase, unittest.TestCase):
+	name = "gitleaks/folder name"
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit(f"docs/aws_key = {REAL_KEY}/x.txt", "x\n", "a")
+
+
+class RealGitleaksNonAsciiName(NameCase, unittest.TestCase):
+	"""Names are read as git stores them, not as it quotes them."""
+	name = "gitleaks/non-ASCII name"
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit(f"é{REAL_KEY}é.txt", "x\n", "a")
+
+
+class RealGitleaksNameBeforeExtension(NameCase, unittest.TestCase):
+	"""A key whose rule wants a space or the end of the line after it."""
+	name = "gitleaks/name before an extension"
+	marker = "sk_" + "live_" + "Zx9qT4mKp7LwB2vN8rJd5hYc"
+	rules = ("stripe-access-token",)
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit(f"{cls.marker}.txt", "x\n", "a")
+
+
+class RealGitleaksRenamedToName(NameCase, unittest.TestCase):
+	name = "gitleaks/renamed to the name"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("a.txt", "a\n" * 20, "a")
+		RIG.git("mv", "a.txt", f"{REAL_KEY}.txt")
+		RIG.git("commit", "-q", "-m", "rename")
+		cls.sha = worktree.head(RIG.root)
+
+
+class RealGitleaksRemovedName(NameCase, unittest.TestCase):
+	"""An older commit's name, which a later commit removes."""
+	name = "gitleaks/removed name"
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit(f"{REAL_KEY}.txt", "x\n", "a")
+		RIG.git("rm", "-q", f"{REAL_KEY}.txt")
+		RIG.git("commit", "-q", "-m", "remove")
+
+
+class RealGitleaksCleanedName(NameCase, unittest.TestCase):
+	"""An older commit's name, which a later commit changes to a clean one."""
+	name = "gitleaks/cleaned name"
+
+	@classmethod
+	def plant(cls):
+		cls.sha = RIG.commit(f"{REAL_KEY}.txt", "x\n", "a")
+		RIG.git("mv", f"{REAL_KEY}.txt", "clean.txt")
+		RIG.git("commit", "-q", "-m", "rename")
+
+
+class RealGitleaksMergeName(NameCase, unittest.TestCase):
+	"""A name only the merge commit itself adds."""
+	name = "gitleaks/merge commit's name"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "side6", "main")
+		RIG.commit("side6.txt", "side6\n", "side6")
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.git("merge", "-q", "--no-ff", "--no-commit", "side6")
+		cls.sha = RIG.commit(f"{REAL_KEY}.txt", "x\n", "merge")
+
+
+class RealGitleaksMergedInName(NameCase, unittest.TestCase):
+	"""A name in a commit that only a merge brings in; the merge itself is not a second finding."""
+	name = "gitleaks/merged-in commit's name"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "-f", "-B", "side7", "main")
+		cls.sha = RIG.commit(f"{REAL_KEY}.txt", "x\n", "side7")
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.commit("a.txt", "a\n", "a")
+		RIG.git("merge", "-q", "--no-ff", "-m", "merge", "side7")
+
+
+class RealGitleaksRootCommitName(NameCase, unittest.TestCase):
+	"""A name in the first commit of an unrelated history that the branch merges."""
+	name = "gitleaks/root commit's name"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("checkout", "-q", "--orphan", "other-root2")
+		cls.sha = RIG.commit(f"{REAL_KEY}.txt", "x\n", "root")
+		RIG.git("checkout", "-q", "-f", "factory/test")
+		RIG.git("merge", "-q", "--allow-unrelated-histories", "-s", "ours", "-m", "merge", "other-root2")
+		RIG.git("branch", "-q", "-D", "other-root2")
+
+
+class RealGitleaksSubmoduleName(NameCase, unittest.TestCase):
+	"""A submodule's name counts too, also when the branch's .gitmodules says to leave it out of a diff."""
+	name = "gitleaks/submodule name"
+
+	@classmethod
+	def plant(cls):
+		RIG.git("config", "core.worktree", RIG.root.as_posix())  # git then reads .gitmodules from the git directory too
+		cls.addClassCleanup(RIG.git, "config", "--unset", "core.worktree")
+		RIG.write(".gitmodules", f'[submodule "s"]\n\tpath = "{REAL_KEY[:8]}""{REAL_KEY[8:]}"\n\turl = ../s\n\tignore = all\n')
+		RIG.git("add", ".gitmodules")
+		RIG.git("update-index", "--add", "--cacheinfo", f"160000,{worktree.head(RIG.root)},{REAL_KEY}")
+		RIG.git("commit", "-q", "-m", "submodule")
+		cls.sha = worktree.head(RIG.root)
+
+
+class RealGitleaksNameAndContent(NameCase, unittest.TestCase):
+	"""A finding in the content of a file whose name has one too."""
+	name = "gitleaks/name and content"
+	label = gate.HIDDEN_NAME
+	encoding = "utf-8"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("a.txt", "a\n", "a")
+		cls.sha = RIG.commit(f"é{REAL_KEY}é/x.txt", f'aws_key = "{REAL_KEY}"\n'.encode(cls.encoding), "b")
+
+
+class RealGitleaksNameAndUtf16Content(RealGitleaksNameAndContent):
+	name = "gitleaks/name and UTF-16 content"
+	encoding = "utf-16"
+
+
+class RealGitleaksWholeNameAndContent(NameCase, unittest.TestCase):
+	"""A finding in the content of a file in a folder whose name has one only when it is read whole."""
+	name = "gitleaks/whole name and content"
+	label = gate.HIDDEN_NAME
+	marker = "Zx9qT4mKp7LwB2vN8rJd5hYc3G"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("a.txt", "a\n", "a")
+		cls.sha = RIG.commit(f"api_token = {cls.marker}/x.txt", f'aws_key = "{REAL_KEY}"\n', "b")
+
+
+class RealGitleaksNameBesideOtherContent(RealGitleaksOwn, unittest.TestCase):
+	"""Only the file with such a name loses its name in the log."""
+	name = "gitleaks/name beside other content"
+
+	@classmethod
+	def plant(cls):
+		cls.shas = {path: RIG.commit(path, f'aws_key = "{REAL_KEY}"\n', "a") for path in ("d.txt", f"{REAL_KEY}.txt")}
+
+	def test_the_log_names_the_other_file(self):
+		for path, sha in self.shas.items():
+			file = path if path == "d.txt" else gate.HIDDEN_NAME
+			self.assertIn(f"RuleID:      aws-access-token\nFile:        {file}\nCommit:      {sha}\n", self.out)
+
+
+class RealGitleaksNulInCommitText(RealGitleaksOwn, unittest.TestCase):
+	"""A commit text with a NUL byte is refused, and the log names the commit."""
+	name = "gitleaks/NUL in commit text"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("a.txt", "a\n", "a")
+		text = subprocess.run(["git", "-C", str(RIG.root), "cat-file", "commit", "HEAD"], capture_output=True, check=True).stdout
+		made = subprocess.run(["git", "-C", str(RIG.root), "hash-object", "-t", "commit", "-w", "--literally", "--stdin"],
+			input=text + f'aws_key = "{REAL_KEY}"\n'.encode("utf-16"), capture_output=True, check=True)
+		cls.sha = made.stdout.decode().strip()
+		RIG.git("reset", "-q", "--hard", cls.sha)
+
+	def test_the_log_names_the_commit(self):
+		self.assertIn(f"scanner error: the text of commit {self.sha} holds a NUL byte", self.out)
+
+
+class NameLines(unittest.TestCase):
+	def test_every_part_of_a_path_has_a_line_of_its_own(self):
+		lines = gate._name_lines(["d é/api_key=k-1.old.txt".encode()]).decode().split("\n/\n")
+		self.assertEqual({"d é/api_key=k-1.old.txt", "d é", "api_key=k-1.old.txt", "d", "api_key=k-1", "old", "txt", ""}, set(lines))
 
 
 def _entropy(text: str) -> float:
@@ -1256,6 +1505,29 @@ class RealGitleaksClean(unittest.TestCase):
 		RIG.commit("yarn.lock", "kept\n", "remove")
 		self.assertEqual(0, gate.scan_secrets(RIG.root, "main", binary)[0])
 
+	def test_a_name_on_main_is_clean_when_the_branch_edits_the_file_or_merges_main(self):
+		binary = real_gitleaks()
+		RIG.reset()
+		main = RIG.git("rev-parse", "main").strip()
+		self.addCleanup(RIG.git, "push", "-q", "-f", "origin", "main")
+		self.addCleanup(RIG.git, "checkout", "-q", "-f", "-B", "main", main)
+		RIG.fresh_branch("factory/test")
+		RIG.commit("a.txt", "a\n", "a")
+		RIG.git("checkout", "-q", "-f", "main")
+		RIG.commit(f"{REAL_KEY}.txt", "x\n", "name on main")
+		RIG.git("push", "-q", "origin", "main")
+		RIG.git("checkout", "-q", "factory/test")
+		RIG.git("merge", "-q", "--no-ff", "-m", "merge main", "main")
+		RIG.commit(f"{REAL_KEY}.txt", "y\n", "edit")
+		self.assertEqual((0, ["== secret scan (before push)"]), gate.scan_secrets(RIG.root, "main", binary))
+
+	def test_ordinary_names_are_clean(self):
+		self.assert_clean({"src/auth/token.service.spec.ts": "a\n", "docs/api key = value.md": "b\n", "assets/index-DkX9f2Lq.js": "c\n",
+			"añadir/clave.txt": "d\n", "migrations/20261227_add_secret_key.sql": "e\n", "snap/3f786850e387550fdab836ed7e6dc881de23001b.json": "f\n"}, 2)
+
+	def test_a_secret_is_not_made_of_two_names(self):
+		self.assert_clean({"api_token=/Zx9qT4mKp7LwB2vN8rJd5hYc3G": "a\n", "b/secret=": "b\n", "c/Kx7Qm2Lp9Rt4Vw8Yz3Bn6Cd5Fg": "c\n"})
+
 	def test_a_key_on_main_in_a_utf_16_file_the_branch_adds_a_line_to_is_clean(self):
 		binary = real_gitleaks()
 		RIG.reset()
@@ -1320,6 +1592,85 @@ class PushesTheBranchAlone(unittest.TestCase):
 		self.assertEqual((0, ""), (rc, why), out)
 		self.assertTrue(RIG.remote_has("factory/test-tag"))
 		self.assertEqual("", RIG.git("ls-remote", "--tags", "origin"))
+
+	def test_a_submodule_s_own_branch_is_not_pushed(self):
+		rig = BuilderRig()
+		self.addCleanup(rig.close)
+		rig.fresh_branch("factory/test-sub")
+		sub = rig.add_submodule("factory/test-sub")
+		rig.git("config", "push.recurseSubmodules", "on-demand")
+		with mock.patch.object(gitleaks, "find", return_value=passing_gitleaks()), contextlib.redirect_stdout(io.StringIO()):
+			self.assertEqual(0, gate.gate(rig.ctx, rig.forge, rig.root))
+		self.assertTrue(rig.remote_has("factory/test-sub"))
+		self.assertEqual("", rig.git("ls-remote", sub.as_posix(), "refs/heads/factory/*"))
+
+
+class PushesTheScannedCommit(unittest.TestCase):
+	"""The gate pushes the commit it read at the start and writes the status on it, also when the branch moves on meanwhile."""
+
+	@classmethod
+	def setUpClass(cls):
+		RIG.reset()
+		RIG.fresh_branch("factory/test-moved", pushed=True)
+		cls.sha = RIG.commit("clean.txt", "clean\n", "clean")
+		clean = gate.run_gitleaks
+
+		def commit_during_the_scan(*args, **kw):
+			RIG.git("commit", "-q", "--allow-empty", "-m", "later")
+			return clean(*args, **kw)
+		with mock.patch.object(gate, "run_gitleaks", side_effect=commit_during_the_scan):
+			cls.rc, cls.out, cls.why = run_gate(passing_gitleaks())
+
+	def test_the_remote_holds_only_the_scanned_commit(self):
+		self.assertEqual((0, ""), (self.rc, self.why), self.out)
+		self.assertEqual(f"{self.sha}\trefs/heads/factory/test-moved\n", RIG.git("ls-remote", "origin", "refs/heads/factory/test-moved"))
+		later = worktree.head(RIG.root)
+		self.assertNotEqual(self.sha, later)
+		sent = RIG.git("--git-dir", RIG.remote.as_posix(), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").split()
+		self.assertNotIn(later, sent)
+
+	def test_the_status_is_on_the_scanned_commit_alone(self):
+		self.assertEqual([self.sha], list(RIG.gh.statuses))
+
+	def test_the_output_names_the_commit_that_stayed_here(self):
+		self.assertIn(f"factory/test-moved is now at {worktree.head(RIG.root)[:12]}: only {self.sha[:12]} was scanned and pushed", self.out)
+
+	def test_the_branch_still_follows_its_own_branch_on_origin(self):
+		self.assertEqual("origin/factory/test-moved", RIG.git("rev-parse", "--abbrev-ref", "factory/test-moved@{u}").strip())
+
+
+class ScansTheCommitItPushes(unittest.TestCase):
+	"""The scan reads the commit the gate read at the start, also when the branch is rewritten before the scan begins."""
+
+	def test_a_branch_rewritten_before_the_scan_is_scanned_as_it_was_read(self):
+		binary = real_gitleaks()
+		RIG.reset()
+		RIG.fresh_branch("factory/test-rewritten", pushed=True)
+		RIG.commit("d.txt", f'aws_key = "{REAL_KEY}"\n', "d")
+
+		def rewrite_the_branch(ctx):
+			RIG.git("reset", "-q", "--hard", "main")
+			RIG.commit("clean.txt", "clean\n", "clean")
+			return binary
+		out = io.StringIO()
+		with mock.patch.object(gitleaks, "find", side_effect=rewrite_the_branch), contextlib.redirect_stdout(out):
+			rc = gate.gate(RIG.ctx, RIG.forge, RIG.root)
+		self.assertEqual(1, rc, out.getvalue())
+		self.assertIn("GATE=fail:secret (not pushed)", out.getvalue())
+		self.assertFalse(RIG.remote_has("factory/test-rewritten"))
+
+
+class OnlyTheGatePushes(unittest.TestCase):
+	def test_no_other_code_pushes_a_branch(self):
+		"""Every push of a work branch goes through gate.scan_and_push. evidence.sh sends QA's images to a branch of their own."""
+		pushes = Counter()
+		for folder in ("bin", "py"):
+			for path in (FACTORY_DIR / folder).rglob("*"):
+				if path.is_file() and path.suffix not in (".pyc", ".toml"):
+					found = re.findall(r"""["']push["']|\bgit\b[^|;&\n]*\spush\b""", path.read_text(encoding="utf-8", errors="replace"))
+					pushes[path.relative_to(FACTORY_DIR).as_posix()] += len(found)
+		name_of_the_push_command = {"py/line/__init__.py": 1, "py/line/push.py": 1}
+		self.assertEqual({"py/line/gate.py": 1, "bin/evidence.sh": 1} | name_of_the_push_command, dict(+pushes))
 
 
 class VerifyFailsTest(unittest.TestCase):
@@ -1555,6 +1906,14 @@ class RefusalsTest(unittest.TestCase):
 		self.assertEqual(1, rc)
 		self.assertIn("do not run the gate on main", why)
 		self.assertEqual({}, RIG.gh.statuses)
+
+	def test_not_without_a_branch(self):
+		RIG.fresh_branch("factory/test-detached")
+		RIG.commit("d.txt", "d\n", "d")
+		RIG.git("checkout", "-q", "--detach")
+		rc, _, why = run_gate(passing_gitleaks())
+		self.assertEqual((1, "no branch is checked out: nothing pushed"), (rc, why))
+		self.assertFalse(RIG.remote_has("HEAD"))
 
 	def test_not_with_uncommitted_changes(self):
 		RIG.fresh_branch("factory/test-dirty")
