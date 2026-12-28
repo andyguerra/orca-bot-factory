@@ -84,7 +84,7 @@ def _tell_navigator(ctx: Context, tracker: Tracker, forge: Forge, change: Change
 		"What to do: factory/PLAYBOOK.md, Navigator, \"A PR sent back past the round limit\". The owner was not alerted.\n")
 
 
-def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str, result: str, report: str = "",
+def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str, result: str, report: str = "",  # noqa: C901 older than the limit (#177)
 		reviewed: str = "") -> tuple[str, int]:
 	"""Give the verdict. Returns the verdict (`stuck` when a send-back passed the round limit) and the rounds so far."""
 	if not re.fullmatch(r"[a-z]+", station):
