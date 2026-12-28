@@ -2,9 +2,10 @@
 
 The scheduler writes it when it dispatches a run: {"at", "slot", "automation_id", "model"}. `at` is the dispatch time in
 epoch seconds and is unique per run, so a token "<key>:<at>" names one run's lease. The run marks it started when its
-workspace is made, with the Orca session it runs in (`session`), and releases it when it finishes. A token whose <at>
-differs from the file's belongs to an older run that was already released (past its TTL, or its model ran out of
-limit), so it changes nothing.
+workspace is made, with the Orca session it runs in (`session`) and the workspace's folder name (`ws`: the sweep of
+cleanup.py leaves that one alone), and releases it when it finishes. A token whose <at> differs from the file's belongs to
+an older run that was already released (past its TTL, which counts from the return when the computer was off (awake.py), or
+its model ran out of limit), so it changes nothing.
 """
 from __future__ import annotations
 
@@ -69,15 +70,17 @@ def _mine(state_dir: Path, tok: Token) -> dict | None:
 	return d if d is not None and d["at"] == tok.at else None
 
 
-def start(state_dir: Path, tok: Token, now: datetime | None = None, session: str = "") -> bool:
-	"""Mark the run started, in Orca session `session`, so the scheduler knows it began. False when the lease is gone or
-	another run's."""
+def start(state_dir: Path, tok: Token, now: datetime | None = None, session: str = "", ws: str = "") -> bool:
+	"""Mark the run started, in Orca session `session` and workspace folder `ws`, so the scheduler knows it began. False when
+	the lease is gone or another run's."""
 	d = _mine(state_dir, tok)
 	if d is None:
 		return False
 	d["started"] = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
 	if session:
 		d["session"] = session
+	if ws:
+		d["ws"] = ws
 	host.write_atomic(path(state_dir, tok.key), json.dumps(d, separators=(",", ":")) + "\n")
 	return True
 
@@ -88,3 +91,15 @@ def done(state_dir: Path, tok: Token) -> bool:
 		return False
 	path(state_dir, tok.key).unlink(missing_ok=True)
 	return True
+
+
+def workspaces(state_dir: Path) -> set[str] | None:
+	"""The folder names of the workspaces whose runs hold a lease; None when a lease is there but cannot be read."""
+	held = set()
+	for f in (state_dir / "nhip").glob("*.lease"):
+		d = read(state_dir, f.stem)
+		if d is None and f.is_file():
+			return None
+		if d and d.get("ws"):
+			held.add(str(d["ws"]))
+	return held
