@@ -2,23 +2,26 @@
 status `factory/checks` through the forge. Only this command writes that status.
 
 The secret scan runs BEFORE the first push, so no Git object leaves the machine while in doubt; a scanner error also stops it.
-It reads the lines each commit adds to files, then the commits' own text. `factory escalate` pushes through the same function.
+It reads the lines each commit adds to files, then the commits' own text and the names of the files and folders they add.
+`factory escalate` pushes through the same function.
 It runs only the pinned gitleaks that `factory setup-gitleaks` installs (line/gitleaks.py); without it the gate stops (#78).
 Only masked facts are written (rule name, file, commit); never the matching line itself.
 """
 from __future__ import annotations
 
 import contextlib
+import io
 import itertools
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
+from typing import Iterable, Iterator
 
 from factory import host, runlog
 from factory.context import Context
@@ -84,10 +87,15 @@ regexTarget = "match"
 regexes = ['''^(?:ghs_InstallallationOrActionToken0000000[0]|ghu_InstallationUserToServer00000000000[0])$''']
 """
 FACT_KEYS = ("RuleID", "File", "Commit")
-# In the repository commit_texts makes: its commits, the one file each holds, and the fields that name the branch's own commit.
+# In the repository commit_texts makes: its commits, the two files each holds, and the fields that name the branch's own commit.
 COMMIT_TEXTS = "--glob=refs/texts/*"
 COMMIT_TEXT = "(commit message or header)"
+NAME_TEXT = "(file or folder name)"
 COMMIT_TEXT_KEYS = ("RuleID", "File", "Message")
+# What the log prints for a file with a finding when its path matches a rule too.
+HIDDEN_NAME = "(not shown: this file or folder name holds a secret)"
+# Where _name_lines cuts a path: at every byte that is no part of a key.
+NAME_CUT = re.compile(rb"[^\w=+~-]+")
 
 
 class ScannerError(Exception):
@@ -151,25 +159,77 @@ def run_gitleaks(binary: str, gitdir: Path, log_opts: list[str], env: dict[str, 
 			capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
+def _name_lines(paths: Iterable[bytes]) -> bytes:
+	"""`paths` as the scan reads them: each one whole, then each folder's and file's name, then the pieces of it, because many rules
+	want a space or the end of the line after a key. A line with only "/", which is no name, keeps two of them from being read as one."""
+	lines = dict.fromkeys(line for path in paths for line in (path, *path.split(b"/"), *NAME_CUT.split(path)))
+	return b"".join(line + b"\n/\n" for line in lines)
+
+
+def _added_names(gitdir: Path, ids: bytes) -> dict[bytes, list[bytes]] | None:
+	"""The paths each commit in `ids` adds, a renamed file's new one included; for a merge, those that none of its parents has.
+	None when git fails."""
+	# With core.worktree set (a project that is itself a submodule) git reads the checkout's .gitmodules, which can leave a submodule
+	# out of a diff; the last option keeps it in (checked with git 2.56).
+	r = _git_bytes(gitdir, "diff-tree", "--stdin", "-r", "-z", "--root", "-c", "--ignore-submodules=none", stdin=ids)
+	if r.returncode != 0:
+		return None
+	names: dict[bytes, list[bytes]] = {}
+	commit, fields = b"", iter(r.stdout.split(b"\0"))
+	for field in fields:
+		if not field.startswith(b":"):
+			commit = field
+			continue
+		path = next(fields)
+		if not field.split(b" ")[-1].strip(b"A"):  # one letter per parent
+			names.setdefault(commit, []).append(path)
+	return names
+
+
+def _text_repository(own: Path, texts: Iterable[tuple[bytes, list[tuple[bytes, bytes]]]]) -> Path | None:
+	"""The git directory of a new repository in the folder `own` with a root commit for each (message, files) of `texts`, which
+	COMMIT_TEXTS names. None when git fails."""
+	stream = io.BytesIO()
+	for message, files in texts:
+		decoded.write_commit(stream, f"refs/texts/{message.decode()}", message, files)
+	env = decoded.copy_env()
+	made = _git_bytes(own, "init", "-q", "--template=", env=env)
+	if made.returncode != 0 or _git_bytes(own, "fast-import", "--quiet", stdin=stream.getvalue(), env=env).returncode != 0:
+		return None
+	return own / ".git"
+
+
 def commit_texts(gitdir: Path, commits: str, own: Path) -> Path | None:
 	"""The git directory of a new repository in the folder `own` with the text of each of `commits` as git stores and pushes it,
-	message and headers: one root commit each, whose message is the real commit's id. None when git fails."""
+	message and headers, and the names it adds: one root commit each, whose message is the real commit's id. None when git fails."""
 	ids = _git_bytes(gitdir, "rev-list", commits)
 	texts = _git_bytes(gitdir, "cat-file", "--batch", stdin=ids.stdout)
-	if ids.returncode != 0 or texts.returncode != 0:
+	names = _added_names(gitdir, ids.stdout)
+	if ids.returncode != 0 or texts.returncode != 0 or names is None:
 		return None
-	stream, at = [], 0
+	entries, at = [], 0
 	while at < len(texts.stdout):
 		head = texts.stdout.index(b"\n", at) + 1
 		commit, _, size = texts.stdout[at:head].split()
 		at = head + int(size) + 1
-		stream.append(b"commit refs/texts/%b\ncommitter factory <factory> 0 +0000\ndata %d\n%b\nM 100644 inline %b\ndata %d\n%b"
-			% (commit, len(commit), commit, COMMIT_TEXT.encode(), at - head, texts.stdout[head:at]))
-	env = decoded.copy_env()
-	made = _git_bytes(own, "init", "-q", "--template=", env=env)
-	if made.returncode != 0 or _git_bytes(own, "fast-import", "--quiet", stdin=b"".join(stream), env=env).returncode != 0:
-		return None
-	return own / ".git"
+		text = texts.stdout[head:at - 1]
+		if b"\0" in text:
+			raise ScannerError(f"the text of commit {commit.decode()} holds a NUL byte, which `git commit` never writes: make that commit again")
+		entries.append((commit, [(COMMIT_TEXT.encode(), text), (NAME_TEXT.encode(), _name_lines(names.get(commit, ())))]))
+	return _text_repository(own, entries)
+
+
+def _hide_names(binary: str, found: set[tuple[str, ...]]) -> set[tuple[str, ...]]:
+	"""`found` with HIDDEN_NAME for each file whose path, as the log would print it, matches a rule itself."""
+	files = sorted({file for _, file, _ in found})
+	with tempfile.TemporaryDirectory(prefix="factory-names-") as own:
+		names = _text_repository(Path(own), ((b"%d" % i, [(NAME_TEXT.encode(), _name_lines([file.encode()]))]) for i, file in enumerate(files)))
+		if not names:
+			raise ScannerError("could not check the names of the files with a finding")
+		secret, _ = _scan(binary, names, (COMMIT_TEXTS,), COMMIT_TEXT_KEYS, decoded.copy_env(), "the copy of the files' names")
+	numbers = {number for _, _, number in secret}
+	hidden = {file for i, file in enumerate(files) if str(i) in numbers}
+	return {(rule, HIDDEN_NAME if file in hidden else file, commit) for rule, file, commit in found}
 
 
 @_stored_history()
@@ -204,7 +264,9 @@ def scan_secrets(repo: Path, base: str, binary: str | None, commit: str = "HEAD"
 					"the decoded copy of the branch's files")
 				found |= more
 				odd += unreadable
-		if not found:
+		if found:
+			found = _hide_names(binary, found)
+		else:
 			with tempfile.TemporaryDirectory(prefix="factory-commits-") as own:
 				texts = commit_texts(gitdir, commits, Path(own))
 				if not texts:
