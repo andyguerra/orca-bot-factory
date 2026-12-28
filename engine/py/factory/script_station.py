@@ -14,7 +14,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from . import host, lease, runlog
 from .context import Context
@@ -24,7 +24,11 @@ from .errors import Die, Usage
 # holds its output pipes any more, and on a timeout kills its process group: so the run gets no handle of the tick's and, on
 # POSIX, a session of its own. CREATE_NO_WINDOW gives it a hidden console, which git, gh and powershell inherit; with no
 # console at all (DETACHED_PROCESS) each of them would open a window.
-_DETACHED = {"creationflags": subprocess.CREATE_NO_WINDOW} if host.WINDOWS else {"start_new_session": True}
+_DETACHED: dict[str, Any]
+if host.WINDOWS:
+	_DETACHED = {"creationflags": subprocess.CREATE_NO_WINDOW}
+else:
+	_DETACHED = {"start_new_session": True}
 
 KILL_WAIT = 60  # seconds a killed command has to end
 

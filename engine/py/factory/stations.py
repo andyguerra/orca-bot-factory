@@ -128,7 +128,7 @@ def check(path: Path, known_precheck: Callable[[tuple[str, ...]], bool], known_c
 
 
 def _field(s: str, lo: int, hi: int) -> set[int]:
-	out = set()
+	out: set[int] = set()
 	for part in s.split(","):
 		rng, _, step = part.partition("/")
 		if rng == "*":

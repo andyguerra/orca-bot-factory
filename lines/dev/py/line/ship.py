@@ -12,8 +12,8 @@ import re
 from factory import host, notify, runlog
 from factory.context import Context
 from factory.errors import Usage
-from factory.ports import (ITEM_MARK, Change, CheckState, Comment, Forge, MergeResult, Refused, Tracker, Unverified,
-	Verdict, branch_item, verdicts_in)
+from factory.ports import (ITEM_MARK, Change, ChangeId, CheckState, Comment, Forge, ItemId, MergeResult, Refused, Tracker,
+	Unverified, Verdict, branch_item, verdicts_in)
 
 from .next_pr import in_queue_order
 
@@ -83,7 +83,7 @@ def _twelve(sha: str) -> str:
 	return sha[:12]
 
 
-def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
+def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: ChangeId) -> str:
 	"""Decide one approved change. Returns its line of output: `PR=<id> MERGED`, or `PR=<id> BLOCKED <why>`."""
 	base = ctx.cfg.get("FACTORY_BASE")
 	change = forge.get(id)
@@ -97,7 +97,7 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 		runlog.append(ctx, "shipper", ref, "blocked:no-item-mark")
 		notify.needs_human(ctx, ref, id, f"PR has no factory:item mark; the item would be orphaned. {fix}", link=own_link, title=own_title)
 		return f"PR={id} BLOCKED no item mark"
-	if named != change.item:  # the branch names the item; a mark that names another would close the wrong one
+	if named is None or named != change.item:  # the branch names the item; a mark that names another would close the wrong one
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:item-mismatch")
 		notify.needs_human(ctx, ref, id, f"PR's item mark names {change.item} but its branch {change.branch} names {named or 'no item'}; "
@@ -120,7 +120,7 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 		approved = sha
 	if approved != sha:
 		# Not counted as a `changes` round: the change just goes back to review to approve this HEAD.
-		_to_review(tracker, forge, change)
+		_to_review(tracker, forge, id, named)
 		shown = _twelve(approved) or "(none: no SHA found in the verdict, or review and QA passed different commits)"
 		forge.comment(id, f"→ **review**: current HEAD {_twelve(sha)} differs from the approved commit {shown}; "
 			"not merged, this HEAD needs review/QA again.")
@@ -136,10 +136,10 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 	result = forge.merge(id, sha)  # only the commit that passed the gate: if the HEAD moved, the base stays as it was
 	if result == MergeResult.MERGED:
 		runlog.append(ctx, "shipper", ref, "merged")
-		_close(ctx, tracker, change)
+		_close(ctx, tracker, change, named)
 		return f"PR={id} MERGED"
 	if result == MergeResult.HEAD_MOVED:
-		_to_review(tracker, forge, change)
+		_to_review(tracker, forge, id, named)
 		try:
 			now = _twelve(forge.get(id).head_sha)
 		except Unverified:
@@ -155,26 +155,26 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 	return f"PR={id} BLOCKED merge (conflict?)"
 
 
-def _close(ctx: Context, tracker: Tracker, change: Change) -> None:
+def _close(ctx: Context, tracker: Tracker, change: Change, item_id: ItemId) -> None:
 	"""Close the merged change's item: GitHub does it only through `Closes #N`, and a tracker like Jira never does."""
 	try:
-		tracker.close(change.item)
+		tracker.close(item_id)
 	except (Refused, Unverified) as e:
 		note, flag = str(e), {}
 		try:
-			item = tracker.get(change.item)
+			item = tracker.get(item_id)
 			tracker.set_stage(item.id, "needs-human")  # #41 lowers a flag only when work leaves needs-human
 			flag = {"link": item.url, "title": f"#{item.id}: {item.title}"}
 		except (Refused, Unverified) as unmoved:
 			note += f"; no Needs you flag, the item could not move to needs-human: {unmoved}"
-		runlog.append(ctx, "shipper", f"issue#{change.item}", "item-not-closed", "0", note)  # the PR is done; its item waits
-		why = f"PR #{change.id} merged, but its item {change.item} could not be closed: {e}"
-		notify.needs_human(ctx, f"issue#{change.item}", change.item, why, **flag)
+		runlog.append(ctx, "shipper", f"issue#{item_id}", "item-not-closed", "0", note)  # the PR is done; its item waits
+		why = f"PR #{change.id} merged, but its item {item_id} could not be closed: {e}"
+		notify.needs_human(ctx, f"issue#{item_id}", item_id, why, **flag)
 
 
-def _to_review(tracker: Tracker, forge: Forge, change: Change) -> None:
-	forge.set_stage(change.id, "review")
-	tracker.set_stage(change.item, "review")
+def _to_review(tracker: Tracker, forge: Forge, id: ChangeId, item_id: ItemId) -> None:
+	forge.set_stage(id, "review")
+	tracker.set_stage(item_id, "review")
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:

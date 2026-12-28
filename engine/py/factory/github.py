@@ -295,7 +295,7 @@ class GitHubTracker(_Repo):
 		"""The Project's Status column follows the stage. Optional, so a failure here never fails the stage change."""
 		b = self.s.board
 		option = b.options.get(stage) if b else None
-		if not option or not issue.get("node_id"):
+		if not b or not option or not issue.get("node_id"):
 			return
 		add = "mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}"
 		edit = ("mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,"

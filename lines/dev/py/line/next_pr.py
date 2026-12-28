@@ -7,7 +7,7 @@ import sys
 from factory import workspace
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import Change, Forge, Priority, Tracker, Unverified, branch_item, change_queue_key
+from factory.ports import Change, Forge, ItemId, Priority, Tracker, Unverified, branch_item, change_queue_key
 
 from . import mouse, ws
 
@@ -27,6 +27,7 @@ def in_queue_order(tracker: Tracker, changes: list[Change]) -> list[Change]:
 	are read in one query. A change with no item, or whose item is not open or cannot be read, counts as normal."""
 	if len(changes) < 2:
 		return changes
+	priority: dict[ItemId | None, Priority]
 	try:
 		priority = {i.id: i.priority for i in tracker.query(trusted_only=False)}
 	except Unverified as e:

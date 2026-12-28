@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import contextlib
 import io
-import itertools
 import json
 import os
 import re
@@ -319,13 +318,14 @@ def _scan(binary: str, gitdir: Path, commits: tuple[str, ...], keys: tuple[str, 
 
 def _new_log(ctx: Context, sha: str) -> Path:
 	"""An empty log no other run writes to: gate-<sha12>.log, then gate-<sha12>-2.log and so on for more runs on the commit."""
-	for n in itertools.count(1):
+	n = 1
+	while True:
 		log = ctx.logs / (f"gate-{sha[:12]}.log" if n == 1 else f"gate-{sha[:12]}-{n}.log")
 		try:
 			log.touch(exist_ok=False)
 			return log
 		except FileExistsError:
-			pass
+			n += 1
 
 
 def keep_fail_log(ctx: Context, log: Path) -> Path:

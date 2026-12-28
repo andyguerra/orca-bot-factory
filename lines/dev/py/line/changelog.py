@@ -7,10 +7,12 @@ Standard library only, so verify.sh can run it by path from the source tree: pyt
 """
 from __future__ import annotations
 
+import io
 import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import cast
 
 FOLDER = "lines/dev/changelog"
 WATCHED = ("engine", "lines")
@@ -59,7 +61,7 @@ def on_branch(repo: Path, base: str) -> str:
 def main(base: str) -> int:
 	why = on_branch(Path.cwd(), base)
 	if why:
-		sys.stdout.reconfigure(encoding="utf-8")
+		cast(io.TextIOWrapper, sys.stdout).reconfigure(encoding="utf-8")
 		print(why)
 		return 1
 	return 0

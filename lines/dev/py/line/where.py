@@ -15,7 +15,7 @@ from factory import clock, host, runlog
 from factory.context import Context
 from factory.errors import Usage
 from factory.orca import Orca
-from factory.ports import Change, Forge, Item, Tracker, Unverified, branch_item
+from factory.ports import Change, Forge, Item, ItemId, Tracker, Unverified, branch_item
 
 HISTORY = 15  # run-log lines shown
 CHATS = 5  # chats Orca is asked about
@@ -130,7 +130,7 @@ def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz
 	w = Where(id)
 	repo = ctx.repo_root
 	try:
-		w.item = tracker.get(id)
+		w.item = tracker.get(ItemId(id))
 	except Unverified as e:
 		item_why = str(e)
 	if w.item:
@@ -157,10 +157,10 @@ def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz
 	w.claim = claim_line(lines, refs)
 
 	if w.claim:
-		c = w.claim
-		ws = f" · in {c['ws']}" if c.get("ws") else " · workspace not logged"
+		claim = w.claim
+		ws = f" · in {claim['ws']}" if claim.get("ws") else " · workspace not logged"
 		later = f" · a later claim on its PR is {unknown(UNREAD)}" if change_why else ""
-		w.facts.append(("claimed", f"{c.get('station')} at {when(c.get('time', ''), tz)} ({c.get('result')}){ws}{later}"))
+		w.facts.append(("claimed", f"{claim.get('station')} at {when(claim.get('time', ''), tz)} ({claim.get('result')}){ws}{later}"))
 	else:
 		on_pr = f"; a claim on its PR is unknown: {UNREAD}" if change_why else ""
 		w.facts.append(("claimed", unknown(f"no claim of {' or '.join(sorted(refs))} in the run log{on_pr}")))

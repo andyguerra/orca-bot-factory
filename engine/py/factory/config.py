@@ -59,7 +59,7 @@ def parse(text: str, env: Mapping[str, str]) -> dict[str, str]:
 				raise ConfigError(f"line {n}: no closing single quote")
 			value, tail = rest[1:end], rest[end + 1:]
 		else:
-			word = re.match(r"[^\s#]*", rest).group(0)
+			word = re.split(r"[\s#]", rest, maxsplit=1)[0]
 			if shell_only(word):
 				raise ConfigError(f"line {n}: command or expansion this reader cannot run: {raw}")
 			value, tail = expand(word), rest[len(word):]
