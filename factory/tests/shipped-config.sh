@@ -6,10 +6,11 @@ FACTORY_BASE="main"
 FACTORY_MAIN_CHECKOUT="/path/to/app"
 FACTORY_STATUS_CONTEXT="factory/checks"
 FACTORY_PROJECT_TITLE="App · Product Factory"
-FACTORY_MAX_ROUNDS=2          # safety: only the owner may raise it
+FACTORY_MAX_ROUNDS=1          # a PR sent back more often than this stops and goes to the Navigator; safety: only the owner may raise it
+FACTORY_NAVIGATOR_BOT="Monica"     # the Orca bot that hears about such a PR and gets the bots' proposals; when it can't be told, the owner is asked
 FACTORY_WIP_OPUS=1
 FACTORY_WIP_SONNET=1
-FACTORY_REVIEW_QUEUE_MAX=4        # builders take no new issue while this many PRs wait at review (all lanes); rework is still claimed; 0 = off
+FACTORY_REVIEW_QUEUE_MAX=0        # 0 = off; a number: builders take no new issue while this many PRs wait at review (all lanes); rework is still claimed
 FACTORY_LIAISON_ISSUE=37           # the Dev ↔ Marketing liaison issue (Jared)
 FACTORY_APP=""                     # the app window QA/Reviewer record and capture (app name or pid:N), for example "MyApp"
 FACTORY_RUN_APP=""                 # run-app.sh: the command that starts the app, run at the worktree top with FACTORY_QA_DIR and TMPDIR set
@@ -28,6 +29,6 @@ FACTORY_LINE="dev"
 FACTORY_STAGES="idea design arch ready building review rework qa approved needs-human"   # each is a factory:<stage> label
 FACTORY_PR_CLEAR_OFF_NEEDS_HUMAN="qa:needs-mouse"   # labels a PR loses when it leaves needs-human
 FACTORY_TZ="UTC"                                    # time zone of the cron column in stations.tsv
-FACTORY_LEASE_TTL="builder-*=240 reviewer=120 qa=120"   # section glob=minutes a run may hold its lease (others: 60)
+FACTORY_LEASE_TTL="builder-*=240 reviewer=120 qa=120"   # section glob=minutes a run may hold its lease; for a script station (chain script:-), its command's time limit (others: 60)
 FACTORY_SHARED_TARGET="target"                      # per-station shared build folder (Rust); empty = none
 FACTORY_CHAT_LANGUAGE="English"                     # the language of the end-of-run summary sent to the owner's chat

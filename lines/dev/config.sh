@@ -13,11 +13,12 @@ FACTORY_MAIN_CHECKOUT=""   # [address text] the main checkout's folder; in the o
 FACTORY_STATUS_CONTEXT="factory/checks"   # [project text] the commit status the gate writes
 FACTORY_PROJECT_TITLE="App · Product Factory"   # [project text] the title of the GitHub board and the digest issue
 FACTORY_TRACKER="github"   # [project one-of:github] where issues and pull requests live
-FACTORY_MAX_ROUNDS=2          # [project number] safety: only the owner may raise it
+FACTORY_MAX_ROUNDS=1          # [project number] a PR sent back more often than this stops and goes to the Navigator; safety: only the owner may raise it
+FACTORY_NAVIGATOR_BOT="Monica"     # [pc text] the Orca bot that hears about such a PR and gets the bots' proposals; when it can't be told, the owner is asked
 FACTORY_WIP_OPUS=1            # [pc number] issues the opus lane builds at once
 FACTORY_WIP_SONNET=1          # [pc number] issues the sonnet lane builds at once
 # FACTORY_WIP_<LANE>=1        # [pc number] the same for any other builder lane
-FACTORY_REVIEW_QUEUE_MAX=4        # [pc number] builders take no new issue while this many PRs wait at review (all lanes); rework is still claimed; 0 = off
+FACTORY_REVIEW_QUEUE_MAX=0        # [pc number] 0 = off; a number: builders take no new issue while this many PRs wait at review (all lanes); rework is still claimed
 FACTORY_LIAISON_ISSUE=""           # [project text] the number of the Dev ↔ Marketing liaison issue (Jared); empty = none
 FACTORY_APP=""                     # [project text] the app window QA/Reviewer record and capture (app name or pid:N), for example "MyApp"
 FACTORY_RUN_APP=""                 # [project text] run-app.sh: the command that starts the app, run at the worktree top with FACTORY_QA_DIR and TMPDIR set
@@ -36,7 +37,7 @@ FACTORY_LINE="dev"         # [program text] the line this install runs
 FACTORY_STAGES="idea design arch ready building review rework qa approved needs-human"   # [project text] each is a factory:<stage> label
 FACTORY_PR_CLEAR_OFF_NEEDS_HUMAN="qa:needs-mouse"   # [project text, may be empty] labels a PR loses when it leaves needs-human
 FACTORY_TZ="UTC"                                    # [pc text] time zone of the cron column in stations.tsv
-FACTORY_LEASE_TTL="builder-*=240 reviewer=120 qa=120"   # [project durations, may be empty] section glob=minutes a run may hold its lease (others: 60)
+FACTORY_LEASE_TTL="builder-*=240 reviewer=120 qa=120"   # [project durations, may be empty] section glob=minutes a run may hold its lease; for a script station (chain script:-), its command's time limit (others: 60)
 FACTORY_SHARED_TARGET="target"                      # [project text, may be empty] per-station shared build folder (Rust); empty = none
 FACTORY_CHAT_LANGUAGE="English"                     # [pc text] the language of the end-of-run summary sent to the owner's chat
 

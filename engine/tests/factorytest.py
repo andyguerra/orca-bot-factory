@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
+import windows_exe
 from factory import context, host
 from factory.cli import FACTORY_DIR
 from factory.config import Catalog, Config
@@ -97,8 +98,9 @@ class TempRepo:
 		# In its own folder: a file named `orca` beside the fake's `orca/workspaces/` would block that folder (POSIX).
 		(self.tmp / "bin").mkdir(exist_ok=True)
 		if host.WINDOWS:
-			wrapper = self.tmp / "bin" / "orca.cmd"
-			wrapper.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+			wrapper = self.tmp / "bin" / "Scripts" / "orca.exe"
+			if not wrapper.is_file():
+				windows_exe.make(self.tmp / "bin", "orca", [sys.executable, str(script)])
 		else:
 			wrapper = self.tmp / "bin" / "orca"
 			wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")

@@ -5,10 +5,13 @@ import contextlib
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Iterator
 
@@ -60,10 +63,35 @@ def find_orca() -> str:
 	return "/Applications/Orca.app/Contents/Resources/bin/orca"
 
 
+def orca_program(exe: str) -> str:
+	"""The program to start for the Orca command `exe`. On Windows a batch file stands for the .exe of the same name beside
+	it, where Orca installs one (config/electron-builder.config.cjs in github.com/stablyai/orca), and without one it is
+	refused with an OSError (GHSA-wmhx-9932-mp65)."""
+	name = exe.rstrip(". ")  # Windows drops these from the end of a file name
+	if not WINDOWS or not name.lower().endswith((".cmd", ".bat")):
+		return exe
+	program = Path(shutil.which(name) or name).with_suffix(".exe")
+	if not program.is_file():
+		raise OSError(f"{exe} is a batch file with no {program.name} beside it, and the factory starts only Orca's own program: "
+			"set ORCA to the full path of orca.exe")
+	return str(program)
+
+
 def run_bash(script: str | Path, *args: str, cwd: str | Path | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
 	"""Run one of the factory's shell scripts with the right bash, capturing its output as text."""
 	return subprocess.run([find_bash(), str(script), *args], cwd=cwd, capture_output=True, text=True,
 		encoding="utf-8", errors="replace", timeout=timeout)
+
+
+def kill_tree(pid: int) -> None:
+	"""Kill a process and every process it started. On POSIX, start it with `start_new_session`: it must lead its own process group."""
+	if WINDOWS:
+		subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
+	else:
+		try:
+			os.killpg(pid, signal.SIGKILL)
+		except (ProcessLookupError, PermissionError):  # already gone; macOS may say EPERM when only a zombie is left
+			pass
 
 
 def git(repo: str | Path, *args: str, check: bool = False) -> subprocess.CompletedProcess:
@@ -73,6 +101,53 @@ def git(repo: str | Path, *args: str, check: bool = False) -> subprocess.Complet
 	if check and r.returncode != 0:
 		raise GitError(f"git {args[0]} failed in {repo}: {(r.stderr or r.stdout).strip()}")
 	return r
+
+
+def fetch_base(repo: str | Path, base: str) -> str:
+	"""Fetch the branch `base` from origin and return the commit this fetch brought back. The fetch writes it to a ref of its own:
+	it need not write origin/<base>, and another fetch in the worktree rewrites FETCH_HEAD. Git refuses a fetch while another one
+	moves the same ref: with four at once 18 of 24 failed, none with up to three more tries (#159). Raises GitError when the last
+	try fails."""
+	own = f"refs/factory/fetched/{uuid.uuid4().hex}"
+	try:
+		for pause in (0.2, 0.4, 0.8, None):
+			try:
+				git(repo, "fetch", "-q", "--no-tags", "origin", f"refs/heads/{base}:{own}", check=True)
+				break
+			except GitError:
+				if pause is None:
+					raise
+				time.sleep(pause)
+		return git(repo, "rev-parse", "--verify", own, check=True).stdout.strip()
+	finally:
+		git(repo, "update-ref", "-d", own)
+
+
+def read_base(repo: str | Path, base: str, path: str) -> tuple[str, bytes | None]:
+	"""(the commit, the file's bytes there) for `path` on origin's `base` as just fetched and as stored, whatever objects are
+	replaced here; None for a file the base does not have. Raises GitError when git cannot tell, so a caller never takes an
+	error for a missing file."""
+	commit = fetch_base(repo, base)
+	if not git(repo, "--no-replace-objects", "ls-tree", "--full-tree", commit, "--", path, check=True).stdout:
+		return commit, None
+	r = subprocess.run(["git", "-C", str(repo), "--no-replace-objects", "cat-file", "blob", f"{commit}:{path}"], capture_output=True)
+	if r.returncode != 0:
+		raise GitError(f"git cat-file failed in {repo}: {r.stderr.decode('utf-8', 'replace').strip()}")
+	return commit, r.stdout
+
+
+def wait_for_exit_of_parent(pid: int) -> None:
+	"""Return once `pid`, the process that started this one, is gone, also when it was killed."""
+	if WINDOWS:
+		import _winapi
+		try:
+			parent = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+		except OSError:  # already gone
+			return
+		_winapi.WaitForSingleObject(parent, _winapi.INFINITE)
+	else:
+		while os.getppid() == pid:
+			threading.Event().wait(0.5)  # not time.sleep, which a test may have replaced
 
 
 def write_atomic(path: Path, text: str) -> None:

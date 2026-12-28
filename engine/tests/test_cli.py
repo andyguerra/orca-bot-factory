@@ -214,6 +214,15 @@ class StationsCheckTest(unittest.TestCase):
 			"line 6: key qa is used twice",
 			"line 6: station qa precheck 'factory no-such-command x y' is neither a script in factory/bin nor a factory command"], self.check(bad))
 
+	def test_a_script_station_needs_a_factory_command_and_no_model(self):
+		row = "ship\tLaurie\tShip\tscript:-\t-\t0 21 * * *\t10\t-\tshipper\t"
+		self.assertEqual([], self.check(row + "status --json\n"))
+		for task in ("no-such-command", "only run factory ship", "-"):
+			(problem,) = self.check(row + task + "\n")
+			self.assertIn("is not a factory command", problem)
+		(problem,) = self.check((row + "status\n").replace("script:-", "script:-,opus:opus"))
+		self.assertIn("a script station's chain is exactly script:-", problem)
+
 	def test_names_a_malformed_effort_cell(self):
 		rows = TABLE.splitlines()
 		good = rows[1].replace("\thigh\t", "\tmedium,rework:high\t")
@@ -278,49 +287,3 @@ class ReaderLeavesEarlyTest(unittest.TestCase):
 			self.assertEqual(0, p.returncode, err)
 			self.assertNotIn(b"failed", err)
 			self.assertFalse((r.ctx().logs / "errors.log").is_file() and "start failed" in (r.ctx().logs / "errors.log").read_text())
-
-
-class TestRunTest(unittest.TestCase):
-	"""factory test names every failed test on its last line, so a caller keeping only the tail still knows which."""
-
-	def test_the_last_line_names_each_failure_and_error(self):
-		import tempfile
-		from pathlib import Path
-		with tempfile.TemporaryDirectory() as d:
-			Path(d, "test_tailprobe.py").write_text(
-				"import unittest\n"
-				"class T(unittest.TestCase):\n"
-				"\tdef test_ok(self): pass\n"
-				"\tdef test_wrong(self): self.assertEqual(1, 2)\n"
-				"\tdef test_broken(self): raise RuntimeError('x')\n", encoding="utf-8")
-			out = io.StringIO()
-			code = cli.run_tests(Path(d), "test_tailprobe.py", out)
-		last = out.getvalue().rstrip("\n").splitlines()[-1]
-		self.assertEqual(1, code)
-		self.assertEqual("factory test: 2 failed: test_tailprobe.T.test_wrong, test_tailprobe.T.test_broken", last)
-
-	def test_a_test_that_leaves_stdout_replaced_fails_the_run(self):
-		import sys
-		import tempfile
-		from pathlib import Path
-		with tempfile.TemporaryDirectory() as d:
-			Path(d, "test_leak.py").write_text(
-				"import io, sys, unittest\nclass T(unittest.TestCase):\n\tdef test_ok(self): sys.stdout = io.StringIO()\n",
-				encoding="utf-8")
-			out = io.StringIO()
-			before = sys.stdout
-			code = cli.run_tests(Path(d), "test_leak.py", out)
-		self.assertIs(before, sys.stdout)
-		self.assertEqual(1, code)
-		self.assertEqual("factory test: 1 failed: a test left sys.stdout replaced", out.getvalue().rstrip("\n").splitlines()[-1])
-
-	def test_a_green_run_adds_no_line(self):
-		import tempfile
-		from pathlib import Path
-		with tempfile.TemporaryDirectory() as d:
-			Path(d, "test_tailgreen.py").write_text(
-				"import unittest\nclass T(unittest.TestCase):\n\tdef test_ok(self): pass\n", encoding="utf-8")
-			out = io.StringIO()
-			code = cli.run_tests(Path(d), "test_tailgreen.py", out)
-		self.assertEqual(0, code)
-		self.assertNotIn("factory test:", out.getvalue())

@@ -10,6 +10,7 @@ builder is gone when all of these hold; anything that cannot be read leaves the 
   ended in a PR or a recovery (an issue moved to `building` by a person is never touched);
 - no lease of the lane's stations exists (a station whose run is live holds one; without the Nhịp scheduler there is none);
 - nothing moved for QUIET: not the claim, a run-log line of its workspace, the workspace's HEAD commit or a changed file.
+  After the computer was off, QUIET counts from its return (awake.py, #228), so a builder that Orca brings back keeps its issue.
 
 Recovery, under the lane's claim lock: an issue whose branch already has an open PR is left alone (that PR's own flow
 owns it). When the issue's branch is on origin, its HEAD passed the gate (run log) and `open-pr`'s own checks pass, it
@@ -24,7 +25,7 @@ import io
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from factory import cleanup, host, lease, runlog, stations
+from factory import awake, cleanup, host, lease, runlog, stations
 from factory.context import Context
 from factory.errors import Die
 from factory.orca import Orca
@@ -107,7 +108,10 @@ def gone(ctx: Context, lane: str, id: str, now: datetime) -> str:
 		return ""
 	ws = _workspace(ctx, lane, id, claim)
 	last = _last_move(ctx, claim, ws)
-	if last is None or now - last < QUIET:
+	if last is None:
+		return ""
+	back = datetime.fromtimestamp(awake.back(ctx.state_dir, int(now.timestamp())), timezone.utc)
+	if now - max(last, back) < QUIET:
 		return ""
 	where = f"its workspace {ws.name}" if ws else "no workspace on its branch"
 	return (f"no run of builder-{lane} holds a lease, and nothing moved since {last:{_TIME}} "
