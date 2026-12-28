@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import Iterator
 
 PLATFORMS = {"win32": "Windows", "linux": "Linux"}
-# All of mypy's settings: no settings file is read, so none can except a file. The Python version is the one CI runs.
+# All of mypy's settings: no settings file is read, so none can except a file. docs/INSTALL.md promises Python 3.9;
+# 3.10 is the oldest this mypy checks for.
 SETTINGS = ("--config-file=", "--cache-dir", os.devnull, "--no-site-packages", "--explicit-package-bases", "--no-error-summary",
-	"--python-version", "3.13", "--warn-unused-ignores", "--enable-error-code", "ignore-without-code")
+	"--python-version", "3.10", "--warn-unused-ignores", "--enable-error-code", "ignore-without-code")
 IGNORE = re.compile(r"# type: ignore\[([\w-]+(?:, ?[\w-]+)*)\]  # \S.*")
 EXCEPTS = re.compile(r"#\s*(?:type:\s*ignore|mypy:)")
 

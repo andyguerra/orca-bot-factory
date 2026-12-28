@@ -3,6 +3,7 @@ setup_mypy.py), over throwaway repos. Needs the pinned Ruff and mypy, as verify.
 import contextlib
 import hashlib
 import io
+import os
 import subprocess
 import sys
 import tarfile
@@ -208,6 +209,12 @@ class Types(Repo):
 		self.write(MODULE, "def f():\n\tx: int = 1\n")
 		self.assertPasses()
 
+	def test_a_settings_file_excepts_nothing(self):
+		self.on_main("")
+		self.write(MODULE, 'x: int = ""\n')
+		self.write("mypy.ini", "[mypy]\nignore_errors = True\n")
+		self.assertFails("a.py:1")
+
 	def test_an_ignore_no_longer_needed_fails(self):
 		self.on_main(self.WRONG)
 		self.assertPasses()
@@ -253,6 +260,9 @@ class SetupMypy(Repo):
 				setup_mypy.install(self.repo)
 			self.assertEqual([], list(tools.glob("mypy-*")))
 			pinned.write_text(f"x @ {wheel.as_uri()} --hash=sha256:{hashlib.sha256(wheel.read_bytes()).hexdigest()}\n", encoding="utf-8")
+			with mock.patch.object(os, "rename", side_effect=OSError("held")), self.assertRaises(SystemExit):
+				setup_mypy.install(self.repo)
+			self.assertEqual([], list(tools.glob("mypy-*")))
 			target = setup_mypy.install(self.repo)
 			self.assertTrue((target / "x.py").is_file())
 			self.assertEqual([target], list(tools.glob("mypy-*")))
