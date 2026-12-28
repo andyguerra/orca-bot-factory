@@ -111,6 +111,14 @@ class UnfinishedWorkTest(PushCase):
 		self.clean_up()
 		self.assertFalse(self.ws.exists())
 
+	def test_an_uncommitted_change_on_work_already_on_origin_stays_in_its_workspace(self):
+		self.commit()
+		self.assertEqual(0, self.push()[0])
+		(self.ws / "work.txt").write_text("more\n", encoding="utf-8")
+		self.assert_nothing_to_push()
+		self.clean_up()
+		self.assertTrue(self.ws.exists())
+
 	def test_the_base_branch_as_it_is_on_origin(self):
 		self.rig.repo.git("checkout", "-q", "--ignore-other-worktrees", "main", cwd=self.ws)
 		self.assert_nothing_to_push()

@@ -15,8 +15,7 @@ from . import gate, worktree
 
 @gate._stored_history()
 def push(ctx: Context, repo: Path) -> int:
-	"""Exit code: 0 when the branch is pushed or has nothing to push, 1 when the scan stopped it (the gate's refusal is printed).
-	Nothing to push is `factory cleanup`'s own answer, so a workspace has nothing to push exactly when its commit lets it go."""
+	"""Exit code: 0 when the branch is pushed or has nothing to push, 1 when the scan stopped it (the gate's refusal is printed)."""
 	if cleanup.on_a_remote(repo):
 		print(f"nothing to push: {worktree.head(repo)[:12]} is already on a remote branch")
 		return 0
