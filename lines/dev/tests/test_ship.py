@@ -87,11 +87,11 @@ class ShipCase(unittest.TestCase):
 			self.gh.add_status(head, "success")
 		return n
 
-	def ship(self) -> list[str]:
-		"""The PR= lines `factory ship` prints"""
+	def ship(self, code: int = 0) -> list[str]:
+		"""The PR= lines `factory ship` prints; it must exit with `code`"""
 		out = io.StringIO()
 		with contextlib.redirect_stdout(out):
-			self.assertEqual(0, ship.run(self.rig.ctx, self.rig.tracker, self.rig.forge, []))
+			self.assertEqual(code, ship.run(self.rig.ctx, self.rig.tracker, self.rig.forge, []))
 		return [x for x in out.getvalue().splitlines() if x.startswith("PR=")]
 
 	def only(self) -> str:
@@ -476,12 +476,32 @@ class ItemMarkTest(ShipCase):
 	def test_without_GitHubs_list_nothing_merges_and_the_PR_stays_approved(self):
 		self.pr(A, comments=[*passed(A)], closes=[3])
 		self.gh.graphql_errors = True
-		with self.assertRaises(Unverified):
-			self.ship()
+		self.ship(code=1)
 		self.assertFalse(self.merged())
-		self.assertEqual(({"factory:approved"}, [], []), (self.labels(), self.results(), self.rig.alerts))
+		self.assertEqual(({"factory:approved"}, [("pr#7", "skipped:unreadable")], []), (self.labels(), self.results(), self.rig.alerts))
 		self.gh.graphql_errors = False
 		self.assertEqual("PR=7 MERGED", self.only())
+
+
+class UnreadableTest(ShipCase):
+	"""#194: one approved PR that cannot be read does not hold up the ones behind it."""
+
+	def test_the_next_PR_ships_and_the_unreadable_one_stays_as_it_was(self):
+		for what, method, path in (("closing list", "POST", "graphql"), ("details", "GET", "/pulls/7")):
+			with self.subTest(what):
+				self.setUp()
+				self.gh.add_issue(number=5, labels=["factory:approved"])
+				self.pr(A, comments=passed(A))
+				self.pr(B, comments=passed(B), number=9, branch="factory/5-work", body=NAMED.replace("3", "5"))
+				self.gh.fail(method, path, times=1)
+				skipped, shipped = self.ship(code=1)
+				self.assertRegex(skipped, "^PR=7 SKIPPED .*HTTP 503")
+				self.assertEqual("PR=9 MERGED", shipped)
+				self.assertEqual((False, True), (self.merged(7), self.merged(9)))
+				self.assertEqual(({"factory:approved"}, passed(A), []), (self.labels(7), self.gh.comments(7), self.rig.alerts))
+				self.assertEqual([("pr#7", "skipped:unreadable"), ("pr#9", "merged")], self.results())
+				(row,) = [r for r in self.rig.runs() if r["ref"] == "pr#7"]
+				self.assertIn("HTTP 503", row["note"])
 
 
 class CarriedTest(ShipCase):

@@ -83,10 +83,11 @@ def _twelve(sha: str) -> str:
 	return sha[:12]
 
 
-def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
-	"""Decide one approved change. Returns its line of output: `PR=<id> MERGED`, or `PR=<id> BLOCKED <why>`."""
+def ship_one(ctx: Context, tracker: Tracker, forge: Forge, change: Change, closes: list[str]) -> str:
+	"""Decide one approved change; `closes` is what `Forge.closes` says of it. Returns its line of output: `PR=<id> MERGED`,
+	or `PR=<id> BLOCKED <why>`."""
 	base = ctx.cfg.get("FACTORY_BASE")
-	change = forge.get(id)
+	id = change.id
 	ref = f"pr#{id}"
 	named = branch_item(change.branch)
 	fix = ("Send it to rework: open-pr writes the description again" if named
@@ -103,7 +104,7 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: str) -> str:
 		notify.needs_human(ctx, ref, id, f"PR's item mark names {change.item} but its branch {change.branch} names {named or 'no item'}; "
 			f"not merged, so the wrong item is not closed. {fix}", link=own_link, title=own_title)
 		return f"PR={id} BLOCKED item mark is not the branch's item"
-	others = [n for n in forge.closes(id) if n != named]
+	others = [n for n in closes if n != named]
 	if others:  # a closing word in the body, or an issue linked in the sidebar
 		forge.set_stage(id, "needs-human")
 		runlog.append(ctx, "shipper", ref, "blocked:closes-other")
@@ -180,9 +181,17 @@ def _to_review(tracker: Tracker, forge: Forge, change: Change) -> None:
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	if args:
 		raise Usage("ship")
+	code = 0
 	for listed in in_queue_order(tracker, forge.query("approved")):
-		print(ship_one(ctx, tracker, forge, listed.id), flush=True)
+		try:  # only these reads: a merge that raises Unverified may have merged, so it is never a skip
+			change, closes = forge.get(listed.id), forge.closes(listed.id)
+		except Unverified as e:
+			runlog.append(ctx, "shipper", f"pr#{listed.id}", "skipped:unreadable", "0", str(e))
+			print(f"PR={listed.id} SKIPPED {e}", flush=True)
+			code = 1
+			continue
+		print(ship_one(ctx, tracker, forge, change, closes), flush=True)
 	checkout = host.native_path(ctx.cfg.get("FACTORY_MAIN_CHECKOUT"))
 	if checkout:
 		host.git(checkout, "fetch", "-q", "origin")  # best effort: the team's own checkout follows the merges
-	return 0
+	return code

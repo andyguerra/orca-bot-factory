@@ -40,6 +40,7 @@ qa|stale-sha|pr#1|qa stale qa
 qa-mouse|released|pr#1|qa released -
 shipper|merged|pr#1|ship merged done
 shipper|blocked:merge|pr#1|ship blocked ship
+shipper|skipped:unreadable|pr#1|ship skipped ship
 shipper|item-not-closed|issue#3|ship needs-human human
 nhip|lease-skipped|review|schedule skipped -
 nhip|failed|ship|schedule failed -
