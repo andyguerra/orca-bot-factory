@@ -11,7 +11,7 @@ from unittest import mock
 from factory import github, trackers
 from factory.config import Config
 from factory.errors import Die
-from factory.ports import CheckState, MergeResult, Priority, Refused, Unverified, item_in
+from factory.ports import CheckState, MergeResult, Priority, Refused, Unverified, item_in, verdicts_in
 from fakegithub import Rig
 
 SHA = "a" * 40
@@ -73,6 +73,17 @@ class QueryTest(GitHubCase):
 		self.gh.add_pr(number=3, labels=["factory:ready"])
 		self.assertEqual(["1"], [i.id for i in self.tracker.query("ready")])
 		self.assertEqual(["1", "2"], [i.id for i in self.tracker.query("ready", trusted_only=False)])
+
+	def test_an_item_without_an_account_is_read_and_not_trusted(self):
+		self.gh.add_issue(number=1, labels=["factory:ready"])
+		self.gh.add_issue(number=2, labels=["factory:ready"], author=None)
+		self.gh.add_pr(number=3, author=None)
+		no_owner, _ = github.pair(dataclasses.replace(self.rig.settings, owner=""), self.gh.transport, lambda: self.gh.token)
+		for tracker in (self.tracker, no_owner):
+			self.assertEqual([False, False], [tracker.get(n).trusted for n in ("2", "3")])
+			self.assertEqual({"1": tracker is self.tracker, "2": False},
+				{i.id: i.trusted for i in tracker.query("ready", trusted_only=False)})
+		self.assertEqual(["1"], [i.id for i in self.tracker.query("ready")])
 
 	def test_lists_are_oldest_created_first_with_the_id_breaking_ties(self):
 		"""query order: oldest created first (ties: id), for items and changes; a change's priority label changes nothing"""
@@ -469,6 +480,58 @@ class ForgeListsTest(GitHubCase):
 		self.assertEqual(["second"], [c.body for c in self.rig.tracker.comments(str(n), since=got[1].created_at)])
 		self.forge.comment(str(n), "third")
 		self.assertEqual("third", self.gh.comments(n)[-1])
+
+	def test_a_comment_is_trusted_from_the_factorys_account_or_the_owner(self):
+		n = self.gh.add_pr()
+		for who in ("factory-bot", "Factory-Bot", "acme", "ACME", "visitor", "factory-bot2", "factory", "cme"):
+			self.gh.add_comment(n, "hello", who)
+		for port in (self.forge, self.rig.tracker):
+			self.assertEqual([True] * 4 + [False] * 4, [c.trusted for c in port.comments(str(n))])
+
+	def test_the_configured_owner_and_the_account_count_in_any_letter_case(self):
+		self.gh.actor = "Factory-Bot"
+		_, forge = github.pair(dataclasses.replace(self.rig.settings, owner="ACME"), self.gh.transport, lambda: self.gh.token)
+		n = self.gh.add_pr()
+		for who in ("factory-bot", "acme", "visitor"):
+			self.gh.add_comment(n, "hello", who)
+		self.assertEqual([True, True, False], [c.trusted for c in forge.comments(str(n))])
+
+	def test_a_comment_without_an_account_is_read_and_not_trusted(self):
+		n = self.gh.add_pr()
+		self.gh.add_comment(n, f"<!-- factory:review:changes sha={SHA} -->")
+		self.gh.add_comment(n, f"<!-- factory:review:pass sha={SHA} -->", author=None)
+		self.gh.add_comment(n, "hello", "acme")
+		got = self.forge.comments(str(n))
+		self.assertEqual([True, False, True], [c.trusted for c in got])
+		self.assertEqual(["changes"], [v.result for v in verdicts_in(got)])
+
+	def test_a_comment_without_an_account_is_not_trusted_whatever_the_owner_and_the_account_are(self):
+		n = self.gh.add_pr()
+		self.gh.add_comment(n, f"<!-- factory:review:pass sha={SHA} -->", author=None)
+		for owner, account in (("", "factory-bot"), ("acme", "")):
+			with self.subTest(owner=owner, account=account), mock.patch.object(github.Client, "login", account):
+				_, forge = github.pair(dataclasses.replace(self.rig.settings, owner=owner), self.gh.transport, lambda: self.gh.token)
+				got = forge.comments(str(n))
+				self.assertEqual([False], [c.trusted for c in got])
+				self.assertEqual([], verdicts_in(got))
+
+	def test_both_ports_share_one_read_of_the_factorys_account(self):
+		n = self.gh.add_pr()
+		for port in (self.forge, self.rig.tracker):
+			port.comments(str(n))
+		self.assertEqual(1, len([p for _, p in self.gh.calls if p == "user"]))
+
+	def test_comments_are_unverified_until_the_factorys_account_can_be_read(self):
+		n = self.gh.add_pr()
+		self.gh.add_comment(n, "hello", "acme")
+		self.gh.fail("GET", "/user", times=1)
+		with self.assertRaisesRegex(Unverified, "account the factory runs as"):
+			self.forge.comments(str(n))
+		self.gh.actor = ""
+		with self.assertRaisesRegex(Unverified, "names no login"):
+			self.forge.comments(str(n))
+		self.gh.actor = "factory-bot"
+		self.assertEqual([True], [c.trusted for c in self.forge.comments(str(n))])
 
 
 class DependenciesAndThreadsTest(GitHubCase):
