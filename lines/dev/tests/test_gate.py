@@ -23,7 +23,7 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
-from factory import host
+from factory import has_improve, host
 from factory.cli import FACTORY_DIR
 from factory.errors import Die, Usage
 from factory.ports import CheckState
@@ -134,7 +134,8 @@ class LeakMixin:
 
 
 class GitleaksMissing(LeakMixin, unittest.TestCase):
-	"""Without the pinned gitleaks the gate stops and names the setup command; there is no weaker scan to fall back on (#78)."""
+	"""Without the pinned gitleaks the gate stops and names the setup command; there is no weaker scan to fall back on (#78). The
+	run log does not count it as a failure (#262)."""
 	name = "gitleaks/missing"
 	reason = "scanner"
 
@@ -144,8 +145,9 @@ class GitleaksMissing(LeakMixin, unittest.TestCase):
 
 	def test_it_names_the_setup_command(self):
 		self.assertIn(f"scanner error: gitleaks {gitleaks.VERSION} is not set up: run `factory setup-gitleaks`", self.out)
-		(line,) = [r for r in RIG.runs() if r["result"] == "fail:scanner"]
-		self.assertEqual(("gate", "failed"), (line["station"], line["outcome"]))
+		(line,) = [r for r in RIG.runs() if r["station"] == "gate"]
+		self.assertEqual("not-set-up", line["result"])
+		self.assertNotIn(line["outcome"], has_improve.INCIDENTS)
 
 
 class FetchError(LeakMixin, unittest.TestCase):
@@ -289,6 +291,63 @@ class GitleaksError(LeakMixin, unittest.TestCase):
 	def test_it_is_a_scanner_error(self):
 		self.assertIn("GATE=fail:scanner (not pushed)", self.out)
 		self.assertIn("scanner error: gitleaks exited 2", self.out)
+
+
+class GitleaksCannotStart(LeakMixin, unittest.TestCase):
+	name = "gitleaks/cannot start"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+
+	@classmethod
+	def gitleaks(cls):
+		return str(RIG.repo.tmp / "broken" / "gitleaks")
+
+	def test_it_names_the_folder_to_delete_and_the_setup_command(self):
+		self.assertIn(f"delete {(RIG.repo.tmp / 'broken').as_posix()} and run `factory setup-gitleaks`", self.out)
+		(line,) = [r for r in RIG.runs() if r["station"] == "gate"]
+		self.assertEqual(("fail:scanner", "failed"), (line["result"], line["outcome"]))
+
+
+class TempFolderFails(LeakMixin, unittest.TestCase):
+	"""A temporary folder that cannot be made is named; setting gitleaks up again would not help (#262)."""
+	name = "gate/no temporary folder"
+	reason = "scanner"
+
+	@classmethod
+	def plant(cls):
+		RIG.commit("leak.txt", LEAK, "leak")
+		cls.break_temp()
+
+	@classmethod
+	def break_temp(cls):
+		cls.start(mock.patch.object(tempfile, "tempdir", str(RIG.repo.tmp / "no-temp")))
+
+	@classmethod
+	def start(cls, patch):
+		patch.start()
+		cls.addClassCleanup(patch.stop)
+
+	@classmethod
+	def gitleaks(cls):
+		return passing_gitleaks()
+
+	def test_it_names_the_temporary_folder_and_not_the_setup(self):
+		self.assertRegex(self.out, r"scanner error: .*temporary folder.*no-temp")
+		self.assertNotIn("setup-gitleaks", self.out)
+		self.assertNotIn("delete", self.out)
+
+
+class TempFolderNotWritable(TempFolderFails):
+	"""The same when the folder is made but nothing can be written in it."""
+	name = "gate/temporary folder not writable"
+
+	@classmethod
+	def break_temp(cls):
+		gone = str(RIG.repo.tmp / "no-temp" / "own")
+		cls.start(mock.patch.object(tempfile, "TemporaryDirectory", side_effect=lambda **_: contextlib.nullcontext(gone)))
 
 
 class GitleaksLogsAnError(LeakMixin, unittest.TestCase):
@@ -476,7 +535,7 @@ class CommitTextsUnreadable(LeakMixin, unittest.TestCase):
 
 
 class CommitTextsGitFails(unittest.TestCase):
-	"""commit_texts gives no repository when git fails, so CommitTextsUnreadable's stop follows."""
+	"""commit_texts gives no repository when git fails: CommitTextsUnreadable's stop follows, or its own when git cannot write."""
 	def setUp(self):
 		RIG.reset()
 		RIG.fresh_branch("factory/test")
@@ -501,7 +560,8 @@ class CommitTextsGitFails(unittest.TestCase):
 	def test_a_folder_git_cannot_write_a_repository_in(self):
 		not_a_folder = self.own / "file"
 		not_a_folder.write_text("")
-		self.assertIsNone(gate.commit_texts(self.gitdir, "origin/main..HEAD", not_a_folder))
+		with self.assertRaisesRegex(gate.ScannerError, "temporary folder"):
+			gate.commit_texts(self.gitdir, "origin/main..HEAD", not_a_folder)
 
 	def test_the_same_calls_with_good_arguments_give_a_repository(self):
 		self.assertEqual(self.own / ".git", gate.commit_texts(self.gitdir, "origin/main..HEAD", self.own))

@@ -31,6 +31,7 @@ builder-opus|ws-warning|-|build info -
 builder-opus|review-full|-|build skipped -
 reviewer|priority-error|-|review failed -
 gate|fail:verify|0123456789abcdef0123456789abcdef01234567|gate failed -
+gate|not-set-up|0123456789abcdef0123456789abcdef01234567|gate skipped -
 review|changes|pr#1|review changes build
 review|pass|pr#1|review pass qa
 qa|needs-mouse|pr#1|qa needs-human human

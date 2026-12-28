@@ -99,6 +99,19 @@ class SetupGitleaks(unittest.TestCase):
 		self.assertIn("could not install", str(e.exception))
 		self.assertEqual([], list(gitleaks.path(self.ctx).parent.iterdir()))
 
+	def test_a_refused_replace_is_a_success_when_another_setup_has_installed_it(self):
+		name = "windows_x64.zip"
+		target = gitleaks.path(self.ctx)
+
+		def other_setup_wins(part, to):
+			target.write_bytes(b"the binary")
+			raise PermissionError("in use")
+
+		with mock.patch.object(gitleaks.os, "replace", side_effect=other_setup_wins):
+			rc, out = self.install(name, archive(name, gitleaks.EXE, b"the binary"))
+		self.assertEqual((0, f"GITLEAKS={target.as_posix()}\n"), (rc, out))
+		self.assertEqual([target], list(target.parent.iterdir()))
+
 	def test_it_takes_no_arguments(self):
 		with self.assertRaises(Usage):
 			gitleaks.run(self.ctx, ["x"])

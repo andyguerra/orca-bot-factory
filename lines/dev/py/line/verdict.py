@@ -53,6 +53,11 @@ def _stage(tracker: Tracker, forge: Forge, pr: str, item: str | None, pr_stage: 
 		tracker.set_stage(ItemId(item), item_stage)
 
 
+def _mouse_first(ctx: Context, pr: str, station: str) -> str:
+	"""What a run that ends without a verdict still has to do when it holds the mouse; "" when it does not (#262)."""
+	return f", after giving the mouse back: `factory mouse release {pr}`" if station == "qa" and mouse.holds(ctx, pr) else ""
+
+
 def _refuse_stale_sha(ctx: Context, forge: Forge, pr: str, station: str, checked: str, head: str) -> NoReturn:
 	"""HEAD moved after the run started: log it, end a QA run's mouse loan, and refuse the verdict."""
 	runlog.append(ctx, station, f"pr#{pr}", "stale-sha", "", f"checked {checked[:12]}, HEAD is now {head[:12]}")
@@ -96,7 +101,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 	if station in CHECKED and not FULL_SHA.fullmatch(reviewed):
 		raise Die(f"a {station} verdict needs the commit the run checked (the PR's HEAD read when the run started) as its "
 			f"5th argument, a full SHA; got '{reviewed}'. No verdict written. Do not read HEAD again now: "
-			"without the value read at the start, end the run without a verdict.")
+			f"without the value read at the start, end the run without a verdict{_mouse_first(ctx, pr, station)}.")
 	text = _report(report)
 	if station in NEEDS_LINE:
 		needs.require(text, "the report")

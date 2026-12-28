@@ -97,6 +97,8 @@ def install(ctx: Context) -> Path:
 		os.replace(part, target)
 	except OSError as e:
 		part.unlink(missing_ok=True)
+		if target.is_file():  # Windows refuses the replace while a setup that finished first holds the file (#262)
+			return target
 		raise Die(f"could not install {target}: {e}") from e
 	return target
 

@@ -734,10 +734,19 @@ class StaleShaMouseTest(VerdictCase):
 		self.give("qa", "pass", sha=start)
 		self.assertEqual([], self.gh.comments(7))
 
-	def test_a_missing_SHA_keeps_the_mouse_for_the_retry(self):
+	def test_a_missing_SHA_keeps_the_mouse_for_the_retry_and_says_how_to_give_it_back(self):
 		self.hold()
 		self.assertEqual(1, self.give("qa", "pass", sha=None)[0])
 		self.assertTrue(mouse.lock_dir(self.rig.ctx).is_dir())
+		self.assertIn("factory mouse release 7", self.why)
+
+	def test_a_missing_SHA_names_no_mouse_to_a_run_without_it(self):
+		self.pr("factory:qa")
+		self.assertEqual(1, self.give("qa", "pass", sha=None)[0])
+		self.assertNotIn("mouse", self.why)
+		self.hold()
+		self.assertEqual(1, self.give("review", "pass", sha=None)[0])
+		self.assertNotIn("mouse", self.why)
 
 
 class QaAlreadyPassedTest(VerdictCase):
