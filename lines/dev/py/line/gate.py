@@ -3,7 +3,7 @@ status `factory/checks` through the forge. Only this command writes that status.
 
 The secret scan runs BEFORE the first push, so no Git object leaves the machine while in doubt; a scanner error also stops it.
 It reads the lines each commit adds to files, then the commits' own text and the names of the files and folders they add.
-`factory escalate` pushes through the same function.
+`factory escalate` and `factory push` push through the same function.
 It runs only the pinned gitleaks that `factory setup-gitleaks` installs (line/gitleaks.py); without it the gate stops (#78).
 Only masked facts are written (rule name, file, commit); never the matching line itself.
 """
@@ -375,15 +375,19 @@ def scan_and_push(ctx: Context, repo: Path, base: str, branch: str, sha: str, lo
 	return log
 
 
+def uncommitted(repo: Path) -> str:
+	"""The changes to tracked files that are not committed, as `git status` lists them; "" for none."""
+	with _stored_history():
+		return host.git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip()
+
+
 def gate(ctx: Context, forge: Forge, repo: Path) -> int:
 	"""Exit code of the gate: 0 pass, 1 fail. Prints `GATE=started <sha12> LOG=<log>` at once, then `GATE=pass LOG=<log>` or
 	`GATE=fail:<why> LOG=<log>` and, on failure, the log's tail. Refuses while another gate runs in the workspace."""
 	base, branch = worktree.base(ctx), worktree.branch(repo)
 	if branch == base:
 		raise Die(f"do not run the gate on {base}: it is for a feature branch")
-	with _stored_history():
-		changes = host.git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip()
-	if changes:
+	if uncommitted(repo):
 		raise Die("uncommitted changes")
 	running = ctx.state_dir / f"gate-{repo.name}.lock"
 	with host.lock(running) as held:

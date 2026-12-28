@@ -57,6 +57,12 @@ def bot_worktrees(main: Path) -> list[Path]:
 	return found
 
 
+def on_a_remote(d: Path) -> bool:
+	"""Whether the checked-out commit of `d` is already on a remote branch."""
+	r = host.git(d, "branch", "-r", "--contains", "HEAD")
+	return r.returncode == 0 and bool(r.stdout.strip())
+
+
 def _keep_reason(d: Path) -> str:
 	"""Why this worktree must stay; empty when it can go."""
 	status = host.git(d, "status", "--porcelain")
@@ -64,8 +70,7 @@ def _keep_reason(d: Path) -> str:
 		return "not a git worktree"
 	if status.stdout.strip():
 		return "uncommitted changes"
-	pushed = host.git(d, "branch", "-r", "--contains", "HEAD")
-	return "" if pushed.returncode == 0 and pushed.stdout.strip() else "HEAD not pushed to a remote"
+	return "" if on_a_remote(d) else "HEAD not pushed to a remote"
 
 
 def _working(orca: Orca, d: Path) -> str:
