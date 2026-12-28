@@ -45,9 +45,9 @@ python tools/dev/model/check.py review-known-228   # one setting, with the steps
 The check does not read the Python code, so a changed function fails nothing by itself. Make the same change in the model first, run it, and
 then change the code.
 
-- **The change puts a new rule into the code:** move its name in `check.py` from `NEW` to `TODAY`, and in the table at the top of `Jobs.tla`
-  to "yes". Leave `BEFORE_FIXES` as it is: the `known-` settings start from it, so they keep showing the problem.
-- **The change is a rule the model does not have:** add a name to `NEW`, use it with `On("...")` in the action, and give it a line in `WITHOUT` with
+- **The change puts a new rule into the code:** set it to "yes" in the table at the top of `Jobs.tla`. `check.py` stays as it is: its
+  `new-` settings have the rule already, and its `known-` settings start from the rules before the fixes, so they keep showing the problem.
+- **The change is a rule the model does not have:** add a name to `RULES`, use it with `On("...")` in the action, and give it a line in `WITHOUT` with
   the promise that breaks without it. If nothing breaks, the rule is not needed for these promises: say so in the pull request.
 - **The change alters a step:** change that action, and keep to one action for one step of the code that nothing can interrupt.
 

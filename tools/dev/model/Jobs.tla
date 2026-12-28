@@ -224,7 +224,8 @@ RunStarts(r) ==
 		ELSE IF On("lease-one-step") THEN MarkStarted(r, lease[run[r].s].age) /\ Go(r, "pick")
 		ELSE UNCHANGED lease /\ run' = [run EXCEPT ![r].pc = "start", ![r].up = lease[run[r].s].age]
 
-(* ... and writes it back as it read it, `started` added. Until then `up` keeps the age it read. *)
+(* ... and writes it back as it read it, `started` added. Until then `up` keeps the age it read. When Orca gives the workspace
+another name, workspace.start marks the lease once more before the run picks a job: the same step again, not modelled. *)
 RunMarksLease(r) ==
 	/\ At(r, "start")
 	/\ MarkStarted(r, run[r].up)

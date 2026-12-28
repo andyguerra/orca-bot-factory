@@ -25,9 +25,9 @@ sys.path.insert(0, str(HERE.parent))
 import setup_tlc
 
 MODEL = HERE / "Jobs.tla"
-TODAY = {"review": {"pause", "same-commit", "return-resets-ages"}, "build": {"pause", "return-resets-ages"}}  # the rules main has
-SHARED = {"stale-run-stops", "question-is-alive", "limit-from-start", "lease-before-run", "lease-one-step"}
-NEW = {"review": SHARED | {"loser-writes-nothing"},
+SHARED = {"pause", "stale-run-stops", "return-resets-ages", "question-is-alive", "limit-from-start", "lease-before-run", "lease-one-step"}
+# The rules to build towards. Which of them main has is written only at the top of Jobs.tla: no setting depends on it.
+RULES = {"review": SHARED | {"same-commit", "loser-writes-nothing"},
 	"build": SHARED | {"recover-sent-back", "recovery-asks-orca", "recovery-limit", "claim-line-first", "builder-checks-claim"}}
 LOSES_LIVE = {"slow-wake", "late", "limited"}  # (a), (b) and (c): what takes a live run's job away
 CALM = {"lost", "no-answer", "skip", "kill", "die", "hang", "sleep", "cut"}
@@ -63,7 +63,7 @@ class Setting:
 
 
 # The known problems: the issue, the new rules that hide the others, what goes wrong, and the step the problem turns on. They
-# start from the rules of BEFORE_FIXES and not from TODAY, so they show also after their fixes are on main.
+# start from the rules main had when the model was written, so they show also after their fixes are on main.
 BEFORE_FIXES = {"review": {"pause", "same-commit"}, "build": {"pause"}}
 KNOWN = (("167", set(), {"lost"}, "AnswerIsLost"),
 	("228", {"stale-run-stops"}, {"sleep"}, "PcSleeps"),
@@ -88,7 +88,7 @@ def settings() -> list[Setting]:
 		out.append(Setting(f"{kind}-{name}", kind, frozenset(rules), frozenset(mishaps), promises, **more))
 
 	for kind in ("review", "build"):
-		new = TODAY[kind] | NEW[kind]
+		new = RULES[kind]
 		add("new-anything", kind, new, ALL, "PausedStartsNothing", "NothingAfterLosing", "NoOldResult")
 		add("new-anything-dead", kind, new, LOSES_LIVE | {"die", "hang", "no-answer"}, "DeadIsPickedUp", one_round=True)
 		add("new-anything-result", kind, new, ALL - {"cut"}, "OneResult")
@@ -105,7 +105,7 @@ def settings() -> list[Setting]:
 
 	# A build station's claim outlives its lease, so with recovery asking Orca it is safe from (c) too, and it needs these
 	# rules only where recovery does not ask.
-	new = TODAY["build"] | NEW["build"]
+	new = RULES["build"]
 	add("new-limited", "build", new, CALM | {"limited"}, "OneWorker", "LiveKeepsJob")
 	add("without-recovery-asks-orca", "build", new - {"recovery-asks-orca"}, CALM | {"limited"}, "OneWorker", fails=True)
 	for rule in ("stale-run-stops", "limit-from-start", "lease-one-step"):

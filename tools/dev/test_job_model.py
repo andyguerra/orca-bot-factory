@@ -56,17 +56,9 @@ class Settings(unittest.TestCase):
 
 	def test_every_rule_has_a_setting_that_breaks_without_it(self):
 		for kind in ("review", "build"):
-			new = check.TODAY[kind] | check.NEW[kind]
+			new = check.RULES[kind]
 			missed = {r for s in check.settings() if s.kind == kind and s.fails and "without" in s.name for r in new - s.rules}
 			self.assertEqual(new, missed)
-
-	def test_a_known_problem_shows_also_after_its_fix(self):
-		def known() -> list[check.Setting]:
-			return [s for s in check.settings() if "-known-" in s.name]
-		before = known()
-		self.assertEqual(6, len(before))
-		with mock.patch.object(check, "TODAY", {kind: check.TODAY[kind] | check.NEW[kind] for kind in check.NEW}):
-			self.assertEqual(before, known())
 
 
 class Main(unittest.TestCase):
