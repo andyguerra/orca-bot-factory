@@ -75,8 +75,7 @@ def git(repo: Path, *args: str) -> bytes:
 
 
 @contextlib.contextmanager
-def main_tree(repo: Path, base: str) -> Iterator[Path]:
-	"""main's Python code, and its settings when it has them, where the branch left it."""
+def fork_tree(repo: Path, base: str) -> Iterator[Path]:
 	fork = git(repo, "merge-base", base, "HEAD").decode().strip()
 	settings = [SETTINGS] if git(repo, "ls-tree", fork, SETTINGS) else []
 	with tempfile.TemporaryDirectory() as tmp:
@@ -87,7 +86,7 @@ def main_tree(repo: Path, base: str) -> Iterator[Path]:
 
 def allowed(ruff: Path, repo: Path, base: str) -> dict[str, int]:
 	"""How many exceptions each rule may have: main's number, for the rules main has on. The others have no limit yet."""
-	with main_tree(repo, base) as was:
+	with fork_tree(repo, base) as was:
 		if not (was / SETTINGS).is_file():
 			return {}
 		had = exceptions(ruff, was)
@@ -126,7 +125,7 @@ def check_types(repo: Path, base: str, mypy: Path) -> int:
 	if not found:
 		now = type_checks.ignores(repo)
 		try:
-			with main_tree(repo, base) as was:
+			with fork_tree(repo, base) as was:
 				had = type_checks.ignores(was)
 			found = grown(now, {code: had[code] for code in now})
 		except Unreadable as e:

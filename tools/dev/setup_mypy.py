@@ -32,7 +32,7 @@ def install(repo: Path) -> Path:
 	target = path(repo)
 	if target.is_dir():
 		return target
-	part = target.with_name(f"{target.name}.{os.getpid()}.part")  # renamed when complete, so a half-made install isn't found
+	part = target.with_name(f"{target.name}.{os.getpid()}.part")
 	try:
 		r = subprocess.run([sys.executable, "-I", "-m", "pip", "install", "--isolated", "--disable-pip-version-check", "--quiet",
 			"--no-deps", "--require-hashes", "--only-binary", ":all:", "--target", str(part), "-r", str(REQUIREMENTS)])

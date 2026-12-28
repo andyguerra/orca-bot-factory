@@ -23,7 +23,7 @@ EXCEPTS = re.compile(r"#\s*(?:type:\s*ignore|mypy:)")
 
 
 def _run(mypy: Path, tree: Path, platform: str, code: list[str]) -> list[str]:
-	# host.WINDOWS is how the code asks for its platform, and mypy knows only sys.platform and os.name by themselves.
+	# mypy follows sys.platform by itself, but not host.WINDOWS, which is how the code asks for its platform.
 	windows = "--always-true" if platform == "win32" else "--always-false"
 	r = subprocess.run([sys.executable, "-P", "-m", "mypy", *SETTINGS, "--platform", platform, windows, "WINDOWS", *code], cwd=tree,
 		env={**os.environ, "PYTHONPATH": str(mypy), "MYPYPATH": os.pathsep.join(code), "PYTHONUTF8": "1"},
@@ -46,7 +46,6 @@ def errors(mypy: Path, tree: Path) -> list[str]:
 
 
 def _exceptions(tree: Path) -> Iterator[tuple[str, str]]:
-	"""(file:line, comment) for every comment that tells mypy to except something."""
 	for p in sorted([*tree.glob("engine/py/**/*.py"), *tree.glob("lines/*/py/**/*.py")]):
 		with open(p, "rb") as f:
 			for t in tokenize.tokenize(f.readline):
@@ -60,5 +59,4 @@ def malformed(tree: Path) -> list[str]:
 
 
 def ignores(tree: Path) -> Counter[str]:
-	"""How many ignores each of mypy's error codes has."""
 	return Counter(code.strip() for _, comment in _exceptions(tree) if (m := IGNORE.fullmatch(comment)) for code in m[1].split(","))

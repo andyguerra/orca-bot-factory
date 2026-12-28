@@ -83,7 +83,7 @@ def copy(gitdir: Path, commits: str, own: Path) -> Path | None:
 	with open(stream, "wb") as out, subprocess.Popen(["git", "-C", str(gitdir), "cat-file", "--batch"], stdin=subprocess.PIPE,
 			stdout=subprocess.PIPE) as blobs:
 		ask, answer = blobs.stdin, blobs.stdout
-		assert ask and answer  # both are pipes
+		assert ask and answer
 
 		def read(blob: bytes) -> bytes:
 			ask.write(blob + b"\n")
