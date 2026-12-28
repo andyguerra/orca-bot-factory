@@ -7,8 +7,8 @@ import unittest
 
 from line import gate
 
-HEADER = re.compile(r"\s*\[\[?([\w.]+)\]\]?\s*(?:#.*)?$")
-KEY = re.compile(r"\s*([\w.]+)\s*=")
+HEADER = re.compile(r"\s*\[\[?\s*([\w.]+)\s*\]\]?\s*(?:#.*)?$")
+KEY = re.compile(r"""\s*(["']?)([\w.]+)\1\s*=""")
 FIX = ("a file would be skipped for its name alone. In {file}, remove the `paths` of each block named here, or, in a rule, "
 	"narrow it with `condition = \"AND\"` and a regex")
 
@@ -33,7 +33,7 @@ def name_skips(text: str) -> list[str]:
 			close()
 			table, keys, key = header[1], {}, ""
 		elif found := KEY.match(line):
-			key = found[1]
+			key = found[2]
 			keys[key] = line
 			if table == "rules" and key == "id":
 				rule = line.split("=", 1)[1].strip().strip("\"'")

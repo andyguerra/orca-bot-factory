@@ -45,6 +45,11 @@ class AgentFilesTest(unittest.TestCase):
 			with self.subTest(file=path.name):
 				self.assertEqual([], gh_problems(path.read_text(encoding="utf-8")))
 
+	def test_gh_problems_names_each_kind(self):
+		text = "`gh pr diff $n` and `gh issue view 1 -R o/r`, never `gh pr edit`\n`gh pr list -R o/r --state merged`\ngh release list --limit 5"
+		self.assertEqual(["line 1: no -R: gh pr diff $n", "line 2: no --limit: gh pr list -R o/r --state merged",
+			"line 3: no -R: gh release list --limit 5"], gh_problems(text))
+
 	def test_no_placeholder_or_leftover_from_another_project(self):
 		for path in agent_files():
 			text = "\n".join(l for l in path.read_text(encoding="utf-8").splitlines() if not l.startswith(FILLED_IN_BY_INSTALL))

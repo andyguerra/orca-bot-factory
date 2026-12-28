@@ -535,7 +535,7 @@ class CommitTextsUnreadable(LeakMixin, unittest.TestCase):
 
 
 class CommitTextsGitFails(unittest.TestCase):
-	"""commit_texts gives no repository when git fails, so CommitTextsUnreadable's stop follows."""
+	"""commit_texts gives no repository when git fails: CommitTextsUnreadable's stop follows, or its own when git cannot write."""
 	def setUp(self):
 		RIG.reset()
 		RIG.fresh_branch("factory/test")
@@ -560,7 +560,8 @@ class CommitTextsGitFails(unittest.TestCase):
 	def test_a_folder_git_cannot_write_a_repository_in(self):
 		not_a_folder = self.own / "file"
 		not_a_folder.write_text("")
-		self.assertIsNone(gate.commit_texts(self.gitdir, "origin/main..HEAD", not_a_folder))
+		with self.assertRaisesRegex(gate.ScannerError, "temporary folder"):
+			gate.commit_texts(self.gitdir, "origin/main..HEAD", not_a_folder)
 
 	def test_the_same_calls_with_good_arguments_give_a_repository(self):
 		self.assertEqual(self.own / ".git", gate.commit_texts(self.gitdir, "origin/main..HEAD", self.own))

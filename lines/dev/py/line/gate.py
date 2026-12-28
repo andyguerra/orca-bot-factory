@@ -202,22 +202,22 @@ def _added_names(gitdir: Path, ids: bytes) -> dict[bytes, list[bytes]] | None:
 	return names
 
 
-def _text_repository(own: Path, texts: Iterable[tuple[bytes, list[tuple[bytes, bytes]]]]) -> Path | None:
+def _text_repository(own: Path, texts: Iterable[tuple[bytes, list[tuple[bytes, bytes]]]]) -> Path:
 	"""The git directory of a new repository in the folder `own` with a root commit for each (message, files) of `texts`, which
-	COMMIT_TEXTS names. None when git fails."""
+	COMMIT_TEXTS names. ScannerError when git cannot make it."""
 	stream = io.BytesIO()
 	for message, files in texts:
 		decoded.write_commit(stream, f"refs/texts/{message.decode()}", message, files)
 	env = decoded.copy_env()
 	made = _git_bytes(own, "init", "-q", "--template=", env=env)
 	if made.returncode != 0 or _git_bytes(own, "fast-import", "--quiet", stdin=stream.getvalue(), env=env).returncode != 0:
-		return None
+		raise ScannerError("git could not make the scan's copy in the gate's temporary folder")
 	return own / ".git"
 
 
 def commit_texts(gitdir: Path, commits: str, own: Path) -> Path | None:
 	"""The git directory of a new repository in the folder `own` with the text of each of `commits` as git stores and pushes it,
-	message and headers, and the names it adds: one root commit each, whose message is the real commit's id. None when git fails."""
+	message and headers, and the names it adds: one root commit each, whose message is the real commit's id. None when git cannot read them."""
 	ids = _git_bytes(gitdir, "rev-list", commits)
 	texts = _git_bytes(gitdir, "cat-file", "--batch", stdin=ids.stdout)
 	names = _added_names(gitdir, ids.stdout)
@@ -240,8 +240,6 @@ def _hide_names(binary: str, found: set[tuple[str, ...]]) -> set[tuple[str, ...]
 	files = sorted({file for _, file, _ in found})
 	with _temp_folder("factory-names-") as own:
 		names = _text_repository(own, ((b"%d" % i, [(NAME_TEXT.encode(), _name_lines([file.encode()]))]) for i, file in enumerate(files)))
-		if not names:
-			raise ScannerError("could not check the names of the files with a finding")
 		secret, _ = _scan(binary, names, (COMMIT_TEXTS,), COMMIT_TEXT_KEYS, decoded.copy_env(), "the copy of the files' names")
 	numbers = {number for _, _, number in secret}
 	hidden = {file for i, file in enumerate(files) if str(i) in numbers}
