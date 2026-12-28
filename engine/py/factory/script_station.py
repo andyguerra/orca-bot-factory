@@ -100,7 +100,7 @@ def run(ctx: Context, find_command: Callable[[str], object], args: list[str]) ->
 				why = f"could not start: {words[0]} is not a factory command"
 			else:
 				why = _supervise(ctx, tok.key, minutes, words)
-		except Exception as e:  # the last process that can tell: whatever stopped it goes in the run log
+		except Exception as e:  # noqa: BLE001 the last process that can tell: whatever stopped it goes in the run log
 			why = f"factory {' '.join(words)} could not be run: {type(e).__name__}: {e}"
 		try:
 			if why:

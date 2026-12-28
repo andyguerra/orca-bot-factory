@@ -67,7 +67,7 @@ def default_token() -> str:
 			return os.environ[name]
 	if not _gh_token:
 		try:
-			r = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=30)
+			r = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=30, check=False)
 		except (OSError, subprocess.SubprocessError) as e:
 			raise ApiError(f"no GitHub token: set GH_TOKEN, or install gh and run `gh auth login` ({e})") from e
 		if r.returncode != 0 or not r.stdout.strip():
@@ -258,7 +258,7 @@ class _Repo:
 
 	@reads
 	def comments(self, id, since: str | None = None) -> list[Comment]:
-		q = f"?per_page=100" + (f"&since={urllib.parse.quote(since)}" if since else "")
+		q = "?per_page=100" + (f"&since={urllib.parse.quote(since)}" if since else "")
 		trusted = {self.c.login.lower(), self.s.owner.lower()}
 		rows = self.c.all(f"{self.base}/issues/{id}/comments{q}")
 		authors = [_author(c) for c in rows]

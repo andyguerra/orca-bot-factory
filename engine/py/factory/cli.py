@@ -118,7 +118,7 @@ def _tick(args: list[str]) -> int:
 	try:
 		ctx = context.load(FACTORY_DIR)
 		return tick.Tick(ctx, tick.real_deps(ctx)).run(seed=bool(args))
-	except Exception as e:
+	except Exception as e:  # noqa: BLE001 whatever stopped the tick becomes an alarm
 		print(f"factory: tick failed: {type(e).__name__}: {e}", file=sys.stderr)
 		now = int(os.environ.get("TICK_NOW") or time.time())
 		key = hashlib.sha1(str(FACTORY_DIR).encode()).hexdigest()[:12]
@@ -157,7 +157,7 @@ def _lane(args: list[str]) -> int:
 		return rc
 	if cmd[0].endswith(".sh"):
 		cmd = [host.find_bash(), *cmd]
-	return subprocess.run(cmd).returncode
+	return subprocess.run(cmd, check=False).returncode
 
 
 def _setup_bots(args: list[str]) -> int:
@@ -208,7 +208,7 @@ def _start(args: list[str]) -> int:
 	if args[0] == "medic" and owed.flags(ctx):  # its chat can write items; the plain command that owed the flag could not
 		try:
 			_ported(owed)([])
-		except Exception as e:  # the run has its workspace and goes on; the flags stay owed
+		except Exception as e:  # noqa: BLE001 the run has its workspace and goes on; the flags stay owed
 			ctx.log_error(f"factory start: could not raise the owed flags: {type(e).__name__}: {e}")
 	return 0
 
@@ -267,11 +267,11 @@ def main(argv: list[str]) -> int:
 	except Die as e:
 		print(f"factory: {e}", file=sys.stderr)
 		return 1
-	except Exception as e:  # the boundary: record it where the Medic looks, then fail
+	except Exception as e:  # noqa: BLE001 the boundary: record it where the Medic looks, then fail
 		msg = f"factory: {argv[0]} failed: {type(e).__name__}: {e}"
 		print(msg, file=sys.stderr)
 		try:
 			context.load(FACTORY_DIR).log_error(f"{msg}\n{traceback.format_exc().rstrip()}")
-		except Exception:
+		except Exception:  # noqa: BLE001, S110 no log to write to; stderr has the error already
 			pass
 		return 1

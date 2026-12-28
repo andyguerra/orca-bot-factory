@@ -138,7 +138,7 @@ def _drop_workspace(ctx: Context, orca: Orca, ws: Path, id: str) -> None:
 		cleanup.run(ctx, [ws.as_posix()], main=ctx.repo_root, out=io.StringIO(), err=io.StringIO(), orca=orca)
 		if ws.exists() and _on_branch(ws, id):
 			host.git(ws, "switch", "-q", "--detach", check=True)
-	except Exception as e:
+	except Exception as e:  # noqa: BLE001 best effort, logged
 		ctx.log_error(f"factory has-work: could not clean up {ws.as_posix()}: {type(e).__name__}: {e}")
 
 

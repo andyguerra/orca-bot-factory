@@ -441,6 +441,8 @@ class RoundsTest(VerdictCase):
 		with mock.patch.object(self.rig.tracker, "get", side_effect=ValueError("bad JSON")):
 			self.not_told("ValueError: bad JSON")
 		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/pull/7"], [link for link, _ in self.rig.flags])
+		self.assertIn("the alert for PR #7 links the PR, its issue could not be read: ValueError: bad JSON",
+			(self.rig.ctx.logs / "errors.log").read_text(encoding="utf-8"))
 
 	def test_the_bot_is_FACTORY_NAVIGATOR_BOT(self):
 		self.pr("factory:review", "builder:opus")

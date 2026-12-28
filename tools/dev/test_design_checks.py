@@ -91,6 +91,13 @@ class Complexity(Repo):
 		self.assertFails("RUF100")
 
 
+class HiddenFailures(Repo):
+	def test_an_error_swallowed_in_silence_fails_with_its_line_and_rule(self):
+		self.on_main("")
+		self.write(MODULE, "try:\n\tprint()\nexcept Exception:\n\tpass\n")
+		self.assertFails("a.py:3", "S110")
+
+
 class ExceptionsOnlyShrink(Repo):
 	def test_one_more_than_main_fails_whatever_its_form(self):
 		self.on_main(excepted("old"))

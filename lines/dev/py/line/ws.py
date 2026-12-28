@@ -62,7 +62,7 @@ def show(ctx: Context, tracker: Tracker, forge: Forge, stage: str, item: str, pr
 	ref = f"#{item}" if item else f"PR #{pr}"
 	try:
 		warnings = _label(ctx, tracker, forge, station, stage, item, pr, ref)
-	except Exception as e:  # a label must never fail the run
+	except Exception as e:  # noqa: BLE001 a label must never fail the run
 		warnings = [f"{type(e).__name__}: {e}"]
 	with contextlib.suppress(OSError):
 		for why in warnings:
