@@ -369,8 +369,8 @@ def _run_script(script: bytes, repo: Path, out: BinaryIO) -> int:
 		copy = Path(own) / "verify.sh"
 		copy.write_bytes(script)
 		# One file for both streams, as the script wrote them, and growing while it runs.
-		return subprocess.run([host.find_bash(), "-c", 'text=$(cat "$1") || exit 1; shift; eval "$text"', VERIFY, copy.as_posix()], cwd=repo,
-			stdout=out, stderr=subprocess.STDOUT).returncode
+		return subprocess.run([host.find_bash(), "-c", 'text=$(cat "$1") || exit 1; shift; eval "$text"', VERIFY, copy.as_posix()],
+			cwd=repo, stdout=out, stderr=subprocess.STDOUT).returncode
 
 
 def _tail(log: Path, n: int = 40) -> None:
