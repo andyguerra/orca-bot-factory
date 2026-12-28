@@ -33,7 +33,7 @@ The repo has an **engine** shared by every line of work, and **lines**, each a p
 ## Set it up
 
 ```sh
-git clone https://github.com/ngoclinh93qt/orca-bot-factory ~/orca-bot-factory
+git clone https://github.com/andyguerra/orca-bot-factory ~/orca-bot-factory
 ~/orca-bot-factory/install.sh --line dev /path/to/your-repo   # then edit factory/config.sh and stations.tsv
 cd /path/to/your-repo
 gh auth refresh -s project && factory/bin/setup-github.sh      # labels, board, digest issue
@@ -45,7 +45,7 @@ factory/bin/factory setup-bots                                 # one scheduler, 
 Run `install.sh` again to update: scripts and tests are replaced, your `config.sh`, playbook and stations are
 kept (`--force` replaces everything except `config.sh`).
 
-Needs macOS (or Windows, see [docs/INSTALL.md](docs/INSTALL.md)), Orca with Claude Code (Codex optional), `gh`, `jq` and a script that builds and tests
+Needs macOS (or Windows, see [docs/INSTALL.md](docs/INSTALL.md)), Orca with Claude Code (Codex optional), `gh`, `jq`, Python 3 and a script that builds and tests
 your project. **The step-by-step guide, including what each project fills in, is in
 [docs/INSTALL.md](docs/INSTALL.md).** To let your agent do it, copy `skill/orca-bot-factory` into its skills
 folder (for Claude Code, `~/.claude/skills/`).
@@ -92,4 +92,4 @@ orca plugin install ngoclinh93qt/orca-bot-metrics      # then again with --appro
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). This is a fork of [ngoclinh93qt/orca-bot-factory](https://github.com/ngoclinh93qt/orca-bot-factory), the original factory.
