@@ -62,6 +62,11 @@ class PushCase(unittest.TestCase):
 		rows = (line.split("\t") for line in self.rig.git("ls-remote", "--heads", "origin").splitlines())
 		return {ref.removeprefix("refs/heads/"): sha for sha, ref in rows}
 
+	def assert_nothing_to_push(self) -> None:
+		before = self.on_origin()
+		self.assertEqual((0, f"nothing to push: {worktree.head(self.ws)[:12]} is already on a remote branch\n"), self.push())
+		self.assertEqual(before, self.on_origin())
+
 	def assert_refused(self, why: str) -> None:
 		before = self.on_origin()
 		with self.assertRaises(Die) as caught:
@@ -95,9 +100,28 @@ class UnfinishedWorkTest(PushCase):
 		self.assertEqual([], self.rig.runs())
 
 	def test_a_branch_with_no_commits_of_its_own_is_not_made_on_origin(self):
-		rc, out = self.push()
-		self.assertEqual((0, f"nothing to push: {BRANCH} has no commits of its own\n"), (rc, out))
+		self.assert_nothing_to_push()
 		self.assertNotIn(BRANCH, self.on_origin())
+
+	def test_work_already_on_origin_needs_no_branch(self):
+		self.commit()
+		self.assertEqual(0, self.push()[0])
+		self.rig.repo.git("checkout", "-q", "--detach", cwd=self.ws)
+		self.assert_nothing_to_push()
+		self.clean_up()
+		self.assertFalse(self.ws.exists())
+
+	def test_the_base_branch_as_it_is_on_origin(self):
+		self.rig.repo.git("checkout", "-q", "--ignore-other-worktrees", "main", cwd=self.ws)
+		self.assert_nothing_to_push()
+
+	def test_it_reads_the_commits_as_they_are_stored(self):
+		sha = self.commit()
+		main = self.rig.git("rev-parse", "origin/main").strip()
+		self.rig.git("replace", "--graft", main, sha)
+		self.addCleanup(self.rig.git, "replace", "-d", main)
+		self.assertEqual((0, f"PUSHED {sha[:12]} to origin/{BRANCH}\n"), self.push())
+		self.assertEqual(sha, self.on_origin()[BRANCH])
 
 
 class StoppedByTheScanTest(PushCase):
@@ -161,9 +185,9 @@ THE_RULE = "A work branch is pushed only by the `factory` commands, never with `
 class RunTextsTest(unittest.TestCase):
 	"""A sentence about pushing in a text a run reads names the `factory` command that does it, or is one of these."""
 	NO_INSTRUCTION = {
-		"RUN.md": ["When it refuses, push in no other way:"],
+		"RUN.md": ["When it refuses, push in no other way:", "keeps one that is not pushed,", "only when it is clean and pushed;"],
 		"PLAYBOOK.md": ["**on-goal** (pushes the goal directly)", "It scans the branch as the gate does before it pushes;",
-			"Never merge, push or edit files."],
+			"Never merge, push or edit files.", "commits pushed straight to main without a PR.", "nothing was pushed or changed."],
 		"roles/medic.md": ["with no push or rebase inside the step;"],
 	}
 
@@ -172,7 +196,7 @@ class RunTextsTest(unittest.TestCase):
 		for path in texts:
 			name = path.relative_to(FACTORY_DIR).as_posix()
 			for sentence in re.split(r"(?<=[.:;])\s+", path.read_text(encoding="utf-8").replace(THE_RULE, "")):
-				if not re.search(r"\bpush(es|ing)?\b", sentence, re.I):
+				if not re.search(r"\bpush\w*", sentence, re.I):
 					continue
 				with self.subTest(name, sentence=sentence):
 					if not any(known in sentence for known in self.NO_INSTRUCTION.get(name, [])):
