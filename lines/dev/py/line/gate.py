@@ -1,5 +1,5 @@
-"""gate: the machine gate (instead of CI). Scan for secrets, push the branch, run tools/dev/verify.sh, and write the commit
-status `factory/checks` through the forge. Only this command writes that status.
+"""gate: the machine gate (instead of CI). Scan for secrets, push the branch, run the base branch's tools/dev/verify.sh on the
+branch's files, and write the commit status `factory/checks` through the forge. Only this command writes that status.
 
 The secret scan runs BEFORE the first push, so no Git object leaves the machine while in doubt; a scanner error also stops it.
 It reads the lines each commit adds to files, then the commits' own text and the names of the files and folders they add.
@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, Iterator
+from typing import BinaryIO, Iterable, Iterator
 
 from factory import host, runlog
 from factory.context import Context
@@ -100,6 +100,10 @@ NAME_CUT = re.compile(rb"[^\w=+~-]+")
 
 class ScannerError(Exception):
 	"""A scan that proves nothing: it stops the gate."""
+
+
+class NoScript(Exception):
+	"""The base branch has no VERIFY the gate can run; the message says why."""
 
 
 @contextlib.contextmanager
@@ -241,11 +245,10 @@ def scan_secrets(repo: Path, base: str, binary: str | None, commit: str = "HEAD"
 		return 2, [*lines, f"scanner error: gitleaks {gitleaks.VERSION} is not set up: run `{gitleaks.SETUP}`"]
 	if not GITLEAKS_DEFAULTS.is_file():
 		return 2, [*lines, f"scanner error: the factory's settings for gitleaks {gitleaks.VERSION} are missing ({GITLEAKS_DEFAULTS.name})"]
-	fetched = host.git(repo, "fetch", "-q", "origin", f"refs/heads/{base}")
-	tip = host.git(repo, "rev-parse", "--verify", "FETCH_HEAD")
-	if fetched.returncode != 0 or tip.returncode != 0:
+	try:
+		commits = f"{host.fetch_base(repo, base)}..{commit}"
+	except host.GitError:
 		return 2, [*lines, f"scanner error: could not fetch origin/{base}"]
-	commits = f"{tip.stdout.strip()}..{commit}"
 	found_dir = _git_bytes(repo, "rev-parse", "--absolute-git-dir")
 	if found_dir.returncode != 0:
 		return 2, [*lines, "scanner error: could not find the git directory"]
@@ -335,6 +338,41 @@ def keep_fail_log(ctx: Context, log: Path) -> Path:
 	return kept
 
 
+def _stop_before_push(ctx: Context, sha: str, log: Path, why: str) -> None:
+	kept = keep_fail_log(ctx, log)
+	runlog.append(ctx, "gate", sha, f"fail:{why}", "0", kept.as_posix())
+	print(f"GATE=fail:{why} (not pushed) LOG={kept.as_posix()}")
+	_tail(log)
+
+
+@_stored_history()
+def _base_script(repo: Path, base: str, sha: str) -> tuple[bytes, str, str]:
+	"""VERIFY as origin/<base> has it, the log line that names its commit, and a note when `sha` changes the script ("" when not)."""
+	try:
+		commit, script = host.read_base(repo, base, VERIFY)
+	except host.GitError as e:
+		raise NoScript(f"could not read {VERIFY} from origin/{base}: {e}") from e
+	if script is None:
+		raise NoScript(f"origin/{base} has no {VERIFY}: it has to be merged there first")
+	if b"BASH_SOURCE" in script:  # empty in _run_script, so a script that reads it can pass with no check run
+		raise NoScript(f"{VERIFY} on origin/{base} names BASH_SOURCE, which is empty in the gate: it has to use $0")
+	changed = host.git(repo, "diff", "--quiet", f"{commit}...{sha}", "--", VERIFY).returncode == 1
+	note = f"this branch changes {VERIFY}: the change takes effect only after it merges\n" if changed else ""
+	return script, f"== {VERIFY} from origin/{base} at {commit}\n", note
+
+
+def _run_script(script: bytes, repo: Path, out: BinaryIO) -> int:
+	"""Run the base's VERIFY in `repo` and return its exit code. Bash evaluates the text of a copy kept outside the checkout,
+	with $0 set to VERIFY: the script finds the branch's files from its own path, and the checkout gets no extra file. The copy
+	is not sourced, so a script that asks whether it is runs its checks."""
+	with tempfile.TemporaryDirectory(prefix="factory-verify-") as own:
+		copy = Path(own) / "verify.sh"
+		copy.write_bytes(script)
+		# One file for both streams, as the script wrote them, and growing while it runs.
+		return subprocess.run([host.find_bash(), "-c", 'text=$(cat "$1") || exit 1; shift; eval "$text"', VERIFY, copy.as_posix()],
+			cwd=repo, stdout=out, stderr=subprocess.STDOUT).returncode
+
+
 def _tail(log: Path, n: int = 40) -> None:
 	print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-n:]))
 
@@ -357,11 +395,7 @@ def scan_and_push(ctx: Context, repo: Path, base: str, branch: str, sha: str, lo
 	found, facts = scan_secrets(repo, base, gitleaks.find(ctx), sha)
 	log.write_text("\n".join(facts) + "\n", encoding="utf-8", newline="\n")
 	if found:
-		why = "secret" if found == 1 else "scanner"
-		kept = keep_fail_log(ctx, log)
-		runlog.append(ctx, "gate", sha, f"fail:{why}", "0", kept.as_posix())
-		print(f"GATE=fail:{why} (not pushed) LOG={kept.as_posix()}")
-		_tail(log)
+		_stop_before_push(ctx, sha, log, "secret" if found == 1 else "scanner")
 		return None
 	pushed = host.git(repo, "push", "-q", "--no-follow-tags", "--no-recurse-submodules", "origin", f"{sha}:refs/heads/{branch}")
 	if pushed.returncode != 0:
@@ -403,6 +437,12 @@ def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
 	sha = worktree.head(repo)
 	log = _new_log(ctx, sha)
 	print(f"GATE=started {sha[:12]} LOG={log.as_posix()}", flush=True)
+	try:
+		script, source, note = _base_script(repo, base, sha)
+	except NoScript as e:
+		log.write_text(f"{e}. The branch's own copy is never run instead.\n", encoding="utf-8", newline="\n")
+		_stop_before_push(ctx, sha, log, "verify-source")
+		return 1
 	if not scan_and_push(ctx, repo, base, branch, sha, log):
 		return 1
 	try:
@@ -412,14 +452,13 @@ def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
 	if not already_passed:  # it stays green unless this run fails it
 		_post(forge, sha, CheckState.PENDING, "verify.sh running on the machine")
 	with open(log, "ab") as out:
-		out.write(f"== {VERIFY}\n".encode())
+		out.write(f"{source}{note}".encode())
 		out.flush()
-		# One file for both streams, as the script wrote them, and growing while it runs.
-		verify = subprocess.run([host.find_bash(), VERIFY], cwd=repo, stdout=out, stderr=subprocess.STDOUT)
-	if verify.returncode == 0:
+		passed = _run_script(script, repo, out) == 0
+	if passed:
 		_post(forge, sha, CheckState.SUCCESS, f"verify.sh green · log {log.name}")
 		runlog.append(ctx, "gate", sha, "pass")
-		print(f"GATE=pass LOG={log.as_posix()}")
+		print(f"GATE=pass LOG={log.as_posix()}\n{note}", end="")
 		return 0
 	# Cleanup deleted the workspace: Orca removes the files, then .git, then the folder, which on Windows stays while a gate runs
 	# in it (removeHostCheckout in src/main/filesystem/host-tree-removal.ts in github.com/stablyai/orca, v1.4.323; #138).
@@ -434,7 +473,7 @@ def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
 	kept = keep_fail_log(ctx, log)
 	_post(forge, sha, CheckState.FAILURE, f"failed: verify · log {kept.name}")
 	runlog.append(ctx, "gate", sha, "fail:verify", "0", kept.as_posix())
-	print(f"GATE=fail:verify LOG={kept.as_posix()}")
+	print(f"GATE=fail:verify LOG={kept.as_posix()}\n{note}", end="")
 	_tail(log)
 	return 1
 

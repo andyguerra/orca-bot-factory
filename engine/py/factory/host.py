@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Iterator
 
@@ -100,6 +101,39 @@ def git(repo: str | Path, *args: str, check: bool = False) -> subprocess.Complet
 	if check and r.returncode != 0:
 		raise GitError(f"git {args[0]} failed in {repo}: {(r.stderr or r.stdout).strip()}")
 	return r
+
+
+def fetch_base(repo: str | Path, base: str) -> str:
+	"""Fetch the branch `base` from origin and return the commit this fetch brought back. The fetch writes it to a ref of its own:
+	it need not write origin/<base>, and another fetch in the worktree rewrites FETCH_HEAD. Git refuses a fetch while another one
+	moves the same ref: with four at once 18 of 24 failed, none with up to three more tries (#159). Raises GitError when the last
+	try fails."""
+	own = f"refs/factory/fetched/{uuid.uuid4().hex}"
+	try:
+		for pause in (0.2, 0.4, 0.8, None):
+			try:
+				git(repo, "fetch", "-q", "--no-tags", "origin", f"refs/heads/{base}:{own}", check=True)
+				break
+			except GitError:
+				if pause is None:
+					raise
+				time.sleep(pause)
+		return git(repo, "rev-parse", "--verify", own, check=True).stdout.strip()
+	finally:
+		git(repo, "update-ref", "-d", own)
+
+
+def read_base(repo: str | Path, base: str, path: str) -> tuple[str, bytes | None]:
+	"""(the commit, the file's bytes there) for `path` on origin's `base` as just fetched and as stored, whatever objects are
+	replaced here; None for a file the base does not have. Raises GitError when git cannot tell, so a caller never takes an
+	error for a missing file."""
+	commit = fetch_base(repo, base)
+	if not git(repo, "--no-replace-objects", "ls-tree", "--full-tree", commit, "--", path, check=True).stdout:
+		return commit, None
+	r = subprocess.run(["git", "-C", str(repo), "--no-replace-objects", "cat-file", "blob", f"{commit}:{path}"], capture_output=True)
+	if r.returncode != 0:
+		raise GitError(f"git cat-file failed in {repo}: {r.stderr.decode('utf-8', 'replace').strip()}")
+	return commit, r.stdout
 
 
 def wait_for_exit_of_parent(pid: int) -> None:
