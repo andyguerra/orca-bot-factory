@@ -475,8 +475,10 @@ def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
 		print(f"GATE=fail:workspace-gone LOG={kept.as_posix()}")
 		_tail(log)
 		return 1
-	with open(log, "ab") as out:
-		out.write(behind.encode())
+	if behind:
+		own_line = "" if log.read_bytes().endswith(b"\n") else "\n"
+		with open(log, "ab") as out:
+			out.write(f"{own_line}{behind}".encode())
 	kept = keep_fail_log(ctx, log)
 	_post(forge, sha, CheckState.FAILURE, f"failed: verify · log {kept.name}")
 	runlog.append(ctx, "gate", sha, "fail:verify", "0", kept.as_posix())

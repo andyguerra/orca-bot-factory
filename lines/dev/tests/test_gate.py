@@ -1769,8 +1769,8 @@ class BaseScriptTest(unittest.TestCase):
 		rig.git("replace", "HEAD:tools/dev/verify.sh", "HEAD:green.sh")
 		self.assert_the_base_s_script_ran(rig)
 
-	# main's newer script, which calls a file that only main has.
-	CALLS_A_NEW_FILE = '#!/bin/sh\ncd "$(dirname "$0")/../.." && sh tools/dev/new-check.sh\n'
+	# main's newer script, which calls a file that only main has; its output ends in the middle of a line.
+	CALLS_A_NEW_FILE = '#!/bin/sh\ncd "$(dirname "$0")/../.." && sh tools/dev/new-check.sh || { printf red; exit 1; }\n'
 
 	def behind(self, verify: str, path: str, text: str) -> BuilderRig:
 		"""On a branch with a commit of its own, after main got `path`; origin/main here is still from before that."""
@@ -1799,7 +1799,7 @@ class BaseScriptTest(unittest.TestCase):
 		rig = self.behind("exit 0", "tools/dev/verify.sh", self.CALLS_A_NEW_FILE)
 		out, log = self.failed(rig)
 		self.assertRegex(out, r"GATE=fail:verify LOG=.+\n" + re.escape(self.merge_note()))
-		self.assertTrue(log.endswith(self.merge_note()), log)
+		self.assertTrue(log.endswith("\nred\n" + self.merge_note()), log)
 		rig.git("merge", "-q", "--no-edit", "main")
 		rc, out, why = run_gate(passing_gitleaks(), rig=rig)
 		self.assertEqual((0, ""), (rc, why), out)
