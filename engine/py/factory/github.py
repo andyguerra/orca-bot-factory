@@ -123,6 +123,17 @@ class Client:
 	def all(self, path: str) -> list:
 		return [x for page in self.pages(path) for x in page]
 
+	@functools.cached_property
+	def login(self) -> str:
+		"""The account the token belongs to, asked once; a failure is not kept, so the next read asks again."""
+		try:
+			login = self.json("GET", "user").get("login")
+		except ApiError as e:
+			raise ApiError(f"could not read the account the factory runs as: {e}", e.status) from e
+		if not login:
+			raise ApiError("could not read the account the factory runs as: GET user names no login")
+		return login
+
 
 def _reason(r: Response) -> str:
 	try:
@@ -186,6 +197,11 @@ def _label(name: str) -> str:
 	return urllib.parse.quote(name, safe="")
 
 
+def _author(row: dict) -> str:
+	"""The login an issue, a pull request or a comment names, "" for none: GitHub's schema lets `user` be null."""
+	return (row["user"] or {}).get("login", "")
+
+
 class _Repo:
 	"""What the tracker and the forge share: one repository, and labels, which issues and pull requests keep alike."""
 
@@ -243,8 +259,10 @@ class _Repo:
 	@reads
 	def comments(self, id, since: str | None = None) -> list[Comment]:
 		q = f"?per_page=100" + (f"&since={urllib.parse.quote(since)}" if since else "")
-		return [Comment(c["user"]["login"], c["body"] or "", c["created_at"], c["html_url"])
-			for c in self.c.all(f"{self.base}/issues/{id}/comments{q}")]
+		trusted = {self.c.login.lower(), self.s.owner.lower()}
+		rows = self.c.all(f"{self.base}/issues/{id}/comments{q}")
+		authors = [_author(c) for c in rows]
+		return [Comment(who, c["body"] or "", c["created_at"], c["html_url"], bool(who) and who.lower() in trusted) for who, c in zip(authors, rows)]
 
 
 class GitHubTracker(_Repo):
@@ -252,8 +270,9 @@ class GitHubTracker(_Repo):
 
 	def _item(self, i: dict) -> Item:
 		stages, flags = self._split(i)
+		who = _author(i)
 		return Item(ItemId(str(i["number"])), i["title"], i.get("body") or "", stages, flags,
-			i["user"]["login"].lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
+			bool(who) and who.lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
 			min((PRIORITY_LABELS[f.lower()] for f in flags if f.lower() in PRIORITY_LABELS), default=Priority.NORMAL))
 
 	@reads
