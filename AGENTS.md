@@ -30,11 +30,11 @@ To check a change the way a bot uses the factory (a fresh install, real Orca wor
 
 ### Issue tracker
 
-GitHub issues in the fork `andyguerra/orca-bot-factory`; always pass `-R`, since `gh` defaults to upstream. See `docs/agents/issue-tracker.md`.
+GitHub issues in the fork `andyguerra/orca-bot-factory`; always pass `-R`, since `gh` defaults to upstream. A bot session files through `factory propose` or `factory post new`, never `gh issue create`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-The triage roles map onto the factory's labels (`factory:idea`, `factory:needs-human`, `factory:ready`, `wontfix`). See `docs/agents/triage-labels.md`.
+The triage roles map onto the factory's labels (`factory:idea`, `factory:needs-human`, `factory:ready`, `wontfix`); a bot that triages stops at `factory:idea` or `factory:needs-human` and never applies `factory:ready` or `wontfix`. See `docs/agents/triage-labels.md`.
 
 ### Logs
 
