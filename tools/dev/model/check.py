@@ -62,7 +62,9 @@ class Setting:
 			*(f"{'INVARIANT' if p in INVARIANTS else 'PROPERTY'} {p}" for p in self.promises)]) + "\n"
 
 
-# The known problems: the issue, the new rules that hide the others, what goes wrong, and the step the problem turns on.
+# The known problems: the issue, the new rules that hide the others, what goes wrong, and the step the problem turns on. They
+# start from the rules of BEFORE_FIXES and not from TODAY, so they show also after their fixes are on main.
+BEFORE_FIXES = {"review": {"pause", "same-commit"}, "build": {"pause"}}
 KNOWN = (("167", set(), {"lost"}, "AnswerIsLost"),
 	("228", {"stale-run-stops"}, {"sleep"}, "PcSleeps"),
 	("151", {"stale-run-stops", "return-resets-ages", "lease-one-step"}, set(), "RunAsks"))
@@ -94,7 +96,7 @@ def settings() -> list[Setting]:
 		add("cut-result", kind, new, CALM, "OneResult", fails=True)
 		add("finishes", kind, new, set(), "NoJobEverFinishes", fails=True)  # or a model that never gets that far would pass
 		for issue, more, mishaps, step in KNOWN:
-			add(f"known-{issue}", kind, TODAY[kind] | more, mishaps, "OneWorker", fails=True, step=step)
+			add(f"known-{issue}", kind, BEFORE_FIXES[kind] | more, mishaps, "OneWorker", fails=True, step=step)
 		for rule, promise in WITHOUT[kind].items():
 			if promise == "DeadIsPickedUp":  # slow to check: fewer mishaps are enough to break it
 				add(f"without-{rule}", kind, new - {rule}, {"die", "hang"}, promise, fails=True, one_round=True)
