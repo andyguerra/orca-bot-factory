@@ -89,6 +89,7 @@ matter today, with one station for each stage. It does as soon as a stage gets s
 - **Recovery** goes by the claim's age alone. The code also counts the builder's commits, changed files and run-log lines as signs of life, so
   there a builder loses its issue only after 45 minutes without any of them.
 - **Left out:** the labels and stages of issues and pull requests, except "sent back"; GitHub refusing or being late; the limit on
-  runs of the whole PC; the mouse lock; file errors on Windows (#212); `factory cleanup`; runs started by hand; several projects.
+  runs of the whole PC; the mouse lock; file errors on Windows (#212); `factory cleanup`; runs started by hand; stations that run
+  a command without a model (ship, digest); several projects.
 - **The model is not the code.** TLC checks the rules as the model has them. Nothing yet checks that the code follows them: the
   issues that change the code bring that test.

@@ -25,8 +25,8 @@ sys.path.insert(0, str(HERE.parent))
 import setup_tlc
 
 MODEL = HERE / "Jobs.tla"
-TODAY = {"review": {"pause", "same-commit"}, "build": {"pause"}}  # the rules main has
-SHARED = {"stale-run-stops", "return-resets-ages", "question-is-alive", "limit-from-start", "lease-before-run", "lease-one-step"}
+TODAY = {"review": {"pause", "same-commit", "return-resets-ages"}, "build": {"pause", "return-resets-ages"}}  # the rules main has
+SHARED = {"stale-run-stops", "question-is-alive", "limit-from-start", "lease-before-run", "lease-one-step"}
 NEW = {"review": SHARED | {"loser-writes-nothing"},
 	"build": SHARED | {"recover-sent-back", "recovery-asks-orca", "recovery-limit", "claim-line-first", "builder-checks-claim"}}
 LOSES_LIVE = {"slow-wake", "late", "limited"}  # (a), (b) and (c): what takes a live run's job away

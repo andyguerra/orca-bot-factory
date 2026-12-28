@@ -1,6 +1,6 @@
 ---
 name: job-model
-description: The TLA+ model of who holds a job and when a run counts as dead (tools/dev/model/). Use before and after a change to leases, dispatch, claims, recovery, the pause, or the checks before a verdict or a PR (tick.py, lease.py, workspace.start, orca.chat_idle_since, claim.py, recover.py, has_work.py, next_pr.py, still_mine.py, verdict.py, open_pr.py), or when verify.sh says "FAIL job model".
+description: The TLA+ model of who holds a job and when a run counts as dead (tools/dev/model/). Use before and after a change to leases, dispatch, claims, recovery, the pause, or the checks before a verdict or a PR (tick.py, lease.py, awake.py, workspace.start, orca.chat_idle_since, claim.py, recover.py, has_work.py, next_pr.py, still_mine.py, verdict.py, open_pr.py), or when verify.sh says "FAIL job model".
 ---
 
 # The job model
@@ -17,6 +17,7 @@ Each action in `tools/dev/model/Jobs.tla` names the function it stands for:
 |---|---|
 | `engine/py/factory/tick.py`: `_tick`, `_release_leases`, `_dispatch` | `Begins`, `MayRelease`, `TickReadsLease`, `ModelLimited`, `TickReleases`, `TickAsks`, `TickWritesLease` |
 | `engine/py/factory/lease.py`: `start`, `done`, `write` | `RunStarts`, `RunMarksLease`, `RunFinishes`, `RunReleases`, `WritesLease` |
+| `engine/py/factory/awake.py`: `beat`, `back` | `PcSleeps` |
 | `engine/py/factory/workspace.py`: `start` (only its lease) | `RunStarts` |
 | `engine/py/factory/orca.py`: `chat_idle_since` | `Over` |
 | `lines/dev/py/line/claim.py`: `claim`; `lane.py`: `building`, `ready`, `rework` | `Takeable`, `RunPicks`, `RunEndsClaim` |
@@ -25,10 +26,10 @@ Each action in `tools/dev/model/Jobs.tla` names the function it stands for:
 | `lines/dev/py/line/verdict.py`: `verdict`; `still_mine.py`: `run` | `MayWrite`, `RunChecks`, `RunMovesStage`, `RunIsRefused` |
 | `lines/dev/py/line/open_pr.py`: `open_pr` | `MayWrite` (build), `RunChecks`, `RunMovesStage` |
 
-Last confirmed against the code at `3e989fa`. To see what changed there since:
+Last confirmed against the code at `f5a4352`. To see what changed there since:
 
 ```
-git log --oneline 3e989fa.. -- engine/py/factory/tick.py engine/py/factory/lease.py engine/py/factory/workspace.py engine/py/factory/orca.py lines/dev/py/line/claim.py lines/dev/py/line/lane.py lines/dev/py/line/next_pr.py lines/dev/py/line/recover.py lines/dev/py/line/has_work.py lines/dev/py/line/verdict.py lines/dev/py/line/still_mine.py lines/dev/py/line/open_pr.py
+git log --oneline f5a4352.. -- engine/py/factory/tick.py engine/py/factory/lease.py engine/py/factory/awake.py engine/py/factory/workspace.py engine/py/factory/orca.py lines/dev/py/line/claim.py lines/dev/py/line/lane.py lines/dev/py/line/next_pr.py lines/dev/py/line/recover.py lines/dev/py/line/has_work.py lines/dev/py/line/verdict.py lines/dev/py/line/still_mine.py lines/dev/py/line/open_pr.py
 ```
 
 Move that commit forward (both places) only after you have read each of those changes and the model describes them.
@@ -45,7 +46,7 @@ The check does not read the Python code, so a changed function fails nothing by 
 then change the code.
 
 - **The change puts a new rule into the code:** move its name in `check.py` from `NEW` to `TODAY`, and in the table at the top of `Jobs.tla`
-  to "yes". The `known-` settings keep showing the problem, because they switch the rule off.
+  to "yes". Leave `BEFORE_FIXES` as it is: the `known-` settings start from it, so they keep showing the problem.
 - **The change is a rule the model does not have:** add a name to `NEW`, use it with `On("...")` in the action, and give it a line in `WITHOUT` with
   the promise that breaks without it. If nothing breaks, the rule is not needed for these promises: say so in the pull request.
 - **The change alters a step:** change that action, and keep to one action for one step of the code that nothing can interrupt.

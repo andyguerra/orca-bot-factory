@@ -12,7 +12,7 @@ Rules                 on main?    issue
  pause                yes         a paused scheduler starts nothing
  same-commit          yes         #158  a verdict counts only for the commit that was read
  stale-run-stops      no          #167  a run whose lease is not the station's current one ends at the start
- return-resets-ages   no          #228  after the PC was off, ages count again from the return
+ return-resets-ages   yes         #228  after the PC was off, ages count again from the return
  question-is-alive    no          #151  a chat that waits on a question is alive
  loser-writes-nothing no          #229  a run whose station another run holds writes nothing
  recover-sent-back    no          #239  recovery also covers a sent-back PR, and looks each time
@@ -344,7 +344,8 @@ TimePasses ==
 	/\ <<lease, run, job>>' /= <<lease, run, job>>
 	/\ UNCHANGED <<calm, tick>>
 
-(* The PC sleeps and comes back. A run that works does not use up its own time meanwhile. *)
+(* The PC sleeps and comes back: awake.beat finds more than 15 minutes between two ticks. A shorter sleep is time that passes.
+A run that works does not use up its own time meanwhile. *)
 PcSleeps ==
 	/\ May("sleep")
 	/\ IF On("return-resets-ages") THEN AgesAre(LAMBDA a : 0, LAMBDA a : 0, LAMBDA a : 0, LAMBDA a : 0)
