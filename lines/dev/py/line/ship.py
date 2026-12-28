@@ -125,8 +125,6 @@ def _blocked(ctx: Context, tracker: Tracker, forge: Forge, change: Change, comme
 		untold = _tell_navigator(ctx, tracker, change, comments, bot, result, shown)
 	except Exception as e:  # the PR is already stopped: whatever failed, the owner hears of it instead
 		untold = f"{type(e).__name__}: {e}"
-	note = f"{result}, try {shown}; " + (f"could not tell {bot}: {untold}" if untold else f"told {bot}")
-	runlog.append(ctx, "shipper", ref, "stuck" if untold else WITH_NAVIGATOR, "0", note)
 	if untold:
 		try:
 			link, title = notify.work_of(tracker, change)
@@ -134,6 +132,9 @@ def _blocked(ctx: Context, tracker: Tracker, forge: Forge, change: Change, comme
 			link, title = notify.own_work(change)
 		notify.needs_human(ctx, ref, change.item or change.id, f"PR #{change.id} is approved but could not be merged: "
 			f"{RETRIED[result]}. It waits for a decision, and nobody could be told: {untold}", link=link, title=title)
+	note = f"{result}, try {shown}; " + (f"could not tell {bot}: {untold}" if untold else f"told {bot}")
+	# Last: a log that could not be read may refuse the line too, and by now somebody has been told.
+	runlog.append(ctx, "shipper", ref, "stuck" if untold else WITH_NAVIGATOR, "0", note)
 
 
 def _tell_navigator(ctx: Context, tracker: Tracker, change: Change, comments: list[Comment], bot: str, result: str, tries: str) -> str:
