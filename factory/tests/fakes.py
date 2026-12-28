@@ -4,8 +4,18 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from factory.orca import Result
+from factory.orca import CALL_TIMEOUT, Orca, Result
 from fake_orca import make_worktree
+
+
+class HungOrca(Orca):
+	"""The real wrapper around an Orca that never answers: every call ends at its timeout."""
+
+	def __init__(self):
+		super().__init__("orca")
+
+	def run(self, *args, **kw):
+		raise subprocess.TimeoutExpired(["orca", *args], CALL_TIMEOUT)
 
 
 class FakeOrca:
@@ -24,9 +34,14 @@ class FakeOrca:
 		self.worktrees: list[dict] = []   # the arguments of each create_worktree call
 		self.fail_worktree = ""           # when set, create_worktree fails with this message
 		self.children: dict[str, list[str]] = {}  # workspace path (posix) -> ids of its worker workspaces, as `worktree show` lists them
+		self.hung_shows: set[str] = set()         # the selectors whose `worktree show` times out
 		self.removed_worktrees: list[str] = []    # the path of each workspace remove_worktree removed
 		self.fail_rm = ""                         # when set, remove_worktree refuses with this message
 		self.agent_states: dict[str, list[str]] = {}  # workspace path (posix) -> the states of its agents, as `worktree ps` shows them
+		self.labels: list[dict] = []              # the path and fields of each set_worktree call
+		self.fail_set = ""                        # when set, set_worktree refuses with this message
+		self.references: list[tuple[str, list[str]]] = []  # the path and addresses of each add_references call
+		self.fail_reference = ""                  # when set, add_references refuses with this message
 		self.idle_since: dict[tuple[str, str], float] = {}  # (bot, session) -> last activity of a chat whose turn is over; others: None
 		self._n = 0
 
@@ -46,6 +61,16 @@ class FakeOrca:
 			return "", self.fail_worktree
 		return make_worktree(kw["repo"], kw["base"], kw["name"]).as_posix(), ""
 
+	def set_worktree(self, path: str, **kw) -> str:
+		self.events.append(("set_worktree", path))
+		self.labels.append({"path": path, **kw})
+		return self.fail_set
+
+	def add_references(self, path: str, urls: list[str]) -> str:
+		self.events.append(("add_references", path))
+		self.references.append((path, urls))
+		return self.fail_reference
+
 	@staticmethod
 	def id_of(path: Path) -> str:
 		"""A workspace id the way Orca writes one: <repo id>::<path>."""
@@ -54,6 +79,8 @@ class FakeOrca:
 	def worktree(self, selector: str) -> dict | None:
 		"""Orca's record of an existing folder, selected by `path:<path>` or `id:<id_of(path)>`."""
 		self.events.append(("show_worktree", selector))
+		if selector in self.hung_shows:
+			return HungOrca().worktree(selector)
 		kind, _, value = selector.partition(":")
 		path = value.partition("::")[2] if kind == "id" else value
 		if not Path(path).is_dir():

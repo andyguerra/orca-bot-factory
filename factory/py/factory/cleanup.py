@@ -3,6 +3,8 @@ together with the worker workspaces Orca lists under them (and theirs). Two ways
   factory cleanup <worktree>...   at the end of each run (RUN.md step 5): remove the finished run's worktree now.
   factory cleanup                 at the start of each run (`factory start`): sweep every bot-* older than
                                   FACTORY_WT_MAX_AGE_HOURS hours, a safety net for runs that died midway or skipped step 5.
+                                  It skips a workspace whose run holds a lease (lease.py `ws`), however old: a builder may run
+                                  longer than that, or the computer was off (#228). A lease it cannot read: it removes nothing.
 Only a clean worktree (no uncommitted changes) whose HEAD is already on a remote branch is removed, each workspace judged
 on its own, and a sweep never removes the worktree it runs in. A worktree that must stay (dirty or unpushed) still loses
 its build folder (FACTORY_SHARED_TARGET, default `target/`) so the disk does not fill. With FACTORY_SHARED_TARGET set, `factory start` makes
@@ -15,12 +17,13 @@ until then it and every workspace above it stay. A worker that stays keeps its b
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import TextIO
 
-from . import host
+from . import host, lease
 from .context import Context
 from .errors import Die
 from .orca import Orca
@@ -89,7 +92,7 @@ def _remove_worktree(orca: Orca, d: Path) -> str:
 
 
 def _children(orca: Orca, d: Path) -> list[Path]:
-	"""The worker workspaces Orca lists under `d`."""
+	"""The worker workspaces Orca lists under `d`. Raises subprocess.TimeoutExpired when Orca does not answer."""
 	paths = []
 	for id in (orca.worktree(f"path:{d.as_posix()}") or {}).get("childWorktreeIds") or []:
 		child = orca.worktree(f"id:{id}")
@@ -121,8 +124,12 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 			why = _working(orca, d)
 			running = bool(why)
 		if not why:  # workers before their parent, so none is left under a removed parent; a kept parent keeps them all
-			running = any([clean_one(child, worker=True) for child in _children(orca, d)])
-			why = "a worker under it has not finished" if running else ""
+			try:
+				running = any([clean_one(child, worker=True) for child in _children(orca, d)])
+				why = "a worker under it has not finished" if running else ""
+			except subprocess.TimeoutExpired as e:  # logged, so the Medic sees an Orca that hangs on lookups
+				running, why = True, "Orca does not say whether it has workers"
+				ctx.log_error(f"factory cleanup: kept {d.as_posix()}: orca worktree show timed out after {e.timeout:g}s")
 		if why and worker:  # untouched: its agent may still be building there, or its uncommitted work is not done
 			return running
 		if why:
@@ -156,9 +163,13 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 				print(f"skipping {d.as_posix()}: not a bot-* worktree", file=err)
 	else:
 		cutoff = time.time() - hours * 3600
+		held = lease.workspaces(ctx.state_dir)
+		if held is None:
+			print("factory cleanup: a lease cannot be read, so nothing is swept", file=err)
+			bots = []
 		for d in sorted(bots):
 			try:
-				if not d.is_dir() or here == d or d in here.parents or d.stat().st_mtime > cutoff:
+				if d.name in held or not d.is_dir() or here == d or d in here.parents or d.stat().st_mtime > cutoff:
 					continue
 			except OSError:  # another run just removed it
 				continue

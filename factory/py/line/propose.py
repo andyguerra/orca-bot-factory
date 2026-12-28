@@ -8,7 +8,7 @@ from __future__ import annotations
 from factory import runlog
 from factory.context import Context
 from factory.errors import Usage
-from factory.orca import Orca
+from factory.orca import Orca, approve_description
 from factory.ports import Forge, ItemId, Tracker, Unverified
 
 from . import needs
@@ -23,7 +23,7 @@ def _ask_owner(orca: Orca, tracker: Tracker, item: ItemId, title: str) -> None:
 		link = tracker.get(item).url
 	except Unverified:
 		return
-	number = orca.add_item(f"Approve: {title}", f"A bot proposes {link}. {ASK}", link)
+	number = orca.add_item(f"Approve: {title}", approve_description(link, ASK), link)
 	if number is not None:
 		orca.set_item(number, "needs-you", ASK)
 

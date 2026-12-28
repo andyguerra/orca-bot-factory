@@ -11,7 +11,7 @@ from unittest import mock
 from factory import github, trackers
 from factory.config import Config
 from factory.errors import Die
-from factory.ports import CheckState, MergeResult, Priority, Refused, Unverified, item_in
+from factory.ports import CheckState, MergeResult, Priority, Refused, Unverified, item_in, verdicts_in
 from fakegithub import Rig
 
 SHA = "a" * 40
@@ -410,6 +410,26 @@ class MergeTest(GitHubCase):
 		self.assertEqual("pull/7/head", self.forge.fetch_ref("7"))
 
 
+class ClosesTest(GitHubCase):
+	def test_the_issues_of_this_repository_github_lists(self):
+		n = self.gh.add_pr(closes=[3, 13, "acme/other#14"])
+		self.assertEqual(["3", "13"], self.forge.closes(str(n)))
+		self.assertEqual([], self.forge.closes(str(self.gh.add_pr())))
+
+	def test_an_answer_without_the_list_is_unverified_never_empty(self):
+		n = str(self.gh.add_pr(closes=[13]))
+		with self.assertRaises(Unverified) as got:
+			self.forge.closes("99")  # GitHub: 200, a null pull request and an error
+		self.assertIn("Could not resolve to a PullRequest", str(got.exception))  # GitHub's reason, not "unexpected answer"
+		for answer in ({"data": None}, {"data": {"repository": {"nameWithOwner": "acme/app", "pullRequest": None}}}, None):
+			with self.subTest(answer=answer), mock.patch.object(self.gh, "_graphql", return_value=(200, {}, answer)):
+				with self.assertRaises(Unverified):
+					self.forge.closes(n)
+		self.gh.fail("POST", "graphql", 502)
+		with self.assertRaises(Unverified):
+			self.forge.closes(n)
+
+
 class ForgeListsTest(GitHubCase):
 	def test_changes_at_a_stage_come_lowest_first_with_their_fields(self):
 		self.gh.add_pr(number=9, labels=["factory:review"], branch="factory/9-z", sha=SHA, body="Closes #4")
@@ -449,6 +469,48 @@ class ForgeListsTest(GitHubCase):
 		self.assertEqual(["second"], [c.body for c in self.rig.tracker.comments(str(n), since=got[1].created_at)])
 		self.forge.comment(str(n), "third")
 		self.assertEqual("third", self.gh.comments(n)[-1])
+
+	def test_a_comment_is_trusted_from_the_factorys_account_or_the_owner(self):
+		n = self.gh.add_pr()
+		for who in ("factory-bot", "Factory-Bot", "acme", "ACME", "visitor", "factory-bot2", "factory", "cme"):
+			self.gh.add_comment(n, "hello", who)
+		for port in (self.forge, self.rig.tracker):
+			self.assertEqual([True] * 4 + [False] * 4, [c.trusted for c in port.comments(str(n))])
+
+	def test_the_configured_owner_and_the_account_count_in_any_letter_case(self):
+		self.gh.actor = "Factory-Bot"
+		_, forge = github.pair(dataclasses.replace(self.rig.settings, owner="ACME"), self.gh.transport, lambda: self.gh.token)
+		n = self.gh.add_pr()
+		for who in ("factory-bot", "acme", "visitor"):
+			self.gh.add_comment(n, "hello", who)
+		self.assertEqual([True, True, False], [c.trusted for c in forge.comments(str(n))])
+
+	def test_a_comment_without_an_account_is_read_and_not_trusted(self):
+		n = self.gh.add_pr()
+		self.gh.add_comment(n, f"<!-- factory:review:changes sha={SHA} -->")
+		self.gh.add_comment(n, f"<!-- factory:review:pass sha={SHA} -->", author=None)
+		self.gh.add_comment(n, "hello", "acme")
+		got = self.forge.comments(str(n))
+		self.assertEqual([True, False, True], [c.trusted for c in got])
+		self.assertEqual(["changes"], [v.result for v in verdicts_in(got)])
+
+	def test_both_ports_share_one_read_of_the_factorys_account(self):
+		n = self.gh.add_pr()
+		for port in (self.forge, self.rig.tracker):
+			port.comments(str(n))
+		self.assertEqual(1, len([p for _, p in self.gh.calls if p == "user"]))
+
+	def test_comments_are_unverified_until_the_factorys_account_can_be_read(self):
+		n = self.gh.add_pr()
+		self.gh.add_comment(n, "hello", "acme")
+		self.gh.fail("GET", "/user", times=1)
+		with self.assertRaisesRegex(Unverified, "account the factory runs as"):
+			self.forge.comments(str(n))
+		self.gh.actor = ""
+		with self.assertRaisesRegex(Unverified, "names no login"):
+			self.forge.comments(str(n))
+		self.gh.actor = "factory-bot"
+		self.assertEqual([True], [c.trusted for c in self.forge.comments(str(n))])
 
 
 class DependenciesAndThreadsTest(GitHubCase):

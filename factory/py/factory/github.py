@@ -123,6 +123,17 @@ class Client:
 	def all(self, path: str) -> list:
 		return [x for page in self.pages(path) for x in page]
 
+	@functools.cached_property
+	def login(self) -> str:
+		"""The account the token belongs to, asked once; a failure is not kept, so the next read asks again."""
+		try:
+			login = self.json("GET", "user").get("login")
+		except ApiError as e:
+			raise ApiError(f"could not read the account the factory runs as: {e}", e.status) from e
+		if not login:
+			raise ApiError("could not read the account the factory runs as: GET user names no login")
+		return login
+
 
 def _reason(r: Response) -> str:
 	try:
@@ -243,8 +254,10 @@ class _Repo:
 	@reads
 	def comments(self, id, since: str | None = None) -> list[Comment]:
 		q = f"?per_page=100" + (f"&since={urllib.parse.quote(since)}" if since else "")
-		return [Comment(c["user"]["login"], c["body"] or "", c["created_at"], c["html_url"])
-			for c in self.c.all(f"{self.base}/issues/{id}/comments{q}")]
+		trusted = {self.c.login.lower(), self.s.owner.lower()}
+		rows = self.c.all(f"{self.base}/issues/{id}/comments{q}")
+		authors = [(c["user"] or {}).get("login", "") for c in rows]  # GitHub's schema lets `user` be null
+		return [Comment(who, c["body"] or "", c["created_at"], c["html_url"], who.lower() in trusted) for who, c in zip(authors, rows)]
 
 
 class GitHubTracker(_Repo):
@@ -367,6 +380,24 @@ class GitHubForge(_Repo):
 		head = urllib.parse.quote(f"{self.s.repo.split('/')[0]}:{branch}", safe="")
 		found = self.c.json("GET", f"{self.base}/pulls?state=open&head={head}&per_page=100")
 		return self._change(found[0]) if found else None
+
+	@reads
+	def closes(self, id) -> list[str]:
+		"""GitHub's own list: the issues its body's closing words name and those linked in its sidebar. An answer without the
+		list is never an empty one. A linked issue of another repository is left out; the repository's name comes from the
+		same answer, so a renamed one still matches."""
+		owner, name = self.s.repo.split("/")
+		query = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){nameWithOwner pullRequest(number:$n){"
+			"closingIssuesReferences(first:100){nodes{number repository{nameWithOwner}}}}}}")
+		got = self.c.json("POST", "graphql", {"query": query, "variables": {"o": owner, "r": name, "n": int(id)}})
+		try:
+			if got.get("errors"):
+				raise ApiError(f"could not read the issues #{id} closes: {got['errors'][0]['message']}")
+			repo = got["data"]["repository"]
+			return [str(i["number"]) for i in repo["pullRequest"]["closingIssuesReferences"]["nodes"]
+				if i["repository"]["nameWithOwner"] == repo["nameWithOwner"]]
+		except (AttributeError, KeyError, TypeError) as e:
+			raise ApiError(f"could not read the issues #{id} closes: unexpected answer") from e
 
 	@reads
 	def merged_since(self, since: str) -> list[Change]:
