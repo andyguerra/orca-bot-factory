@@ -4,18 +4,19 @@ The `carried` rule (an approved commit plus clean merges of the base) runs again
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import functools
 import io
+import re
 import subprocess
 import unittest
-from datetime import datetime, timezone
 from unittest import mock
 
 from factory import notify, owed, runlog, stage
 from factory.errors import Usage
 from factory.ports import Unverified
 from fakegithub import Rig
-from line import has_medic, ship
+from line import digest, has_medic, ship
 from test_needs_you import FakeItems
 
 REAL_NEEDS_HUMAN = notify.needs_human  # taken before a Rig replaces it with its recorder
@@ -401,7 +402,9 @@ class BlockedMergeTest(ShipCase):
 
 	def test_a_PR_still_blocked_after_the_medics_run_wakes_the_medic_again(self):
 		self.blocked_pr()
-		runlog.append(self.rig.ctx, "shipper", "pr#7", "blocked:merge", now=datetime(2023, 11, 14, 10, tzinfo=timezone.utc))
+		self.ship()
+		log = self.rig.ctx.runs
+		log.write_text(re.sub(r'"time":"[^"]*"', '"time":"2023-11-14T10:00:00Z"', log.read_text(encoding="utf-8")), encoding="utf-8")
 		(self.rig.ctx.state_dir / "medic-last").write_text("2023-11-14T11:00:00Z\n", encoding="utf-8")
 		self.assertEqual(1, self.medic())
 		self.ship()
@@ -419,11 +422,24 @@ class BlockedMergeTest(ShipCase):
 		((bot, subject, body),) = self.rig.handed
 		self.assertEqual(("Monica", "PR 7 could not be merged 6 times"), (bot, subject))
 		repo = f"https://github.com/{self.rig.settings.repo}"
-		for part in (self.rig.settings.repo, f"{repo}/pull/7", f"{repo}/issues/3", "conflict", "Tries: 6", self.rig.forge.comments("7")[-1].url):
+		for part in (self.rig.settings.repo, f"{repo}/pull/7", f"{repo}/issues/3", "conflict", "Tries: 6"):
 			self.assertIn(part, body)
 		self.assertEqual(([], []), self.asked_the_owner())
 		self.assertEqual(["blocked:gate-not-green"] * 3 + ["blocked:merge"] * 2 + ["stuck:navigator"], [r for _, r in self.results()])
 		self.assertEqual("blocked:merge, try 6; told Monica", self.rig.runs()[-1]["note"])
+		on_navigator, _ = digest._with_navigator(self.rig.runs(), self.rig.forge.query("needs-human"))
+		self.assertEqual({"7"}, on_navigator)
+
+	def test_the_message_links_the_last_comment_of_the_factory_or_the_owner(self):
+		self.blocked_pr()
+		self.gh.add_comment(7, "The Medic: which of the two should win?")
+		self.gh.add_comment(7, "me too", author="visitor")
+		self.ship_times(5)
+		real = self.rig.forge.comments
+		numbered = lambda id: [dataclasses.replace(c, url=f"https://comment/{n}") for n, c in enumerate(real(id), 1)]  # the fake gives all one link
+		with mock.patch.object(self.rig.forge, "comments", numbered):
+			self.ship()
+		self.assertIn("Last comment: https://comment/3\n", self.rig.handed[0][2])
 
 	def test_a_message_that_cannot_be_sent_alerts_and_flags_the_owner(self):
 		self.blocked_pr()
