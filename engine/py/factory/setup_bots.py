@@ -97,7 +97,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 	table = stations.load(ctx.factory_dir / "stations.tsv")
 	existing = orca.automations() or {}
 	if cfg.get("FACTORY_SCHEDULER") == "stations":
-		say("FACTORY_SCHEDULER=stations is gone (#260): setting up the Nhịp scheduler; remove that line from factory/config.sh")
+		say("FACTORY_SCHEDULER=stations is gone (#260): setting up the Nhịp scheduler; remove the setting")
 	pstack_hook_off(bots or Path.home() / ".orca" / "bots", {st.bot for st in table} | {NHIP_BOT}, say)
 
 	# Remove the old station automations first, then turn on Nhịp, so two schedules never dispatch at once.
