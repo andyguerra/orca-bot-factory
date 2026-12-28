@@ -18,8 +18,7 @@ def push(ctx: Context, repo: Path) -> int:
 	base, branch = worktree.base(ctx), worktree.branch(repo)
 	if branch in ("", "HEAD", base):
 		raise Die(f"not on a work branch ({branch or 'no commit'}): nothing pushed")
-	# New files count, unlike in the gate: `factory cleanup` keeps a workspace that has one.
-	if gate.uncommitted(repo, "normal"):
+	if gate.uncommitted(repo):
 		raise Die("uncommitted changes: nothing pushed")
 	if host.git(repo, "merge-base", "--is-ancestor", "HEAD", f"origin/{base}").returncode == 0:
 		print(f"nothing to push: {branch} has no commits of its own")

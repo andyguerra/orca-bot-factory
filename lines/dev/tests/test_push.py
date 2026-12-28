@@ -79,6 +79,14 @@ class UnfinishedWorkTest(PushCase):
 		self.clean_up()
 		self.assertFalse(self.ws.exists())
 
+	def test_a_new_file_left_beside_the_commits_holds_back_only_the_workspace(self):
+		sha = self.commit()
+		(self.ws / "new.txt").write_text("new\n", encoding="utf-8")
+		self.assertEqual(0, self.push()[0])
+		self.assertEqual(sha, self.on_origin()[BRANCH])
+		self.clean_up()
+		self.assertTrue((self.ws / "new.txt").exists())
+
 	def test_it_runs_no_verify_and_writes_no_status_and_no_pass(self):
 		self.commit()
 		self.assertEqual(0, self.push()[0])
@@ -119,7 +127,7 @@ class StoppedByTheScanTest(PushCase):
 
 	def test_the_command_exits_1_when_the_scan_cannot_run(self):
 		self.commit()
-		done = self.rig.repo.run_factory("push", cwd=self.ws)  # this copy has no gitleaks set up
+		done = self.rig.repo.run_factory("push", cwd=self.ws)
 		self.assertEqual(1, done.returncode, done.stderr.decode("utf-8", "replace"))
 		self.assertIn(b"GATE=fail:scanner (not pushed) LOG=", done.stdout)
 		self.assertNotIn(BRANCH, self.on_origin())
@@ -140,11 +148,6 @@ class RefusedTest(PushCase):
 	def test_an_uncommitted_change(self):
 		self.commit()
 		(self.ws / "work.txt").write_text("more\n", encoding="utf-8")
-		self.assert_refused("uncommitted changes: nothing pushed")
-
-	def test_a_new_file_not_committed(self):
-		self.commit()
-		(self.ws / "new.txt").write_text("new\n", encoding="utf-8")
 		self.assert_refused("uncommitted changes: nothing pushed")
 
 	def test_an_argument(self):

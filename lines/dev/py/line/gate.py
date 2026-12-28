@@ -375,10 +375,10 @@ def scan_and_push(ctx: Context, repo: Path, base: str, branch: str, sha: str, lo
 	return log
 
 
-def uncommitted(repo: Path, new_files: str = "no") -> str:
-	"""What `git status` lists as not committed; `new_files` is its --untracked-files mode."""
+def uncommitted(repo: Path) -> str:
+	"""The changes to tracked files that are not committed, as `git status` lists them; "" for none."""
 	with _stored_history():
-		return host.git(repo, "status", "--porcelain", f"--untracked-files={new_files}").stdout.strip()
+		return host.git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip()
 
 
 def gate(ctx: Context, forge: Forge, repo: Path) -> int:
