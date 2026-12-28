@@ -1,5 +1,5 @@
-"""The design checks (design_checks.py) and the command that installs their Ruff (setup_ruff.py), over throwaway repos.
-Needs the pinned Ruff, as verify.sh itself does. Run by verify.sh."""
+"""The design checks (design_checks.py, type_checks.py) and the commands that install their Ruff and mypy (setup_ruff.py,
+setup_mypy.py), over throwaway repos. Needs the pinned Ruff and mypy, as verify.sh itself does. Run by verify.sh."""
 import contextlib
 import hashlib
 import io
@@ -14,10 +14,12 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import design_checks
+import setup_mypy
 import setup_ruff
 
 ROOT = Path(__file__).resolve().parents[2]
 RUFF = setup_ruff.path(ROOT)
+MYPY = setup_mypy.path(ROOT)
 SETTINGS = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 MODULE = "engine/py/factory/a.py"
 
@@ -170,6 +172,70 @@ class ExceptionsOnlyShrink(Repo):
 		self.assertFails("cannot compare the exceptions with origin/main", base="origin/main")
 
 
+class Types(Repo):
+	WRONG = 'x: int = ""  # type: ignore[assignment]  # a reason\n'
+
+	def check(self, base: str = "main") -> tuple[int, str]:
+		out = io.StringIO()
+		with contextlib.redirect_stdout(out):
+			rc = design_checks.check_types(self.repo, base, MYPY)
+		return rc, out.getvalue()
+
+	def test_a_pull_request_s_number_where_an_issue_s_is_expected_fails_with_the_line(self):
+		self.write("engine/py/factory/ports.py", (ROOT / "engine/py/factory/ports.py").read_text(encoding="utf-8"))
+		self.on_main("")
+		self.write("lines/dev/py/line/b.py", "from factory.ports import ChangeId, Tracker\n\n\n"
+			"def f(tracker: Tracker, pr: ChangeId) -> None:\n\ttracker.close(pr)\n")
+		self.assertFails("b.py:5", '"ChangeId"; expected "ItemId"')
+
+	def test_the_code_for_each_platform_is_checked_on_every_machine(self):
+		self.on_main("")
+		self.write(MODULE, 'import os\nWINDOWS = os.name == "nt"\nif WINDOWS:\n\timport msvcrt\n\tmsvcrt.locking("", msvcrt.LK_NBLCK, 1)\n'
+			'else:\n\timport fcntl\n\tfcntl.flock("", fcntl.LOCK_UN)\n')
+		rc, out = self.check()
+		self.assertEqual(1, rc)
+		windows, linux = sorted(out.splitlines())
+		self.assertRegex(windows, r"a\.py:5: .*\(on Windows only\)$")
+		self.assertRegex(linux, r"a\.py:8: .*\(on Linux only\)$")
+
+	def test_an_ignore_no_longer_needed_fails(self):
+		self.on_main(self.WRONG)
+		self.assertPasses()
+		self.write(MODULE, self.WRONG.replace('""', "1"))
+		self.assertFails("a.py:1", "[unused-ignore]")
+
+	def test_one_more_ignore_than_main_fails(self):
+		self.on_main(self.WRONG)
+		self.write("lines/dev/py/line/b.py", self.WRONG)
+		self.assertFails("assignment: 2 exceptions", "main has 1")
+
+	def test_the_first_ignore_fails_when_main_has_none(self):
+		self.on_main("")
+		self.write(MODULE, self.WRONG)
+		self.assertFails("assignment: 1 exception,", "main has 0")
+
+	def test_an_ignore_without_a_reason_or_for_a_whole_file_fails(self):
+		self.on_main(self.WRONG)
+		for form, code in {
+			"no reason": 'x: int = ""  # type: ignore[assignment]\n',
+			"after another comment": 'x: int = ""  # a reason # type: ignore[assignment]\n',
+			"a whole file": '# mypy: disable-error-code="assignment"\nx: int = ""\n',
+		}.items():
+			with self.subTest(form):
+				self.write(MODULE, code)
+				self.assertFails("a.py:1", "# type: ignore[<error code>]  # <reason>")
+
+
+class SetupMypy(Repo):
+	def test_another_pinned_set_is_not_found_where_the_old_one_is(self):
+		self.on_main("")
+		other = self.tmp / "requirements.txt"
+		other.write_text("mypy==0.0.1\n", encoding="utf-8")
+		old = setup_mypy.path(self.repo)
+		with mock.patch.object(setup_mypy, "REQUIREMENTS", other):
+			self.assertNotEqual(old, setup_mypy.path(self.repo))
+
+
 class SetupRuff(Repo):
 	def setUp(self):
 		super().setUp()
@@ -208,7 +274,7 @@ class SetupRuff(Repo):
 		self.assertIn("SHA-256", str(e.exception))
 		self.assertFalse(setup_ruff.path(self.repo).exists())
 
-	def test_no_ruff_or_another_version_fails_with_the_install_command(self):
+	def test_no_ruff_or_another_version_and_no_mypy_fail_with_the_install_commands(self):
 		wanted = setup_ruff.path(self.repo)
 		other = wanted.parent.with_name("ruff-0.0.1") / wanted.name
 		other.parent.mkdir(parents=True)
@@ -218,9 +284,12 @@ class SetupRuff(Repo):
 			rc = design_checks.main(self.repo, "main")
 		self.assertEqual(1, rc)
 		self.assertIn("python tools/dev/setup_ruff.py", out.getvalue())
+		self.assertIn(setup_mypy.SETUP, out.getvalue())
 
 
 if __name__ == "__main__":
 	if not RUFF.is_file():
 		sys.exit(f"needs the pinned Ruff: run `{setup_ruff.SETUP}`")
+	if not MYPY.is_dir():
+		sys.exit(f"needs the pinned mypy: run `{setup_mypy.SETUP}`")
 	unittest.main()

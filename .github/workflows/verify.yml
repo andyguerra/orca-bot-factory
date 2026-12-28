@@ -43,6 +43,8 @@ jobs:
           echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
       - name: install the pinned Ruff
         run: python tools/dev/setup_ruff.py
+      - name: install the pinned mypy
+        run: python tools/dev/setup_mypy.py
       - run: bash tools/dev/verify.sh
         env:
           FACTORY_REQUIRE_GITLEAKS: "1"
