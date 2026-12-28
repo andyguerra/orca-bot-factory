@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-from . import setup_bots, stations
+from . import host, setup_bots, stations
 from .context import Context
 from .errors import Die
 from .orca import Orca, walk
@@ -65,7 +65,7 @@ def pause(ctx: Context) -> None:
 
 
 def resume(ctx: Context) -> None:
-	_paused_file(ctx).unlink(missing_ok=True)
+	host.delete(_paused_file(ctx))
 
 
 def check_stations(path: Path, bin_dir: Path, find_command: Callable[[str], object]) -> list[str]:

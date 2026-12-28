@@ -114,6 +114,19 @@ class Rig:
 	def created(self, i: int) -> dict:
 		return self.orca.created[i - 1]
 
+	@contextlib.contextmanager
+	def refused(self, method: str, name: str):
+		"""Path.<method> on the state file `name` is refused, at once and for good, as if another process held it."""
+		real = getattr(Path, method)
+
+		def call(p, *args, **kw):
+			if p.name == name:
+				raise PermissionError(13, "in use", str(p))
+			return real(p, *args, **kw)
+
+		with mock.patch.object(host, "WINDOWS", False), mock.patch.object(Path, method, call):
+			yield
+
 	def error_log(self) -> str:
 		p = self.N / "error.log"
 		return p.read_text(encoding="utf-8") if p.is_file() else ""
@@ -448,6 +461,51 @@ class LeaseTest(TickCase):
 		r.tick("2026-11-30 10:03")
 		self.assertFalse(r.has_lease("qa"))
 		self.assertIn("lease qa broken, released", r.error_log())
+
+	def test_a_lease_that_cannot_be_read_is_kept(self):
+		"""Another process refuses the file for the whole tick (#212): its run may be alive, so no second one starts."""
+		r = self.r
+		r.setslot("qa", "2026-11-30 09:45")
+		r.lease("qa", "2026-11-30 09:50", "codex", started=True)
+		with r.refused("read_text", "qa.lease"):
+			r.tick("2026-11-30 10:03")
+		self.assertTrue(r.has_lease("qa"))
+		self.assertEqual(0, r.creates())
+		self.assertRegex(r.error_log(), "lease qa could not be read, kept: .*in use")
+
+	def test_a_lease_that_cannot_be_deleted_is_logged_and_the_next_station_still_runs(self):
+		"""Past its TTL | broken | a script station's run that died: the lease stays, and is not logged as released."""
+		def ttl(r):
+			r.lease("qa", "2026-11-30 07:50", "codex", started=True)
+
+		def broken(r):
+			(r.N / "qa.lease").write_text("not json", encoding="utf-8")
+
+		def died(r):
+			r.lease("qa", "2026-11-30 09:50", stations.SCRIPT)
+
+		for make in (ttl, broken, died):
+			with self.subTest(make.__name__):
+				r = self.r
+				r.reset()
+				r.table(QA, REVIEW)
+				r.setslot("qa", "2026-11-30 09:45")
+				make(r)
+				with r.refused("unlink", "qa.lease"):
+					self.assertEqual(1, r.tick("2026-11-30 10:03"))
+				self.assertTrue(r.has_lease("qa"))
+				self.assertEqual(["rv"], [x["ref"] for x in r.runs()])
+				self.assertRegex(r.error_log(), "qa.lease could not be deleted: .*in use")
+				self.assertNotIn("released", r.error_log())
+
+	def test_a_wait_file_that_cannot_be_deleted_does_not_stop_the_tick(self):
+		r = self.r
+		r.table(QA, REVIEW)
+		(r.N / "qa.wait").write_text("1\n", encoding="utf-8")
+		with r.refused("unlink", "qa.wait"):
+			self.assertEqual(1, r.tick("2026-11-30 10:03"))
+		self.assertEqual(2, r.creates())
+		self.assertRegex(r.error_log(), "qa.wait could not be deleted: .*in use")
 
 	def test_model_out_of_limit_hands_over_to_the_next(self):
 		"""model out of limit: released | model out of limit: opus takes it"""

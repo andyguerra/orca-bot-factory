@@ -12,9 +12,10 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator, TypeVar
 
 WINDOWS = os.name == "nt"
+T = TypeVar("T")
 
 
 class GitError(RuntimeError):
@@ -116,21 +117,34 @@ def wait_for_exit_of_parent(pid: int) -> None:
 			threading.Event().wait(0.5)  # not time.sleep, which a test may have replaced
 
 
-def write_atomic(path: Path, text: str) -> None:
-	"""Write a whole file so a reader never sees half of it: a temporary file, then a rename over the old one. Windows refuses
-	the rename while another process (a virus scanner, an indexer) has the old file open: try again for up to 2 seconds. The
-	longest refusal measured was 36 ms (#105)."""
-	tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
-	tmp.write_text(text, encoding="utf-8", newline="\n")
+def retry_held(act: Callable[[], T]) -> T:
+	"""`act` on a file. Windows refuses to replace, delete or read a file while another process (a virus scanner, an indexer)
+	has it open: try again for up to 2 seconds. The longest refusal measured was 36 ms (#105)."""
 	deadline = time.monotonic() + 2
 	while True:
 		try:
-			os.replace(tmp, path)
-			return
+			return act()
 		except PermissionError:
 			if not WINDOWS or time.monotonic() >= deadline:
 				raise
 			time.sleep(0.01)
+
+
+def delete(path: Path) -> None:
+	"""Delete a file, also one held for a moment; a missing one is fine."""
+	retry_held(lambda: path.unlink(missing_ok=True))
+
+
+def write_atomic(path: Path, text: str) -> None:
+	"""Write a whole file so a reader never sees half of it: a temporary file, then a rename over the old one."""
+	tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+	try:
+		tmp.write_text(text, encoding="utf-8", newline="\n")
+		retry_held(lambda: os.replace(tmp, path))
+	except OSError:
+		with contextlib.suppress(OSError):
+			delete(tmp)
+		raise
 
 
 def append_line(path: Path, text: str) -> None:

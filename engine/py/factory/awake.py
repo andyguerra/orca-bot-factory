@@ -33,7 +33,7 @@ def back(state_dir: Path, now: int) -> int:
 
 
 def clear(state_dir: Path) -> None:
-	_path(state_dir).unlink(missing_ok=True)
+	host.delete(_path(state_dir))
 
 
 def beat(state_dir: Path, now: int, failed: Callable[[str], None]) -> int:

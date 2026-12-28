@@ -190,7 +190,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 				raise SetupError(f"could not remove pending run {o.get('id')}")
 			say(f"removed pending run {o.get('id')}")
 	for f in (ctx.state_dir / "nhip").glob("*.lease"):
-		f.unlink(missing_ok=True)
+		host.delete(f)
 	awake.clear(ctx.state_dir)
 	launcher = f"{B}/{stations.LAUNCHER}"
 	for st in table:

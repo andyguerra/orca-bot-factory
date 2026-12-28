@@ -1,8 +1,10 @@
-"""write_atomic while another process holds the file. On Windows a virus scanner or indexer that opens a file just after it
+"""write_atomic and delete while another process holds the file. On Windows a virus scanner or indexer that opens a file just after it
 was written makes the next rename over it fail with "Access is denied" for some milliseconds (#105)."""
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,10 +45,55 @@ class WriteAtomicTest(unittest.TestCase):
 		with self.assertRaises(PermissionError):
 			self.write(refusals=10**6)
 		self.assertEqual("old", self.file.read_text(encoding="utf-8"))
+		self.assertEqual([self.file], list(self.file.parent.iterdir()), "the temporary file is left behind")
 
 	def test_elsewhere_a_refusal_is_final(self):
 		with self.assertRaises(PermissionError):
 			self.write(refusals=1, windows=False)
+
+
+class RetryHeldTest(unittest.TestCase):
+	def held_for(self, seconds: float, windows: bool = True) -> float:
+		"""retry_held on a file another process lets go of after `seconds`; returns when it got through."""
+		clock = [0.0]
+
+		def act():
+			if clock[0] < seconds:
+				raise PermissionError(13, "in use")
+			return clock[0]
+
+		def sleep(s):
+			clock[0] += s
+
+		with mock.patch.object(host, "WINDOWS", windows), mock.patch.object(host.time, "sleep", sleep), \
+				mock.patch.object(host.time, "monotonic", lambda: clock[0]):
+			return host.retry_held(act)
+
+	def test_the_limit_is_2_seconds(self):
+		self.assertGreaterEqual(self.held_for(1.9), 1.9)
+		with self.assertRaises(PermissionError):
+			self.held_for(2.1)
+
+	def test_elsewhere_a_refusal_is_final(self):
+		with self.assertRaises(PermissionError):
+			self.held_for(0.001, windows=False)
+
+
+@unittest.skipUnless(host.WINDOWS, "only Windows refuses to delete an open file")
+class HeldByAnotherProcessTest(unittest.TestCase):
+	def test_a_file_held_for_150_ms_is_deleted(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			file = Path(tmp) / "qa.lease"
+			file.write_text("old", encoding="utf-8")
+			hold = "import sys, time\nf = open(sys.argv[1])\nprint('held', flush=True)\nsys.stdin.readline()\ntime.sleep(0.15)"
+			with subprocess.Popen([sys.executable, "-I", "-c", hold, str(file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+				p.stdout.readline()
+				with self.assertRaises(PermissionError):
+					file.unlink()
+				p.stdin.write(b"\n")
+				p.stdin.flush()
+				host.delete(file)
+			self.assertFalse(file.exists())
 
 
 if __name__ == "__main__":

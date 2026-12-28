@@ -49,13 +49,22 @@ def path(state_dir: Path, key: str) -> Path:
 	return state_dir / "nhip" / f"{key}.lease"
 
 
-def read(state_dir: Path, key: str) -> dict | None:
-	"""The lease's fields, or None when there is no lease or the file is not a lease with a numeric `at`."""
+def load(state_dir: Path, key: str) -> dict | None:
+	"""The lease's fields, or None when there is no lease or the file is not a lease with a numeric `at`. Raises OSError when
+	the file is there but cannot be read: its run may be alive."""
 	try:
-		d = json.loads(path(state_dir, key).read_text(encoding="utf-8"))
-	except (OSError, ValueError):
+		d = json.loads(host.retry_held(lambda: path(state_dir, key).read_text(encoding="utf-8")))
+	except (FileNotFoundError, ValueError):
 		return None
 	return d if isinstance(d, dict) and isinstance(d.get("at"), int) else None
+
+
+def read(state_dir: Path, key: str) -> dict | None:
+	"""`load`, with None also for a lease that cannot be read."""
+	try:
+		return load(state_dir, key)
+	except OSError:
+		return None
 
 
 def write(state_dir: Path, key: str, at: int, slot: int, automation_id: str, model: str) -> None:
@@ -66,7 +75,7 @@ def write(state_dir: Path, key: str, at: int, slot: int, automation_id: str, mod
 
 
 def _mine(state_dir: Path, tok: Token) -> dict | None:
-	d = read(state_dir, tok.key)
+	d = load(state_dir, tok.key)
 	return d if d is not None and d["at"] == tok.at else None
 
 
@@ -89,7 +98,7 @@ def done(state_dir: Path, tok: Token) -> bool:
 	"""Release the lease so the next tick can dispatch the station again. False when it is gone or another run's."""
 	if _mine(state_dir, tok) is None:
 		return False
-	path(state_dir, tok.key).unlink(missing_ok=True)
+	host.delete(path(state_dir, tok.key))
 	return True
 
 
