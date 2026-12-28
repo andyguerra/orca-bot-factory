@@ -21,8 +21,6 @@ FACTORY_QA_BATCH_SIZE=5            # small user-visible work: with this many PRs
 FACTORY_QA_BATCH_MAX_DAYS=3        # ...or when the oldest queued PR has waited this many days
 FACTORY_CODEX_PROBE_MIN=60       # Codex/Fable limited with no reset time: the next tier works this many minutes, then the model gets one trial run
 FACTORY_WT_MAX_AGE_HOURS="${FACTORY_WT_MAX_AGE_HOURS:-3}"        # `factory cleanup` (run by `factory start` at the start of each run) deletes clean, pushed bot-* worktrees older than this many hours
-FACTORY_TARGET_MAX_GB=12          # `factory start`: a station's shared Rust build folder (<repo>-wt/.targets/<station>) is deleted for a fresh build past this many GB
-FACTORY_SCHEDULER="${FACTORY_SCHEDULER:-nhip}"   # factory setup-bots: nhip = one automation "<project> · Nhịp" dispatching every station (factory tick, #118); stations = one automation per station (the way back)
 
 # --- Engine settings (read by the shared scripts in factory/bin) ---
 FACTORY_LINE="dev"
@@ -30,5 +28,4 @@ FACTORY_STAGES="idea design arch ready building review rework qa approved needs-
 FACTORY_PR_CLEAR_OFF_NEEDS_HUMAN="qa:needs-mouse"   # labels a PR loses when it leaves needs-human
 FACTORY_TZ="UTC"                                    # time zone of the cron column in stations.tsv
 FACTORY_LEASE_TTL="builder-*=240 reviewer=120 qa=120"   # section glob=minutes a run may hold its lease; for a script station (chain script:-), its command's time limit (others: 60)
-FACTORY_SHARED_TARGET="target"                      # per-station shared build folder (Rust); empty = none
 FACTORY_CHAT_LANGUAGE="English"                     # the language of the end-of-run summary sent to the owner's chat

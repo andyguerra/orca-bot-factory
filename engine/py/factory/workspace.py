@@ -25,54 +25,6 @@ from .orca import Orca
 _STATION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
-def _dir_bytes(p: Path) -> int:
-	"""Size of the files under `p`, links not followed."""
-	total, todo = 0, [str(p)]
-	while todo:
-		try:
-			entries = list(os.scandir(todo.pop()))
-		except OSError:
-			continue
-		for e in entries:
-			if e.is_dir(follow_symlinks=False) and not host.is_link(e.path):
-				todo.append(e.path)
-			elif e.is_file(follow_symlinks=False):
-				total += e.stat(follow_symlinks=False).st_size
-	return total
-
-
-def _building(shared: Path) -> bool:
-	"""True when a build is running in the shared folder. Cargo holds an exclusive lock on its `.cargo*lock` file for the
-	whole build (flock, LockFileEx on Windows), so a lock we cannot take means another run is building. A file we cannot
-	even open counts as held."""
-	for f in [*shared.glob(".cargo*lock"), *shared.glob("*/.cargo*lock")]:
-		try:
-			with host.lock(f) as got:
-				if not got:
-					return True
-		except OSError:
-			return True
-	return False
-
-
-def _share_build_folder(ctx: Context, main: Path, station: str, worktree: Path, err: TextIO) -> None:
-	"""Optional shared build folder (config.sh FACTORY_SHARED_TARGET, e.g. "target" for Rust): the worktree's <name> is a
-	link to the station's shared folder, so the next run reuses the last build and a removed worktree leaves nothing big
-	behind. Parallel runs of one station queue on the build tool's own lock. The project's .gitignore must list `/<name>`
-	(no trailing /). Over FACTORY_TARGET_MAX_GB the shared folder is wiped for a fresh build, unless a build holds its lock."""
-	name = ctx.cfg.get("FACTORY_SHARED_TARGET")
-	if not name:
-		return
-	shared = cleanup.worktrees_dir(main) / ".targets" / station
-	shared.mkdir(parents=True, exist_ok=True)
-	max_gb = ctx.cfg.int("FACTORY_TARGET_MAX_GB", 12)
-	if _dir_bytes(shared) > max_gb * 1024 ** 3 and not _building(shared):
-		host.remove_tree(shared)
-		shared.mkdir(parents=True)
-		print(f"factory: shared build folder {shared.as_posix()} was over {max_gb}G, wiped", file=err)
-	host.link_dir(shared, worktree / name)
-
-
 def run_name(station: str, now: datetime) -> str:
 	"""The folder name of a run's workspace."""
 	return f"bot-{station}-{now:%Y%m%dT%H%M%S}"
@@ -137,7 +89,6 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 	worktree = Path(host.native_path(path))
 	if token and worktree.name != name:
 		mark_lease(worktree.name)
-	_share_build_folder(ctx, main, station, worktree, err)
 
 	out.write(f"WORKTREE={worktree.as_posix()}\n")
 	out.flush()

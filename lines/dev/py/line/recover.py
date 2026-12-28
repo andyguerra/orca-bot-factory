@@ -4,11 +4,10 @@
 station's precheck while its lease exists, so this runs once the lease is gone: released by `factory lease done`, by its TTL,
 or by the tick once the run's chat is over and quiet (`lease-ended`, tick.py).
 
-Only under the Nhịp scheduler (FACTORY_SCHEDULER=nhip): without leases the quiet time would be the only evidence. The
-builder is gone when all of these hold; anything that cannot be read leaves the issue as it is:
+The builder is gone when all of these hold; anything that cannot be read leaves the issue as it is:
 - the factory claimed it: the run log has a `claimed` line for it from the lane's station, and that claim has not already
   ended in a PR or a recovery (an issue moved to `building` by a person is never touched);
-- no lease of the lane's stations exists (a station whose run is live holds one; without the Nhịp scheduler there is none);
+- no lease of the lane's stations exists (a station whose run is live holds one);
 - nothing moved for QUIET: not the claim, a run-log line of its workspace, the workspace's HEAD commit or a changed file.
   After the computer was off, QUIET counts from its return (awake.py, #228), so a builder that Orca brings back keeps its issue.
 
@@ -185,8 +184,6 @@ def _recover(ctx: Context, tracker: Tracker, forge: Forge, orca: Orca, lane: str
 def recover(ctx: Context, tracker: Tracker, forge: Forge, lane: str, building: list[Item], *,
 		now: datetime | None = None, orca: Orca | None = None) -> int:
 	"""Recover each of the lane's `building` issues whose builder is gone; returns how many left `building`."""
-	if (ctx.cfg.get("FACTORY_SCHEDULER") or "nhip") != "nhip":
-		return 0
 	now = now or datetime.now(timezone.utc)
 	dead = [(i, why) for i in building if (why := gone(ctx, lane, i.id, now))]
 	if not dead:

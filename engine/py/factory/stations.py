@@ -3,7 +3,7 @@
 One row per station, ten TAB-separated columns (an empty cell is "-"):
 key, bot, name, chain, effort, cron, grace, precheck, section, task. The scheduler (tick.py) and setup-bots read it here.
 The effort cell is one effort, or one followed by `<word>:<effort>` pairs (`medium,rework:high`, #155): a run whose
-precheck prints that word gets that effort; any other run, and setup-bots, get the first value.
+precheck prints that word gets that effort; any other run gets the first value.
 """
 from __future__ import annotations
 

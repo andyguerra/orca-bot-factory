@@ -22,7 +22,7 @@ from factory import orca as orca_mod
 from factory.config import Config
 from factory.errors import Die
 from factory.orca import Orca
-from factorytest import TempRepo
+from factorytest import TempRepo, link_dir
 from fake_orca import make_worktree
 from fakes import FakeOrca
 
@@ -58,16 +58,15 @@ def write_factory_files(factory: Path) -> None:
 		(factory / name).write_text(text, encoding="utf-8", newline="\n")
 
 
-def make_repo(shared_target: str = "target") -> TempRepo:
-	"""A repo with a known factory/ and an AGENTS.md, pushed to origin, whose worktrees may share a build folder."""
+def make_repo() -> TempRepo:
+	"""A repo with a known factory/ and an AGENTS.md, pushed to origin."""
 	r = TempRepo()
 	write_factory_files(r.factory)
 	(r.root / "AGENTS.md").write_text("agents rules\n", encoding="utf-8", newline="\n")
-	r.exclude("/target")  # like the project's .gitignore line for the shared build folder
+	r.exclude("/target")  # like the project's .gitignore line for its build folder
 	for code in ("bin", "py", "spec", "tests"):  # the engine's code stays in the repo copy but out of the commit: worktrees stay small and fast
 		r.exclude(f"/factory/{code}/")
 	r.publish()
-	r.append_config(f'FACTORY_SHARED_TARGET="{shared_target}"\n')
 	return r
 
 
@@ -95,8 +94,8 @@ class ScenarioTest(unittest.TestCase):
 	r: TempRepo
 
 	@classmethod
-	def build(cls, shared_target: str = "target") -> TempRepo:
-		cls.r = make_repo(shared_target)
+	def build(cls) -> TempRepo:
+		cls.r = make_repo()
 		cls.addClassCleanup(cls.r.close)
 		return cls.r
 
@@ -232,7 +231,7 @@ class HeldWorkspaceTest(ScenarioTest):
 		r = cls.build()
 		state = r.ctx().state_dir
 		cls.held, cls.unnamed = add_worktree(r, "held"), add_worktree(r, "unnamed")
-		host.link_dir(fill(r.wt / ".targets" / "qa").parent, cls.held / "target")
+		link_dir(fill(r.tmp / "shared").parent, cls.held / "target")
 		for key, ws in (("qa", cls.held.name), ("ship", "")):
 			lease.write(state, key, 1000, 900, "auto-1", "codex")
 			lease.start(state, lease.Token(key, 1000), ws=ws)
@@ -465,8 +464,7 @@ class LockedWorktreeTest(ScenarioTest):
 
 
 class StartTest(ScenarioTest):
-	"""`factory start` while an old locked worktree makes the sweep fail, then a second start over the size cap.
-	setUpClass runs that sequence and records what each step left, because a later step changes it."""
+	"""`factory start` while an old locked worktree makes the sweep fail, with a config.sh from before #260."""
 
 	@classmethod
 	def setUpClass(cls):
@@ -475,22 +473,13 @@ class StartTest(ScenarioTest):
 		r.git("worktree", "lock", str(cls.locked))
 		age(cls.locked)
 		lease.write(r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
-		cls.shared = r.wt / ".targets" / "test"
+		r.append_config('FACTORY_SHARED_TARGET="target"\nFACTORY_TARGET_MAX_GB=0\nFACTORY_SCHEDULER="stations"\n')
 		cls.out, cls.err, cls.orca = io.StringIO(), io.StringIO(), FakeOrca()
 		with mock.patch.dict(os.environ, {lease.SESSION_ENV: "chat-1"}):
 			cls.first = workspace.start(r.ctx(), "test", "qa:1000", out=cls.out, err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
 				orca=cls.orca)
 		cls.first_has_run_md = (cls.first / "factory" / "RUN.md").is_file()
-		cls.first_target_is_shared = os.path.samefile(cls.first / "target", cls.shared)
-		cls.first_target_is_link = host.is_link(cls.first / "target")
-		cls.first_status = r.git("status", "--porcelain", cwd=cls.first)
 		cls.first_brief = brief.build(cls.first / "factory", "test")
-		# With the lock gone and over the cap, a new run wipes the shared build (no cargo holds its lock).
-		r.git("worktree", "unlock", str(cls.locked))
-		fill(cls.shared)
-		r.append_config("FACTORY_TARGET_MAX_GB=0\n")
-		cls.second = workspace.start(r.ctx(), "test", None, out=io.StringIO(), err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 1),
-			orca=cls.orca)
 
 	def test_asks_orca_for_a_workspace_named_after_the_station_and_the_time(self):
 		"""workspace: finishes"""
@@ -513,23 +502,9 @@ class StartTest(ScenarioTest):
 		self.assertEqual(1, log.count("factory start: cleanup failed"))
 		self.assertIn("warning: cleanup failed", self.err.getvalue())
 
-	def test_the_target_is_a_link_to_the_stations_shared_build(self):
-		"""workspace: target is a symlink to the station's shared build"""
-		self.assertTrue(self.first_target_is_link)
-		self.assertTrue(self.first_target_is_shared)
-
-	def test_the_target_link_does_not_dirty_the_worktree(self):
-		"""workspace: the target symlink does not dirty the worktree"""
-		self.assertEqual("", self.first_status)
-
-	def test_a_shared_build_over_the_cap_is_wiped(self):
-		"""workspace: shared build over the cap is wiped"""
-		self.assertEqual([], list(self.shared.iterdir()))
-
-	def test_the_new_worktree_still_gets_the_target_link(self):
-		"""workspace: the new worktree still has the target symlink"""
-		self.assertTrue(host.is_link(self.second / "target"))
-		self.assertTrue(os.path.samefile(self.second / "target", self.shared))
+	def test_the_old_settings_make_no_link_and_no_shared_folder(self):
+		self.assertFalse(os.path.lexists(self.first / "target"))
+		self.assertFalse((self.r.wt / ".targets").exists())
 
 	def test_stdout_is_the_worktree_line_then_the_brief_and_nothing_else(self):
 		first_line, _, rest = self.out.getvalue().partition("\n")
@@ -550,7 +525,7 @@ class LeaseStartTest(ScenarioTest):
 
 	@classmethod
 	def setUpClass(cls):
-		r = cls.build(shared_target="")
+		r = cls.build()
 		lease.write(r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
 		cls.err = io.StringIO()
 		workspace.start(r.ctx(), "qa", "qa:123", out=io.StringIO(), err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
@@ -568,17 +543,13 @@ class LeaseStartTest(ScenarioTest):
 		self.assertIn("could not mark lease qa started", self.bad_err.getvalue())
 		self.assertTrue(self.bad_worktree.is_dir())
 
-	def test_without_a_shared_target_setting_no_link_is_made(self):
-		self.assertFalse(os.path.lexists(self.bad_worktree / "target"))
-		self.assertFalse((self.r.wt / ".targets").exists())
-
 
 class OrcaRenamesTest(ScenarioTest):
 	def test_the_lease_names_the_workspace_orca_made(self):
 		class Renames(FakeOrca):
 			def create_worktree(self, **kw):
 				return super().create_worktree(**{**kw, "name": kw["name"] + "-2"})
-		r = self.build(shared_target="")
+		r = self.build()
 		state = r.ctx().state_dir
 		lease.write(state, "qa", 1000, 900, "auto-1", "codex")
 		workspace.start(r.ctx(), "qa", "qa:1000", out=io.StringIO(), err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 0), orca=Renames())
@@ -635,39 +606,6 @@ class OrcaHangsTest(ScenarioTest):
 		self.assertIn("factory start: orca worktree create timed out after 1s", log)
 
 
-class SharedBuildLockTest(ScenarioTest):
-	"""Over the cap, the shared build is wiped unless a build holds a `.cargo*lock` in it (found by trying to take the lock)."""
-
-	@classmethod
-	def setUpClass(cls):
-		r = cls.build()
-		r.append_config("FACTORY_TARGET_MAX_GB=0\n")
-		cls.shared = r.wt / ".targets" / "qa"
-		cargo_lock = cls.shared / "debug" / ".cargo-lock"
-		cargo_lock.parent.mkdir(parents=True)
-		cargo_lock.write_bytes(b"")
-		fill(cls.shared / "debug")
-		cls.err_held = io.StringIO()
-		with host.lock(cargo_lock) as got:
-			assert got
-			cls.held = workspace.start(r.ctx(), "qa", out=io.StringIO(), err=cls.err_held, now=datetime(2026, 12, 9, 10, 0, 0),
-				orca=FakeOrca())
-			cls.kept_while_held = (cls.shared / "debug" / "big").exists()
-		cls.err_free = io.StringIO()
-		cls.free = workspace.start(r.ctx(), "qa", out=io.StringIO(), err=cls.err_free, now=datetime(2026, 12, 9, 10, 0, 1),
-			orca=FakeOrca())
-
-	def test_a_build_holding_its_lock_keeps_the_shared_folder(self):
-		self.assertTrue(self.kept_while_held)
-		self.assertNotIn("wiped", self.err_held.getvalue())
-		self.assertTrue(os.path.samefile(self.held / "target", self.shared))
-
-	def test_with_the_lock_free_the_shared_folder_is_wiped(self):
-		self.assertFalse((self.shared / "debug").exists())
-		self.assertIn("wiped", self.err_free.getvalue())
-		self.assertTrue(os.path.samefile(self.free / "target", self.shared))
-
-
 class LinkTest(unittest.TestCase):
 	"""host's link helpers on their own: a link is removed, never followed."""
 
@@ -679,7 +617,7 @@ class LinkTest(unittest.TestCase):
 		self.keep = fill(self.shared / "deep")
 		self.folder = self.tmp / "folder"
 		(self.folder / "sub").mkdir(parents=True)
-		host.link_dir(self.shared, self.folder / "sub" / "link")
+		link_dir(self.shared, self.folder / "sub" / "link")
 
 	def test_is_link_sees_the_link_and_not_a_plain_folder(self):
 		self.assertTrue(host.is_link(self.folder / "sub" / "link"))
@@ -715,13 +653,13 @@ class LinkSafetyTest(ScenarioTest):
 	@classmethod
 	def setUpClass(cls):
 		r = cls.build()
-		cls.shared, cls.other = r.wt / ".targets" / "qa", r.tmp / "other"
+		cls.shared, cls.other = r.tmp / "shared", r.tmp / "other"
 		cls.keep_shared, cls.keep_other = fill(cls.shared / "debug"), fill(cls.other)
 		cls.done, cls.dirty, cls.old = add_worktree(r, "done"), add_worktree(r, "dirty"), add_worktree(r, "old")
 		for d in (cls.done, cls.dirty, cls.old):
-			host.link_dir(cls.shared, d / "target")
+			link_dir(cls.shared, d / "target")
 		r.exclude("/factory/elsewhere")
-		host.link_dir(cls.other, cls.done / "factory" / "elsewhere")  # a link that is not the build folder, one folder down
+		link_dir(cls.other, cls.done / "factory" / "elsewhere")  # a link that is not the build folder, one folder down
 		(cls.dirty / "f.txt").write_text("x\n", encoding="utf-8")
 		age(cls.old)
 		cls.statuses = [r.git("status", "--porcelain", cwd=d) for d in (cls.done, cls.old)]

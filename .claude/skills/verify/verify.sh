@@ -87,7 +87,7 @@ step_install() {
 		{ fail "factory with no command did not print its usage and exit 2 (see $out/install.log)" "run $scratch/factory/bin/factory and read the error"; return; }
 	local k v kv
 	for kv in FACTORY_REPO=factory-verify/no-such-repo FACTORY_OWNER=factory-verify FACTORY_BASE=main \
-		"FACTORY_MAIN_CHECKOUT=$scratch" FACTORY_SHARED_TARGET=; do
+		"FACTORY_MAIN_CHECKOUT=$scratch"; do
 		k="${kv%%=*}"; v="${kv#*=}"
 		factory config-set "$k" "$v" >/dev/null || { fail "factory config-set $k failed (see $out/install.log)" "read engine/py/factory/cli.py _config_set"; return; }
 	done

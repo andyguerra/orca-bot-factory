@@ -233,9 +233,6 @@ class Orca:
 	def remove(self, id: str) -> bool:
 		return self._call("automations", "remove", "--id", id, "--json").returncode == 0
 
-	def disable(self, id: str) -> Result:
-		return self._result(self._call("automations", "edit", id, "--disabled", "--json"))
-
 	def create(self, *, bot: str, name: str, agent: str, model: str, effort: str, prompt: str, timezone: str,
 			by: str = "", trigger: str = "", precheck: str = "", grace: int | None = None) -> Result:
 		"""Create an automation. With `by` it is a one-off run that must start before that time; with `trigger` (a cron

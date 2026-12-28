@@ -20,9 +20,8 @@ def status(ctx: Context, orca: Orca) -> dict:
 	"""`automations` is None when Orca does not answer or FACTORY_MAIN_CHECKOUT is not set yet (a fresh install)."""
 	cfg = ctx.cfg
 	try:
-		mode = setup_bots.scheduler(cfg)
 		table = stations.load(ctx.factory_dir / "stations.tsv")
-	except (setup_bots.SetupError, ValueError) as e:
+	except ValueError as e:
 		raise Die(str(e)) from e
 	main = cfg.get("FACTORY_MAIN_CHECKOUT")
 	automations = None
@@ -33,25 +32,18 @@ def status(ctx: Context, orca: Orca) -> dict:
 		listing = None
 	if listing is not None:
 		found = {o["name"]: o for o in walk(listing) if isinstance(o.get("name"), str) and o.get("id") is not None}
-		names = setup_bots.owned_names(mode, stations.project_name(stations.native_main(main)), table)
-		automations = [{"name": n, "id": str(found[n]["id"]), "enabled": found[n].get("enabled") is not False}
-			for n in names if n in found]
+		n = setup_bots.nhip_name(stations.project_name(stations.native_main(main)))
+		automations = [{"name": n, "id": str(found[n]["id"]), "enabled": found[n].get("enabled") is not False}] if n in found else []
 	nhip = ctx.state_dir / "nhip"
 	try:
 		last = int((nhip / "last").read_text().strip())
 	except (OSError, ValueError):
 		last = None
-	return {"schema": SCHEMA, "line": cfg.get("FACTORY_LINE"), "scheduler": mode, "automations": automations,
+	return {"schema": SCHEMA, "line": cfg.get("FACTORY_LINE"), "scheduler": "nhip", "automations": automations,
 		"paused": (nhip / "paused").is_file(), "last_tick": last, "stations": [{"key": st.key, "bot": st.bot} for st in table]}
 
 
 def _paused_file(ctx: Context) -> Path:
-	try:
-		mode = setup_bots.scheduler(ctx.cfg)
-	except setup_bots.SetupError as e:
-		raise Die(str(e)) from e
-	if mode != "nhip":
-		raise Die("pause applies to the Nhịp scheduler only")
 	return ctx.state_dir / "nhip" / "paused"
 
 

@@ -220,7 +220,7 @@ class Tick:
 				(N / f"{st.key}.wait").unlink(missing_ok=True)
 		due.sort(key=lambda t: (t[0], t[1]))
 
-		# Model limits: read once per tick, only when a station is due or a lease exists (the rules of `factory lane`).
+		# Model limits: read once per tick, only when a station is due or a lease exists.
 		lim = {"fable": False, "codex": False}
 		if due or any(N.glob("*.lease")):
 			lim["fable"] = self._limited(self.d.fable_limited)

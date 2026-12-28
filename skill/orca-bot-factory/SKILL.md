@@ -27,8 +27,8 @@ The factory needs Python 3. On Windows, read "Windows" in the source's `docs/INS
    `git -C ~/orca-bot-factory pull`.
 2. `~/orca-bot-factory/install.sh --line dev <repo>`. It fills `FACTORY_REPO`, `FACTORY_OWNER`, `FACTORY_BASE` and
    `FACTORY_MAIN_CHECKOUT` in a new `factory/config.sh`.
-3. Go through `factory/config.sh` with the owner. Ask about `FACTORY_TZ` (the time zone of the schedule),
-   `FACTORY_CHAT_LANGUAGE`, and, for dev, `FACTORY_SHARED_TARGET`: `target` for Rust, empty otherwise.
+3. Go through `factory/config.sh` with the owner. Ask about `FACTORY_TZ` (the time zone of the schedule)
+   and `FACTORY_CHAT_LANGUAGE`.
 4. Go through `factory/stations.tsv` with the owner: which bot runs each station, which models (the `chain`
    column, `label:model` in order of preference), and the hours. Remove the `codex:` entries if Codex is not
    signed in. Remove the stations they do not want.

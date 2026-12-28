@@ -30,7 +30,6 @@ class FakeOrca:
 		self.created: list[dict] = []
 		self.edited: list[tuple[str, dict]] = []
 		self.removed: list[str] = []
-		self.disabled: list[str] = []
 		self.worktrees: list[dict] = []   # the arguments of each create_worktree call
 		self.fail_worktree = ""           # when set, create_worktree fails with this message
 		self.children: dict[str, list[str]] = {}  # workspace path (posix) -> ids of its worker workspaces, as `worktree show` lists them
@@ -115,11 +114,6 @@ class FakeOrca:
 		self.events.append(("remove", id))
 		self.removed.append(id)
 		return not self.fail_remove
-
-	def disable(self, id: str) -> Result:
-		self.events.append(("disable", id))
-		self.disabled.append(id)
-		return Result(True, None, "")
 
 	def create(self, **kw) -> Result:
 		self.events.append(("create", kw["name"]))

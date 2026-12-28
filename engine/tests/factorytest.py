@@ -13,6 +13,16 @@ from factory import context, host
 from factory.cli import FACTORY_DIR
 
 
+def link_dir(target: Path, link: Path) -> None:
+	"""Make `link` point at the folder `target`: a symlink, or on Windows a junction, which needs no admin rights
+	or Developer Mode. Removing the link never removes what it points at."""
+	if not host.WINDOWS:
+		os.symlink(target, link)
+		return
+	import _winapi
+	_winapi.CreateJunction(str(target), str(link))
+
+
 class TempRepo:
 	"""A temp git repo with factory/ copied in. Use as a context manager; the folder is removed afterwards."""
 
@@ -70,7 +80,7 @@ class TempRepo:
 		self.append_config(f'FACTORY_MAIN_CHECKOUT="{self.root.as_posix()}"\nFACTORY_BASE="{base}"\n')
 
 	def exclude(self, pattern: str) -> None:
-		"""Ignore `pattern` in every worktree, like the project's .gitignore line for the shared build folder."""
+		"""Ignore `pattern` in every worktree, like the project's .gitignore line for its build folder."""
 		with open(self.root / ".git" / "info" / "exclude", "a", encoding="utf-8", newline="\n") as f:
 			f.write(pattern + "\n")
 

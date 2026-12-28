@@ -1,4 +1,4 @@
-"""`factory setup-bots` makes the Orca calls that put the scheduler (or one automation per station) in place, and the Orca
+"""`factory setup-bots` makes the Orca calls that put the scheduler in place, and the Orca
 command line wrapper builds the arguments Orca expects. Run against a fake Orca; the wrapper against canned answers."""
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from factory import orca as orca_mod
-from factory import awake, setup_bots, stations
+from factory import setup_bots, stations
 from factory.orca import CALL_TIMEOUT, Orca
 from factorytest import TempRepo
 from fakes import FakeOrca, HungOrca
@@ -32,7 +32,6 @@ class SetupCase(unittest.TestCase):
 		(cls.repo.factory / "stations.tsv").write_text(TABLE, encoding="utf-8", newline="\n")
 		cfg = cls.repo.factory / "config.sh"
 		cls.base = cfg.read_text(encoding="utf-8") if cfg.is_file() else ""
-		cls.no_slot = cls.repo.tmp / "no-slot.sh"
 		cls.bots = cls.repo.tmp / "bots"
 
 	@classmethod
@@ -50,8 +49,8 @@ class SetupCase(unittest.TestCase):
 			f'FACTORY_MAIN_CHECKOUT="{self.M}"\nFACTORY_TZ="Asia/Ho_Chi_Minh"\n{extra}', encoding="utf-8", newline="\n")
 		return self.repo.ctx()
 
-	def run_setup(self, ctx, slot: Path | None = None) -> None:
-		setup_bots.run(ctx, self.orca, lambda: self.orca.events.append(("seed",)), self.said.append, slot or self.no_slot, self.bots)
+	def run_setup(self, ctx) -> None:
+		setup_bots.run(ctx, self.orca, lambda: self.orca.events.append(("seed",)), self.said.append, bots=self.bots)
 
 
 class NhipModeTest(SetupCase):
@@ -104,90 +103,11 @@ class NhipModeTest(SetupCase):
 		with self.assertRaises(setup_bots.SetupError):
 			self.run_setup(self.ctx())
 
-	def test_scheduler_must_be_nhip_or_stations(self):
-		with self.assertRaisesRegex(setup_bots.SetupError, "FACTORY_SCHEDULER must be nhip or stations"):
-			self.run_setup(self.ctx('FACTORY_SCHEDULER="cron"\n'))
-
-
-class StationsModeTest(SetupCase):
-	def test_replaces_nhip_with_one_automation_per_station_and_model(self):
-		self.orca.listing = {"result": {"automations": [
-			{"id": "n1", "name": "acme-app · Nhịp"},
-			{"id": "p1", "name": "acme-app · QA · 30/11 10:00", "once": {"by": "2026-11-30T03:01:00Z"}},
-			{"id": "p2", "name": "acme-app · QA · 29/11 10:00", "once": {}, "lastRunAt": "2026-11-29T03:00:00Z"},
-			{"id": "p3", "name": "other · QA · 30/11 10:00", "once": {}},
-			{"id": "d1", "name": "acme-app · Digest"}]}}
-		ctx = self.ctx('FACTORY_SCHEDULER="stations"\n')
-		lease = ctx.state_dir / "nhip" / "qa.lease"
-		lease.parent.mkdir(parents=True, exist_ok=True)
-		lease.write_text("{}")
-		self.run_setup(ctx)
-		self.assertEqual((["n1"], ["n1", "p1"]), (self.orca.disabled, self.orca.removed))  # not the finished run, not another project's
-		self.assertFalse(lease.exists())
-		self.assertNotIn(("seed",), self.orca.events)
-		qa, qa2 = self.orca.created
-		self.assertEqual(("acme-app · QA", "Big Head", "codex", "gpt-x", "*/15 * * * *", 10),
-			(qa["name"], qa["bot"], qa["agent"], qa["model"], qa["trigger"], qa["grace"]))
-		self.assertEqual(f'"{self.launcher}" lane codex,opus codex "{self.launcher}" next-pr qa', qa["precheck"])
-		self.assertEqual(("acme-app · QA (Opus fallback)", "claude", "opus", f'"{self.launcher}" lane codex,opus opus "{self.launcher}" next-pr qa'),
-			(qa2["name"], qa2["agent"], qa2["model"], qa2["precheck"]))
-		self.assertEqual(f"Project: acme-app ({self.M}, GitHub acme/app). Station: qa. Follow {self.M}/factory/RUN.md. "
-			"Start with this one command; its first line WORKTREE=<path> is this run's worktree, then it prints everything "
-			f"this station must read: {self.launcher} start qa", qa["prompt"])
-		(d_id, d), = self.orca.edited  # the Digest automation exists: updated in place
-		self.assertEqual(("d1", "", 720), (d_id, d["precheck"], d["grace"]))
-		self.assertIn("Task for this run: only run factory digest.", d["prompt"])
-		self.assertEqual(["removed acme-app · Nhịp", "removed pending run p1", "created acme-app · QA",
-			"created acme-app · QA (Opus fallback)", "updated acme-app · Digest"], self.said)
-
-	def test_the_heartbeat_goes_with_nhip_so_recovery_counts_as_before(self):
-		"""No tick writes it in this mode: left behind, it would read as a computer that is always just back (#228)."""
-		ctx, now = self.ctx('FACTORY_SCHEDULER="stations"\n'), 1_800_000_000
-		(ctx.state_dir / "nhip").mkdir(parents=True, exist_ok=True)
-		awake.beat(ctx.state_dir, now, self.fail)
-		self.run_setup(ctx)
-		self.assertEqual(0, awake.back(ctx.state_dir, now + 86400))
-
-	def test_a_factory_command_precheck_runs_through_the_launcher_not_bash(self):
-		table = self.repo.factory / "stations.tsv"
-		table.write_text(TABLE.splitlines(True)[0] + "ship\tLaurie\tShip\tsonnet:sonnet\tlow\t25,55 * * * *\t10\tfactory next-pr approved\tshipper\t-\n",
-			encoding="utf-8", newline="\n")
-		try:
-			self.run_setup(self.ctx('FACTORY_SCHEDULER="stations"\n'))
-		finally:
-			table.write_text(TABLE, encoding="utf-8", newline="\n")
-		self.assertEqual(f'"{self.launcher}" next-pr approved', self.orca.created[0]["precheck"])
-
-	def test_a_script_station_gets_no_automation_and_loses_an_old_one(self):
-		table = self.repo.factory / "stations.tsv"
-		self.addCleanup(table.write_text, TABLE, encoding="utf-8", newline="\n")
-		table.write_text(TABLE.replace("sonnet:sonnet\tlow", "script:-\t-").replace("only run factory digest", "digest"), encoding="utf-8", newline="\n")
-		self.orca.listing = {"result": {"automations": [{"id": "o3", "name": "acme-app · Digest"}]}}
+	def test_a_config_that_asks_for_one_automation_per_station_gets_nhip_and_one_line_about_it(self):
+		self.orca.listing = {"result": {"automations": [{"id": "o1", "name": "acme-app · QA"}]}}
 		self.run_setup(self.ctx('FACTORY_SCHEDULER="stations"\n'))
-		self.assertEqual(["acme-app · QA", "acme-app · QA (Opus fallback)"], [c["name"] for c in self.orca.created])
-		self.assertEqual(["o3"], self.orca.removed)
-		self.assertIn("no automation for acme-app · Digest: a script station runs only under the Nhịp scheduler "
-			"(FACTORY_SCHEDULER=nhip); until then run `factory digest` yourself", self.said)
-
-	def test_an_effort_cell_with_a_rework_value_uses_its_first_value(self):
-		"""#155: no job is known when the automation is made"""
-		table = self.repo.factory / "stations.tsv"
-		table.write_text(TABLE.splitlines(True)[0] + "b\tDinesh\tBuild\topus:opus\tmedium,rework:high\t0,30 * * * *\t10\t-\tbuilder-opus\t-\n",
-			encoding="utf-8", newline="\n")
-		try:
-			self.run_setup(self.ctx('FACTORY_SCHEDULER="stations"\n'))
-		finally:
-			table.write_text(TABLE, encoding="utf-8", newline="\n")
-		self.assertEqual("medium", self.orca.created[0]["effort"])
-
-	def test_the_machine_slot_gate_goes_in_front_and_waits_for_daily_jobs(self):
-		slot = self.repo.tmp / "slot.sh"
-		slot.write_text("#!/bin/sh\nexit 0\n")
-		self.run_setup(self.ctx('FACTORY_SCHEDULER="stations"\n'), slot)
-		qa, _, digest = self.orca.created
-		self.assertIn("slot.sh", qa["precheck"])
-		self.assertNotIn("--wait", qa["precheck"])
-		self.assertRegex(digest["precheck"], r"slot\.sh\"? --wait$")  # grace 720: a daily job waits its turn
+		self.assertEqual((["o1"], ["acme-app · Nhịp"]), (self.orca.removed, [c["name"] for c in self.orca.created]))
+		self.assertEqual(1, sum("FACTORY_SCHEDULER=stations is gone" in line for line in self.said))
 
 
 class PstackHookTest(SetupCase):
@@ -252,6 +172,9 @@ class PrecheckLineTest(unittest.TestCase):
 			setup_bots.precheck_command("C:/m/factory/bin", windows=True))
 
 
+EDIT = dict(agent="claude", model="m", effort="low", prompt="p", timezone="UTC", trigger="*/5 * * * *")
+
+
 class CannedOrca(orca_mod.Orca):
 	"""The real wrapper with its process call replaced by one canned answer; `calls` lists the arguments it was given."""
 
@@ -287,7 +210,7 @@ class OrcaWrapperTest(unittest.TestCase):
 	def test_failures_and_odd_answers(self):
 		self.assertEqual((False, None, "boom"), tuple(CannedOrca("", 1, "boom").create(
 			bot="B", name="n", agent="a", model="m", effort="e", prompt="p", timezone="UTC", by="x")))
-		self.assertEqual((True, None, ""), tuple(CannedOrca("not json").disable("a1")))
+		self.assertEqual((True, None, ""), tuple(CannedOrca("not json").edit("a1", **EDIT)))
 		self.assertIsNone(CannedOrca("not json").automations())
 		self.assertIsNone(CannedOrca("[]").automations())
 		self.assertIsNone(CannedOrca("{}", 1).automations())
@@ -300,7 +223,7 @@ class OrcaWrapperTest(unittest.TestCase):
 		self.assertIsNone(o.automations())
 		self.assertEqual(("", ""), o.last_run("a1"))
 		self.assertFalse(o.remove("a1"))
-		self.assertEqual((False, None, f"orca automations edit timed out after {CALL_TIMEOUT}s"), tuple(o.disable("a1")))
+		self.assertEqual((False, None, f"orca automations edit timed out after {CALL_TIMEOUT}s"), tuple(o.edit("a1", **EDIT)))
 		self.assertIsNone(o.agents("C:/w"))
 		self.assertEqual(f"orca worktree rm timed out after {CALL_TIMEOUT}s", o.remove_worktree("path:C:/w"))
 		self.assertNotEqual("", o.set_worktree("C:/w", name="n", status="in-progress"))

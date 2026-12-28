@@ -220,16 +220,6 @@ else:
 		fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
-def link_dir(target: Path, link: Path) -> None:
-	"""Make `link` point at the folder `target`: a symlink, or on Windows a junction, which needs no admin rights
-	or Developer Mode. Removing the link never removes what it points at."""
-	if not WINDOWS:
-		os.symlink(target, link)
-		return
-	import _winapi
-	_winapi.CreateJunction(str(target), str(link))
-
-
 def is_link(path: str | Path) -> bool:
 	"""True for a symlink and, on Windows, for a junction (`os.path.islink` is False for a junction before Python 3.12)."""
 	try:

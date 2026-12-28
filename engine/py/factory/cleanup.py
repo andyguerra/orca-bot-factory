@@ -7,10 +7,10 @@ together with the worker workspaces Orca lists under them (and theirs). Two ways
                                   longer than that, or the computer was off (#228). A lease it cannot read: it removes nothing.
 Only a clean worktree (no uncommitted changes) whose HEAD is already on a remote branch is removed, each workspace judged
 on its own, and a sweep never removes the worktree it runs in. A worktree that must stay (dirty or unpushed) still loses
-its build folder (FACTORY_SHARED_TARGET, default `target/`) so the disk does not fill. With FACTORY_SHARED_TARGET set, `factory start` makes
-that folder a link (symlink, or a junction on Windows) to the station's shared build folder. Removing a worktree removes
-the link and never what it points at: git for Windows stops at a junction and leaves it behind, and a delete that followed
-one would wipe the shared build, so every link goes first (host.drop_links).
+its build folder (`target/`) so the disk does not fill. A worktree may hold links (symlinks, or junctions on Windows): a
+project's own, or the `target/` that `factory start` linked to a shared folder before #260. Removing a worktree removes the
+link and never what it points at: git for Windows stops at a junction and leaves it behind, and a delete that followed one
+would wipe that folder, so every link goes first (host.drop_links).
 
 Workers: a worktree that stays keeps its workers. A worker's workspace goes only once Orca shows its agent finished;
 until then it and every workspace above it stay. A worker that stays keeps its build folder too: its agent may be using it.
@@ -37,14 +37,9 @@ def main_checkout(ctx: Context) -> Path:
 	return Path(host.native_path(main))
 
 
-def worktrees_dir(main: Path) -> Path:
-	"""<main>-wt, next to the main checkout: the stations' shared build folders (.targets), and older runs' worktrees."""
-	return main.with_name(main.name + "-wt")
-
-
 def bot_worktrees(main: Path) -> list[Path]:
 	"""The main checkout's bot-* worktrees, wherever they are: Orca makes them in its own workspace folder, older runs
-	made them in <main>-wt."""
+	made them in <main>-wt, next to the main checkout."""
 	found = []
 	for line in host.git(main, "worktree", "list", "--porcelain").stdout.splitlines():
 		if line.startswith("worktree "):
@@ -115,7 +110,7 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 	main = main or main_checkout(ctx)
 	here = (here or Path.cwd()).resolve()
 	hours = ctx.cfg.int("FACTORY_WT_MAX_AGE_HOURS", 3) if hours is None else hours
-	build = ctx.cfg.get("FACTORY_SHARED_TARGET") or "target"
+	build = "target"
 	bots = bot_worktrees(main)
 	failed = False
 

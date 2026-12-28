@@ -351,9 +351,8 @@ export function applySouls(env: Env): { applied: string[]; skipped: string[]; ke
 // ---------- live ----------
 
 export type Automation = { name: string; id: string; enabled: boolean }
-/** The scheduler as `factory status --json` (schema 1) reports it, or why it could not be read. `scheduler` is
- *  FACTORY_SCHEDULER: 'stations' (one automation per station), else the default single scheduler, the only one that pauses.
- *  The plugin never names that default: its name is engine state (the guard in core.test.ts). */
+/** The scheduler as `factory status --json` (schema 1) reports it, or why it could not be read. The plugin
+ *  never names the value of `scheduler`: its name is engine state (the guard in core.test.ts). */
 export type Live =
   | { ok: true; scheduler: string; automations: Automation[] | null; paused: boolean; lastTick: string | null; stations: { key: string; bot: string }[] }
   | { ok: false; problem: string }
