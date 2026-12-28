@@ -1,7 +1,8 @@
 """The design checks of the factory's own Python code (engine/py and lines/*/py), run by verify.sh:
 
 - Ruff, with the rules in pyproject.toml.
-- Exceptions to a rule can only shrink: no rule has more of them than main had where the branch left it.
+- Exceptions to a rule can only shrink: no rule has more of them than main had where the branch left it. So a lower limit
+  comes with simpler code, not with new exceptions.
 
 Usage: python -I design_checks.py <main's ref>
 """
@@ -21,8 +22,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import setup_ruff
 
 SETTINGS = "pyproject.toml"
-# Also count what the settings except file by file. Ruff's comments, of every form, are what --ignore-noqa counts.
-NO_EXCEPTIONS = ("--ignore-noqa", "--config", "lint.per-file-ignores={}")
+# Clears what the settings, and .gitignore, except file by file.
+NO_FILE_EXCEPTIONS = ("--no-respect-gitignore", "--config", "lint.per-file-ignores={}", "--config", "exclude=[]",
+	"--config", "lint.exclude=[]", "--config", 'include=["*.py"]')
 
 
 class Unreadable(Exception):
@@ -44,7 +46,14 @@ def findings(ruff: Path, tree: Path, *args: str) -> Counter[str]:
 
 
 def exceptions(ruff: Path, tree: Path) -> Counter[str]:
-	return findings(ruff, tree, *NO_EXCEPTIONS) - findings(ruff, tree)
+	"""Ruff's comments, of every form, are what --ignore-noqa counts."""
+	return findings(ruff, tree, "--ignore-noqa", *NO_FILE_EXCEPTIONS) - findings(ruff, tree)
+
+
+def uncounted(ruff: Path, tree: Path) -> bool:
+	"""Whether the settings except a file in a way exceptions() can't count: no flag of Ruff's clears the two extend- keys."""
+	shown = run_ruff(ruff, tree, *NO_FILE_EXCEPTIONS, "--show-settings").stdout
+	return "\nlinter.per_file_ignores = {}\n" not in shown or "\nfile_resolver.extend_exclude = []\n" not in shown
 
 
 def rules_on(ruff: Path, tree: Path) -> set[str]:
@@ -84,6 +93,9 @@ def check(repo: Path, base: str, ruff: Path) -> int:
 		found = run_ruff(ruff, repo, "--output-format", "concise")
 		if found.returncode != 0:
 			print(found.stdout.strip())
+			return 1
+		if uncounted(ruff, repo):
+			print(f"{SETTINGS}: extend-per-file-ignores and extend-exclude can't be counted: use per-file-ignores")
 			return 1
 		now = exceptions(ruff, repo)
 	except Unreadable as e:

@@ -72,11 +72,15 @@ def install(repo: Path) -> Path:
 		sys.exit(f"could not download {url}: {e}")
 	if hashlib.sha256(data).hexdigest() != SHA256[name]:
 		sys.exit(f"{name} {VERSION}: the SHA-256 does not match the pinned one; nothing installed")
-	target.parent.mkdir(parents=True, exist_ok=True)
 	part = target.with_name(f"{EXE}.{os.getpid()}.part")  # its own name, so two setups at once do not share it
-	part.write_bytes(binary(name, data))
-	part.chmod(0o755)
-	os.replace(part, target)
+	try:
+		target.parent.mkdir(parents=True, exist_ok=True)
+		part.write_bytes(binary(name, data))
+		part.chmod(0o755)
+		os.replace(part, target)
+	except OSError as e:
+		part.unlink(missing_ok=True)
+		sys.exit(f"could not install {target}: {e}")
 	return target
 
 

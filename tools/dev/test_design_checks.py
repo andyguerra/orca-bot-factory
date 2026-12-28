@@ -116,6 +116,28 @@ class ExceptionsOnlyShrink(Repo):
 		self.write("pyproject.toml", SETTINGS + '\n[tool.ruff.lint.per-file-ignores]\n"a.py" = ["C901"]\n')
 		self.assertFails("1 exception,", "main has 0")
 
+	def test_every_other_setting_that_excepts_a_file_fails(self):
+		self.on_main("")
+		self.write(MODULE, function("new", 16))
+		self.write("other.toml", 'extend-exclude = ["a.py"]\n')
+		for form, settings in {
+			"extend-per-file-ignores": SETTINGS + '\n[tool.ruff.lint.extend-per-file-ignores]\n"a.py" = ["C901"]\n',
+			"extend-exclude": SETTINGS + '\n[tool.ruff]\nextend-exclude = ["a.py"]\n',
+			"extend-exclude in the file it extends": SETTINGS + '\n[tool.ruff]\nextend = "other.toml"\n',
+			"exclude": SETTINGS + '\n[tool.ruff]\nexclude = ["a.py"]\n',
+			"include": SETTINGS + '\n[tool.ruff]\ninclude = ["**/b.py"]\n',
+			"lint.exclude": SETTINGS.replace("[tool.ruff.lint]\n", '[tool.ruff.lint]\nexclude = ["a.py"]\n'),
+		}.items():
+			with self.subTest(form):
+				self.write("pyproject.toml", settings)
+				self.assertFails()
+
+	def test_a_file_git_ignores_counts(self):
+		self.on_main("")
+		self.write(MODULE, function("new", 16))
+		self.write(".gitignore", "a.py\n")
+		self.assertFails("1 exception,", "main has 0")
+
 	def test_an_exception_may_move_to_another_function(self):
 		self.on_main(excepted("old"))
 		self.write(MODULE, excepted("new"))
@@ -199,4 +221,6 @@ class SetupRuff(Repo):
 
 
 if __name__ == "__main__":
+	if not RUFF.is_file():
+		sys.exit(f"needs the pinned Ruff: run `{setup_ruff.SETUP}`")
 	unittest.main()
