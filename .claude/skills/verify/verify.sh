@@ -67,8 +67,7 @@ empty() { find "$1" -mindepth 1 ! -path "$1/.git" -delete; }   # all but <dir>/.
 
 step_install() {
 	# A workspace a failed run left behind would hold factory/ files open on Windows; remove it before wiping. Read from .git's
-	# own files: git lists nothing in a damaged repo. Every scratch project's workspaces share one Orca folder, so remove only
-	# one whose .git file points back here.
+	# own files: git lists nothing in a damaged repo. A stale record can name a folder that is no longer ours.
 	local f wt back left=()
 	for f in "$scratch"/.git/worktrees/*/gitdir; do
 		read -r wt 2>/dev/null <"$f" || continue
@@ -104,8 +103,10 @@ step_install() {
 	{ git -C "$scratch" -c core.autocrlf=false add -A && git -C "$scratch" -c user.name=verify -c user.email=verify@localhost commit -q --allow-empty -m "verify $out" &&
 		git -C "$scratch" push -q origin main; } ||
 		{ fail "could not commit and push the install to the scratch origin" "run git -C $scratch status and fix it, or delete $home"; return; }
-	# With the repo damaged, Windows can refuse to delete the emptied workspace folder itself until the repo is whole again (#210).
-	for wt in ${left[@]+"${left[@]}"}; do [ ! -d "$wt" ] || rmdir "$wt" 2>>"$out/install.log" || echo "note install: the empty folder $wt is still there; delete it by hand"; done
+	# Seen on Windows: after a damaged repo, the emptied workspace folder itself stays busy until the repo is whole again.
+	for wt in ${left[@]+"${left[@]}"}; do
+		[ ! -d "$wt" ] || rmdir "$wt" 2>>"$out/install.log" || echo "note install: the empty folder $wt is still there; delete it by hand"
+	done
 	echo "ok   install ($(git -C "$scratch" ls-files factory | wc -l) files under factory/)"
 }
 

@@ -51,7 +51,7 @@ What stays fake, and why: GitHub. `trackers.load` has no command-line seam, so `
 
 ## Cleanup
 
-The `cleanup` step removes the workspace `start` made. A run that stopped between them leaves a `bot-verify-*` workspace under Orca's `scratch` project; the next `install` removes it. If the record of it in `scratch/.git/worktrees/` is gone too, nothing removes it: delete the folder by hand. Evidence folders under `runs/` are never removed by the tool; delete old ones by hand. Never remove `scratch/` while Orca runs a workspace of it.
+The `cleanup` step removes the workspace `start` made. A run that stopped between them leaves a `bot-verify-*` workspace under Orca's `scratch` project; the next `install` removes it, or prints a `note install:` line when only its empty folder would not go. If the record of it in `scratch/.git/worktrees/` is gone too, nothing removes it: delete the folder by hand. Evidence folders under `runs/` are never removed by the tool; delete old ones by hand. Never remove `scratch/` while Orca runs a workspace of it.
 
 ## Proving a change breaks it
 
