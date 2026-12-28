@@ -265,7 +265,8 @@ class Layers(Repo):
 		self.assertFails("lines/dev/py/line/b.py:1: one door to GitHub: imports engine/py/factory/github.py", "ports.py")
 
 	def test_a_call_to_orca_outside_its_module_fails(self):
-		for code in ('subprocess.run(["orca", "status"])', 'subprocess.run([host.find_orca(), "status"])', 'os.system("orca status")'):
+		for code in ('subprocess.run(["orca", "status"])', 'subprocess.run([host.find_orca(), "status"])', 'subprocess.run([Orca().exe, "status"])',
+				'os.system("orca status")'):
 			with self.subTest(code):
 				self.engine("a", f"\n{code}\n")
 				self.assertFails(f"{MODULE}:2: one door to Orca", "engine/py/factory/orca.py")
@@ -275,13 +276,16 @@ class Layers(Repo):
 				self.engine("orca", "")
 
 	def test_host_may_find_orca_but_not_run_it(self):
-		self.engine("host", 'found = shutil.which("orca")\n')
+		self.engine("host", 'def find_orca():\n\treturn shutil.which("orca")\nexe = orca_program(find_orca())\n')
 		self.assertPasses()
-		self.engine("host", 'subprocess.run(["orca", "status"])\n')
-		self.assertFails("host.py:1: one door to Orca")
+		for program in ('"orca"', "find_orca()", 'orca_program("orca")', 'shutil.which("orca")'):
+			with self.subTest(program):
+				self.engine("host", f'subprocess.run([{program}, "status"])\n')
+				self.assertFails("host.py:1: one door to Orca")
 
 	def test_text_that_names_the_programs_passes(self):
-		self.engine("a", '"""Runs gh, and orca; see https://api.github.com."""\nNAMES = ("gh", "orca")\nprint("gh auth login")\n')
+		self.engine("a", '"""Runs gh, and orca; see https://api.github.com."""\nNAMES = ("gh", "orca")\nprint("gh auth login")\n'
+			'print("api.github.com does not answer")\nfor name in ["gh", "orca"]:\n\tfound = name in ["orca", "gh"]\n')
 		self.assertPasses()
 
 	def test_a_module_that_is_not_python_fails(self):

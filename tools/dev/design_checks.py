@@ -30,13 +30,14 @@ SETTINGS = "pyproject.toml"
 NO_FILE_EXCEPTIONS = ("--no-respect-gitignore", "--config", "lint.per-file-ignores={}", "--config", "exclude=[]",
 	"--config", "lint.exclude=[]", "--config", 'include=["*.py"]')
 # Ruff reports nothing for a useless `# noqa` where one of these is: RUF100 excepted by its code, or a whole file with no code.
-UNCOUNTED_COMMENT = re.compile(r"(?i:noqa\b).*RUF100|(?i:(?:ruff|flake8)\s*:\s*noqa\b(?!\s*:))")
+UNCOUNTED_COMMENT = re.compile(r"(?i:noqa)\s*:\s*(?:[A-Z]+[0-9]+[,\s]+)*RUF100|(?:ruff|(?i:flake8))\s*:\s*(?i:noqa)\b(?!\s*:)")
 
 ENGINE = "engine/py"
 GITHUB, ORCA, HOST = (f"{ENGINE}/factory/{name}.py" for name in ("github", "orca", "host"))
 MAY_IMPORT_GITHUB = {GITHUB, f"{ENGINE}/factory/cli.py", f"{ENGINE}/factory/trackers.py",
 	f"{ENGINE}/factory/has_orca_news.py"}  # has_orca_news.py: the one exception, to delete with the file (#175)
 PROGRAM = re.compile(r"(?:.*[\\/])?(gh|orca)(?:\.exe|\.cmd)?", re.I | re.S)
+API = re.compile(r"://api\.github\.com|^api\.github\.com$", re.I)
 STARTS = {"run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput", "system", "popen"}
 FINDS_ORCA = {"find_orca", "orca_program"}  # host.py's
 
@@ -147,26 +148,45 @@ def imported(node: ast.AST, package: str) -> Iterator[list[str]]:
 		yield from ([f"{base}.{a.name}", base] for a in node.names)
 
 
-def starts(node: ast.AST) -> Iterator[tuple[str, bool]]:
-	"""(gh or orca, whether the code only looks for the program) for a command this node writes out: a list whose first item
-	is the program, or the first argument of a call that starts or finds one. A command put together in another way isn't seen."""
-	first, finds, shell = None, False, False
-	if isinstance(node, ast.List) and node.elts:
-		first = node.elts[0]
-	elif isinstance(node, ast.Call):
-		name = getattr(node.func, "attr", getattr(node.func, "id", ""))
-		if name in FINDS_ORCA:
-			yield "orca", True
-		if node.args and (name in STARTS or name == "which"):
-			first, finds, shell = node.args[0], name == "which", True
-			if isinstance(first, ast.Tuple) and first.elts:
-				first, shell = first.elts[0], False
-	if isinstance(first, ast.JoinedStr) and first.values:
-		first = first.values[0]
-	if isinstance(first, ast.Constant) and isinstance(first.value, str):
-		text = (first.value.split() or [""])[0] if shell else first.value
-		if m := PROGRAM.fullmatch(text):
-			yield m[1].lower(), finds
+def program(node: ast.AST, shell: bool = False) -> str | None:
+	"""gh or orca, when `node` stands for that program: its name or path (in a shell command, the first word), a call that
+	finds it, or the `exe` of an Orca object."""
+	if isinstance(node, ast.JoinedStr) and node.values:
+		node = node.values[0]
+	if isinstance(node, ast.Constant) and isinstance(node.value, str):
+		m = PROGRAM.fullmatch((node.value.split() or [""])[0] if shell else node.value)
+		return m[1].lower() if m else None
+	if isinstance(node, ast.Call):
+		if called(node) in FINDS_ORCA:
+			return "orca"
+		return program(node.args[0]) if called(node) == "which" and node.args else None
+	return "orca" if isinstance(node, ast.Attribute) and node.attr == "exe" else None
+
+
+def called(node: ast.Call) -> str:
+	return getattr(node.func, "attr", getattr(node.func, "id", ""))
+
+
+def runs(code: ast.Module) -> Iterator[tuple[int, str, bool]]:
+	"""(line, gh or orca, whether it is only looked for) for each command written out in the code: a list that begins with the
+	program, or the first argument of a call that starts one. A command put together in another way isn't seen."""
+	data = set()  # lists that are looped over or searched, not commands
+	for node in ast.walk(code):
+		if isinstance(node, (ast.For, ast.comprehension)):
+			data.add(id(node.iter))
+		elif isinstance(node, ast.Compare):
+			data.update(map(id, node.comparators))
+	for node in ast.walk(code):
+		found, finds = None, False
+		if isinstance(node, ast.List) and node.elts and id(node) not in data:
+			found = program(node.elts[0])
+		elif isinstance(node, ast.Call) and called(node) in STARTS and node.args:
+			first = node.args[0]
+			found = program(first.elts[0]) if isinstance(first, ast.Tuple) and first.elts else program(first, shell=True)
+		elif isinstance(node, ast.Call):
+			found, finds = program(node), True
+		if found:
+			yield node.lineno, found, finds
 
 
 def doors(file: str, code: ast.Module) -> Iterator[str]:
@@ -174,13 +194,13 @@ def doors(file: str, code: ast.Module) -> Iterator[str]:
 	docs = {id(n.value) for n in ast.walk(code) if isinstance(n, ast.Expr)}
 	for node in ast.walk(code):
 		if file != GITHUB and isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs \
-				and "api.github.com" in node.value.lower():
+				and API.search(node.value):
 			yield f"{file}:{node.lineno}: one door to GitHub: calls its API. Put the call in {GITHUB}, behind a method of ports.py"
-		for program, finds in starts(node):
-			if program == "gh" and file != GITHUB:
-				yield f"{file}:{node.lineno}: one door to GitHub: runs gh. Put the call in {GITHUB}, behind a method of ports.py"
-			if program == "orca" and file != ORCA and not (finds and file == HOST):
-				yield f"{file}:{node.lineno}: one door to Orca: runs orca. Put the call in a method of Orca in {ORCA}"
+	for line, name, finds in runs(code):
+		if name == "gh" and file != GITHUB:
+			yield f"{file}:{line}: one door to GitHub: runs gh. Put the call in {GITHUB}, behind a method of ports.py"
+		if name == "orca" and file != ORCA and not (finds and file == HOST):
+			yield f"{file}:{line}: one door to Orca: runs orca. Put the call in a method of Orca in {ORCA}"
 
 
 def cycles(graph: dict[str, dict[str, int]]) -> Iterator[str]:
