@@ -245,11 +245,10 @@ def scan_secrets(repo: Path, base: str, binary: str | None, commit: str = "HEAD"
 		return 2, [*lines, f"scanner error: gitleaks {gitleaks.VERSION} is not set up: run `{gitleaks.SETUP}`"]
 	if not GITLEAKS_DEFAULTS.is_file():
 		return 2, [*lines, f"scanner error: the factory's settings for gitleaks {gitleaks.VERSION} are missing ({GITLEAKS_DEFAULTS.name})"]
-	fetched = host.git(repo, "fetch", "-q", "origin", f"refs/heads/{base}")
-	tip = host.git(repo, "rev-parse", "--verify", "FETCH_HEAD")
-	if fetched.returncode != 0 or tip.returncode != 0:
+	try:
+		commits = f"{host.fetch_base(repo, base)}..{commit}"
+	except host.GitError:
 		return 2, [*lines, f"scanner error: could not fetch origin/{base}"]
-	commits = f"{tip.stdout.strip()}..{commit}"
 	found_dir = _git_bytes(repo, "rev-parse", "--absolute-git-dir")
 	if found_dir.returncode != 0:
 		return 2, [*lines, "scanner error: could not find the git directory"]
@@ -355,19 +354,22 @@ def _base_script(repo: Path, base: str, sha: str) -> tuple[bytes, str, str]:
 		raise NoScript(f"could not read {VERIFY} from origin/{base}: {e}") from e
 	if script is None:
 		raise NoScript(f"origin/{base} has no {VERIFY}: it has to be merged there first")
+	if b"BASH_SOURCE" in script:  # empty in _run_script, so a script that reads it can pass with no check run
+		raise NoScript(f"{VERIFY} on origin/{base} names BASH_SOURCE, which is empty in the gate: it has to use $0")
 	changed = host.git(repo, "diff", "--quiet", f"{commit}...{sha}", "--", VERIFY).returncode == 1
 	note = f"this branch changes {VERIFY}: the change takes effect only after it merges\n" if changed else ""
 	return script, f"== {VERIFY} from origin/{base} at {commit}\n", note
 
 
 def _run_script(script: bytes, repo: Path, out: BinaryIO) -> int:
-	"""Run the base's VERIFY in `repo` and return its exit code. Bash sources a copy kept outside the checkout, with $0 set to
-	VERIFY: the script finds the branch's files from its own path, and the checkout gets no extra file."""
+	"""Run the base's VERIFY in `repo` and return its exit code. Bash evaluates the text of a copy kept outside the checkout,
+	with $0 set to VERIFY: the script finds the branch's files from its own path, and the checkout gets no extra file. The copy
+	is not sourced, so a script that asks whether it is runs its checks."""
 	with tempfile.TemporaryDirectory(prefix="factory-verify-") as own:
 		copy = Path(own) / "verify.sh"
 		copy.write_bytes(script)
 		# One file for both streams, as the script wrote them, and growing while it runs.
-		return subprocess.run([host.find_bash(), "-c", 'copy=$1; shift; . "$copy"', VERIFY, copy.as_posix()], cwd=repo,
+		return subprocess.run([host.find_bash(), "-c", 'text=$(cat "$1") || exit 1; shift; eval "$text"', VERIFY, copy.as_posix()], cwd=repo,
 			stdout=out, stderr=subprocess.STDOUT).returncode
 
 

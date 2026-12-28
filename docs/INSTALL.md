@@ -135,7 +135,8 @@ These parts are specific to each project. Fill them in for your repo:
 - **`tools/dev/verify.sh`**: `factory/bin/factory gate` runs this script on every PR, instead of CI. Create
   it in your repo so that it builds, tests and exits non-zero on failure, and merge it to the base branch first: the
   gate always runs the base branch's copy, on the PR's files, and fails without one. The script must find the repo
-  from `$0` or the folder it starts in (the repo's root), not from `BASH_SOURCE`.
+  from `$0` or the folder it starts in (the repo's root); the gate refuses one that names `BASH_SOURCE`. Every file the
+  script starts, `$0` itself included, is the PR's.
 - **`FACTORY_RUN_APP`** and **`FACTORY_RELEASE`** in `factory/config.sh`: the commands that start your app for QA
   and install a release. Leave `FACTORY_RELEASE` empty, or remove the `release` row from `stations.tsv`, if you do
   not install releases on the factory's machine.
