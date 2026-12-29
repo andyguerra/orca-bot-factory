@@ -180,7 +180,7 @@ def _to_review(tracker: Tracker, forge: Forge, change: Change) -> None:
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	if args:
 		raise Usage("ship")
-	for listed in in_queue_order(tracker, forge.query("approved")):
+	for listed in in_queue_order(ctx, "shipper", tracker, forge.query("approved")):
 		print(ship_one(ctx, tracker, forge, listed.id), flush=True)
 	checkout = host.native_path(ctx.cfg.get("FACTORY_MAIN_CHECKOUT"))
 	if checkout:
