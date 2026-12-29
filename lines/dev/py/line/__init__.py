@@ -37,7 +37,8 @@ USAGE = """dev line:
   propose <title> <body-file>                       file a proposal as a factory:idea issue for the Navigator to check; prints ISSUE=<id>
   push                                              scan the branch for secrets and push it, with no verify.sh and no status: unfinished work
   setup-gitleaks                                    install the pinned gitleaks the gate runs (SHA-256 checked) in the state folder
-  ship                                              merge the approved PRs whose HEAD passed review and QA and the gate; print PR=<id> lines
+  ship                                              merge the approved PRs that passed review and QA, each once the gate is green on it together
+                                                    with the newest base (ship merges that in and runs the gate); print PR=<id> lines
   still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale) or another run
                                                     holds this run's station (logged lease-lost), and a QA run's mouse is
                                                     given back; 2 when unreadable

@@ -199,6 +199,11 @@ class GitleaksSecret(LeakMixin, unittest.TestCase):
 		self.assertIn("File:        a?Commit:      deadbee.txt\n", all_gate_logs())
 		self.assertEqual({"Commit:      abc1234"}, {x for x in self.out.splitlines() if x.startswith("Commit:")})
 
+	def test_a_command_that_runs_the_gate_is_told_the_commits(self):
+		with mock.patch.object(gitleaks, "find", return_value=self.gitleaks()), contextlib.redirect_stdout(io.StringIO()):
+			done = gate.run_on(RIG.ctx, RIG.forge, RIG.root, "factory/test")
+		self.assertEqual(("fail:secret", {"abc1234"}), (done.result, done.commits))
+
 
 class GitleaksNoReport(LeakMixin, unittest.TestCase):
 	name = "gitleaks/no-report"
