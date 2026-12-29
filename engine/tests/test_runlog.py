@@ -38,6 +38,8 @@ review|stuck|pr#1|review needs-human human
 review|stuck:navigator|pr#1|review needs-human human
 review|stale-sha|pr#1|review stale review
 qa|stale-sha|pr#1|qa stale qa
+review|lease-lost|pr#1|review skipped review
+qa|lease-lost|pr#1|qa skipped qa
 qa-mouse|released|pr#1|qa released -
 shipper|merged|pr#1|ship merged done
 shipper|blocked:merge|pr#1|ship blocked ship
