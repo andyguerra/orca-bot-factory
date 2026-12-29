@@ -93,14 +93,19 @@ def own_work(change: Change) -> tuple[str, str]:
 	return change.url, f"PR #{change.id}: {change.title}"
 
 
-def work_of(tracker: Tracker, change: Change) -> tuple[str, str]:
+def read_work(tracker: Tracker, change: Change) -> tuple[str, str]:
 	"""The link and title a change's flag is keyed on: its item's (the one its branch names), when it has one, so a move of
-	the issue and a verdict on its PR find the same flag; else the change's own."""
+	the issue and a verdict on its PR find the same flag; else the change's own. Unverified when the item can't be read."""
 	item_id = branch_item(change.branch)
-	if item_id:
-		try:
-			item = tracker.get(item_id)
-			return item.url, f"#{item.id}: {item.title}"
-		except Unverified:
-			pass
-	return own_work(change)
+	if not item_id:
+		return own_work(change)
+	item = tracker.get(item_id)
+	return item.url, f"#{item.id}: {item.title}"
+
+
+def work_of(tracker: Tracker, change: Change) -> tuple[str, str]:
+	"""`read_work`, or the change's own link and title when the item can't be read."""
+	try:
+		return read_work(tracker, change)
+	except Unverified:
+		return own_work(change)

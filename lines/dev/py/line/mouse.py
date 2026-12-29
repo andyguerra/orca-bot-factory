@@ -1,8 +1,9 @@
 """mouse claim|release|status [pr]: the real mouse for QA. Each time the owner agrees (the flag `qa:mouse-ok`), only one run may use it.
 
-  mouse claim <pr>    exit 0: this run holds the mouse and took the flag; exit 1: no mouse for this run.
+  mouse claim <pr>    exit 0: this run holds the mouse and took the flag; exit 1: no mouse for this run, or it already holds it.
+                      `BACKGROUND=again`: the PR has a new commit since QA's `needs-mouse`, so check the background part again.
   mouse release <pr>  give the mouse back when done (even if the run fails midway). `verdict ... qa` releases it too.
-                      A bot run can release only its own lock; from the main checkout the owner can release any.
+                      A bot run can release only its own lock; from the main checkout (not a linked worktree) the owner can release any.
   mouse status        the PR the mouse is held for, the run holding it, and since when.
 
 The lock is a folder in the state folder: `os.mkdir` is atomic on every system, so of two overlapping runs only one makes
@@ -22,7 +23,7 @@ from pathlib import Path
 from factory import host, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import Change, ChangeId, Forge, Refused, Tracker, Unverified
+from factory.ports import Change, ChangeId, Forge, Refused, Tracker, Unverified, verdicts_in
 
 FLAG = "qa:mouse-ok"
 
@@ -85,6 +86,9 @@ def claim(ctx: Context, forge: Forge, pr: str) -> None:
 	try:
 		os.mkdir(lock)
 	except FileExistsError:
+		if holds(ctx, pr):
+			first = "do the background part again (BACKGROUND=again), then " if background_again(forge, pr) else ""
+			raise Die(f"this run already holds the mouse for PR #{pr}: {first}go on with the mouse scenarios and give the verdict") from None
 		held = holder(ctx) or Holder()
 		raise Die(f"the mouse is taken ({held}). PR #{pr} at qa: do the background part only. At needs-human: end this run "
 			"without a verdict. If the run holding it has fully stopped, the owner releases the lock from the main checkout with: "
@@ -110,15 +114,27 @@ def claim(ctx: Context, forge: Forge, pr: str) -> None:
 	runlog.append(ctx, "qa-mouse", f"pr#{pr}", "claimed")
 
 
+def background_again(forge: Forge, pr: str) -> bool:
+	"""The PR waits for the mouse with another HEAD than the one QA's last `needs-mouse` covers, or that can't be read."""
+	try:
+		change = forge.get(ChangeId(pr))
+		covered = [v.sha for v in verdicts_in(forge.comments(ChangeId(pr))) if (v.station, v.result) == ("qa", "needs-mouse")]
+	except Unverified:
+		return True
+	return waits_for_mouse(change) and covered[-1:] != [change.head_sha]
+
+
 def release(ctx: Context, pr: str) -> None:
-	"""Give the mouse back. Nothing to do when it is free; Die when it is held for another PR or, for a bot run, by another run."""
+	"""Give the mouse back. Nothing to do when it is free; Die when it is held for another PR or, outside the main checkout,
+	by another run."""
 	pr = pr.removeprefix("pr#")
 	held = holder(ctx)
 	if held is None:
 		return
 	if held.pr != pr:
 		raise Die(f"the mouse lock belongs to {held}, not PR #{pr}")
-	if ctx.run_name and held.run != ctx.run_name:
+	mine = held.run != "" and held.run == ctx.run_name
+	if not mine and not ctx.in_main_checkout:
 		raise Die(f"the mouse lock belongs to {held}, not this run. If that run has fully stopped, the owner releases it from the main checkout")
 	host.remove_tree(lock_dir(ctx))
 	runlog.append(ctx, "qa-mouse", f"pr#{pr}", "released")
@@ -151,4 +167,6 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 		return 0
 	claim(ctx, forge, pr)
 	print(f"MOUSE=pr#{pr}")
+	if background_again(forge, pr):
+		print("BACKGROUND=again")
 	return 0

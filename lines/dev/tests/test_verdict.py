@@ -12,7 +12,7 @@ from unittest import mock
 from factory import host, notify
 from factory.config import Config
 from factory.errors import Die, Usage
-from factory.ports import ChangeId, Unverified, verdicts_in
+from factory.ports import ChangeId, Refused, Unverified, verdicts_in
 from fakegithub import Rig
 from line import mouse, verdict
 from linerig import as_run
@@ -106,6 +106,15 @@ class StageGuardTest(VerdictCase):
 		self.gh.items[7]["labels"] = []
 		self.assertEqual(1, self.give("qa", "pass")[0])
 		self.assertIn("is at 'no stage', no longer qa", self.why)
+
+	def test_a_closed_or_merged_PR_gets_no_verdict(self):
+		for state, merged_at in (("closed", None), ("merged", "2026-01-01T00:00:00Z")):
+			with self.subTest(state):
+				self.gh.items[7].update(state="closed", merged_at=merged_at)
+				self.assertEqual(1, self.give("qa", "pass")[0])
+				self.assertEqual(f"PR #7 is {state}, no longer open. No verdict written; stopping this run.", self.why)
+				self.assertEqual(f"PR is {state}", self.results("stale")[-1]["note"])
+				self.test_nothing_is_written()
 
 	def test_every_checked_station_has_its_stage(self):
 		for station in ("review", "qa", "design"):
@@ -292,6 +301,14 @@ class StageMovesTest(VerdictCase):
 		self.assertEqual([("12", "review gave needs-human on PR #7")], self.rig.alerts)
 		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/12"], [link for link, _ in self.rig.flags])
 
+	def test_a_flag_that_links_the_PR_because_the_issue_cannot_be_read_leaves_the_reason_in_the_log(self):
+		self.pr("factory:review")
+		with mock.patch.object(self.rig.tracker, "get", side_effect=Unverified("offline")):
+			self.assertEqual(0, self.give("review", "noship")[0], self.why)
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/pull/7"], [link for link, _ in self.rig.flags])
+		self.assertIn("verdict: the flag for PR #7 links the PR, because its issue could not be read: Unverified: offline",
+			(self.rig.ctx.logs / "errors.log").read_text(encoding="utf-8"))
+
 	def test_noship_and_needs_mouse_alert_too(self):
 		for result in ("noship", "needs-mouse"):
 			self.rig.reset()
@@ -416,6 +433,20 @@ class RoundsTest(VerdictCase):
 			self.assertEqual(0, self.give("review", "changes")[0])
 		self.assertIn(f"Last report: https://github.com/{self.rig.settings.repo}/pull/7\n", self.rig.handed[0][2])
 
+	def test_the_message_does_not_say_whether_the_owner_was_alerted(self):
+		"""Orca can take the message and still not answer in time; then the owner is alerted too."""
+		self.pr("factory:review", "builder:opus")
+		self.earlier_changes(1)
+		self.give("review", "changes")
+		self.assertNotIn("alerted", self.rig.handed[0][2])
+
+	def test_the_message_says_when_the_issue_could_not_be_read(self):
+		self.pr("factory:review", "builder:opus")
+		self.earlier_changes(1)
+		with mock.patch.object(self.rig.tracker, "get", side_effect=Unverified("offline")):
+			self.give("review", "changes")
+		self.assertIn("\nIssue: #12 (could not be read: offline)\n", self.rig.handed[0][2])
+
 	def not_told(self, why: str) -> None:
 		"""The second `changes` from review stopped the PR, the message was never sent, and the owner was alerted instead."""
 		self.assertEqual((0, "PR=7 STATION=review VERDICT=stuck ROUNDS=2\n"), self.give("review", "changes"))
@@ -468,7 +499,8 @@ class RoundsTest(VerdictCase):
 		self.give("qa", "changes")
 		self.assertIn("factory:needs-human", self.gh.labels(7))
 		self.assertNotIn("qa:needs-mouse", self.gh.labels(7))
-		self.assertEqual([(f"https://github.com/{self.rig.settings.repo}/issues/12", "the Navigator")], self.rig.lowered)
+		self.assertEqual([(f"https://github.com/{self.rig.settings.repo}/issues/12", "the Navigator"),
+			(f"https://github.com/{self.rig.settings.repo}/pull/7", "the Navigator")], self.rig.lowered)
 		self.assertEqual(([], 1), (self.rig.alerts, len(self.rig.handed)))
 
 	def test_a_pass_reports_the_rounds_so_far(self):
@@ -548,7 +580,8 @@ class MouseLoanVerdictTest(VerdictCase):
 		self.lend()
 		self.assertEqual(0, self.give("qa", "pass")[0])
 		self.assertEqual("factory:approved", self.labels(7))
-		self.assertEqual([(f"https://github.com/{self.rig.settings.repo}/issues/12", "approved")], self.rig.lowered)
+		self.assertEqual([(f"https://github.com/{self.rig.settings.repo}/issues/12", "approved"),
+			(f"https://github.com/{self.rig.settings.repo}/pull/7", "approved")], self.rig.lowered)
 
 	def test_changes_sends_it_to_rework(self):
 		self.lend()
@@ -596,6 +629,35 @@ class MouseLoanVerdictTest(VerdictCase):
 			with self.assertRaises(Unverified):
 				self.give("qa", "pass")
 		self.assertEqual(1, len(self.gh.comments(7)))
+		self.assertIsNone(mouse.holder(self.ctx))
+
+	def test_a_flag_raised_on_the_PRs_link_comes_down_with_the_next_verdict(self):
+		self.lend()
+		with mock.patch.object(self.rig.tracker, "get", side_effect=Unverified("offline")):
+			self.give("qa", "needs-mouse")
+		((raised, _),) = self.rig.flags
+		self.rig.forge.set_flags(ChangeId("7"), add=["qa:mouse-ok"])
+		mouse.claim(self.ctx, self.rig.forge, "7")
+		self.assertEqual(0, self.give("qa", "pass")[0], self.why)
+		self.assertIn((raised, "approved"), self.rig.lowered)
+
+	def test_a_mark_that_cannot_be_taken_off_does_not_silence_the_stop(self):
+		self.lend()
+		self.earlier_changes(1)
+		self.rig.hand_over_fails = "no bot named Monica"
+		self.gh.fail("DELETE", "needs-mouse")
+		with self.assertRaises(Refused):
+			self.give("qa", "changes")
+		self.assertEqual(1, len(self.results("stuck")))
+		self.assertEqual(["12"], [number for number, _ in self.rig.alerts])
+
+	def test_a_closed_or_merged_PR_gets_no_verdict_and_the_lock_is_freed(self):
+		self.lend()
+		self.gh.items[7]["state"] = "closed"
+		self.assertEqual(1, self.give("qa", "pass")[0])
+		self.assertIn("PR #7 is closed", self.why)
+		self.assertEqual("factory:needs-human,qa:needs-mouse", self.labels(7))
+		self.assertEqual(([], []), (self.gh.comments(7), self.rig.lowered))
 		self.assertIsNone(mouse.holder(self.ctx))
 
 	def test_a_PR_moved_by_hand_is_refused_as_stale_and_the_lock_is_freed(self):
