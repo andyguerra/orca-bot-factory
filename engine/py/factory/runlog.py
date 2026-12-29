@@ -11,7 +11,7 @@ import re
 from datetime import datetime, timezone
 from typing import Iterator
 
-from . import host
+from . import host, lease
 from .context import Context
 
 _TASK_REF = re.compile(r"^(pr|issue)#[0-9]+$")
@@ -95,7 +95,7 @@ def append(ctx: Context, station: str, ref: str, result: str, rounds: str = "0",
 	line["note"] = note
 	if ctx.run_name:
 		line["ws"] = ctx.run_name
-	session = os.environ.get("ORCA_AGENT_SESSION_ID")
+	session = os.environ.get(lease.SESSION_ENV)
 	if session:
 		line["session"] = session
 	host.append_line(ctx.runs, json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")

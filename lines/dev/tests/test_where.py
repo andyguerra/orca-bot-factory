@@ -182,6 +182,49 @@ class WhereTest(unittest.TestCase):
 		self.assertEqual(["unknown (no claim of issue#64 in the run log; a claim on its PR is unknown: the change could not be read)"], got["claimed"])
 		self.assertEqual(["unknown (chats logged on the item's PR: the change could not be read)"], got["chat"])
 
+	def test_a_claim_the_factory_recovered_says_what_became_of_it(self):
+		"""#263: the stage says ready while the claim names a builder; the row itself says why."""
+		at = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \+0000 \(\S+Z\)"
+		for n, result, became in ((66, "recovered", "released by the recovery"), (67, "recovered-pr", "the factory finished that run")):
+			with self.subTest(result):
+				self.gh.add_issue("Fix it", labels=["factory:ready", "builder:opus"], number=n)
+				self.log("builder-opus", f"issue#{n}", "claimed")
+				self.log("builder-opus", f"issue#{n}", result)
+				self.assertRegex(self.where(n)["claimed"][0], rf"^builder-opus at {at} \(claimed\) · .* · {became} at {at} \({result}\)$")
+				self.log("builder-opus", f"issue#{n}", "claimed")
+				self.assertRegex(self.where(n)["claimed"][0], rf"^builder-opus at {at} \(claimed\) · workspace not logged$")
+
+	def test_a_mouse_loan_is_not_the_items_claim(self):
+		self.gh.add_issue("Fix it", labels=["factory:qa", "builder:opus"], number=68)
+		self.gh.add_pr("Fix it", labels=["factory:qa"], branch="factory/68-work", number=69)
+		self.log("builder-opus", "issue#68", "claimed")
+		for result in ("claimed", "released"):
+			with self.subTest(result):
+				self.log("qa-mouse", "pr#69", result)
+				got = self.where(68)
+				self.assertRegex(got["claimed"][0], r"^builder-opus at ")
+				self.assertIn(f"qa-mouse pr#69 {result}", got["log"][-1])
+
+	def test_a_missing_branch_is_not_called_unpushed_when_the_change_is_unread(self):
+		"""With the forge down, nobody can tell a merged branch from one never pushed; with it up, the row has no caveat."""
+		self.gh.add_issue("Fix it", labels=["factory:building", "builder:opus"], number=70)
+		head = self.workspace(70, push=False)[:12]
+		self.assertRegex(self.where(70)["workspace"][0], rf": clean, origin has no such branch · HEAD {head}$")
+		self.gh.fail("GET", "/pulls", 503)
+		self.assertRegex(self.where(70)["workspace"][0],
+			rf": clean, origin has no such branch; whether it was merged is unknown \(the change could not be read\) · HEAD {head}$")
+
+	def test_the_runs_git_index_is_left_alone(self):
+		"""A file whose time changed but not its content makes a plain `git status` rewrite the index a builder may be using."""
+		self.gh.add_issue("Fix it", labels=["factory:building", "builder:opus"], number=71)
+		self.workspace(71)
+		path = self.rig.repo.tmp / "bot-builder-opus-71"
+		index = path / self.rig.repo.git("rev-parse", "--git-path", "index", cwd=path).strip()
+		os.utime(path / "change.txt", (1_000_000_000, 1_000_000_000))
+		before = index.read_bytes()
+		self.assertIn(": clean, pushed", self.where(71)["workspace"][0])
+		self.assertEqual(before, index.read_bytes())
+
 	def test_worktrees_git_cannot_list_are_unknown_not_none(self):
 		self.gh.add_issue("Fix it", labels=["factory:building", "builder:opus"], number=65)
 		self.workspace(65)
