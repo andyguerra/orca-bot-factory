@@ -25,7 +25,7 @@ import io
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from factory import awake, cleanup, host, lease, runlog, stations
+from factory import awake, cleanup, host, lease, runlog
 from factory.context import Context
 from factory.errors import Die
 from factory.orca import Orca
@@ -59,11 +59,15 @@ def _claim(ctx: Context, lane: str, id: str) -> dict | None:
 
 
 def _lease_held(ctx: Context, lane: str) -> bool:
-	"""True when a station of the lane holds a lease, or the station table cannot be read."""
+	"""True when a station of the lane holds a lease, or one whose row lost its key in the program's table (its section may be
+	unknown). A table that cannot be read recovers nothing, and says so in errors.log too: the tick drops a precheck's stderr."""
 	try:
-		keys = [st.key for st in stations.load(ctx.factory_dir / "stations.tsv") if st.section == f"builder-{lane}"]
-	except (OSError, ValueError):
-		return True
+		table = ctx.stations()
+	except (OSError, ValueError) as e:
+		why = f"recovery of lane {lane} stopped: the station table {ctx.table_file.as_posix()} cannot be read: {e}"
+		ctx.log_error(f"factory has-work: {why}")
+		raise Die(why) from e
+	keys = [st.key for st in table.stations if st.section == f"builder-{lane}"] + [d.key for d in table.dropped]
 	return any(lease.read(ctx.state_dir, k) is not None for k in keys)
 
 

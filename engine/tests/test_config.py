@@ -265,6 +265,97 @@ class CommandTest(unittest.TestCase):
 		self.assertEqual((0, ""), self.run_it("check", str(SHIPPED))[:2])
 
 
+HEADER = "#key\tbot\tname\tchain\teffort\tcron\tgrace\tprecheck\tsection\ttask\n"
+PROGRAM_TABLE = (HEADER + "qa\tBig Head\tQA\topus:opus\thigh\t5 * * * *\t10\tfactory next-pr qa\tqa\t-\n"
+	"digest\tLaurie\tDigest\tscript:-\t-\t0 21 * * *\t720\t-\tshipper\tdigest\n")
+PC_TABLE = HEADER + "digest\tMonica\t=\tscript:-\t-\t0 7 * * *\t=\t=\t=\t=\n"
+
+
+class StationTableTest(unittest.TestCase):
+	"""#266: the PC's table lists the stations that run, and `=` takes the program's value."""
+
+	def setUp(self):
+		self.r = TempRepo()
+		self.addCleanup(self.r.close)
+		self.program(PROGRAM_TABLE)
+
+	def program(self, text: str) -> None:
+		(self.r.factory / "defaults" / "stations.tsv").write_text(text, encoding="utf-8", newline="\n")
+
+	def settings(self, *args: str) -> tuple[int, str, str]:
+		out, err = io.StringIO(), io.StringIO()
+		with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+			rc = settings.run(self.r.factory, list(args))
+		return rc, out.getvalue(), err.getvalue()
+
+	def test_a_program_update_reaches_the_equals_cells_and_leaves_the_owners_and_adds_no_station(self):
+		self.r.add_entry(stations=PC_TABLE)
+		(before,) = self.r.ctx().stations().stations
+		self.assertEqual(("Digest", 720, (), "shipper", "digest"), (before.name, before.grace, before.precheck, before.section, before.task))
+		self.program(PROGRAM_TABLE.replace("\tdigest\n", "\tdaily-digest\n").replace("0 21", "0 3").replace("Laurie", "Jared")
+			+ "new\tLaurie\tNew\topus:opus\thigh\t* * * * *\t10\t-\tnew\t-\n")
+		(after,) = self.r.ctx().stations().stations
+		self.assertEqual(("digest", "daily-digest", "Monica", "0 7 * * *"), (after.key, after.task, after.bot, after.cron))
+
+	def test_without_a_table_on_the_PC_the_checkouts_counts_and_the_programs_is_not_read(self):
+		(self.r.factory / "defaults" / "stations.tsv").unlink()
+		own = HEADER + "rv\tGilfoyle\tReview\topus:opus\thigh\t5 * * * *\t10\t-\treviewer\t-\n"
+		(self.r.factory / "stations.tsv").write_text(own, encoding="utf-8", newline="\n")
+		self.assertEqual(["rv"], [st.key for st in self.r.ctx().stations().stations])
+		self.r.add_entry()
+		self.assertEqual(["rv"], [st.key for st in self.r.ctx().stations().stations])
+
+	def test_equals_in_a_column_of_the_owners_breaks_the_table_and_names_the_row(self):
+		entry = self.r.add_entry(stations="")
+		for n, column in ((1, "bot"), (3, "chain"), (4, "effort"), (5, "cron")):
+			with self.subTest(column=column):
+				cells = PC_TABLE.splitlines()[1].split("\t")
+				cells[n] = "="
+				(entry / "stations.tsv").write_text(HEADER + "\t".join(cells) + "\n", encoding="utf-8", newline="\n")
+				with self.assertRaisesRegex(ConfigError, rf"{re.escape((entry / 'stations.tsv').as_posix())}:2: station digest {column} may not be `=`"):
+					self.r.ctx()
+
+	def test_a_table_that_cannot_be_read_or_run_is_as_any_broken_file_of_the_PC(self):
+		entry = self.r.add_entry(stations=PC_TABLE + PC_TABLE)
+		with self.assertRaisesRegex(ConfigError, "stations.tsv:4: key digest is used twice"):
+			self.r.ctx()
+		(entry / "stations.tsv").write_text(PC_TABLE.replace("0 7", "0 27"), encoding="utf-8")
+		with self.assertRaisesRegex(ConfigError, "stations.tsv:2: .*not a 5-field cron"):
+			self.r.ctx()
+		(entry / "stations.tsv").unlink()
+		(entry / "stations.tsv").mkdir()
+		with self.assertRaisesRegex(ConfigError, "stations.tsv: cannot be read"):
+			self.r.ctx()
+		with self.assertRaisesRegex(ConfigError, "cannot be read"):
+			self.settings("--shell")
+		rc, out, err = self.settings()
+		self.assertEqual(1, rc)
+		self.assertIn("FACTORY_TZ", out)
+		self.assertEqual(1, err.count("cannot be read"))
+
+	def test_settings_shows_the_source_of_each_cell_and_the_stations_that_do_not_start(self):
+		entry = self.r.add_entry(stations=PC_TABLE + "gone\tMonica\t=\topus:opus\thigh\t0 7 * * *\t10\t-\tx\t-\n")
+		table, program = (entry / "stations.tsv").as_posix(), (self.r.factory / "defaults" / "stations.tsv").as_posix()
+		rc, out, _ = self.settings("--json")
+		d = json.loads(out)
+		(row,) = d["stations"]
+		self.assertEqual((0, table), (rc, d["files"]["stations"]))
+		self.assertEqual({"value": "Monica", "source": "pc", "file": table, "line": 2}, row["bot"])
+		self.assertEqual({"value": "digest", "source": "program", "file": program, "line": 3}, row["task"])
+		self.assertEqual([("gone", 3)], [(x["key"], x["line"]) for x in d["dropped"]])
+		out = self.settings()[1]
+		self.assertIn("digest (line 2): bot Monica [pc] · name Digest [program]", out)
+		self.assertIn("line 3: station gone does not start", out)
+
+	def test_a_broken_table_in_the_checkout_is_shown_and_stops_no_other_command(self):
+		(self.r.factory / "stations.tsv").write_text("short\trow\n", encoding="utf-8")
+		self.r.ctx()
+		self.assertEqual(0, self.settings("--shell")[0])
+		rc, _, err = self.settings()
+		self.assertEqual(1, rc)
+		self.assertIn("factory/stations.tsv:1: a station row needs", err)
+
+
 class CodeAsksTest(unittest.TestCase):
 	@staticmethod
 	def asked() -> tuple[dict[str, str], dict[str, str]]:

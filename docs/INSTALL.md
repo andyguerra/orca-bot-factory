@@ -79,6 +79,12 @@ project's (your time zone, how many runs at once) can live outside the repositor
 `~/.orca-bot-factory/projects/<any name>/` with a file `path` that holds this checkout's folder, and a `config.sh` with only
 the lines you want to change. It wins over `factory/config.sh`. Environment variables set nothing.
 
+The same folder may hold your own `stations.tsv`. It then replaces `factory/stations.tsv` as a whole: only the stations it
+lists run. In the columns name, grace, precheck, section and task you can write `=`, which takes the program's value
+(`factory/defaults/stations.tsv`), also after an update. Bot, models, effort and hours are always written out, so an update
+never changes them. If an update drops a station your table takes a `=` value for, that station stops and you get one alarm.
+Check a table with `factory/bin/factory stations check <file>`: a broken one stops every station.
+
 ## 3. Set up GitHub
 
 ```sh

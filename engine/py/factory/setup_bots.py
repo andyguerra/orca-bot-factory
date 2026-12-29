@@ -1,6 +1,6 @@
 """Attaches this project's stations to the Orca Bots team (bots are shared by every project; see PLAYBOOK §The bot team).
 
-Stations, schedules, models and prechecks live in factory/stations.tsv. Safe to rerun. Two modes (the setting FACTORY_SCHEDULER):
+Stations, schedules, models and prechecks live in the station table (stations.py). Safe to rerun. Two modes (the setting FACTORY_SCHEDULER):
   nhip (default): one automation "<project> · Nhịp" on Laurie whose precheck `factory tick` dispatches each station run (#118);
                   removes old station automations named in the table.
   stations (the way back: change the setting, then run setup-bots): disables and removes Nhịp, removes one-off runs not
@@ -118,7 +118,10 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 	P = stations.project_name(M)
 	tz = cfg.get("FACTORY_TZ")
 	repo = cfg.get("FACTORY_REPO")
-	table = stations.load(ctx.factory_dir / "stations.tsv")
+	loaded = ctx.stations()
+	table = loaded.stations
+	for d in loaded.dropped:
+		say(d.why)
 	existing = orca.automations() or {}
 	# The machine-wide gate (~/.orca/bin/slot.sh): spaces out run starts, blocks when the machine is overloaded.
 	# Stations mode: an intraday job that misses its time is skipped (grace 10 minutes); daily/weekly jobs catch up and wait their turn (--wait).

@@ -771,6 +771,9 @@ class AlarmTest(TickCase):
 		self.assertEqual((1234, Path("x.tsv"), "my-orca", 7.0), (d.now, d.table, d.orca.exe, d.budget))
 		self.assertTrue(d.machine_slot())  # no such slot.sh: nothing gates the machine
 		self.assertEqual(r.ctx.factory_dir / "stations.tsv", tick.real_deps(r.ctx, {}).table)
+		entry = r.repo.add_entry(stations=HEADER)
+		self.addCleanup(shutil.rmtree, entry)
+		self.assertEqual(entry / "stations.tsv", tick.real_deps(r.repo.ctx(), {}).table)
 
 
 	def test_a_factory_command_precheck_runs_in_this_process_and_prints_nothing(self):
@@ -789,6 +792,31 @@ class AlarmTest(TickCase):
 			Path(d, "pre.sh").write_text('echo rework; exit "$1"\n', encoding="utf-8", newline="\n")
 			self.assertEqual("rework\n", tick.run_precheck(Path(d), ["pre.sh", "0"]))
 			self.assertIsNone(tick.run_precheck(Path(d), ["pre.sh", "1"]))
+
+
+class DroppedStationTest(TickCase):
+	"""#266: a `=` row whose key the program's table does not have."""
+
+	def test_it_alarms_once_and_the_others_go_on(self):
+		r = self.r
+		r.table(QA, QA.replace("qa|", "gone|", 1).replace("|QA|", "|=|"))
+		r.setslot("qa", "2026-11-30 09:45")
+		self.assertEqual(0, r.tick("2026-11-30 10:03"))
+		self.assertEqual((1, "Big Head"), (r.creates(), r.created(1)["bot"]))
+		self.assertEqual(1, r.tick("2026-11-30 12:03"))
+		self.assertEqual(1, r.error_log().count("station gone does not start"))
+		r.table(QA)
+		r.tick("2026-11-30 12:08")
+		r.table(QA, QA.replace("qa|", "gone|", 1).replace("|QA|", "|=|"))
+		self.assertEqual(0, r.tick("2026-11-30 14:03"))
+		self.assertEqual(2, r.error_log().count("station gone does not start"))
+
+	def test_it_waits_until_the_tick_may_alarm(self):
+		r = self.r
+		r.table(QA.replace("qa|", "gone|", 1).replace("|QA|", "|=|"))
+		(r.N / "alarm-last").write_text(f"{at('2026-11-30 09:30')}\n")
+		self.assertEqual((1, ""), (r.tick("2026-11-30 10:03"), r.error_log()))
+		self.assertEqual(0, r.tick("2026-11-30 10:33"))
 
 
 class SeedTest(TickCase):

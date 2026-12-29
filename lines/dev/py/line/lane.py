@@ -4,7 +4,6 @@ from __future__ import annotations
 import re
 from typing import Iterable
 
-from factory import stations
 from factory.context import Context
 from factory.errors import Usage
 from factory.ports import Change, Forge, Item, Tracker
@@ -41,7 +40,7 @@ def building(tracker: Tracker, lane: str) -> list[Item]:
 
 def ready(ctx: Context, tracker: Tracker, lane: str) -> list[Item]:
 	"""The owner's issues ready for this lane in `queue_key` order. A stranger's issue never reaches a builder."""
-	staffed = {st.section.removeprefix("builder-") for st in stations.load(ctx.factory_dir / "stations.tsv")
+	staffed = {st.section.removeprefix("builder-") for st in ctx.stations().stations
 		if st.section.startswith("builder-")}
 	return [i for i in tracker.query("ready", trusted_only=True) if lane_for(i.flags, staffed) == lane]
 

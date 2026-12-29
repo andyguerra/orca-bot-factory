@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, host
+from . import config, host, stations
 
 
 @dataclass(frozen=True)
@@ -43,6 +43,12 @@ class Place:
 @dataclass(frozen=True)
 class Context(Place):
 	cfg: config.Config
+	table_file: Path     # the station table: the PC's, else factory/stations.tsv
+	program_table: Path  # where its `=` cells look
+
+	def stations(self) -> stations.Table:
+		"""OSError or ValueError when the table cannot be read."""
+		return stations.load(self.table_file, self.program_table)
 
 
 def place(factory_dir: Path) -> Place:
@@ -60,7 +66,8 @@ def read_settings(p: Place) -> config.Settings:
 
 
 def with_settings(p: Place) -> Context:
-	return Context(p.factory_dir, p.repo_root, p.state_dir, read_settings(p).config())
+	s = read_settings(p)
+	return Context(p.factory_dir, p.repo_root, p.state_dir, s.config(), s.stations, s.program_stations)
 
 
 def load(factory_dir: Path) -> Context:

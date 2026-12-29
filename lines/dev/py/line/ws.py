@@ -9,7 +9,7 @@ from __future__ import annotations
 import contextlib
 import sys
 
-from factory import runlog, stations, workspace
+from factory import runlog, workspace
 from factory.context import Context
 from factory.orca import Orca
 from factory.ports import ChangeId, Forge, ItemId, Tracker
@@ -27,9 +27,9 @@ _TITLE_MAX = 40
 
 
 def _bot(ctx: Context, station: str) -> str:
-	"""The bot that runs `station` (stations.tsv's first row with that section), or the station itself."""
+	"""The bot that runs `station` (the station table's first row with that section), or the station itself."""
 	try:
-		return next((s.bot for s in stations.load(ctx.factory_dir / "stations.tsv") if s.section == station), station)
+		return next((s.bot for s in ctx.stations().stations if s.section == station), station)
 	except (OSError, ValueError):
 		return station
 

@@ -11,6 +11,9 @@ The files are lines of KEY=value, read the way bash sources them, without starti
 $NAME, ${NAME} and ${NAME:-default} expanded from the lines above and the layers below), 'single quoted' (literal) or a
 bare word, optionally followed by a # comment. Anything else bash would run or expand ($(...), `...`, other ${...} forms),
 and a $NAME nothing sets, is an error, not a different value.
+
+The station table has no project layer: the PC's entry may hold a `stations.tsv`, which then lists the stations that run
+(stations.py). Without one, factory/stations.tsv does.
 """
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterator, Mapping
 
-from . import host
+from . import host, stations
 from .errors import Die
 
 _LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
@@ -244,6 +247,15 @@ def entries_for(checkout: Path) -> list[Path]:
 	return found
 
 
+# --- the station table ---
+
+def table_problems(path: Path, program: Path) -> list[Problem]:
+	try:
+		return [Problem(path, n, why) for n, why in stations.problems(stations.read(path, program))]
+	except (OSError, ValueError) as e:
+		return [Problem(path, None, f"cannot be read ({e})")]
+
+
 # --- all of it together ---
 
 @dataclass(frozen=True)
@@ -263,6 +275,12 @@ class Settings:
 	entry: Path | None
 	layers: list[Layer]  # above the program, lowest first
 	problems: list[Problem]
+	stations: Path          # the station table that counts
+	program_stations: Path  # the program's own, where its `=` cells look
+
+	@property
+	def own_stations(self) -> bool:
+		return self.entry is not None and self.stations.parent == self.entry
 
 	def values(self) -> dict[str, Value]:
 		out = {name: Value(s.default, "program", self.program, None) for name, s in self.catalog.named.items()}
@@ -293,7 +311,11 @@ def read(factory_dir: Path, common: Path) -> Settings:
 	problems = [p for layer in layers for p in layer.problems]
 	if len(entries) > 1:
 		problems.append(Problem(None, None, f"two entries for {checkout.as_posix()}: {' and '.join(e.as_posix() for e in entries)}"))
-	return Settings(catalog, program, checkout, entry, layers, problems)
+	table, program_table = factory_dir / "stations.tsv", program.parent / "stations.tsv"
+	if entry and os.path.lexists(entry / "stations.tsv"):
+		table = entry / "stations.tsv"
+		problems += table_problems(table, program_table)
+	return Settings(catalog, program, checkout, entry, layers, problems, table, program_table)
 
 
 class Config:

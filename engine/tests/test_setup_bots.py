@@ -65,6 +65,14 @@ class NhipModeTest(SetupCase):
 		self.assertEqual(setup_bots.precheck_command(self.B), c["precheck"])
 		self.assertEqual(["created acme-app · Nhịp"], self.said)
 
+	def test_the_PCs_table_picks_the_bots_and_a_dropped_station_is_said(self):
+		row = "\tMonica\t=\topus:opus\thigh\t5 * * * *\t=\t=\t=\t=\n"
+		entry = self.repo.add_entry(stations=f"digest{row}gone{row}")
+		self.addCleanup(shutil.rmtree, entry)
+		self.run_setup(self.ctx('FACTORY_SCHEDULER="stations"\n'))
+		self.assertEqual([("Monica", "5 * * * *")], [(c["bot"], c["trigger"]) for c in self.orca.created])
+		self.assertIn("station gone does not start: it has a `=` cell, and the program's table has no station gone", self.said)
+
 	def test_alarm_prompt_names_no_shell_syntax(self):
 		self.run_setup(self.ctx('FACTORY_CHAT_LANGUAGE="Vietnamese"\n'))
 		p = self.orca.created[0]["prompt"]
