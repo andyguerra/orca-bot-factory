@@ -153,7 +153,7 @@ def git_env_problem() -> str:
 
 
 def _git_bytes(repo: Path, *args: str, stdin: bytes = b"", env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
-	return subprocess.run(["git", "-C", str(repo), *args], input=stdin, capture_output=True, env=env)
+	return subprocess.run(["git", "-C", str(repo), *args], input=stdin, capture_output=True, env=env, check=False)
 
 
 def _plain(text: str) -> str:
@@ -185,7 +185,7 @@ def run_gitleaks(binary: str, gitdir: Path, log_opts: list[str], env: dict[str, 
 		# to findings, whose lookup logs an error for an ordinary remote such as user@host:path (checked with gitleaks 8.30.1).
 		return subprocess.run([binary, "git", f"--log-opts={' '.join(log_opts)}", f"--config={config}", "--ignore-gitleaks-allow",
 			"--redact", "--report-format", "json", "--report-path", "-", "--platform=none", "--no-banner", str(gitdir)], cwd=own, env=env,
-			capture_output=True, text=True, encoding="utf-8", errors="replace")
+			capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
 
 
 def _name_lines(paths: Iterable[bytes]) -> bytes:
@@ -480,7 +480,7 @@ def alone_in(ctx: Context, repo: Path) -> Iterator[None]:
 def uncommitted(repo: Path) -> str:
 	"""The changes to tracked files that are not committed, as `git status` lists them; "" for none."""
 	with _stored_history():
-		return host.git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip()
+		return host.git(repo, "status", "--porcelain", "--untracked-files=no", check=True).stdout.strip()
 
 
 def gate(ctx: Context, forge: Forge, repo: Path) -> int:

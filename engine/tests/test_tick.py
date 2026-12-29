@@ -713,6 +713,18 @@ class AlarmTest(TickCase):
 		"""first tick (no begin yet): no alarm"""
 		self.assertEqual(1, self.r.tick("2026-11-30 10:00"))
 
+	def test_a_limit_check_that_fails_leaves_its_reason_and_the_model_counts_as_usable(self):
+		def broken():
+			raise PermissionError("session.jsonl")
+		r = self.r
+		r.table("a|Dinesh|A|codex:codex|high|*/10 * * * *|10|pre-yes.sh|builder-opus|-")
+		r.setslot("a", "2026-11-30 09:50")
+		r.tick("2026-11-30 10:01", codex_limited=broken)
+		self.assertEqual(1, r.creates())
+		self.assertIn("could not check the limit of codex, taken as usable: PermissionError: session.jsonl",
+			(r.ctx.logs / "errors.log").read_text(encoding="utf-8"))
+		self.assertEqual("", r.error_log())  # a line there would start the Medic
+
 	def test_station_that_crashes_alarms_and_the_next_one_still_runs(self):
 		r = self.r
 		r.table("a|Dinesh|A|opus:opus|high|*/10 * * * *|10|boom.sh|builder-opus|-",

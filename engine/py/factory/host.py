@@ -85,13 +85,13 @@ def orca_program(exe: str) -> str:
 def run_bash(script: str | Path, *args: str, cwd: str | Path | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
 	"""Run one of the factory's shell scripts with the right bash, capturing its output as text."""
 	return subprocess.run([find_bash(), str(script), *args], cwd=cwd, capture_output=True, text=True,
-		encoding="utf-8", errors="replace", timeout=timeout)
+		encoding="utf-8", errors="replace", timeout=timeout, check=False)
 
 
 def kill_tree(pid: int) -> None:
 	"""Kill a process and every process it started. On POSIX, start it with `start_new_session`: it must lead its own process group."""
 	if WINDOWS:
-		subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
+		subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, check=False)  # it fails when the process is already gone
 	else:
 		try:
 			os.killpg(pid, signal.SIGKILL)
@@ -120,7 +120,7 @@ def git(repo: str | Path, *args: str, check: bool = False, env: dict[str, str] |
 	killed, which raises GitTimeout in any case, and stdout holds what it wrote to stderr too."""
 	cmd = ["git", "-C", str(repo), *args]
 	if limit is None:
-		r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+		r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, check=False)
 	else:
 		try:
 			r = _run_for(cmd, limit, env)
@@ -141,7 +141,7 @@ def fetch_within(timeout: float, repo: str | Path, *args: str) -> None:
 	with tempfile.TemporaryFile() as err:
 		try:
 			r = subprocess.run(["git", "-C", str(repo), "fetch", "-q", "--no-tags", *args], stdout=subprocess.DEVNULL, stderr=err,
-				timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+				timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, check=False)
 		except subprocess.TimeoutExpired:
 			raise GitTimeout(f"git fetch took over {timeout} seconds in {repo}") from None
 		if r.returncode != 0:
@@ -187,7 +187,7 @@ def read_files(repo: str | Path, commit: str, *paths: str) -> dict[str, bytes]:
 	listed = git(repo, "--no-replace-objects", "ls-tree", "-r", "-z", "--full-tree", commit, "--", *paths, check=True).stdout
 	ids = {path: entry.split()[2] for entry, path in (line.split("\t", 1) for line in listed.split("\0") if line)}
 	r = subprocess.run(["git", "-C", str(repo), "--no-replace-objects", "cat-file", "--batch"],
-		input="".join(f"{id}\n" for id in ids.values()).encode(), capture_output=True)
+		input="".join(f"{id}\n" for id in ids.values()).encode(), capture_output=True, check=False)
 	files, at = {}, 0
 	for path, id in ids.items():
 		end = r.stdout.find(b"\n", at)
