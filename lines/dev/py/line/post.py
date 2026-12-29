@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import DEFAULT_STAGES, STAGE_PREFIX, Forge, ItemId, Tracker
+from factory.ports import STAGE_PREFIX, Forge, ItemId, Tracker
 
 from . import needs
 
@@ -20,7 +20,7 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 		text = needs.read(args[1])
 		# GitHub finds a label in any letter case, so `Factory:Ready` is `factory:ready`.
 		labels = [x.casefold() if x.casefold().startswith(STAGE_PREFIX) else x for x in map(str.strip, args[3:])]
-		stages = {(STAGE_PREFIX + s).casefold() for s in (ctx.cfg.get("FACTORY_STAGES") or DEFAULT_STAGES).split()}
+		stages = {(STAGE_PREFIX + s).casefold() for s in ctx.cfg.get("FACTORY_STAGES").split()}
 		other = [x for x in dict.fromkeys(labels) if x in stages and x != IDEA]
 		if other:
 			raise Die(f"post new files at {IDEA} only, not {', '.join(other)}: file it, then move it with "

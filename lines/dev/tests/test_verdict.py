@@ -10,9 +10,9 @@ import unittest
 from unittest import mock
 
 from factory import host, notify
-from factory.config import Config
 from factory.errors import Die, Usage
 from factory.ports import ChangeId, Unverified, verdicts_in
+from factorytest import config
 from fakegithub import Rig
 from line import mouse, verdict
 from linerig import as_run
@@ -344,7 +344,7 @@ class RoundsTest(VerdictCase):
 		self.assertEqual([0], [r["rounds"] for r in self.results("changes")])
 
 	def config(self, **values: str) -> None:
-		self.ctx = dataclasses.replace(self.ctx, cfg=Config({"FACTORY_REPO": self.rig.settings.repo, **values}, {}))
+		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, **values))
 
 	def test_the_second_send_back_stops_the_PR_and_tells_the_Navigator_not_the_owner(self):
 		self.pr("factory:review", "builder:opus")

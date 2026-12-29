@@ -14,11 +14,10 @@ factory_dir = Path(sys.argv[1]).resolve()
 sys.path[:0] = [str(factory_dir / "py"), str(factory_dir / "tests")]
 sys.dont_write_bytecode = True  # as run.py: no __pycache__ in factory/
 
-from factory import cli, github, notify, trackers  # noqa: E402
-from factory.config import Config  # noqa: E402
+from factory import cli, context, github, notify, trackers  # noqa: E402
 from fakegithub import FakeGitHub  # noqa: E402
 
-cfg = Config.load(factory_dir)
+cfg = context.load(factory_dir).cfg
 gh = FakeGitHub(cfg.get("FACTORY_REPO"))
 owner = cfg.get("FACTORY_OWNER")
 
