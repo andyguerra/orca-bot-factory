@@ -212,7 +212,7 @@ class Layers(Repo):
 		self.write("lines/dev/py/line/__init__.py", "from . import b\n")
 		for name in ("github", "orca", "host", "b", "c"):
 			self.write(f"engine/py/factory/{name}.py", "")
-		self.on_main("")
+		self.on_main("", '[tool.ruff.lint]\nselect = ["C901", "RUF100"]\n')  # the short code here has undefined names: F would fail it
 
 	def engine(self, name: str, code: str) -> None:
 		self.write(f"engine/py/factory/{name}.py", code)
