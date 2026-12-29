@@ -10,10 +10,11 @@ from factory.cli import FACTORY_DIR
 from factory.errors import Die
 from factory.ports import Refused, Unverified
 
-from . import (claim, comments, digest, escalate, gate, gitleaks, has_liaison, has_medic, has_qa_batch, has_work, liaison_feed,
-	liaison_post, mouse, next_pr, open_pr, post, propose, push, ship, still_mine, verdict, where)
+from . import (changed_tests, claim, comments, digest, escalate, gate, gitleaks, has_liaison, has_medic, has_qa_batch, has_work,
+	liaison_feed, liaison_post, mouse, next_pr, open_pr, post, propose, push, ship, still_mine, verdict, where)
 
 USAGE = """dev line:
+  changed-tests <sha>                               list the old test files in which the commit changed or removed lines
   claim <lane>                                      take work for builder lane opus|sonnet: prints MODE, ISSUE, PR and BRANCH lines
   comments [pr] <id>                                print the trusted comments of an item or (pr) a PR, the ones a run acts on
   digest                                            post the daily digest on the digest thread and print it
@@ -63,6 +64,7 @@ def _local(module):
 
 
 COMMANDS = {
+	"changed-tests": _local(changed_tests),
 	"claim": _command(claim),
 	"comments": _command(comments),
 	"digest": _command(digest),
