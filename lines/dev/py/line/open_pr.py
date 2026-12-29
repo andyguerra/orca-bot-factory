@@ -21,7 +21,7 @@ from . import changelog, needs, worktree, ws
 CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s*(#\d+(?:\s*,\s*#\d+)*)", re.IGNORECASE)
 CHECKED_FORMAT = "Checked: <what the helper found> → <what was done>"
 CHECKED_BY_HAND = "Checked: no helper (<why>), read it myself: <what you found> → <what was done>"
-CHECKED = re.compile(rf"^(?!(?:{re.escape(CHECKED_FORMAT)}|{re.escape(CHECKED_BY_HAND)})\s*$)"  # a placeholder is no answer (#278)
+CHECKED = re.compile(rf"^(?!{re.escape(CHECKED_FORMAT)}\s*$|Checked: no helper \(<why>\))"  # a placeholder is no answer (#278)
 	r"Checked: (?:(?:no helper \(\S.*\), read it myself: )?nothing found\b|[^\s→].* → \S)", re.M)
 
 

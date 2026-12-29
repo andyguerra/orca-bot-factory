@@ -81,6 +81,7 @@ class OpenPrTest(unittest.TestCase):
 		needs = "Adds the thing.\n\nNeeds: a cleanup pass → deslop\n"
 		for line in ("", "Checked:\n", "Checked: \nnothing found\n", "Checked: a stale label\n", "Checked: a stale label → \n", "Checked: → fixed\n",
 				f"{open_pr.CHECKED_FORMAT}\n", "Checked: no helper (<why>), read it myself: <what you found> → <what was done>\n",  # the placeholders (#278)
+				"Checked: no helper (<why>), read it myself: nothing found\n",
 				"- Checked: a stale label → fixed\n", "**Checked:** a stale label → fixed\n", "Checked: Nothing found\n"):
 			with self.subTest(line=line):
 				self.summary(needs + line)

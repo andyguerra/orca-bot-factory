@@ -9,7 +9,8 @@ from pathlib import Path
 from factory.errors import Die
 
 FORMAT = 'Needs: <need> → <skill or "by hand">'
-LINE = re.compile(rf"^(?!{re.escape(FORMAT)}\s*$)Needs: \S.* → \S", re.M)  # the placeholder itself is no answer (#278)
+# The placeholder itself is no answer, nor as QA's report template has it, with ` · …` after it (#278).
+LINE = re.compile(rf"^(?!{re.escape(FORMAT)}(?: · …)?\s*$)Needs: \S.* → \S", re.M)
 
 
 def require(text: str, what: str) -> None:
