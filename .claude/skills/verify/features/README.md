@@ -14,6 +14,7 @@ Every `factory` command and station step, and how to check it. `verify.sh <step>
 | `start` | `verify.sh install start`: a real Orca workspace and the brief |
 | `cleanup` | `verify.sh install start cleanup`: gone from disk and Orca |
 | `config-set` | `verify.sh install` sets five keys and reads one back |
+| `settings`, `settings check` | tests; by hand on the scratch install: `factory settings` shows each value and where it comes from |
 | `stations check` | `verify.sh install` on the shipped `stations.tsv` |
 | `has-work`, `claim`, `next-pr`, `still-mine`, `stage` | `verify.sh install station`, over the fake GitHub |
 | `notify` | `verify.sh install notify`: watch for the toast |
@@ -22,6 +23,7 @@ Every `factory` command and station step, and how to check it. `verify.sh <step>
 | `lease start/done`, `log-error`, `log-run`, `limited`, `lane`, `mouse` | tests; by hand on the scratch install: `factory lease start verify:1`, then `lease done verify:1` (state lives in `scratch/.git/factory/`) |
 | `tick`, `setup-bots`, `status`, `pause`, `resume` | tests; never `tick`, `setup-bots`, `pause` or `resume` by hand against real Orca: they create, edit or pause the owner's automations (`status` only reads them) |
 | `run-script`, `raise-owed` | tests; by hand on the scratch install: `factory run-script verify:1 1 has-medic` runs nothing without its lease (exit 1), `raise-owed` prints nothing when no flag is owed |
+| `changed-tests` | tests; by hand from a checkout whose `factory/` has it: `factory changed-tests <sha>` only reads git; compare with `git diff --numstat origin/main...<sha>` |
 | `where` | tests; by hand on the scratch install: `factory where 1` only reads, and prints the stage and change as unknown (HTTP 401: the dummy token) |
 | `test` | the gate (`tools/dev/verify.sh`) |
 
@@ -33,7 +35,7 @@ Every station (`stations.tsv`) but the script ones starts with `factory start` a
 |---|---|---|---|
 | build-opus | has-work | has-work → claim → gate → open-pr (escalate) | has-work, claim: `verify.sh station`; the rest: tests |
 | build-sonnet | has-work | has-work → claim → gate → open-pr (escalate) | has-work, claim: `verify.sh station`; the rest: tests |
-| review | next-pr | next-pr → still-mine → verdict | next-pr, still-mine: `verify.sh station`; verdict: tests |
+| review | next-pr | next-pr → still-mine → changed-tests → verdict | next-pr, still-mine: `verify.sh station`; changed-tests, verdict: tests |
 | qa | next-pr | next-pr → still-mine → verdict (mouse) | next-pr, still-mine: `verify.sh station`; verdict, mouse: tests |
 | qa-batch | has-qa-batch | has-qa-batch → verdict | tests |
 | ship | next-pr | ship, started by the tick with no run around it (`script:-`) | tests |

@@ -9,13 +9,13 @@ import io
 import unittest
 from unittest import mock
 
-from factory import host, notify
-from factory.config import Config
+from factory import host, lease, notify
 from factory.errors import Die, Usage
 from factory.ports import ChangeId, Unverified, verdicts_in
+from factorytest import config
 from fakegithub import Rig
 from line import mouse, verdict
-from linerig import as_run
+from linerig import as_run, in_chat
 
 
 HEAD = object()  # give()'s default: the commit the run checked is the PR's HEAD at the verdict
@@ -344,7 +344,7 @@ class RoundsTest(VerdictCase):
 		self.assertEqual([0], [r["rounds"] for r in self.results("changes")])
 
 	def config(self, **values: str) -> None:
-		self.ctx = dataclasses.replace(self.ctx, cfg=Config({"FACTORY_REPO": self.rig.settings.repo, **values}, {}))
+		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, **values))
 
 	def test_the_second_send_back_stops_the_PR_and_tells_the_Navigator_not_the_owner(self):
 		self.pr("factory:review", "builder:opus")
@@ -738,6 +738,64 @@ class StaleShaMouseTest(VerdictCase):
 		self.hold()
 		self.assertEqual(1, self.give("qa", "pass", sha=None)[0])
 		self.assertTrue(mouse.lock_dir(self.rig.ctx).is_dir())
+
+
+class LostLeaseTest(VerdictCase):
+	"""#229: a run whose station's lease another run holds now cannot write its verdict."""
+
+	def setUp(self):
+		super().setUp()
+		self.addCleanup(host.remove_tree, self.rig.ctx.state_dir / "nhip")
+		self.pr("factory:qa", "builder:sonnet")
+		self.state = self.ctx.state_dir
+		lease.record_chat(self.state, "old", "qa:1000")
+		lease.record_chat(self.state, "new", "qa:2000")
+		lease.write(self.state, "qa", 2000, 2000, "auto-2", "codex")
+
+	def give_in(self, chat: str, result: str = "pass") -> int:
+		with in_chat(chat):
+			return self.give("qa", result)[0]
+
+	def test_of_two_runs_only_the_holders_verdict_is_written(self):
+		for first, second in (("old", "new"), ("new", "old")):
+			with self.subTest(first=first):
+				self.rig.reset()
+				self.gh = self.rig.gh
+				self.pr("factory:qa", "builder:sonnet")
+				self.assertEqual({"old": 1, "new": 0}, {chat: self.give_in(chat, "changes") for chat in (first, second)})
+				self.assertEqual(1, len(self.gh.comments(7)))
+				(line,) = self.results("lease-lost")
+				self.assertEqual(("qa", "pr#7", "skipped"), (line["station"], line["ref"], line["outcome"]))
+
+	def test_a_refusal_says_why_and_writes_nothing(self):
+		self.assertEqual(1, self.give_in("old"))
+		self.assertIn("another run", self.why)
+		self.assertIn("NO_REPLY", self.why)
+		self.assertEqual([], self.gh.comments(7))
+		self.assertEqual("builder:sonnet,factory:qa", self.labels(7))
+		self.assertEqual("builder:sonnet,factory:building", self.labels(12))
+
+	def test_a_released_lease_nobody_took_since_does_not_stop_the_verdict(self):
+		lease.done(self.state, lease.Token("qa", 2000))
+		self.assertEqual(0, self.give_in("old"))
+
+	def test_a_run_without_a_lease_gives_its_verdict(self):
+		for chat in ("", "by-hand"):  # a terminal, and a chat that never started with a lease
+			with self.subTest(chat=chat):
+				self.gh.items[7]["labels"] = ["factory:qa"]
+				self.assertEqual(0, self.give_in(chat))
+
+	def test_a_lease_that_cannot_be_read_does_not_stop_the_verdict(self):
+		lease.path(self.state, "qa").write_text("not a lease", encoding="utf-8")
+		self.assertEqual(0, self.give_in("old"))
+
+	def test_a_refused_run_gives_back_the_mouse_it_holds_and_no_other(self):
+		for run, held_after in (("bot-qa-20260101T000000", False), ("bot-qa-20260101T090000", True)):
+			with self.subTest(run=run):
+				self.gh.items[7]["labels"] = ["factory:qa", "qa:mouse-ok"]
+				mouse.claim(as_run(self.rig.ctx, run), self.rig.forge, "7")
+				self.assertEqual(1, self.give_in("old"))
+				self.assertEqual(held_after, mouse.lock_dir(self.rig.ctx).is_dir())
 
 
 class QaAlreadyPassedTest(VerdictCase):

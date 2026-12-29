@@ -4,6 +4,10 @@ The approved commit is the one QA's last `pass` verdict names, when review's las
 only adds clean merges of the base to (`carried`) (#158); for a change labeled `qa:skip`, the one review's names. Setting
 `approved` by hand cannot merge a HEAD that has no such verdicts. The merge itself is pinned to the commit that was checked:
 if the HEAD moves midway, nothing merges.
+
+A merge the Medic can unblock (a conflict, a gate that is not green) stays at `approved`: its run-log line wakes the Medic and
+the next run tries again. The MAX_TRIES-th block in a row goes to the Navigator's bot (#353); the owner is alerted only when
+that message cannot be sent.
 """
 from __future__ import annotations
 
@@ -16,9 +20,15 @@ from factory.ports import (ITEM_MARK, Change, ChangeId, CheckState, Comment, For
 	Unverified, Verdict, branch_item, verdicts_in)
 
 from .next_pr import in_queue_order
+from .verdict import STAGED, WITH_NAVIGATOR
 
 SHA = re.compile(r"[0-9a-f]{40}")
 MAX_CARRY_STEPS = 20
+MAX_TRIES = 6  # about three hours of ship runs
+RETRIED = {  # the blocks the Medic can solve, by their run-log result, in words
+	"blocked:merge": "GitHub refused the merge (a conflict?)",
+	"blocked:gate-not-green": "the gate is not green on its HEAD",
+}
 
 
 def last_pass(verdicts: list[Verdict], station: str) -> str:
@@ -83,6 +93,61 @@ def _twelve(sha: str) -> str:
 	return sha[:12]
 
 
+def _tries(ctx: Context, ref: str) -> int | None:
+	"""How many times in a row the change was blocked, this time included: since its last verdict or `factory stage` move, in
+	the order of the run log. None when the log cannot be read."""
+	tries = 1
+	try:
+		for r in runlog.read(ctx):
+			if r.get("ref") != ref:
+				continue
+			if r.get("station") == "stage" or (r.get("station") in STAGED and r.get("outcome") != "stale"):
+				tries = 1
+			elif r.get("station") == "shipper" and r.get("result") in RETRIED:
+				tries += 1
+	except (OSError, UnicodeDecodeError):
+		return None
+	return tries
+
+
+def _blocked(ctx: Context, tracker: Tracker, forge: Forge, change: Change, comments: list[Comment], result: str) -> None:
+	"""A block the Medic can solve: log it and leave the change at `approved`, or hand it over at the MAX_TRIES-th in a row. A
+	log that cannot be read counts as that one: too early is better than never."""
+	ref = f"pr#{change.id}"
+	tries = _tries(ctx, ref)
+	if tries is not None and tries < MAX_TRIES:
+		runlog.append(ctx, "shipper", ref, result)
+		return
+	forge.set_stage(change.id, "needs-human")  # not its item: the Navigator moves only the PR on
+	bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT")
+	shown = str(tries or "unknown")
+	try:
+		untold = _tell_navigator(ctx, tracker, change, comments, bot, result, shown)
+	except Exception as e:  # the PR is already stopped: whatever failed, the owner hears of it instead
+		untold = f"{type(e).__name__}: {e}"
+	if untold:
+		try:
+			link, title = notify.work_of(tracker, change)
+		except Exception:  # the read that kept the message from going out can fail here again
+			link, title = notify.own_work(change)
+		notify.needs_human(ctx, ref, change.item or change.id, f"PR #{change.id} is approved but could not be merged: "
+			f"{RETRIED[result]}. It waits for a decision, and nobody could be told: {untold}", link=link, title=title)
+	note = f"{result}, try {shown}; " + (f"could not tell {bot}: {untold}" if untold else f"told {bot}")
+	# Last: a log that could not be read may refuse the line too, and by now somebody has been told.
+	runlog.append(ctx, "shipper", ref, "stuck" if untold else WITH_NAVIGATOR, "0", note)
+
+
+def _tell_navigator(ctx: Context, tracker: Tracker, change: Change, comments: list[Comment], bot: str, result: str, tries: str) -> str:
+	"""Hand the blocked change to the Navigator's bot. Returns "" when the message was sent, else why not."""
+	last = next((c.url for c in reversed(comments) if c.trusted), change.url)
+	times = f"{tries} times" if tries.isdigit() else "(tries unknown: the run log could not be read)"
+	return notify.hand_over(bot, f"PR {change.id} could not be merged {times}",
+		f"Project {ctx.cfg.get('FACTORY_REPO')}. This approved PR could not be merged and waits at needs-human for you, the Navigator.\n\n"
+		f"PR: {change.url}\nIssue: {notify.work_of(tracker, change)[0]}\nBlock: {result}, {RETRIED[result]}\nTries: {tries}\n"
+		f"Last comment: {last}\n\n"
+		"What to do: factory/PLAYBOOK.md, Navigator, \"A PR that could not be merged\". The owner was not alerted.\n")
+
+
 def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: ChangeId) -> str:
 	"""Decide one approved change. Returns its line of output: `PR=<id> MERGED`, or `PR=<id> BLOCKED <why>`."""
 	base = ctx.cfg.get("FACTORY_BASE")
@@ -112,11 +177,14 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: ChangeId) -> str:
 			link=own_link, title=own_title)
 		return f"PR={id} BLOCKED merge would close another issue"
 	sha = change.head_sha
-	approved = approved_sha(ctx, forge, change, forge.comments(id))
+	comments = forge.comments(id)
+	approved = approved_sha(ctx, forge, change, comments)
 	if approved != sha and carried(ctx, forge, change, approved, sha):
-		forge.comment(id, f"HEAD {_twelve(sha)} is the approved commit {_twelve(approved)} plus clean merges of `{base}` only "
+		stands = (f"HEAD {_twelve(sha)} is the approved commit {_twelve(approved)} plus clean merges of `{base}` only "
 			"(merged by git, no hand edits): the approval stands; only the gate must be green on this HEAD.")
-		runlog.append(ctx, "shipper", ref, "carried", "0", f"approved {_twelve(approved)} → HEAD {_twelve(sha)} (clean merge of {base})")
+		if not any(c.trusted and c.body.strip() == stands for c in comments):  # once per commit: a blocked PR comes by again
+			forge.comment(id, stands)
+			runlog.append(ctx, "shipper", ref, "carried", "0", f"approved {_twelve(approved)} → HEAD {_twelve(sha)} (clean merge of {base})")
 		approved = sha
 	if approved != sha:
 		# Not counted as a `changes` round: the change just goes back to review to approve this HEAD.
@@ -127,11 +195,7 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: ChangeId) -> str:
 		runlog.append(ctx, "shipper", ref, "blocked:unapproved-head", "0", f"HEAD {_twelve(sha)} != approved {approved or 'none'}")
 		return f"PR={id} BLOCKED head not approved"
 	if forge.check(sha) != CheckState.SUCCESS:
-		forge.set_stage(id, "needs-human")
-		runlog.append(ctx, "shipper", ref, "blocked:gate-not-green")
-		link, title = notify.work_of(tracker, change)
-		notify.needs_human(ctx, ref, change.item or id, f"the gate is not green on PR #{id}'s HEAD, so it was not merged",
-			link=link, title=title)
+		_blocked(ctx, tracker, forge, change, comments, "blocked:gate-not-green")
 		return f"PR={id} BLOCKED gate"
 	result = forge.merge(id, sha)  # only the commit that passed the gate: if the HEAD moved, the base stays as it was
 	if result == MergeResult.MERGED:
@@ -148,10 +212,7 @@ def ship_one(ctx: Context, tracker: Tracker, forge: Forge, id: ChangeId) -> str:
 			"not merged, the new HEAD needs another look.")
 		runlog.append(ctx, "shipper", ref, "blocked:head-changed")
 		return f"PR={id} BLOCKED head changed"
-	forge.set_stage(id, "needs-human")
-	runlog.append(ctx, "shipper", ref, "blocked:merge")
-	link, title = notify.work_of(tracker, change)
-	notify.needs_human(ctx, ref, change.item or id, f"PR #{id} could not be merged (conflict?)", link=link, title=title)
+	_blocked(ctx, tracker, forge, change, comments, "blocked:merge")
 	return f"PR={id} BLOCKED merge (conflict?)"
 
 
@@ -180,7 +241,7 @@ def _to_review(tracker: Tracker, forge: Forge, id: ChangeId, item_id: ItemId) ->
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	if args:
 		raise Usage("ship")
-	for listed in in_queue_order(tracker, forge.query("approved")):
+	for listed in in_queue_order(ctx, "shipper", tracker, forge.query("approved")):
 		print(ship_one(ctx, tracker, forge, listed.id), flush=True)
 	checkout = host.native_path(ctx.cfg.get("FACTORY_MAIN_CHECKOUT"))
 	if checkout:

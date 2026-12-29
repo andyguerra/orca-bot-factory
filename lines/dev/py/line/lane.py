@@ -17,12 +17,12 @@ def check(lane: str) -> str:
 
 
 def wip_limit(ctx: Context, lane: str) -> int:
-	return ctx.cfg.int(f"FACTORY_WIP_{lane.upper()}", 1)
+	return ctx.cfg.int(f"FACTORY_WIP_{lane.upper()}")
 
 
 def review_full(ctx: Context, forge: Forge) -> int | None:
 	"""The open-PR count at `review` (all lanes) when it is at or above FACTORY_REVIEW_QUEUE_MAX, else None. Off at 0."""
-	limit = ctx.cfg.int("FACTORY_REVIEW_QUEUE_MAX", 0)
+	limit = ctx.cfg.int("FACTORY_REVIEW_QUEUE_MAX")
 	if limit <= 0:
 		return None
 	waiting = len(forge.query("review"))

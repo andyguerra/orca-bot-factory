@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "description": "Set up a team of Orca bots that builds, reviews, tests and ships from GitHub issues: install the factory into a repository, edit its stations, bring the nine bots up and start the scheduler, step by step from one panel.",
   "license": "MIT",
-  "repository": "https://github.com/ngoclinh93qt/orca-bot-factory",
+  "repository": "https://github.com/andyguerra/orca-bot-factory",
   "engines": {
     "orca": ">=1.4.246"
   },
