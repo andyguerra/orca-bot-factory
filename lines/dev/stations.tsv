@@ -12,7 +12,7 @@
 #key	bot	name	chain	effort	cron	grace	precheck	section	task
 build-opus	Dinesh	Build (Opus)	opus:opus	high	0,30 8-23 * * *	10	factory has-work opus	builder-opus	-
 build-sonnet	Dinesh	Build (Sonnet)	sonnet:sonnet	medium	15,45 8-23 * * *	10	factory has-work sonnet	builder-sonnet	-
-review	Gilfoyle	Review	fable:claude-fable-5-2,codex:gpt-6.2-astra,opus:opus	high	10,40 8-23 * * *	10	factory next-pr review	reviewer	-
+review	Gilfoyle	Review	fable:claude-fable-5-2,codex:gpt-6.2-astra,opus:opus	high	10,40 8-23 * * *	10	factory has-review	reviewer	-
 qa	Big Head	QA	codex:gpt-6.2-sol,sonnet:sonnet	high	20,50 8-23 * * *	10	factory next-pr qa	qa	-
 qa-batch	Big Head	QA batch	codex:gpt-6.2-sol,sonnet:sonnet	high	0 10,15,20 * * *	10	factory has-qa-batch	qa	the QA batch run: follow the PLAYBOOK section "QA batch"
 ship	Laurie	Ship	script:-	-	25,55 8-23 * * *	10	factory next-pr approved	shipper	ship
