@@ -430,7 +430,7 @@ class LookupTimesOutTest(ScenarioTest):
 				rc = cleanup.run(self.r.ctx(), [] if sweep else [str(run_ws)], here=self.r.tmp, out=io.StringIO(), err=io.StringIO(), orca=orca)
 				self.assertEqual((0, "kept", "kept"), (rc, self.swept(run_ws), self.swept(worker)))
 				log = (self.r.ctx().logs / "errors.log").read_text(encoding="utf-8")
-				lines = [x for x in log.splitlines() if x.split(": orca ")[0].endswith(f"/{name}")]
+				lines = [x for x in log.splitlines() if name in x]
 				self.assertEqual(1, len(lines), log)
 				self.assertTrue(lines[0].endswith(f"kept {worker.as_posix()}: orca agent list timed out after 30s"), lines)
 

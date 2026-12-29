@@ -156,8 +156,8 @@ step_station() {
 step_item() {
 	if [ "$dry" = 1 ]; then would "orca bot item add a throwaway item, then cancel it"; return; fi
 	# Only a bot writes items, from its own chat; elsewhere Orca refuses with "Run this from the bot's chat", which ends there
-	# (bots-items-write-support.ts) or goes on with "; your owner changes items in Orca." (bots-items-caller.ts; both in
-	# github.com/stablyai/orca src/main/runtime/rpc/methods/ at v1.4.323, in bots/items/ below it on main).
+	# (bots-items-write-support.ts) or goes on with "; your owner changes items in Orca." (bots-items-caller.ts), both in
+	# github.com/stablyai/orca src/main/runtime/rpc/methods/ at v1.4.323; on main, bots/items/write-support.ts and items-caller.ts.
 	log "$orca" bot item add --title 'factory verify: throwaway item' --done-means 'cancelled by verify.sh' --json >/dev/null
 	local rc=$? n
 	if [ "$rc" != 0 ] && grep -qF "Run this from the bot's chat" "$out/item.out" "$out/item.err"; then

@@ -6,7 +6,7 @@ import io
 import os
 import subprocess
 import unittest
-from datetime import timezone
+from datetime import datetime, timezone
 from unittest import mock
 
 from factory import runlog
@@ -53,12 +53,12 @@ class WhereTest(unittest.TestCase):
 			repo.git("push", "-q", "origin", f"factory/{n}-work", cwd=path)
 		return repo.git("rev-parse", "HEAD", cwd=path).strip()
 
-	def log(self, station: str, ref: str, result: str, session: str | None = SESSION):
+	def log(self, station: str, ref: str, result: str, session: str | None = SESSION, now: datetime | None = None):
 		env = {"ORCA_AGENT_SESSION_ID": session} if session else {}
 		with mock.patch.dict(os.environ, env):
 			if not session:
 				os.environ.pop("ORCA_AGENT_SESSION_ID", None)
-			runlog.append(self.rig.ctx, station, ref, result)
+			runlog.append(self.rig.ctx, station, ref, result, now=now)
 
 	def where(self, n: int, orca=None) -> dict[str, list[str]]:
 		out = io.StringIO()
@@ -184,15 +184,16 @@ class WhereTest(unittest.TestCase):
 
 	def test_a_claim_the_factory_recovered_says_what_became_of_it(self):
 		"""#263: the stage says ready while the claim names a builder; the row itself says why."""
-		at = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \+0000 \(\S+Z\)"
 		for n, result, became in ((66, "recovered", "released by the recovery"), (67, "recovered-pr", "the factory finished that run")):
 			with self.subTest(result):
 				self.gh.add_issue("Fix it", labels=["factory:ready", "builder:opus"], number=n)
-				self.log("builder-opus", f"issue#{n}", "claimed")
-				self.log("builder-opus", f"issue#{n}", result)
-				self.assertRegex(self.where(n)["claimed"][0], rf"^builder-opus at {at} \(claimed\) · .* · {became} at {at} \({result}\)$")
-				self.log("builder-opus", f"issue#{n}", "claimed")
-				self.assertRegex(self.where(n)["claimed"][0], rf"^builder-opus at {at} \(claimed\) · workspace not logged$")
+				self.log("builder-opus", f"issue#{n}", "claimed", now=datetime(2026, 12, 1, 8, tzinfo=timezone.utc))
+				self.log("builder-opus", f"issue#{n}", result, now=datetime(2026, 12, 1, 9, tzinfo=timezone.utc))
+				self.assertEqual(["builder-opus at 2026-12-01 08:00:00 +0000 (2026-12-01T08:00:00Z) (claimed) · workspace not logged"
+					f" · {became} at 2026-12-01 09:00:00 +0000 (2026-12-01T09:00:00Z) ({result})"], self.where(n)["claimed"])
+				self.log("builder-opus", f"issue#{n}", "claimed", now=datetime(2026, 12, 1, 10, tzinfo=timezone.utc))
+				self.assertEqual(["builder-opus at 2026-12-01 10:00:00 +0000 (2026-12-01T10:00:00Z) (claimed) · workspace not logged"],
+					self.where(n)["claimed"])
 
 	def test_a_mouse_loan_is_not_the_items_claim(self):
 		self.gh.add_issue("Fix it", labels=["factory:qa", "builder:opus"], number=68)

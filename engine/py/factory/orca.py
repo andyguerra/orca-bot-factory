@@ -182,7 +182,7 @@ class Orca:
 		except OrcaTimeout as e:
 			return None, str(e)
 		except OSError as e:
-			return None, f"could not run {self.exe}: {e}"
+			return None, f"{_command(args)}: could not run {self.exe}: {e}"
 		d = self._json(p)
 		if p.returncode == 0 and isinstance(d, dict) and isinstance(d.get("result"), dict):
 			return d["result"], ""
