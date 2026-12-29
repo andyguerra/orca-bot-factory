@@ -3,16 +3,17 @@ failed, cut or killed gate leaves, and who gets the next turn. The rig (a real o
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import time
 import unittest
 from unittest import mock
 
 import test_ship
-from factory import host
+from factory import context, host
 from factory.errors import Die
 from factory.ports import MergeResult, Unverified
-from line import combination, gate, ship, worktree
+from line import combination, gate, has_medic, ship, worktree
 from test_ship import NAMED, History, ShipCase, passed
 
 MADE: dict[str, str] = {}  # name -> commit
@@ -23,11 +24,13 @@ def setUpModule():
 	h = History()
 	p = h.commit("p", "the PR", {"p.txt": "p\n"})
 	moved = h.commit("moved", "main moved", {"m.txt": "m\n"})
-	marks = {"P": p, "MOVED": moved,
+	no_p = h.commit("no_p", "main has a new test", {"checks/no_p": "! [ -e p.txt ]\n"})
+	later = h.commit("no_p_later", "main moved with the new test", {"m.txt": "m\n"}, no_p)
+	marks = {"P": p, "MOVED": moved, "NO_P": no_p, "NO_P_LATER": later,
+		"FIXED": h.commit("fixed", "main takes the test back", {"checks/no_p": "true\n"}, later),
 		"EXTRA": h.commit("extra", "more work", {"p.txt": "p\nmore\n"}, p),
 		"Q": h.commit("q", "a PR that needs the first one", {"q.txt": "q\n", "checks/needs_p": "[ -e p.txt ]\n"}),
 		"AGAIN": h.commit("again", "main moved again", {"n.txt": "n\n"}, moved),
-		"NO_P": h.commit("no_p", "main has a new test", {"checks/no_p": "! [ -e p.txt ]\n"}),
 		"CLASH": h.commit("clash", "main has its own p.txt", {"p.txt": "other\n"}),
 		"SLOW": h.commit("slow", "main has a slow test", {"checks/slow": "sleep 3\n"})}
 	MADE.update({name: sha for sha, name in zip(map(h.write(test_ship.RIG).get, marks.values()), marks)})
@@ -62,7 +65,8 @@ class NewestMainCase(ShipCase):
 		self.assertEqual([], self.rig.alerts)
 
 	def folders(self) -> list:
-		return list((self.rig.ctx.state_dir / "ship").iterdir())
+		place = combination.folders_dir(self.rig.ctx)
+		return list(place.iterdir()) if place.is_dir() else []
 
 
 class CombinationTest(NewestMainCase):
@@ -71,9 +75,8 @@ class CombinationTest(NewestMainCase):
 		self.main("NO_P")
 		self.assertEqual("PR=7 BLOCKED gate", self.only())
 		self.assertFalse(self.merged())
-		self.assertEqual({"factory:needs-human"}, self.labels())
+		self.stays_approved()
 		self.assertEqual([("pr#7", "blocked:gate-not-green")], self.results())
-		self.assertEqual(1, len(self.rig.alerts))
 		self.assertIn("`checks.no_p.test_it`", self.last_comment())
 		self.assertEqual(MADE["NO_P"], self.origin.tip("main"))
 
@@ -118,7 +121,7 @@ class CombinationTest(NewestMainCase):
 		self.main("CLASH")
 		self.assertEqual(["PR=7 BLOCKED merge (conflict)", "PR=8 MERGED"], self.ship())
 		self.assertEqual(MADE["P"], self.origin.tip("factory/3-work"))
-		self.assertEqual({"factory:needs-human"}, self.labels())
+		self.stays_approved()
 		self.assertIn(("pr#7", "blocked:merge"), self.results())
 
 	def test_after_a_failed_gate_the_next_PR_gets_its_turn(self):
@@ -200,7 +203,8 @@ class PushTest(NewestMainCase):
 		self.main("MOVED")
 		self.origin.delete("factory/3-work")
 		self.assertEqual("PR=7 BLOCKED merge (conflict?)", self.only())
-		self.assertIn("its HEAD is not what origin has as its branch", self.rig.alerts[0][1])
+		self.assertIn("its HEAD is not what origin has as its branch", self.rig.runs()[-1]["note"])
+		self.stays_approved()
 		self.assertEqual("", self.origin.tip("factory/3-work"))
 
 
@@ -229,20 +233,21 @@ class KilledTest(NewestMainCase):
 		self.assertEqual(1, len(self.gated))
 
 	def test_what_a_dead_run_left_is_removed_and_a_folder_still_held_does_not_stop_the_run(self):
-		ships = self.rig.ctx.state_dir / "ship"
-		(ships / "half-removed").mkdir(parents=True)
-		self.rig.git("worktree", "add", "-q", "--detach", str(ships / "7-old"), "main")
+		ships = combination.folders_dir(self.rig.ctx)
+		half_removed, old = "8-20260101T000000000000", "7-20260101T000000000000"
+		(ships / half_removed).mkdir(parents=True)
+		self.rig.git("worktree", "add", "-q", "--detach", str(ships / old), "main")
 		real = host.remove_tree
 
 		def held(path):
-			if path.name == "half-removed":
+			if path.name == half_removed:
 				raise PermissionError("in use")
 			real(path)
 		self.first()
 		with mock.patch.object(host, "remove_tree", held):
 			self.assertEqual("PR=7 MERGED", self.only())
-		self.assertEqual(["half-removed"], [f.name for f in self.folders()])
-		self.assertNotIn("7-old", self.rig.git("worktree", "list"))
+		self.assertEqual([half_removed], [f.name for f in self.folders()])
+		self.assertNotIn(old, self.rig.git("worktree", "list"))
 		self.ship()
 		self.assertEqual([], self.folders())
 
@@ -252,7 +257,7 @@ class FaultTest(NewestMainCase):
 
 	def scan(self, code: int, findings=lambda repo: []) -> None:
 		def scan(repo, base, binary, commit, leaking):
-			if self.rig.ctx.state_dir / "ship" not in repo.parents or not repo.name.startswith("7-"):
+			if combination.folders_dir(self.rig.ctx) not in repo.parents or not repo.name.startswith("7-"):
 				return 0, ["== scan"]
 			leaking.update(findings(repo))
 			return code, ["== scan", "RuleID:      some-rule"]
@@ -286,25 +291,20 @@ class FaultTest(NewestMainCase):
 
 	def test_a_main_that_cannot_be_read_merges_nothing(self):
 		self.first()
-		real = host.git
-		self.patch(host, "git", lambda repo, *args, **kw: subprocess.CompletedProcess(args, 128, "", "no network")
-			if args[0] == "fetch" else real(repo, *args, **kw))
+		self.patch(host, "fetch_base", mock.Mock(side_effect=host.GitError("no network")))
 		with self.assertRaisesRegex(Unverified, "could not fetch main from origin: no network"):
 			self.ship()
 		self.stays_approved()
 
-	def test_a_main_that_can_be_read_the_second_time_is_enough(self):
+	def test_the_approval_is_checked_against_the_main_just_read_when_later_fetches_fail(self):
+		"""Else a clean merge of the newest main would look like foreign work, and the PR would go back to review."""
 		self.first()
-		real, fetches = host.git, []
-
-		def git(repo, *args, **kw):
-			if args[0] == "fetch":
-				fetches.append(args)
-				if len(fetches) == 1:
-					return subprocess.CompletedProcess(args, 128, "", "no network")
-			return real(repo, *args, **kw)
-		self.patch(host, "git", git)
+		self.main("MOVED")
+		real = host.git
+		self.patch(host, "git", lambda repo, *args, **kw: subprocess.CompletedProcess(args, 128, "", "no network")
+			if args[:3] == ("fetch", "-q", "origin") else real(repo, *args, **kw))
 		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual([], self.review_comments())
 
 	def test_a_second_ship_does_nothing(self):
 		self.first()
@@ -339,6 +339,117 @@ class FaultTest(NewestMainCase):
 		self.assertEqual(1, len(self.gated))
 
 
+class BlockedAgainTest(NewestMainCase):
+	"""A PR that is blocked with the newest main waits at approved like any blocked merge (#353), and is tested once."""
+
+	def setUp(self):
+		super().setUp()
+		(self.rig.ctx.state_dir / "medic-last").unlink(missing_ok=True)
+
+	def conflict(self) -> None:
+		self.first()
+		self.main("CLASH")
+
+	def failed_gate(self) -> None:
+		self.first()
+		self.main("NO_P")
+
+	def failed_check(self) -> None:
+		self.gh.protected = ["verify"]
+		self.first()
+		self.gh.add_check_run(MADE["P"], "verify", "FAILURE")
+
+	def secret(self) -> None:
+		def scan(repo, base, binary, commit, leaking):
+			self.scanned.append(commit)
+			leaking.add(MADE["P"])
+			return 1, ["== scan"]
+		self.scanned: list[str] = []
+		self.patch(gate, "scan_secrets", scan)
+		self.first()
+		self.main("MOVED")
+
+	def test_a_second_run_with_nothing_changed_tests_and_comments_nothing_and_the_sixth_block_goes_to_the_navigator(self):
+		for block, result, comments in ((self.conflict, "blocked:merge", 0), (self.failed_gate, "blocked:gate-not-green", 1),
+				(self.failed_check, "blocked:check-failed", 1), (self.secret, "blocked:gate-not-green", 1)):
+			with self.subTest(block.__name__):
+				self.setUp()
+				block()
+				before = len(self.gh.comments(7))
+				self.ship()
+				self.stays_approved()
+				self.assertEqual(0, has_medic.run(self.rig.ctx, []))
+				self.assertEqual(before + comments, len(self.gh.comments(7)))
+				gated, head = list(self.gated), self.origin.tip("factory/3-work")
+				for _ in range(4):
+					self.ship()
+				self.stays_approved()
+				self.assertEqual((gated, head), (self.gated, self.origin.tip("factory/3-work")))
+				self.assertEqual(before + comments, len(self.gh.comments(7)))
+				self.assertEqual([result] * 5, [r for _, r in self.results()])
+				self.ship()
+				self.assertEqual({"factory:needs-human"}, self.labels())
+				self.assertEqual((1, []), (len(self.rig.handed), self.rig.alerts))
+				if block == self.secret:
+					self.assertEqual(1, len(self.scanned))
+
+	def test_a_failed_combination_is_tested_and_commented_on_again_once_main_has_moved(self):
+		self.failed_gate()
+		self.ship()
+		before = len(self.gh.comments(7))
+		self.main("NO_P_LATER")
+		self.assertEqual("PR=7 BLOCKED gate", self.only())
+		self.assertEqual((2, before + 1), (len(self.gated), len(self.gh.comments(7))))
+		self.main("FIXED")
+		self.assertEqual("PR=7 MERGED", self.only())
+
+
+class FolderTest(NewestMainCase):
+	def test_the_gate_runs_outside_the_git_folder_because_jest_finds_no_tests_there(self):
+		self.first()
+		self.main("MOVED")
+		ran_in = []
+		run = gate.run_on
+		self.patch(gate, "run_on", lambda ctx, forge, repo, *args, **kw: ran_in.append(repo) or run(ctx, forge, repo, *args, **kw))
+		self.assertEqual("PR=7 MERGED", self.only())
+		(folder,) = ran_in
+		self.assertEqual(self.rig.root.with_name(self.rig.root.name + "-wt") / "factory-ship", folder.parent)
+		self.assertNotIn(".git", folder.parts)
+		self.assertRegex(folder.name, combination.OWN_FOLDER)
+
+	def test_from_a_worktree_of_the_repository_the_place_is_the_same(self):
+		linked = self.rig.repo.tmp / "linked"
+		self.rig.git("worktree", "add", "-q", "--detach", str(linked), "main")
+		self.addCleanup(self.rig.git, "worktree", "remove", "--force", str(linked))
+		(linked / "factory").mkdir(exist_ok=True)
+		self.assertEqual(combination.folders_dir(self.rig.ctx), combination.folders_dir(context.place(linked / "factory")))
+
+	def test_the_sweep_leaves_every_folder_alone_that_ship_did_not_make(self):
+		ships = combination.folders_dir(self.rig.ctx)
+		others = [ships.parent / ".targets" / "builder", ships.parent / "bot-builder-opus-20260101T000000", ships / "7-my-work", ships / "notes"]
+		for other in others:
+			other.mkdir(parents=True)
+			self.addCleanup(shutil.rmtree, other)
+		(ships / "7-20260101T000000000000").mkdir()
+		self.first()
+		self.assertEqual("PR=7 MERGED", self.only())
+		self.assertEqual(["7-my-work", "notes"], sorted(f.name for f in self.folders()))
+		self.assertTrue(all(other.is_dir() for other in others))
+
+	def test_a_folder_that_cannot_be_made_is_not_the_PRs_fault(self):
+		self.first()
+		self.second()  # needs a gate once PR 7 is in main
+		ships = combination.folders_dir(self.rig.ctx)
+		shutil.rmtree(ships, ignore_errors=True)
+		ships.parent.mkdir(exist_ok=True)
+		ships.write_text("in the way")
+		self.addCleanup(ships.unlink)
+		merged, waiting = self.ship(code=1)
+		self.assertEqual("PR=7 MERGED", merged)
+		self.assertRegex(waiting, "^PR=8 WAITING not tested: could not make ")
+		self.stays_approved(8)
+
+
 class RequiredCheckTest(NewestMainCase):
 	def setUp(self):
 		super().setUp()
@@ -365,7 +476,7 @@ class RequiredCheckTest(NewestMainCase):
 		self.assertEqual("PR=7 BLOCKED required check failed", self.only())
 		self.assertIn("`verify`", self.last_comment())
 		self.assertEqual([("pr#7", "blocked:check-failed")], self.results())
-		self.assertEqual({"factory:needs-human"}, self.labels())
+		self.stays_approved()
 
 	def test_a_check_that_hangs_for_a_whole_run_blocks_the_PR(self):
 		self.first()

@@ -16,6 +16,7 @@ that message cannot be sent, and of a gate or check that hangs for a whole run, 
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import time
@@ -45,6 +46,7 @@ RETRIED = {  # the blocks the Medic can solve, by their run-log result, in words
 WAIT = 15            # seconds between two looks at a change that waits for the forge
 REFUSED_FOR = 600    # seconds the forge may refuse the same merge before it counts as blocked
 MARGIN = 120         # seconds ship stops before its supervisor would kill it, which counts as a failure
+SECRET = "the secret scan stopped it"
 NO_STOP_TIME = 3600  # seconds a run may take when nothing says when it is stopped
 TOO_SLOW = "Either something hangs, or the time limit of `shipper` in FACTORY_LEASE_TTL (factory/config.sh) is too short for this project"
 
@@ -183,6 +185,13 @@ class Seen:
 	comments: list[Comment]
 	main: str  # the base's newest commit
 
+	def mark(self, about: str) -> str:
+		"""What tells ship's comment `about` this HEAD and base from the one about another. A hash: the comment on a secret names no commit."""
+		return f"<!-- {hashlib.sha256(f'{self.change.head_sha} {self.main} {about}'.encode()).hexdigest()[:16]} -->"
+
+	def said(self, about: str) -> bool:
+		return any(c.trusted and self.mark(about) in c.body for c in self.comments)
+
 
 @dataclass(frozen=True)
 class Wait:
@@ -320,7 +329,7 @@ class Ship:
 		required = self.forge.required_checks(id, sha, self.base)
 		failed = [_code(n) for n, s in required.items() if s == CheckState.FAILURE]
 		if failed:
-			self.forge.comment(id, f"not merged: the required check {', '.join(failed)} failed on {_twelve(sha)}.")
+			self._say_once(seen, "check", f"not merged: the required check {', '.join(failed)} failed on {_twelve(sha)}.")
 			return self._try_later(seen, "blocked:check-failed", "required check failed", f"{', '.join(failed)} failed")
 		running = [_code(n) for n, s in required.items() if s != CheckState.SUCCESS]
 		return Wait(seen, f"waited for the required check {', '.join(running)}") if running else None
@@ -343,6 +352,8 @@ class Ship:
 		"""Run the gate on the commit, in a folder of its own. None: look at the change again, whatever the gate said."""
 		ctx, seen, change = self.ctx, step.seen, step.seen.change
 		id, head = change.id, change.head_sha
+		if seen.said(SECRET):  # nothing was pushed then, so only this comment tells that the same commits were already scanned
+			return self._gate_failed(seen, SECRET)
 		if self.in_chat:
 			return self._not_in_a_chat(id, "the gate has to run on it")
 		self._end_gate()  # an earlier one of this change counts for what still fits
@@ -367,7 +378,7 @@ class Ship:
 		if done.result == "stopped":
 			return self._waiting(id, "this run's time was up before its gate finished")
 		if done.result == "fail:secret" and not all(_before_clean_merge(ctx, c) for c in done.commits):
-			return self._gate_failed(seen, "the secret scan stopped it")
+			return self._gate_failed(seen, SECRET)
 		if done.result == "fail:secret":
 			raise combination.Trouble(f"the secret scan found something that is already on {self.base}; see {done.log.name}")
 		raise combination.Trouble(f"the gate ended with {done.result}; see {done.log.name}")
@@ -378,8 +389,13 @@ class Ship:
 			self._gate_began = None
 
 	def _gate_failed(self, seen: Seen, why: str) -> str:
-		self.forge.comment(seen.change.id, f"not merged: the gate failed on this PR together with the newest `{self.base}`: {why}.")
+		self._say_once(seen, SECRET if why == SECRET else "gate", f"not merged: the gate failed on this PR together with the newest `{self.base}`: {why}.")
 		return self._try_later(seen, "blocked:gate-not-green", "gate", why)
+
+	def _say_once(self, seen: Seen, about: str, text: str) -> None:
+		"""Comment, unless ship did so `about` the same HEAD and base: a blocked PR comes by at every run."""
+		if not seen.said(about):
+			self.forge.comment(seen.change.id, f"{text}\n\n{seen.mark(about)}")
 
 	def _try_later(self, seen: Seen, result: str, said: str, why: str) -> str:
 		"""A block the Medic can solve: the change stays at `approved` until the MAX_TRIES-th in a row."""
