@@ -30,11 +30,9 @@ def newest_base(ctx: Context) -> str:
 	"""The base's newest commit on origin, fetched now. Raises Unverified: an old one would wrongly answer "up to date"."""
 	base = ctx.cfg.get("FACTORY_BASE")
 	try:
-		newest = host.fetch_base(ctx.repo_root, base)
-		host.git(ctx.repo_root, "update-ref", f"refs/remotes/origin/{base}", newest, check=True)  # what `ship.carried` compares with
+		return host.fetch_base(ctx.repo_root, base)
 	except host.GitError as e:
 		raise Unverified(f"could not fetch {base} from origin: {e}") from e
-	return newest
 
 
 def holds(ctx: Context, head: str, main: str) -> bool:

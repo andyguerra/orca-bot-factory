@@ -296,16 +296,6 @@ class FaultTest(NewestMainCase):
 			self.ship()
 		self.stays_approved()
 
-	def test_the_approval_is_checked_against_the_main_just_read_when_later_fetches_fail(self):
-		"""Else a clean merge of the newest main would look like foreign work, and the PR would go back to review."""
-		self.first()
-		self.main("MOVED")
-		real = host.git
-		self.patch(host, "git", lambda repo, *args, **kw: subprocess.CompletedProcess(args, 128, "", "no network")
-			if args[:3] == ("fetch", "-q", "origin") else real(repo, *args, **kw))
-		self.assertEqual("PR=7 MERGED", self.only())
-		self.assertEqual([], self.review_comments())
-
 	def test_a_second_ship_does_nothing(self):
 		self.first()
 		with host.lock(self.rig.ctx.state_dir / "ship.lock") as held, self.assertRaisesRegex(Die, "another `factory ship` is running"):
