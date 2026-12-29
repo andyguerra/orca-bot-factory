@@ -7,6 +7,7 @@ behind a label change. A stage is the label `factory:<stage>` for a stage of FAC
 from __future__ import annotations
 
 import functools
+import http.client
 import json
 import os
 import re
@@ -84,9 +85,11 @@ class Client:
 
 	def __init__(self, token: Callable[[], str] = default_token, transport: Transport = urllib_transport, api: str = API):
 		self._token, self._transport, self.api = token, transport, api
+		self.last_request = ""
 
 	def call(self, method: str, path: str, body: Any = None) -> Response:
 		"""One request; any HTTP status comes back as a Response. A missing token or a dead network raises ApiError."""
+		self.last_request = f"{method} {path}"
 		url = path if path.startswith("http") else f"{self.api}/{path}"
 		headers = {"Authorization": f"Bearer {self._token()}", "Accept": "application/vnd.github+json",
 			"X-GitHub-Api-Version": "2022-11-28", "User-Agent": "orca-bot-factory"}
@@ -123,6 +126,17 @@ class Client:
 	def all(self, path: str) -> list:
 		return [x for page in self.pages(path) for x in page]
 
+	@functools.cached_property
+	def login(self) -> str:
+		"""The account the token belongs to, asked once; a failure is not kept, so the next read asks again."""
+		try:
+			login = self.json("GET", "user").get("login")
+		except ApiError as e:
+			raise ApiError(f"could not read the account the factory runs as: {e}", e.status) from e
+		if not login:
+			raise ApiError("could not read the account the factory runs as: GET user names no login")
+		return login
+
 
 def _reason(r: Response) -> str:
 	try:
@@ -131,20 +145,27 @@ def _reason(r: Response) -> str:
 		return ""
 
 
-def _guard(raises: type[Exception]):
+# What an answer that is cut off, is not JSON or lacks a field raises while it is read.
+_NOT_UNDERSTOOD = (http.client.HTTPException, ValueError, LookupError, TypeError, AttributeError)
+
+
+def _guard(raises: type[Exception], unclear: tuple[type[Exception], ...] = ()):
 	def deco(fn):
 		@functools.wraps(fn)
-		def inner(*a, **kw):
+		def inner(self, *a, **kw):
 			try:
-				return fn(*a, **kw)
+				return fn(self, *a, **kw)
 			except ApiError as e:
 				raise raises(str(e)) from e
+			except unclear as e:
+				raise raises(f"{self.c.last_request}: could not understand the answer: {type(e).__name__}: {' '.join(str(e).split())}") from e
 		return inner
 	return deco
 
 
-reads = _guard(Unverified)  # an adapter method that reads: whatever the API fails at, the answer is unknown
+reads = _guard(Unverified, _NOT_UNDERSTOOD)  # an adapter method that reads: whatever the API fails at, the answer is unknown
 writes = _guard(Refused)    # one that changes something: whatever it fails at, assume nothing changed
+merges = _guard(Unverified)  # a write that may have happened when it fails; an answer it can't understand is left alone, as in `writes`
 
 
 @dataclass(frozen=True)
@@ -184,6 +205,11 @@ class Settings:
 
 def _label(name: str) -> str:
 	return urllib.parse.quote(name, safe="")
+
+
+def _author(row: dict) -> str:
+	"""The login an issue, a pull request or a comment names, "" for none: GitHub's schema lets `user` be null."""
+	return (row["user"] or {}).get("login", "")
 
 
 class _Repo:
@@ -243,8 +269,10 @@ class _Repo:
 	@reads
 	def comments(self, id, since: str | None = None) -> list[Comment]:
 		q = f"?per_page=100" + (f"&since={urllib.parse.quote(since)}" if since else "")
-		return [Comment(c["user"]["login"], c["body"] or "", c["created_at"], c["html_url"])
-			for c in self.c.all(f"{self.base}/issues/{id}/comments{q}")]
+		trusted = {self.c.login.lower(), self.s.owner.lower()}
+		rows = self.c.all(f"{self.base}/issues/{id}/comments{q}")
+		authors = [_author(c) for c in rows]
+		return [Comment(who, c["body"] or "", c["created_at"], c["html_url"], bool(who) and who.lower() in trusted) for who, c in zip(authors, rows)]
 
 
 class GitHubTracker(_Repo):
@@ -252,8 +280,9 @@ class GitHubTracker(_Repo):
 
 	def _item(self, i: dict) -> Item:
 		stages, flags = self._split(i)
+		who = _author(i)
 		return Item(ItemId(str(i["number"])), i["title"], i.get("body") or "", stages, flags,
-			i["user"]["login"].lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
+			bool(who) and who.lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
 			min((PRIORITY_LABELS[f.lower()] for f in flags if f.lower() in PRIORITY_LABELS), default=Priority.NORMAL))
 
 	@reads
@@ -443,7 +472,7 @@ class GitHubForge(_Repo):
 			return CheckState.NONE
 		return _STATUS.get(max(mine, key=lambda s: (s["created_at"], s["id"]))["state"], CheckState.NONE)
 
-	@reads
+	@merges
 	def merge(self, id, expected_sha: str) -> MergeResult:
 		"""Squash-merge only `expected_sha`: GitHub answers 409 when the head moved and 405 when it cannot merge it. Then delete the branch."""
 		pr = self.c.json("GET", f"{self.base}/pulls/{id}")

@@ -11,10 +11,10 @@ import unittest
 from unittest import mock
 
 from factory import notify, owed, stage
-from factory.errors import Usage
+from factory.errors import Die, Usage
 from factory.ports import Unverified
-from fakegithub import Rig
-from line import has_medic, ship
+from fakegithub import Rig, cut_off, no_user, not_json
+from line import COMMANDS, has_medic, ship
 from test_needs_you import FakeItems
 
 REAL_NEEDS_HUMAN = notify.needs_human  # taken before a Rig replaces it with its recorder
@@ -261,6 +261,38 @@ class DecidingStationTest(ShipCase):
 		self.assertEqual("PR=7 MERGED", self.only())
 
 
+class WhoseVerdictTest(ShipCase):
+	"""The verdicts of the factory's account and of the owner decide (GHSA-fgpg-4wf3-gv5w)."""
+
+	def test_a_new_HEAD_needs_a_pass_from_the_factory_or_the_owner(self):
+		self.pr(B, comments=passed(A))
+		for c in passed(B):
+			self.gh.add_comment(7, c, author="visitor")
+		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
+		self.assertFalse(self.merged())
+
+	def test_the_factorys_pass_on_HEAD_merges_whatever_others_comment(self):
+		self.pr(A, comments=passed(A))
+		for c in passed(B):
+			self.gh.add_comment(7, c, author="visitor")
+		self.assertEqual("PR=7 MERGED", self.only())
+
+	def test_the_owners_pass_merges_in_any_letter_case_of_the_login(self):
+		self.pr(A)
+		for c in passed(A):
+			self.gh.add_comment(7, c, author="Acme")
+		self.assertEqual("PR=7 MERGED", self.only())
+
+	def test_with_the_factorys_account_unreadable_nothing_merges_or_moves(self):
+		self.pr(A, comments=passed(A))
+		self.gh.fail("GET", "/user")
+		with self.assertRaisesRegex(Unverified, "account the factory runs as"):
+			self.ship()
+		self.assertFalse(self.merged())
+		self.assertEqual({"factory:approved"}, self.labels())
+		self.assertEqual(passed(A), self.gh.comments(7))
+
+
 class GateAndMergeTest(ShipCase):
 	def test_a_PR_without_a_green_gate_on_its_HEAD_goes_to_needs_human(self):
 		self.pr(A, comments=[*passed(A)], gate=False)
@@ -344,6 +376,32 @@ class GateAndMergeTest(ShipCase):
 	def test_arguments_are_a_usage_error(self):
 		with self.assertRaises(Usage):
 			ship.run(self.rig.ctx, self.rig.tracker, self.rig.forge, ["7"])
+
+	def test_issues_that_cannot_be_understood_stop_no_merge_and_leave_one_line_in_the_run_log(self):
+		for how in (not_json, no_user, cut_off):
+			with self.subTest(how=how.__name__):
+				self.rig.reset()
+				self.gh = self.rig.gh
+				self.gh.add_issue(number=3, labels=["factory:approved"])
+				self.gh.add_issue(number=4, labels=["factory:approved", "priority:high"])
+				self.pr(A, comments=passed(A))
+				self.pr(B, comments=passed(B), number=8, branch="factory/4-work", body=NAMED.replace("3", "4"))
+				self.gh.spoil("GET", "issues", how)
+				self.assertEqual(["PR=7 MERGED", "PR=8 MERGED"], self.ship())
+				self.assertEqual([("-", "priority-error"), ("pr#7", "merged"), ("pr#8", "merged")], self.results())
+				self.assertIn("GET repos/acme/app/issues?", self.rig.runs()[0]["note"])
+
+	def test_a_list_of_pull_requests_that_cannot_be_understood_ends_with_a_one_line_reason(self):
+		self.pr(A, comments=passed(A))
+		for how in (not_json, cut_off):
+			with self.subTest(how=how.__name__):
+				self.gh.spoil("GET", "pulls", how)
+				with (mock.patch("line.context.load", return_value=self.rig.ctx),
+						mock.patch("line.trackers.load", return_value=(self.rig.tracker, self.rig.forge)),
+						self.assertRaises(Die) as got):
+					COMMANDS["ship"]([])
+				self.assertRegex(str(got.exception), r"\AGET repos/acme/app/pulls\?.*\Z")
+				self.assertFalse(self.merged())
 
 
 class ItemMarkTest(ShipCase):

@@ -27,7 +27,7 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 		return 1
 	if lanes.review_full(ctx, forge) is not None:  # after the recovery, which must not wait for the queue to drain
 		return 1
-	for item in lanes.ready(tracker, lane):
+	for item in lanes.ready(ctx, tracker, lane):
 		try:
 			waits = tracker.open_dependencies(item.id)
 		except Unverified as e:  # this issue waits for a later run
