@@ -10,7 +10,7 @@ if the HEAD moves midway, nothing merges.
 Each look at a change (`Ship._look`) reads everything again and leads to one step. All the next run needs is on the forge, so a run
 that was killed, a base that moved during the gate and a fresh start are one path.
 
-A merge the Medic can unblock (a conflict, a gate that is not green) stays at `approved`: its run-log line wakes the Medic and
+A merge the Medic can unblock (a conflict, a gate or required check that failed) stays at `approved`: its run-log line wakes the Medic and
 the next run tries again. The MAX_TRIES-th block in a row goes to the Navigator's bot (#353); the owner is alerted only when
 that message cannot be sent, and of a gate or check that hangs for a whole run, which would hold up the changes behind it.
 """
