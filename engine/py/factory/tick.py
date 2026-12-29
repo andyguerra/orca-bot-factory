@@ -16,7 +16,6 @@ FACTORY_STATIONS=<table>, ORCA=<orca command>, SLOT=<slot.sh>, TICK_BUDGET=<seco
 from __future__ import annotations
 
 import contextlib
-import fnmatch
 import io
 import os
 import time
@@ -170,14 +169,6 @@ class Tick:
 		self.table = {st.key: st for st in table}
 		return stations.slots(table, self.now, self.tz())
 
-	def ttl_minutes(self, section: str) -> int:
-		"""The first matching "<glob>=<minutes>" of the setting FACTORY_LEASE_TTL, else 60."""
-		for p in self.ctx.cfg.get("FACTORY_LEASE_TTL").split():
-			pat, _, minutes = p.partition("=")
-			if fnmatch.fnmatchcase(section, pat):
-				return int(minutes)
-		return 60
-
 	# --- entry points ---
 	def run(self, seed: bool = False) -> int:
 		"""One tick, alone: 1 normal, 0 alarm. If another tick holds the lock, stop quietly with 1 (--seed waits up to 30 s)."""
@@ -330,7 +321,7 @@ class Tick:
 					self.log(key, "failed", "the run stopped before it finished (killed, or the computer restarted)")
 				continue
 			st = self.table.get(key)
-			ttl = self.ttl_minutes(st.section if st else "")
+			ttl = lease.ttl_minutes(self.ctx.cfg, st.section if st else "")
 			ran = self.now - max(at, self.back)
 			why, note = "", ""
 			if ran > ttl * 60:
@@ -405,7 +396,7 @@ class Tick:
 		self.put(f"{st.key}.slot", s)
 		self.log(st.key, "dispatched", f"script {st.task}")
 		try:
-			self.d.start_script(tok, self.ttl_minutes(st.section), st.task.split() or ["-"])
+			self.d.start_script(tok, lease.ttl_minutes(self.ctx.cfg, st.section), st.task.split() or ["-"])
 		except OSError as e:
 			lease.done(self.ctx.state_dir, tok)
 			self.log(st.key, "failed", f"could not start factory {st.task}: {e}")

@@ -36,6 +36,12 @@ also claims the issue (`building`), and that claim outlives the lease until reco
 12. A review run whose station another run holds writes nothing (#229).
 13. A builder opens its pull request only while the claim is still its own.
 
+**Sending a review's job to be joined**
+
+14. The scheduler may move a pull request that conflicts with `main` out of the review queue, back to its builder. It never moves one that
+    a review run picked and has not finished, up to the time limit. The free lease is not proof enough: a run can be alive without it. So
+    the run writes a `picked` line first, and picking and moving hold one lock (#366).
+
 ## What they promise
 
 Whatever goes wrong:
@@ -46,6 +52,8 @@ Whatever goes wrong:
 As long as none of the three cases below happens:
 - Two runs never work on the same job.
 - A live run never loses its job.
+
+Except in case (b), no job is sent to be joined while a run works on it.
 
 A job gets one result per round, unless a run dies or loses its job in the seconds between its check and the new stage.
 
@@ -66,12 +74,14 @@ One result cannot be promised in full either, because the comment and the new st
 
 ## Which rule is needed for what
 
-Each rule has a setting in which it is left out and a promise breaks (`check.py`). Three things stand out:
+Each rule has a setting in which it is left out and a promise breaks (`check.py`). Four things stand out:
 
 - Rules 3, 5 and 7 protect a review station. A build station needs them only if recovery does not ask Orca (rule 10).
 - Rule 2 is needed only with rule 3. Without it, a run that starts faster than its lease is written finds none and stops, and
   the station waits until the lease is given up.
 - Rule 10 needs its limit. Without the limit, a hanging builder keeps its issue for ever.
+- Rule 14 needs only rule 6 beside it. Past the limit a live run can lose its pull request; rule 11 and the check of the stage then
+  keep that run from writing.
 
 Two review stations that share one queue would take the same pull request, because a review has no claim of its own. That does not
 matter today, with one station for each stage. It does as soon as a stage gets several runs at once (#231, #245).
@@ -88,6 +98,7 @@ matter today, with one station for each stage. It does as soon as a stage gets s
 - **The pause** is only this: a tick that reads it does nothing. A tick that began before the pause may still start runs.
 - **Recovery** goes by the claim's age alone. The code also counts the builder's commits, changed files and run-log lines as signs of life, so
   there a builder loses its issue only after 45 minutes without any of them.
+- **A join** is one step: the job is back at once as its next round, and each job is joined once at most.
 - **Left out:** the labels and stages of issues and pull requests, except "sent back"; GitHub refusing or being late; the limit on
   runs of the whole PC; the mouse lock; file errors on Windows (#212); `factory cleanup`; runs started by hand; stations that run
   a command without a model (ship, digest); several projects.

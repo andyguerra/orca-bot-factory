@@ -31,6 +31,11 @@ builder-opus|wip-full|-|build skipped -
 builder-opus|ws-warning|-|build info -
 builder-opus|review-full|-|build skipped -
 reviewer|priority-error|-|review failed -
+reviewer|join-unknown|pr#1|review failed review
+reviewer|joins-wait|-|review skipped -
+review|picked|pr#1|review info review
+stage|rework:join|pr#1|board moved build
+builder-opus|stuck:navigator|pr#1|build needs-human human
 gate|fail:verify|0123456789abcdef0123456789abcdef01234567|gate failed -
 review|changes|pr#1|review changes build
 review|pass|pr#1|review pass qa
