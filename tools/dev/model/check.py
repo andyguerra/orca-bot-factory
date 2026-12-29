@@ -27,7 +27,7 @@ import setup_tlc
 MODEL = HERE / "Jobs.tla"
 SHARED = {"pause", "stale-run-stops", "return-resets-ages", "question-is-alive", "limit-from-start", "lease-before-run", "lease-one-step"}
 # The rules to build towards. Which of them main has is written only at the top of Jobs.tla: no setting depends on it.
-RULES = {"review": SHARED | {"same-commit", "loser-writes-nothing"},
+RULES = {"review": SHARED | {"same-commit", "loser-writes-nothing", "join-skips-picked"},
 	"build": SHARED | {"recover-sent-back", "recovery-asks-orca", "recovery-limit", "claim-line-first", "builder-checks-claim"}}
 LOSES_LIVE = {"slow-wake", "late", "limited"}  # (a), (b) and (c): what takes a live run's job away
 CALM = {"lost", "no-answer", "skip", "kill", "die", "hang", "sleep", "cut"}
@@ -102,6 +102,15 @@ def settings() -> list[Setting]:
 				add(f"without-{rule}", kind, new - {rule}, {"die", "hang"}, promise, fails=True, one_round=True)
 			else:
 				add(f"without-{rule}", kind, new - {rule}, ALL if rule in FROM_ALL else CALM, promise, fails=True)
+
+	# A review's job may be sent to be joined (#366). The note that a run picked it protects it without the other fixes too, but
+	# only up to the time limit.
+	new, before = RULES["review"], BEFORE_FIXES["review"] | {"return-resets-ages"}
+	add("new-join", "review", new, ALL - {"late"}, "NoJobMovedUnderReview")
+	add("without-join-skips-picked", "review", new - {"join-skips-picked"}, ALL - {"late"}, "NoJobMovedUnderReview", fails=True)
+	add("new-join-late", "review", new, {"late"}, "NoJobMovedUnderReview", fails=True, step="SendsToJoin")
+	add("before-join", "review", before | {"join-skips-picked"}, ALL - {"late"}, "NoJobMovedUnderReview")
+	add("before-join-unprotected", "review", before, set(), "NoJobMovedUnderReview", fails=True, step="SendsToJoin")
 
 	# A build station's claim outlives its lease, so with recovery asking Orca it is safe from (c) too, and it needs these
 	# rules only where recovery does not ask.

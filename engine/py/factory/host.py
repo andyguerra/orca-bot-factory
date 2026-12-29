@@ -23,6 +23,10 @@ class GitError(RuntimeError):
 	pass
 
 
+class GitTimeout(GitError):
+	pass
+
+
 def native_path(p: str) -> str:
 	"""On Windows, turn a Git Bash path (/d/repo, /cygdrive/d/repo) into D:/repo. Elsewhere, return it unchanged."""
 	if not WINDOWS:
@@ -113,7 +117,7 @@ def _run_for(cmd: list[str], seconds: float, env: dict[str, str] | None) -> subp
 def git(repo: str | Path, *args: str, check: bool = False, env: dict[str, str] | None = None, limit: float | None = None) -> subprocess.CompletedProcess:
 	"""Run `git -C <repo> <args>` and capture its output as text. A failure raises GitError, with git's own message, only
 	when `check` is set; otherwise the caller reads returncode. With `limit`, a git still running after that many seconds is
-	killed, which raises GitError in any case, and stdout holds what it wrote to stderr too."""
+	killed, which raises GitTimeout in any case, and stdout holds what it wrote to stderr too."""
 	cmd = ["git", "-C", str(repo), *args]
 	if limit is None:
 		r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
@@ -121,7 +125,7 @@ def git(repo: str | Path, *args: str, check: bool = False, env: dict[str, str] |
 		try:
 			r = _run_for(cmd, limit, env)
 		except subprocess.TimeoutExpired:
-			raise GitError(f"git {args[0]} did not finish in time in {repo}") from None
+			raise GitTimeout(f"git {args[0]} did not finish in time in {repo}") from None
 	if check and r.returncode != 0:
 		raise GitError(f"git {args[0]} failed in {repo}: {(r.stderr or r.stdout).strip()}")
 	return r
@@ -131,17 +135,33 @@ def git(repo: str | Path, *args: str, check: bool = False, env: dict[str, str] |
 NO_ANSWER = ("unable to access", "Could not read from remote repository", "unable to connect")
 
 
-def fetch_base(repo: str | Path, base: str, limit: float | None = None) -> str:
+def fetch_within(timeout: float, repo: str | Path, *args: str) -> None:
+	"""`git fetch -q --no-tags <args>`. Raises GitError with git's message, or GitTimeout after `timeout` seconds. No pipes: on
+	Windows a timed-out run() waits for git-remote-https to let go of them, past the timeout (#88)."""
+	with tempfile.TemporaryFile() as err:
+		try:
+			r = subprocess.run(["git", "-C", str(repo), "fetch", "-q", "--no-tags", *args], stdout=subprocess.DEVNULL, stderr=err,
+				timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+		except subprocess.TimeoutExpired:
+			raise GitTimeout(f"git fetch took over {timeout} seconds in {repo}") from None
+		if r.returncode != 0:
+			err.seek(0)
+			raise GitError(f"git fetch failed in {repo}: {err.read().decode('utf-8', 'replace').strip()}")
+
+
+def fetch_base(repo: str | Path, base: str, timeout: float | None = None) -> str:
 	"""Fetch the branch `base` from origin and return the commit this fetch brought back. The fetch writes it to a ref of its own:
 	it need not write origin/<base>, and another fetch in the worktree rewrites FETCH_HEAD. Git refuses a fetch while another one
 	moves the same ref: with four at once 18 of 24 failed, none with up to three more tries (#159). An address that does not
-	answer gets one try. Raises GitError when the last try fails, or after `limit` seconds in all."""
-	deadline = None if limit is None else time.monotonic() + limit
+	answer gets one try. Raises GitError when the last try fails, and GitTimeout after `timeout` seconds in all."""
+	deadline = None if timeout is None else time.monotonic() + timeout
+	env = {**os.environ, "LC_ALL": "C"} | ({} if timeout is None else {"GIT_TERMINAL_PROMPT": "0"})
 	own = f"refs/factory/fetched/{uuid.uuid4().hex}"
+	ref = f"refs/heads/{base}:{own}"
 	try:
 		for pause in (0.2, 0.4, 0.8, None):
 			try:
-				git(repo, "fetch", "-q", "--no-tags", "origin", f"refs/heads/{base}:{own}", check=True, env={**os.environ, "LC_ALL": "C"},
+				git(repo, "fetch", "-q", "--no-tags", "origin", ref, check=True, env=env,
 					limit=None if deadline is None else deadline - time.monotonic())
 				break
 			except GitError as e:

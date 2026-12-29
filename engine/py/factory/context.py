@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, host
+from . import config, host, stations
 
 FETCH_LIMIT = 120  # seconds a command that judges a pull request waits for the main branch
 
@@ -22,9 +22,8 @@ class Place:
 	@property
 	def run_name(self) -> str:
 		"""The bot run this command belongs to: its workspace's name (bot-<station>-<time>); "" outside a run's workspace."""
-		from .workspace import station_of  # here, not at the top: workspace.py imports this module
 		name = self.repo_root.name
-		return name if station_of(name) else ""
+		return name if stations.station_of(name) else ""
 
 	@property
 	def runs(self) -> Path:

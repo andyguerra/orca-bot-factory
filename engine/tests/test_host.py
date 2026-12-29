@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import socket
+import subprocess
 import tempfile
 import time
 import unittest
@@ -174,6 +175,18 @@ class ReadBaseTest(unittest.TestCase):
 		blob.unlink()
 		with self.assertRaisesRegex(host.GitError, "could not read lost.txt"):
 			host.read_files(self.repo.root, "HEAD", "lost.txt")
+
+
+class FetchTimeoutTest(unittest.TestCase):
+	def test_a_server_that_never_answers_is_given_up_at_the_timeout(self):
+		"""Over http, git leaves the talking to a second program, which outlives it (#88)."""
+		with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, socket.create_server(("127.0.0.1", 0)) as silent:
+			subprocess.run(["git", "init", "-q", tmp], check=True)
+			subprocess.run(["git", "-C", tmp, "remote", "add", "origin", f"http://127.0.0.1:{silent.getsockname()[1]}/x.git"], check=True)
+			begin = time.monotonic()
+			with self.assertRaises(host.GitTimeout):
+				host.fetch_base(tmp, "main", timeout=1)
+			self.assertLess(time.monotonic() - begin, 10)
 
 
 if __name__ == "__main__":
