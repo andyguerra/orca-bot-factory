@@ -20,11 +20,10 @@ from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from .config import Config
 from .errors import Die
-from .ports import (CheckState, ChangeId, Change, Comment, ITEM_MARK, Item, ItemId, MergeResult, Refused, Unverified,
-	Priority, dependencies_in, item_in, queue_key)
+from .ports import (ITEM_MARK, STAGE_PREFIX, CheckState, ChangeId, Change, Comment, Item, ItemId, MergeResult,
+	Refused, Unverified, Priority, dependencies_in, item_in, queue_key)
 
 API = "https://api.github.com"
-STAGE_PREFIX = "factory:"
 PRIORITY_LABELS = {"priority:high": Priority.HIGH, "priority:low": Priority.LOW}  # no label: NORMAL; both: the higher; any case
 
 Transport = Callable[[str, str, Mapping[str, str], "bytes | None"], "tuple[int, Mapping[str, str], bytes]"]

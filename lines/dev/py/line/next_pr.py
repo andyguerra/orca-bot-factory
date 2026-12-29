@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sys
 
-from factory import host, runlog, workspace
+from factory import host, runlog, stations
 from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import Change, Forge, Priority, Tracker, Unverified, branch_item, change_queue_key
@@ -91,7 +91,7 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	size = args[1] if len(args) > 1 else ""
 	if size not in ("", "S", "M"):
 		raise Die("size must be S or M")
-	in_run = workspace.station_of(ctx.repo_root.name) == _STATION.get(args[0])  # any other run only looks at the queue
+	in_run = stations.station_of(ctx.repo_root.name) == _STATION.get(args[0])  # any other run only looks at the queue
 	found = _pick_in_run(ctx, tracker, forge, size) if in_run and args[0] == "review" else pick(ctx, tracker, forge, args[0], size)
 	if found is None:
 		return 1
