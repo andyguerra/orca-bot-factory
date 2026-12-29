@@ -6,6 +6,12 @@ UTC time beside it. Read a log by hand only for what it does not show. `<state>`
 
 The empty `runs.jsonl.lock`, `errors.log.lock` and `error.log.lock` beside three of these logs are what writers lock while they append (#19).
 The empty `<state>/gate-<workspace>.lock` is what a gate holds while it runs there; its modified time is when the last gate started (#196).
+`<state>/ship.lock` is what `factory ship` holds while it runs, and `<repo>-wt/factory-ship/<pr>-<time>/`, beside the main checkout, the folder its gate runs in, removed after the gate or by the next ship (#243).
+
+Ship's results in the run log (station `shipper`): `merged`, `carried`, `waiting` (the PR stays at `approved`, the note says why) and
+`blocked:<why>`. Those of the test with the newest `main`: `blocked:merge` (a conflict, or GitHub refused for 10 minutes), `blocked:gate-not-green`,
+`blocked:gate-timeout`, `blocked:check-failed` and `blocked:check-stuck` (a check that GitHub requires). After `merge`, `gate-not-green` and `check-failed`
+the PR stays at `approved` and the note says why; the 6th in a row is `stuck:navigator` (`stuck` when that bot could not be told).
 
 | What | Where | Clock |
 |---|---|---|
@@ -13,7 +19,7 @@ The empty `<state>/gate-<workspace>.lock` is what a gate holds while it runs the
 | Errors the Medic reads | `<state>/logs/errors.log` | UTC, `2026-12-14T15:09:31Z` at the line's start |
 | Gate output | `<state>/logs/gate-<sha12>.log`, and `gate-<sha12>-2.log` and so on for more runs on the commit; a failure is also kept as `<that name>-fail-<time>.log` | UTC in the failure file's name, `20261214T142419Z` |
 | Scheduler (Nhịp) | `<state>/nhip/last` and `<station>.slot`: epoch seconds; `<station>.lease`: JSON, its fields in `engine/py/factory/lease.py`; `chats.jsonl`: the lease each chat's run started with, one JSON line per start; `error.log`: tick errors | UTC: epoch, `2026-12-14T15:09:31Z` in `error.log` |
-| What a script station's command printed (ship, digest: no chat, no model) | `<state>/nhip/<station>.log`, every run appended after a `--- <time> factory <command>` line; a failure is also a `failed` line of station `nhip` in the run log | UTC, `2026-12-24T12:25:00Z` on that line |
+| What a script station's command printed (ship, digest: no chat, no model) | `<state>/nhip/<station>.log`, every run appended after a `--- <time> factory <command>` line; a failure is also a `failed` line of station `nhip` in the run log. Ship prints one `PR=<n>` line per PR (`MERGED`, `BLOCKED`, `WAITING` or `LEFT`, with why), the `GATE=` lines of each gate it ran, and last a `ship:` line for what was not a PR's fault | UTC, `2026-12-24T12:25:00Z` on that line |
 | Needs you flags no bot's chat has raised yet | `<state>/owed-flags/*.json` (`engine/py/factory/owed.py`) | epoch seconds (UTC) |
 | Issue and PR labels, comments, checks | GitHub (`gh issue view -R <repo>`, `gh pr view`) | UTC |
 | A run's Orca chat (ship and digest have none) | `orca agent show orca_session_id:<id> --json` (state, title, last reply, `updatedAt`), `orca agent read <id>` | epoch milliseconds (UTC) |
