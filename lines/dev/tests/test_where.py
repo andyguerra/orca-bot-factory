@@ -6,7 +6,7 @@ import io
 import os
 import subprocess
 import unittest
-from datetime import timezone
+from datetime import datetime, timezone
 from unittest import mock
 
 from factory import runlog
@@ -53,12 +53,12 @@ class WhereTest(unittest.TestCase):
 			repo.git("push", "-q", "origin", f"factory/{n}-work", cwd=path)
 		return repo.git("rev-parse", "HEAD", cwd=path).strip()
 
-	def log(self, station: str, ref: str, result: str, session: str | None = SESSION):
+	def log(self, station: str, ref: str, result: str, session: str | None = SESSION, now: datetime | None = None):
 		env = {"ORCA_AGENT_SESSION_ID": session} if session else {}
 		with mock.patch.dict(os.environ, env):
 			if not session:
 				os.environ.pop("ORCA_AGENT_SESSION_ID", None)
-			runlog.append(self.rig.ctx, station, ref, result)
+			runlog.append(self.rig.ctx, station, ref, result, now=now)
 
 	def where(self, n: int, orca=None) -> dict[str, list[str]]:
 		out = io.StringIO()
@@ -181,6 +181,50 @@ class WhereTest(unittest.TestCase):
 		got = self.where(64)
 		self.assertEqual(["unknown (no claim of issue#64 in the run log; a claim on its PR is unknown: the change could not be read)"], got["claimed"])
 		self.assertEqual(["unknown (chats logged on the item's PR: the change could not be read)"], got["chat"])
+
+	def test_a_claim_the_factory_recovered_says_what_became_of_it(self):
+		"""#263: the stage says ready while the claim names a builder; the row itself says why."""
+		for n, result, became in ((66, "recovered", "released by the recovery"), (67, "recovered-pr", "the factory finished that run")):
+			with self.subTest(result):
+				self.gh.add_issue("Fix it", labels=["factory:ready", "builder:opus"], number=n)
+				self.log("builder-opus", f"issue#{n}", "claimed", now=datetime(2026, 12, 1, 8, tzinfo=timezone.utc))
+				self.log("builder-opus", f"issue#{n}", result, now=datetime(2026, 12, 1, 9, tzinfo=timezone.utc))
+				self.assertEqual(["builder-opus at 2026-12-01 08:00:00 +0000 (2026-12-01T08:00:00Z) (claimed) · workspace not logged"
+					f" · {became} at 2026-12-01 09:00:00 +0000 (2026-12-01T09:00:00Z) ({result})"], self.where(n)["claimed"])
+				self.log("builder-opus", f"issue#{n}", "claimed", now=datetime(2026, 12, 1, 10, tzinfo=timezone.utc))
+				self.assertEqual(["builder-opus at 2026-12-01 10:00:00 +0000 (2026-12-01T10:00:00Z) (claimed) · workspace not logged"],
+					self.where(n)["claimed"])
+
+	def test_a_mouse_loan_is_not_the_items_claim(self):
+		self.gh.add_issue("Fix it", labels=["factory:qa", "builder:opus"], number=68)
+		self.gh.add_pr("Fix it", labels=["factory:qa"], branch="factory/68-work", number=69)
+		self.log("builder-opus", "issue#68", "claimed")
+		for result in ("claimed", "released"):
+			with self.subTest(result):
+				self.log("qa-mouse", "pr#69", result)
+				got = self.where(68)
+				self.assertRegex(got["claimed"][0], r"^builder-opus at ")
+				self.assertIn(f"qa-mouse pr#69 {result}", got["log"][-1])
+
+	def test_a_missing_branch_is_not_called_unpushed_when_the_change_is_unread(self):
+		"""With the forge down, nobody can tell a merged branch from one never pushed; with it up, the row has no caveat."""
+		self.gh.add_issue("Fix it", labels=["factory:building", "builder:opus"], number=70)
+		head = self.workspace(70, push=False)[:12]
+		self.assertRegex(self.where(70)["workspace"][0], rf": clean, origin has no such branch · HEAD {head}$")
+		self.gh.fail("GET", "/pulls", 503)
+		self.assertRegex(self.where(70)["workspace"][0],
+			rf": clean, origin has no such branch; whether it was merged is unknown \(the change could not be read\) · HEAD {head}$")
+
+	def test_the_runs_git_index_is_left_alone(self):
+		"""A file whose time changed but not its content makes a plain `git status` rewrite the index a builder may be using."""
+		self.gh.add_issue("Fix it", labels=["factory:building", "builder:opus"], number=71)
+		self.workspace(71)
+		path = self.rig.repo.tmp / "bot-builder-opus-71"
+		index = path / self.rig.repo.git("rev-parse", "--git-path", "index", cwd=path).strip()
+		os.utime(path / "change.txt", (1_000_000_000, 1_000_000_000))
+		before = index.read_bytes()
+		self.assertIn(": clean, pushed", self.where(71)["workspace"][0])
+		self.assertEqual(before, index.read_bytes())
 
 	def test_worktrees_git_cannot_list_are_unknown_not_none(self):
 		self.gh.add_issue("Fix it", labels=["factory:building", "builder:opus"], number=65)

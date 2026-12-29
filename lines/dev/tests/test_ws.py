@@ -11,7 +11,7 @@ from datetime import datetime
 from unittest import mock
 
 from factory import workspace
-from fakes import FakeOrca
+from fakes import FakeOrca, HungOrca
 from line import claim, next_pr, open_pr, worktree, ws
 from linerig import BuilderRig
 
@@ -99,6 +99,12 @@ class WorkspaceLabelTest(unittest.TestCase):
 		self.assertIn("ISSUE=12", self.claim())
 		self.assertEqual([("builder-opus", "-", "#12: orca worktree set: unknown workspace status")], self.warnings())
 		self.assertEqual(1, len(self.orca.references))
+
+	def test_a_hung_orca_only_warns_in_one_short_line_a_call(self):
+		self.orca = HungOrca()
+		self.assertIn("ISSUE=12", self.claim())
+		self.assertEqual([("builder-opus", "-", "#12: orca worktree set timed out after 30s"),
+			("builder-opus", "-", "#12: orca reference add timed out after 30s")], self.warnings())
 
 	def test_a_refused_reference_add_only_warns(self):
 		self.orca.fail_reference = "selector_not_found"

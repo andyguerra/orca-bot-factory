@@ -399,7 +399,7 @@ class LookupTimesOutTest(ScenarioTest):
 		rc = cleanup.run(self.r.ctx(), [] if sweep else [str(run_ws)], here=self.r.tmp, out=io.StringIO(), err=io.StringIO(), orca=orca)
 		self.assertEqual((0, "kept", "kept"), (rc, self.swept(run_ws), self.swept(worker)))
 		log = (self.r.ctx().logs / "errors.log").read_text(encoding="utf-8")
-		self.assertRegex(log, rf"factory cleanup: kept \S*{name}: orca worktree show timed out after")
+		self.assertRegex(log, rf"factory cleanup: kept \S*{name}: orca worktree show timed out after \d+s\n")
 
 	def test_the_runs_lookup_at_the_end_of_a_run(self):
 		self.check_kept("run", sweep=False)
@@ -416,6 +416,23 @@ class LookupTimesOutTest(ScenarioTest):
 	def test_a_finished_workers_own_lookup_keeps_the_run(self):
 		"""The worker's agent is done, but Orca does not say whether workers sit under it: the run above it stays too."""
 		self.check_kept("worker-self", sweep=False, state="done")
+
+	def test_a_hung_agent_list_keeps_both_and_is_logged_once(self):
+		for sweep in (False, True):
+			with self.subTest(sweep=sweep):
+				name = f"agents-{'sweep' if sweep else 'command'}"
+				run_ws, worker = add_worktree(self.r, name), self.r.tmp / "orca" / "workspaces" / name
+				self.r.git("worktree", "add", "-q", "--detach", str(worker), "main")
+				orca = FakeOrca()
+				orca.children = {run_ws.as_posix(): [FakeOrca.id_of(worker)]}
+				orca.hung_agents = {worker.as_posix()}
+				age(run_ws)
+				rc = cleanup.run(self.r.ctx(), [] if sweep else [str(run_ws)], here=self.r.tmp, out=io.StringIO(), err=io.StringIO(), orca=orca)
+				self.assertEqual((0, "kept", "kept"), (rc, self.swept(run_ws), self.swept(worker)))
+				log = (self.r.ctx().logs / "errors.log").read_text(encoding="utf-8")
+				lines = [x for x in log.splitlines() if name in x]
+				self.assertEqual(1, len(lines), log)
+				self.assertTrue(lines[0].endswith(f"kept {worker.as_posix()}: orca agent list timed out after 30s"), lines)
 
 
 class OrcaRefusesRemovalTest(ScenarioTest):

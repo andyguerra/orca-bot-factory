@@ -52,6 +52,21 @@ def last_run_at(listing: dict) -> dict[str, str] | None:
 		return None
 
 
+def _command(args: tuple[str, ...]) -> str:
+	"""`orca <command>` of a call, without its arguments: `orca worktree show`, `orca bot item list`."""
+	return " ".join(["orca", *args[:3 if args[:2] == ("bot", "item") else 2]])
+
+
+class OrcaTimeout(subprocess.TimeoutExpired):
+	"""An Orca call that did not answer in time. Its text is what every report of it says (#263)."""
+
+	def __init__(self, args: tuple[str, ...], timeout: float):
+		super().__init__(_command(args), timeout)
+
+	def __str__(self) -> str:
+		return f"{self.cmd} timed out after {self.timeout:g}s"
+
+
 class Orca:
 	def __init__(self, exe: str | None = None):
 		self.exe = exe or host.find_orca()
@@ -59,16 +74,18 @@ class Orca:
 	def run(self, *args: str, input: str | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
 		"""`input` goes to the command's stdin (a `-file -` flag reads it), so free text never passes through a wrapper's
 		argument parsing. Past `timeout` (default CALL_TIMEOUT) the command and everything it started are killed and
-		subprocess.TimeoutExpired is raised: subprocess.run would kill only the command, then on Windows wait for the pipes
+		OrcaTimeout is raised: subprocess.run would kill only the command, then on Windows wait for the pipes
 		its children still hold. The exception to `input` is the title in `set_worktree`: `--display-name` has no file form."""
 		cmd = [host.orca_program(self.exe), *args]
 		with subprocess.Popen(cmd, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE, stdout=subprocess.PIPE,
 				stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", start_new_session=not host.WINDOWS) as p:
 			try:
 				out, err = p.communicate(input, timeout=timeout or CALL_TIMEOUT)
-			except BaseException:  # the timeout, and Ctrl-C, which does not reach the command's own session on POSIX
+			except BaseException as e:  # the timeout, and Ctrl-C, which does not reach the command's own session on POSIX
 				host.kill_tree(p.pid)
 				p.communicate()
+				if isinstance(e, subprocess.TimeoutExpired):
+					raise OrcaTimeout(args, e.timeout) from None
 				raise
 		return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
@@ -76,8 +93,8 @@ class Orca:
 		"""`run`, with a timeout answered as a failed call, so each method returns what it returns when Orca refuses."""
 		try:
 			return self.run(*args)
-		except subprocess.TimeoutExpired as e:
-			return subprocess.CompletedProcess(e.cmd, 1, "", f"orca {' '.join(args[:2])} timed out after {e.timeout:g}s")
+		except OrcaTimeout as e:
+			return subprocess.CompletedProcess(e.cmd, 1, "", str(e))
 
 	def _json(self, p: subprocess.CompletedProcess):
 		try:
@@ -103,7 +120,7 @@ class Orca:
 	def create_worktree(self, *, repo: str, base: str, name: str, comment: str) -> tuple[str, str]:
 		"""`orca worktree create` (docs/site/content/docs/cli/reference.mdx in github.com/stablyai/orca): (path, "") of the
 		new workspace, or ("", why) when Orca refuses. Run from a bot's session, Orca records that bot as its owner. Past
-		CREATE_TIMEOUT it raises subprocess.TimeoutExpired; Orca may still make the workspace later (not confirmed in
+		CREATE_TIMEOUT it raises OrcaTimeout; Orca may still make the workspace later (not confirmed in
 		Orca's source), and a `factory start` sweep removes it as any other stale one (cleanup.py)."""
 		try:
 			p = self.run("worktree", "create", "--repo", f"path:{repo}", "--base-branch", base, "--name", name,
@@ -139,7 +156,7 @@ class Orca:
 		"""`orca worktree show --worktree <selector> --json`: Orca's record of a workspace, with its `path` and the ids of
 		its worker workspaces in `childWorktreeIds` (src/cli/workspaces/workspace-format.ts in github.com/stablyai/orca);
 		None when Orca does not know it, refuses, or answers what cannot be read. Past CALL_TIMEOUT it raises
-		subprocess.TimeoutExpired: a caller that deletes on None must not take a hung Orca for that."""
+		OrcaTimeout: a caller that deletes on None must not take a hung Orca for that."""
 		try:
 			p = self.run("worktree", "show", "--worktree", selector, "--json")
 			d = self._json(p)
@@ -150,9 +167,10 @@ class Orca:
 	def agents(self, path: str) -> list[dict] | None:
 		"""`orca agent list --worktree path:<path> --json`: the chat and terminal agents of the workspace at `path`, each
 		with its `state`: working, blocked, waiting, or done (finished its turn) (docs/site/content/docs/cli/reference.mdx
-		in github.com/stablyai/orca); None when Orca does not answer."""
+		in github.com/stablyai/orca); None when Orca refuses or answers what cannot be read. Past CALL_TIMEOUT it raises
+		OrcaTimeout, as `worktree` does."""
 		try:
-			p = self._call("agent", "list", "--worktree", f"path:{path}", "--json")
+			p = self.run("agent", "list", "--worktree", f"path:{path}", "--json")
 			return list(self._json(p)["result"]["agents"]) if p.returncode == 0 else None
 		except (OSError, KeyError, TypeError):
 			return None
@@ -161,15 +179,22 @@ class Orca:
 		"""The `result` of `orca <args> --json`, or (None, why not)."""
 		try:
 			p = self.run(*args, "--json")
-		except (OSError, subprocess.SubprocessError) as e:
-			return None, f"could not run {self.exe}: {e}"
+		except OrcaTimeout as e:
+			return None, str(e)
+		except OSError as e:
+			return None, f"{_command(args)}: could not run {self.exe}: {e}"
 		d = self._json(p)
 		if p.returncode == 0 and isinstance(d, dict) and isinstance(d.get("result"), dict):
 			return d["result"], ""
+		return None, self._refusal(args, p, d)
+
+	def _refusal(self, args: tuple[str, ...], p: subprocess.CompletedProcess, d) -> str:
+		"""Why Orca refused the call, from its JSON answer `d`, else from what it printed."""
 		try:
-			return None, str(d["error"]["message"])
+			why = str(d["error"]["message"])
 		except (KeyError, TypeError):
-			return None, (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
+			why = (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
+		return f"{_command(args)}: {why}"
 
 	def chat(self, session: str) -> tuple[dict | None, str]:
 		"""What Orca knows of the chat with this Orca session id: ({state, title, said, updated}, "") or (None, why not).
@@ -180,7 +205,7 @@ class Orca:
 		src/shared/agent-conversations/agent-conversation-contracts.ts in github.com/stablyai/orca)."""
 		shown, why = self._result_of("agent", "show", f"orca_session_id:{session}")
 		if shown is None:
-			return None, f"orca agent show: {why}"
+			return None, why
 		places = [p for p in shown.get("places") or [] if isinstance(p, dict)]
 		if places:
 			p = max(places, key=lambda p: p.get("updatedAt") or 0)
@@ -188,7 +213,7 @@ class Orca:
 				"said": str(p.get("lastAssistantMessage") or ""), "updated": p.get("updatedAt")}, ""
 		read, why = self._result_of("agent", "read", f"orca_session_id:{session}", "--limit", "100")
 		if read is None:
-			return None, f"open nowhere in Orca, and orca agent read: {why}"
+			return None, f"open nowhere in Orca, and {why}"
 		said = [str(e.get("text") or "") for e in read.get("entries") or []
 			if isinstance(e, dict) and e.get("kind") == "message" and e.get("role") == "assistant"]
 		return {"state": f"open nowhere; its last turn: {read.get('state') or 'unknown'}", "title": "",
@@ -275,16 +300,14 @@ class Orca:
 		"""(Orca's JSON answer, "") or (None, why there is none)."""
 		try:
 			p = self.run(*args, "--json", input=input)
-		except (OSError, subprocess.SubprocessError) as e:
+		except OrcaTimeout as e:
+			return None, str(e)
+		except OSError as e:
 			return None, f"could not run {self.exe}: {e}"
 		d = self._json(p)
 		if p.returncode == 0 and isinstance(d, dict):
 			return d, ""
-		try:
-			why = str(d["error"]["message"])
-		except (KeyError, TypeError):
-			why = (p.stderr or p.stdout).strip() or f"exit code {p.returncode}"
-		return None, f"orca {' '.join(a for a in args[:3] if not a.startswith('-'))}: {why}"
+		return None, self._refusal(args, p, d)
 
 	def _item_call(self, *args: str, input: str | None = None) -> dict | None:
 		d, why = self._answer(*args, input=input)

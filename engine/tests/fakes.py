@@ -4,7 +4,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from factory.orca import CALL_TIMEOUT, Orca, Result
+from factory.orca import CALL_TIMEOUT, Orca, OrcaTimeout, Result
 from fake_orca import make_worktree
 
 
@@ -15,7 +15,7 @@ class HungOrca(Orca):
 		super().__init__("orca")
 
 	def run(self, *args, **kw):
-		raise subprocess.TimeoutExpired(["orca", *args], CALL_TIMEOUT)
+		raise OrcaTimeout(args, CALL_TIMEOUT)
 
 
 class FakeOrca:
@@ -35,6 +35,7 @@ class FakeOrca:
 		self.fail_worktree = ""           # when set, create_worktree fails with this message
 		self.children: dict[str, list[str]] = {}  # workspace path (posix) -> ids of its worker workspaces, as `worktree show` lists them
 		self.hung_shows: set[str] = set()         # the selectors whose `worktree show` times out
+		self.hung_agents: set[str] = set()        # the workspace paths (posix) whose `agent list` times out
 		self.removed_worktrees: list[str] = []    # the path of each workspace remove_worktree removed
 		self.fail_rm = ""                         # when set, remove_worktree refuses with this message
 		self.agent_states: dict[str, list[str]] = {}  # workspace path (posix) -> the states of its agents, as `worktree ps` shows them
@@ -64,12 +65,12 @@ class FakeOrca:
 	def set_worktree(self, path: str, **kw) -> str:
 		self.events.append(("set_worktree", path))
 		self.labels.append({"path": path, **kw})
-		return self.fail_set
+		return f"orca worktree set: {self.fail_set}" if self.fail_set else ""
 
 	def add_references(self, path: str, urls: list[str]) -> str:
 		self.events.append(("add_references", path))
 		self.references.append((path, urls))
-		return self.fail_reference
+		return f"orca reference add: {self.fail_reference}" if self.fail_reference else ""
 
 	@staticmethod
 	def id_of(path: Path) -> str:
@@ -90,6 +91,8 @@ class FakeOrca:
 	def agents(self, path: str) -> list[dict] | None:
 		"""The agents of an existing folder, from `agent_states`."""
 		self.events.append(("agents", path))
+		if path in self.hung_agents:
+			return HungOrca().agents(path)
 		return [{"state": s} for s in self.agent_states.get(path, [])] if Path(path).is_dir() else None
 
 	def chat_idle_since(self, bot: str, session: str) -> float | None:

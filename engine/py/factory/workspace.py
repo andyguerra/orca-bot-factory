@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +19,7 @@ from typing import TextIO
 from . import brief, cleanup, host, lease
 from .context import Context
 from .errors import Die
-from .orca import Orca
+from .orca import Orca, OrcaTimeout
 
 _STATION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -128,10 +127,9 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 	try:
 		path, why = orca.create_worktree(repo=main.as_posix(), base=f"origin/{base}",
 			name=name, comment=_comment(station))
-	except subprocess.TimeoutExpired as e:  # logged: Die is not, and the Medic should see a hung Orca
-		msg = f"orca worktree create timed out after {e.timeout:g}s"
-		ctx.log_error(f"factory start: {msg}")
-		raise Die(msg) from None
+	except OrcaTimeout as e:  # logged: Die is not, and the Medic should see a hung Orca
+		ctx.log_error(f"factory start: {e}")
+		raise Die(str(e)) from None
 	if not path:
 		raise Die(f"orca worktree create failed: {why}")
 	worktree = Path(host.native_path(path))

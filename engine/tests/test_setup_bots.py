@@ -301,10 +301,15 @@ class OrcaWrapperTest(unittest.TestCase):
 		self.assertEqual(("", ""), o.last_run("a1"))
 		self.assertFalse(o.remove("a1"))
 		self.assertEqual((False, None, f"orca automations edit timed out after {CALL_TIMEOUT}s"), tuple(o.disable("a1")))
-		self.assertIsNone(o.agents("C:/w"))
 		self.assertEqual(f"orca worktree rm timed out after {CALL_TIMEOUT}s", o.remove_worktree("path:C:/w"))
-		self.assertNotEqual("", o.set_worktree("C:/w", name="n", status="in-progress"))
-		self.assertNotEqual("", o.add_references("C:/w", ["https://github.com/o/r/issues/1"]))
+		self.assertEqual(f"orca worktree set timed out after {CALL_TIMEOUT}s", o.set_worktree("C:/w", name="n", status="in-progress"))
+		self.assertEqual(f"orca reference add timed out after {CALL_TIMEOUT}s", o.add_references("C:/w", ["https://github.com/o/r/issues/1"]))
+		self.assertEqual((None, f"orca agent show timed out after {CALL_TIMEOUT}s"), o.chat("s1"))
+
+	def test_a_refused_label_or_link_names_its_command(self):
+		o = CannedOrca('{"ok":false,"error":{"message":"no such workspace"}}', 1)
+		self.assertEqual("orca worktree set: no such workspace", o.set_worktree("C:/w", name="n", status="in-progress"))
+		self.assertEqual("orca reference add: no such workspace", o.add_references("C:/w", ["https://github.com/o/r/issues/1"]))
 
 	def test_every_call_has_a_limit_by_default(self):
 		"""The real `run`, given no timeout, ends a command that hangs at CALL_TIMEOUT and kills it."""

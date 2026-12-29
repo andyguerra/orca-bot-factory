@@ -17,7 +17,6 @@ until then it and every workspace above it stay. A worker that stays keeps its b
 """
 from __future__ import annotations
 
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -26,7 +25,7 @@ from typing import TextIO
 from . import host, lease
 from .context import Context
 from .errors import Die
-from .orca import Orca
+from .orca import Orca, OrcaTimeout
 
 
 def main_checkout(ctx: Context) -> Path:
@@ -74,7 +73,8 @@ def _keep_reason(d: Path) -> str:
 
 
 def _working(orca: Orca, d: Path) -> str:
-	"""Why a worker's workspace must stay because an agent there has not finished its turn; empty when it can go."""
+	"""Why a worker's workspace must stay because an agent there has not finished its turn; empty when it can go. Raises
+	OrcaTimeout when Orca does not answer in time."""
 	agents = orca.agents(d.as_posix())
 	if agents is None:
 		return "Orca does not say whether its agent has finished"
@@ -97,7 +97,7 @@ def _remove_worktree(orca: Orca, d: Path) -> str:
 
 
 def _children(orca: Orca, d: Path) -> list[Path]:
-	"""The worker workspaces Orca lists under `d`. Raises subprocess.TimeoutExpired when Orca does not answer."""
+	"""The worker workspaces Orca lists under `d`. Raises OrcaTimeout when Orca does not answer in time."""
 	paths = []
 	for id in (orca.worktree(f"path:{d.as_posix()}") or {}).get("childWorktreeIds") or []:
 		child = orca.worktree(f"id:{id}")
@@ -125,16 +125,16 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 		nonlocal failed
 		running = False
 		why = _keep_reason(d)
-		if not why and worker:
-			why = _working(orca, d)
-			running = bool(why)
-		if not why:  # workers before their parent, so none is left under a removed parent; a kept parent keeps them all
-			try:
+		try:
+			if not why and worker:
+				why = _working(orca, d)
+				running = bool(why)
+			if not why:  # workers before their parent, so none is left under a removed parent; a kept parent keeps them all
 				running = any([clean_one(child, worker=True) for child in _children(orca, d)])
 				why = "a worker under it has not finished" if running else ""
-			except subprocess.TimeoutExpired as e:  # logged, so the Medic sees an Orca that hangs on lookups
-				running, why = True, "Orca does not say whether it has workers"
-				ctx.log_error(f"factory cleanup: kept {d.as_posix()}: orca worktree show timed out after {e.timeout:g}s")
+		except OrcaTimeout as e:  # logged, so the Medic sees an Orca that hangs on lookups
+			running, why = True, "Orca does not say whether it has workers"
+			ctx.log_error(f"factory cleanup: kept {d.as_posix()}: {e}")
 		if why and worker:  # untouched: its agent may still be building there, or its uncommitted work is not done
 			return running
 		if why:

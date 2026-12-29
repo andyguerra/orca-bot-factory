@@ -19,6 +19,7 @@ from factory.ports import Change, Forge, Item, Tracker, Unverified, branch_item
 
 HISTORY = 15  # run-log lines shown
 CHATS = 5  # chats Orca is asked about
+RECOVERY = {"recovered": "released by the recovery", "recovered-pr": "the factory finished that run"}  # recover.py's results
 UNREAD = "the change could not be read"  # on the rows that need the item's PR; the `change` row says why
 
 
@@ -81,12 +82,13 @@ def local_state(path: Path) -> tuple[str, str]:
 	return f"{dirty} uncommitted change(s)" if dirty else "clean", head.stdout.strip()
 
 
-def against_origin(path: Path, head: str, remote_sha: str | None, change: Change | None) -> str:
-	"""HEAD against origin's head of the branch (`remote_sha`, None when origin has no such branch)."""
+def against_origin(path: Path, head: str, remote_sha: str | None, change: Change | None, unread: bool) -> str:
+	"""HEAD against origin's head of the branch (`remote_sha`, None when origin has no such branch). `unread`: the forge did
+	not answer, so `change` is None whether or not there is one."""
 	if remote_sha is None:
 		if change and change.state == "merged" and change.head_sha == head:
 			return f"merged as #{change.id}; its branch is gone from origin"
-		return "origin has no such branch"
+		return "origin has no such branch" + (f"; whether it was merged is {unknown(UNREAD)}" if unread else "")
 	if remote_sha == head:
 		return "pushed"
 	counts = host.git(path, "rev-list", "--left-right", "--count", f"{remote_sha}...HEAD")
@@ -96,10 +98,17 @@ def against_origin(path: Path, head: str, remote_sha: str | None, change: Change
 	return f"{ahead} ahead and {behind} behind origin"
 
 
-def claim_line(lines: list[dict], refs: set[str]) -> dict | None:
-	"""The latest claim of the item or its change in the run log."""
-	claims = [x for x in lines if x.get("ref") in refs and x.get("outcome") == "claimed"]
-	return claims[-1] if claims else None
+def claim_line(lines: list[dict], refs: set[str]) -> tuple[dict | None, dict | None]:
+	"""A builder's latest claim of the item or its change in the run log, and the factory's recovery of that claim, if any."""
+	claim = recovery = None
+	for x in lines:
+		if x.get("ref") not in refs or not str(x.get("station")).startswith("builder-"):  # qa-mouse logs `claimed` too
+			continue
+		if x.get("outcome") == "claimed":
+			claim, recovery = x, None
+		elif x.get("result") in RECOVERY:
+			recovery = x
+	return claim, recovery
 
 
 @dataclass
@@ -154,13 +163,14 @@ def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz
 
 	lines = list(runlog.read(ctx))
 	refs = {f"issue#{id}"} | ({f"pr#{w.change.id}"} if w.change else set())
-	w.claim = claim_line(lines, refs)
+	w.claim, recovery = claim_line(lines, refs)
 
 	if w.claim:
 		c = w.claim
 		ws = f" · in {c['ws']}" if c.get("ws") else " · workspace not logged"
+		became = f" · {RECOVERY[recovery['result']]} at {when(recovery.get('time', ''), tz)} ({recovery['result']})" if recovery else ""
 		later = f" · a later claim on its PR is {unknown(UNREAD)}" if change_why else ""
-		w.facts.append(("claimed", f"{c.get('station')} at {when(c.get('time', ''), tz)} ({c.get('result')}){ws}{later}"))
+		w.facts.append(("claimed", f"{c.get('station')} at {when(c.get('time', ''), tz)} ({c.get('result')}){ws}{became}{later}"))
 	else:
 		on_pr = f"; a claim on its PR is unknown: {UNREAD}" if change_why else ""
 		w.facts.append(("claimed", unknown(f"no claim of {' or '.join(sorted(refs))} in the run log{on_pr}")))
@@ -171,7 +181,7 @@ def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz
 	if w.workspace:
 		state, w.head = local_state(w.workspace)
 		if w.head:
-			compared = no_origin if remote is None else against_origin(w.workspace, w.head, remote_sha, w.change)
+			compared = no_origin if remote is None else against_origin(w.workspace, w.head, remote_sha, w.change, bool(change_why))
 			state = f"{state}, {compared} · HEAD {w.head[:12]}"
 		w.facts.append(("workspace", f"{w.workspace.as_posix()} on {w.branch}: {state}"))
 	else:
