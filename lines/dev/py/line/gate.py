@@ -391,6 +391,12 @@ def _base_script(repo: Path, base: str, sha: str) -> tuple[bytes, str, str]:
 
 
 @_stored_history()
+def broken_settings(ctx: Context, repo: Path, sha: str) -> list[str]:
+	"""What is wrong with the settings files as `sha` has them, one "<file>:<line>: <problem>" each. Raises GitError when git
+	cannot read them."""
+	return config.check_commit(repo, sha, ctx.cfg.catalog)
+
+
 def _run_script(script: bytes, repo: Path, out: BinaryIO, stop: float | None) -> int | None:
 	"""Run the base's VERIFY in `repo` and return its exit code, or None when it was still running at `stop` (time.monotonic) and
 	was killed. Bash evaluates the text of a copy kept outside the checkout,
@@ -520,7 +526,7 @@ def run_on(ctx: Context, forge: Forge, repo: Path, branch: str, over: str = "", 
 		return pushed
 	if _moved(repo, sha):
 		return _fail_moved(ctx, sha, log)
-	if wrong := config.check_commit(repo, sha, ctx.cfg.catalog):  # after the scan: it quotes the branch's lines
+	if wrong := broken_settings(ctx, repo, sha):  # after the scan: it quotes the branch's lines
 		with open(log, "ab") as out:
 			out.write("\n".join([SETTINGS_FAILED, "== this branch's own settings are broken; merged, they would stop every command, a repair's gate too", *wrong, ""]).encode())
 		return _failed(ctx, forge, sha, log, "settings")
