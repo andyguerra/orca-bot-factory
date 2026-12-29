@@ -9,6 +9,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -94,28 +95,57 @@ def kill_tree(pid: int) -> None:
 			pass
 
 
-def git(repo: str | Path, *args: str, check: bool = False) -> subprocess.CompletedProcess:
+def _run_for(cmd: list[str], seconds: float, env: dict[str, str] | None) -> subprocess.CompletedProcess:
+	"""Run `cmd` for at most `seconds`, then kill it with all it started and raise subprocess.TimeoutExpired. Its output goes to
+	a file: a pipe would stay open for as long as a helper of git's holds it (#88)."""
+	with tempfile.TemporaryFile() as out:
+		p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=out, env=env, start_new_session=not WINDOWS)
+		try:
+			p.wait(max(seconds, 0))
+		except subprocess.TimeoutExpired:
+			kill_tree(p.pid)
+			p.wait()
+			raise
+		out.seek(0)
+		return subprocess.CompletedProcess(cmd, p.returncode, out.read().decode("utf-8", "replace"), "")
+
+
+def git(repo: str | Path, *args: str, check: bool = False, env: dict[str, str] | None = None, limit: float | None = None) -> subprocess.CompletedProcess:
 	"""Run `git -C <repo> <args>` and capture its output as text. A failure raises GitError, with git's own message, only
-	when `check` is set; otherwise the caller reads returncode."""
-	r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+	when `check` is set; otherwise the caller reads returncode. With `limit`, a git still running after that many seconds is
+	killed, which raises GitError in any case, and stdout holds what it wrote to stderr too."""
+	cmd = ["git", "-C", str(repo), *args]
+	if limit is None:
+		r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+	else:
+		try:
+			r = _run_for(cmd, limit, env)
+		except subprocess.TimeoutExpired:
+			raise GitError(f"git {args[0]} did not finish in time in {repo}") from None
 	if check and r.returncode != 0:
 		raise GitError(f"git {args[0]} failed in {repo}: {(r.stderr or r.stdout).strip()}")
 	return r
 
 
-def fetch_base(repo: str | Path, base: str) -> str:
+# How git says that the other side did not answer (in English: fetch_base sets LC_ALL): over https, over ssh or for a folder, git://.
+NO_ANSWER = ("unable to access", "Could not read from remote repository", "unable to connect")
+
+
+def fetch_base(repo: str | Path, base: str, limit: float | None = None) -> str:
 	"""Fetch the branch `base` from origin and return the commit this fetch brought back. The fetch writes it to a ref of its own:
 	it need not write origin/<base>, and another fetch in the worktree rewrites FETCH_HEAD. Git refuses a fetch while another one
-	moves the same ref: with four at once 18 of 24 failed, none with up to three more tries (#159). Raises GitError when the last
-	try fails."""
+	moves the same ref: with four at once 18 of 24 failed, none with up to three more tries (#159). An address that does not
+	answer gets one try. Raises GitError when the last try fails, or after `limit` seconds in all."""
+	deadline = None if limit is None else time.monotonic() + limit
 	own = f"refs/factory/fetched/{uuid.uuid4().hex}"
 	try:
 		for pause in (0.2, 0.4, 0.8, None):
 			try:
-				git(repo, "fetch", "-q", "--no-tags", "origin", f"refs/heads/{base}:{own}", check=True)
+				git(repo, "fetch", "-q", "--no-tags", "origin", f"refs/heads/{base}:{own}", check=True, env={**os.environ, "LC_ALL": "C"},
+					limit=None if deadline is None else deadline - time.monotonic())
 				break
-			except GitError:
-				if pause is None:
+			except GitError as e:
+				if pause is None or any(said in str(e) for said in NO_ANSWER) or (deadline and time.monotonic() + pause >= deadline):
 					raise
 				time.sleep(pause)
 		return git(repo, "rev-parse", "--verify", own, check=True).stdout.strip()
@@ -128,12 +158,25 @@ def read_base(repo: str | Path, base: str, path: str) -> tuple[str, bytes | None
 	replaced here; None for a file the base does not have. Raises GitError when git cannot tell, so a caller never takes an
 	error for a missing file."""
 	commit = fetch_base(repo, base)
-	if not git(repo, "--no-replace-objects", "ls-tree", "--full-tree", commit, "--", path, check=True).stdout:
-		return commit, None
-	r = subprocess.run(["git", "-C", str(repo), "--no-replace-objects", "cat-file", "blob", f"{commit}:{path}"], capture_output=True)
-	if r.returncode != 0:
-		raise GitError(f"git cat-file failed in {repo}: {r.stderr.decode('utf-8', 'replace').strip()}")
-	return commit, r.stdout
+	return commit, read_files(repo, commit, path).get(path)
+
+
+def read_files(repo: str | Path, commit: str, *paths: str) -> dict[str, bytes]:
+	"""Each file at or under `paths` in `commit`, by its path, as stored. A path the commit does not have is left out. Raises
+	GitError when git cannot tell: `cat-file` alone says "missing" both for a file that is not there and for one it cannot read."""
+	listed = git(repo, "--no-replace-objects", "ls-tree", "-r", "-z", "--full-tree", commit, "--", *paths, check=True).stdout
+	ids = {path: entry.split()[2] for entry, path in (line.split("\t", 1) for line in listed.split("\0") if line)}
+	r = subprocess.run(["git", "-C", str(repo), "--no-replace-objects", "cat-file", "--batch"],
+		input="".join(f"{id}\n" for id in ids.values()).encode(), capture_output=True)
+	files, at = {}, 0
+	for path, id in ids.items():
+		end = r.stdout.find(b"\n", at)
+		head = r.stdout[at:end].split()
+		if r.returncode != 0 or end < 0 or len(head) != 3 or head[1] != b"blob":
+			raise GitError(f"git cat-file could not read {path} of {commit[:12]} in {repo}: {r.stderr.decode('utf-8', 'replace').strip() or id}")
+		at = end + 1 + int(head[2]) + 1
+		files[path] = r.stdout[end + 1:at - 1]
+	return files
 
 
 def wait_for_exit_of_parent(pid: int) -> None:

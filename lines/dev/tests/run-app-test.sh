@@ -7,6 +7,8 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 repo="$tmp/repo"; git init -q "$repo" && cp -R "$src" "$repo/factory"
 state="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/factory"
 gh() { :; }; export -f gh
+# A main branch without the factory, as before an install is committed: the settings are the checkout's own.
+git -C "$repo" update-ref refs/remotes/origin/main "$(git -C "$repo" -c user.name=t -c user.email=t@t commit-tree -m base "$(git -C "$repo" mktree </dev/null)")"
 export FACTORY_HOME="$tmp/home"
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; fails=$((fails+1)); fi; }

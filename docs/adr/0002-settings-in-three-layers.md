@@ -35,13 +35,20 @@ layer that names a value wins, for that value only. The format stays `KEY="value
 - **Scripts read `factory settings --shell`** instead of sourcing the file. It prints nothing when anything is broken.
   `lib.sh` keeps the output in a variable before `eval`, because bash goes on after a failed `eval "$(...)"`.
 
+- **Only on the PC:** the addresses, `FACTORY_TZ` and `FACTORY_SCHEDULER`. In `.factory/` they are ignored and reported,
+  because they are needed before the project's file may be read. An address the PC's entry lacks is read from
+  `factory/config.sh` in the main checkout, never from the workspace's copy.
+- **The project's rules come from `origin/<base>`,** and so does the program's `config.sh`, so that a pull request can't loosen
+  the rules it is judged by. Only a setting main's list lacks comes from the checkout. `gate`, `open-pr`, `verdict` and `ship`
+  fetch first and stop when they can't. The tick fetches just before the first start of a tick, and also when the settings
+  are broken, or a repair merged on GitHub would never reach the PC. Everything else reads what the last fetch brought.
+- **Before an install is committed,** when main has neither `.factory/` nor the old files, the old files of the main checkout
+  count, so that a new project can be set up. A git error is not that case: the command stops.
+- **The gate refuses a branch whose own list or project files are broken,** because after the merge no command would run, a
+  repair's gate included.
+
 Decided here and built in later parts:
 
-- **Only on the PC** (#265): the addresses, `FACTORY_TZ` and `FACTORY_SCHEDULER`. In `.factory/` they are ignored and
-  reported, because they are needed before the project's file may be read.
-- **The project's rules come from `origin/<base>`** (#265), and so does the program's `config.sh`, so that a pull request can't
-  loosen the rules it is judged by. What judges a pull request fetches first and stops when it can't. The gate refuses a
-  branch whose own settings are broken (`factory settings check`).
 - **The station table has no project layer** (#266). The PC's table lists the stations that run. In name, grace, precheck,
   section and task a cell may be `=`, which takes the program's value. Bot, models, effort and hours are always written out,
   because an update must not change them.
@@ -64,4 +71,5 @@ Decided here and built in later parts:
 - Every test sets `FACTORY_HOME`, so that none reads the owner's files (`factory test`, `TempRepo`, and each shell test).
 - `FACTORY_SCHEDULER=stations factory setup-bots` no longer works: change the setting, then run `setup-bots`.
 - `pause` and `resume` no longer refuse in `stations` mode (0001), because they would have to read the scheduler setting.
-- Until #265 the project layer still comes from the checkout, so a pull request can still change its own rules.
+- An edit of the project's files counts once it is on the main branch, not before. What should count at once goes in the PC's file.
+- A pull request that changes the program's code is still judged by its own code (step 2 of #245).

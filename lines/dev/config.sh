@@ -4,7 +4,8 @@
 #   kind  text | number | durations ("<glob>=<minutes> ...") | one-of:a|b. An empty value counts only where the default is
 #         empty or the line says "may be empty"; elsewhere it leaves the value of the layer below.
 # A commented line with <LANE> or <STAGE> in its name stands for every name of that form. A name that is not here is unknown:
-# `factory settings` shows it and nothing uses it. Project values: factory/config.sh and factory/project.env. The owner's:
+# `factory settings` shows it and nothing uses it. Project values: .factory/config.sh and .factory/project.env, or until those
+# exist factory/config.sh and factory/project.env, always as the main branch has them: an edit counts once it is merged. The owner's:
 # ~/.orca-bot-factory/projects/<name>/config.sh, beside a file `path` that holds the main checkout's folder. The last one wins.
 FACTORY_REPO=""            # [address text] the GitHub repository, owner/name; install.sh fills in the four addresses
 FACTORY_OWNER=""           # [address text] the GitHub account whose issues the factory trusts

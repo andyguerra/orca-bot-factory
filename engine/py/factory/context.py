@@ -55,13 +55,14 @@ def place(factory_dir: Path) -> Place:
 	return Place(factory_dir, repo_root, state_dir)
 
 
-def read_settings(p: Place) -> config.Settings:
-	return config.read(p.factory_dir, p.state_dir.parent)
+def read_settings(p: Place, fetch: bool = False, limit: float | None = None) -> config.Settings:
+	return config.read(p.factory_dir, p.state_dir.parent, fetch, limit)
 
 
-def with_settings(p: Place) -> Context:
-	return Context(p.factory_dir, p.repo_root, p.state_dir, read_settings(p).config())
+def with_settings(p: Place, fetch: bool = False, limit: float | None = None) -> Context:
+	return Context(p.factory_dir, p.repo_root, p.state_dir, read_settings(p, fetch, limit).config())
 
 
-def load(factory_dir: Path) -> Context:
-	return with_settings(place(factory_dir))
+def load(factory_dir: Path, fetch: bool = False) -> Context:
+	"""`fetch`: for a command that judges a pull request. It fetches the base branch first and stops when it can't."""
+	return with_settings(place(factory_dir), fetch)

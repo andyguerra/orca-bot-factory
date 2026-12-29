@@ -74,6 +74,9 @@ repository. Check them, and edit the rest of `factory/config.sh`:
 | `FACTORY_SHARED_TARGET` | a build folder every worktree shares (`target` for Rust); empty for none |
 | `FACTORY_LEASE_TTL` | minutes before a stuck station run is freed, per station glob |
 
+Once `factory/config.sh` is on your base branch, every setting but the first four is read from there, as the last fetch left
+it, so that a pull request can't loosen the rules it is judged by: an edit counts once it is merged.
+
 `factory/bin/factory settings` shows every setting, its value and the file it comes from. Values that are yours and not the
 project's (your time zone, how many runs at once) can live outside the repository: make the folder
 `~/.orca-bot-factory/projects/<any name>/` with a file `path` that holds this checkout's folder, and a `config.sh` with only

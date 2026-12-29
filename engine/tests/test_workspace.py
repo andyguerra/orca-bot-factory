@@ -66,7 +66,7 @@ def make_repo(shared_target: str = "target") -> TempRepo:
 	for code in ("bin", "py", "spec", "tests"):  # the engine's code stays in the repo copy but out of the commit: worktrees stay small and fast
 		r.exclude(f"/factory/{code}/")
 	r.publish()
-	r.append_config(f'FACTORY_SHARED_TARGET="{shared_target}"\n')
+	r.append_pc(f'FACTORY_SHARED_TARGET="{shared_target}"\n')
 	return r
 
 
@@ -215,10 +215,10 @@ class SweepTest(ScenarioTest):
 		r = self.r
 		d = add_worktree(r, "sixhours")
 		age(d, 6)
-		r.append_config('FACTORY_WT_MAX_AGE_HOURS="12"\n')
+		r.append_pc('FACTORY_WT_MAX_AGE_HOURS="12"\n')
 		cleanup.run(r.ctx(), [], here=self.dirs["current"], out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
 		self.assertEqual("kept", self.swept(d))
-		r.append_config('FACTORY_WT_MAX_AGE_HOURS="5"\n')
+		r.append_pc('FACTORY_WT_MAX_AGE_HOURS="5"\n')
 		cleanup.run(r.ctx(), [], here=self.dirs["current"], out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
 		self.assertEqual("gone", self.swept(d))
 
@@ -487,7 +487,7 @@ class StartTest(ScenarioTest):
 		# With the lock gone and over the cap, a new run wipes the shared build (no cargo holds its lock).
 		r.git("worktree", "unlock", str(cls.locked))
 		fill(cls.shared)
-		r.append_config("FACTORY_TARGET_MAX_GB=0\n")
+		r.append_pc("FACTORY_TARGET_MAX_GB=0\n")
 		cls.second = workspace.start(r.ctx(), "test", None, out=io.StringIO(), err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 1),
 			orca=cls.orca)
 
@@ -640,7 +640,7 @@ class SharedBuildLockTest(ScenarioTest):
 	@classmethod
 	def setUpClass(cls):
 		r = cls.build()
-		r.append_config("FACTORY_TARGET_MAX_GB=0\n")
+		r.append_pc("FACTORY_TARGET_MAX_GB=0\n")
 		cls.shared = r.wt / ".targets" / "qa"
 		cargo_lock = cls.shared / "debug" / ".cargo-lock"
 		cargo_lock.parent.mkdir(parents=True)

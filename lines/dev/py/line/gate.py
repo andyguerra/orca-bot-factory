@@ -1,5 +1,5 @@
-"""gate: the machine gate (instead of CI). Scan for secrets, push the branch, run the base branch's tools/dev/verify.sh on the
-branch's files, and write the commit status `factory/checks` through the forge. Only this command writes that status.
+"""gate: the machine gate (instead of CI). Scan for secrets, push the branch, refuse it when its own settings are broken, run the base
+branch's tools/dev/verify.sh on the branch's files, and write the commit status `factory/checks` through the forge. Only this command writes that status.
 
 The secret scan runs BEFORE the first push, so no Git object leaves the machine while in doubt; a scanner error also stops it.
 It reads the lines each commit adds to files, then the commits' own text and the names of the files and folders they add.
@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import BinaryIO, Iterable, Iterator
 
-from factory import host, runlog
+from factory import config, host, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import CheckState, Forge, Refused, Tracker, Unverified
@@ -361,6 +361,15 @@ def _base_script(repo: Path, base: str, sha: str) -> tuple[bytes, str, str]:
 	return script, f"== {VERIFY} from origin/{base} at {commit}\n", note
 
 
+@_stored_history()
+def broken_settings(ctx: Context, repo: Path, sha: str) -> list[str]:
+	"""What is wrong with the settings files as `sha` has them, one "<file>:<line>: <problem>" each."""
+	try:
+		return config.check_commit(repo, sha, ctx.cfg.catalog)
+	except host.GitError as e:
+		return [f"they could not be read: {e}"]
+
+
 def _run_script(script: bytes, repo: Path, out: BinaryIO) -> int:
 	"""Run the base's VERIFY in `repo` and return its exit code. Bash evaluates the text of a copy kept outside the checkout,
 	with $0 set to VERIFY: the script finds the branch's files from its own path, and the checkout gets no extra file. The copy
@@ -445,6 +454,10 @@ def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
 		return 1
 	if not scan_and_push(ctx, repo, base, branch, sha, log):
 		return 1
+	if wrong := broken_settings(ctx, repo, sha):  # after the scan: it quotes the branch's lines
+		with open(log, "ab") as out:
+			out.write("\n".join(["== this branch's own settings are broken; merged, they would stop every command, a repair's gate too", *wrong, ""]).encode())
+		return _failed(ctx, forge, sha, log, "settings")
 	try:
 		already_passed = forge.check(sha) == CheckState.SUCCESS
 	except Unverified as e:
@@ -470,10 +483,14 @@ def _run(ctx: Context, forge: Forge, repo: Path, base: str, branch: str) -> int:
 		print(f"GATE=fail:workspace-gone LOG={kept.as_posix()}")
 		_tail(log)
 		return 1
+	return _failed(ctx, forge, sha, log, "verify", note)
+
+
+def _failed(ctx: Context, forge: Forge, sha: str, log: Path, why: str, note: str = "") -> int:
 	kept = keep_fail_log(ctx, log)
-	_post(forge, sha, CheckState.FAILURE, f"failed: verify · log {kept.name}")
-	runlog.append(ctx, "gate", sha, "fail:verify", "0", kept.as_posix())
-	print(f"GATE=fail:verify LOG={kept.as_posix()}\n{note}", end="")
+	_post(forge, sha, CheckState.FAILURE, f"failed: {why} · log {kept.name}")
+	runlog.append(ctx, "gate", sha, f"fail:{why}", "0", kept.as_posix())
+	print(f"GATE=fail:{why} LOG={kept.as_posix()}\n{note}", end="")
 	_tail(log)
 	return 1
 
