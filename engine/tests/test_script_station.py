@@ -15,6 +15,7 @@ NAP = '''
 
 def _nap(args):
 	print("pid", os.getpid(), flush=True)
+	print("stop at", os.environ.get("FACTORY_STOP_AT"), flush=True)
 	print("napping", *args, "in", os.getcwd(), flush=True)
 	time.sleep(float(args[0]))
 	return int(args[1])
@@ -145,6 +146,15 @@ class ScriptStationTest(unittest.TestCase):
 		self.r.tick("2026-11-30 10:01", start_script=start)
 		now = at("2026-11-30 10:01")
 		self.assertEqual([(f"ship:{now}", 60, ["nap", "0", "0"]), (f"gate:{now}", 240, ["nap", "0", "0"])], calls)
+
+	def test_the_command_is_told_when_it_will_be_stopped(self):
+		tok = lease.Token("ship", at("2026-11-30 10:01"))
+		lease.write(self.r.state, "ship", tok.at, tok.at, "", "script")
+		before = int(time.time())
+		script_station.start(self.r.ctx, tok, 7, ["nap", "0", "0"])
+		self.finish()
+		stop = int(re.search(r"^stop at (\d+)$", self.output(), re.M)[1])
+		self.assertTrue(before + 7 * 60 <= stop <= time.time() + 7 * 60, stop - before)
 
 	def test_a_command_past_its_limit_is_stopped_and_wakes_the_medic(self):
 		tok = lease.Token("ship", at("2026-11-30 10:01"))

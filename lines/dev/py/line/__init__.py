@@ -27,8 +27,9 @@ USAGE = """dev line:
   has-qa-batch                                      print the qa:batch queue and exit 0 when it is time for a QA batch run; else exit 1
   has-review                                        exit 0 when a review should run now (the Reviewer's precheck); a PR that conflicts with main
                                                     goes to rework to be joined first, a few at a time
-  has-work <lane>                                   exit 0 and print `rework` or `new` when the lane has work to claim (the builder's precheck); with
-                                                    the WIP limit full, first recovers issues whose builder is gone
+  has-work <lane>                                   exit 0 and print `rework` or `new` when the lane has work to claim (the builder's precheck);
+                                                    first sends PRs whose builder is gone back to rework and, with the
+                                                    WIP limit full, recovers issues whose builder is gone
   liaison-feed                                      print Jared's data as JSON: merges since his last update, work in progress, feedback
   liaison-post <file>                               post the file as Jared's update on the liaison thread, then move his time mark
   mouse claim|release|status [pr]                   the exclusive real mouse for QA, held by one run; a run releases only its own lock
@@ -41,7 +42,8 @@ USAGE = """dev line:
   propose <title> <body-file>                       file a proposal as a factory:idea issue for the Navigator to check; prints ISSUE=<id>
   push                                              scan the branch for secrets and push it, with no verify.sh and no status: unfinished work
   setup-gitleaks                                    install the pinned gitleaks the gate runs (SHA-256 checked) in the state folder
-  ship                                              merge the approved PRs whose HEAD passed review and QA and the gate; print PR=<id> lines
+  ship                                              merge the approved PRs that passed review and QA, each once the gate is green on it together
+                                                    with the newest base (ship merges that in and runs the gate); print PR=<id> lines
   still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale) or another run
                                                     holds this run's station (logged lease-lost), and a QA run's mouse is
                                                     given back; 2 when unreadable

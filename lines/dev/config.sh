@@ -37,7 +37,7 @@ FACTORY_LINE="dev"         # [program text] the line this install runs
 FACTORY_STAGES="idea design arch ready building review rework qa approved needs-human"   # [project text] each is a factory:<stage> label
 FACTORY_PR_CLEAR_OFF_NEEDS_HUMAN="qa:needs-mouse"   # [project text, may be empty] labels a PR loses when it leaves needs-human
 FACTORY_TZ="UTC"                                    # [pc text] time zone of the cron column in stations.tsv
-FACTORY_LEASE_TTL="builder-*=240 reviewer=120 qa=120"   # [project durations, may be empty] section glob=minutes a run may hold its lease; for a script station (chain script:-), its command's time limit (others: 60)
+FACTORY_LEASE_TTL="builder-*=240 reviewer=120 qa=120"   # [project durations, may be empty] section glob=minutes a run may hold its lease; for a script station (chain script:-), its command's time limit (others: 60). shipper= has to cover one gate and the wait for GitHub's required checks
 FACTORY_SHARED_TARGET="target"                      # [project text, may be empty] per-station shared build folder (Rust); empty = none
 FACTORY_CHAT_LANGUAGE="English"                     # [pc text] the language of the end-of-run summary sent to the owner's chat
 
