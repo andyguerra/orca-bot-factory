@@ -1046,7 +1046,12 @@ class OfflineTest(TickCase):
 	def test_broken_settings_just_fetched_start_nothing_and_are_told_once(self):
 		def broken():
 			raise ConfigError("the settings cannot be used: origin/main .factory/config.sh:1: bad")
+		self.r.setslot("a", "2026-11-30 08:00")
+		self.ticks("09:50")
+		self.assertTrue((self.r.N / "fetch-failed").exists())
+		self.r.setslot("a", "2026-11-30 09:00")
 		self.assertEqual([0, 1], self.ticks("10:00", "10:05", refresh=broken))
+		self.assertFalse((self.r.N / "fetch-failed").exists())
 		self.assertEqual((0, at("2026-11-30 09:00"), 1), (self.r.creates(), self.r.slot("a"), len(self.r.error_log().splitlines())))
 
 

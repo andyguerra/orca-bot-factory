@@ -8,6 +8,8 @@ from pathlib import Path
 
 from . import config, host
 
+FETCH_LIMIT = 120  # seconds a command that judges a pull request waits for the main branch
+
 
 @dataclass(frozen=True)
 class Place:
@@ -65,4 +67,4 @@ def with_settings(p: Place, fetch: bool = False, limit: float | None = None) -> 
 
 def load(factory_dir: Path, fetch: bool = False) -> Context:
 	"""`fetch`: for a command that judges a pull request. It fetches the base branch first and stops when it can't."""
-	return with_settings(place(factory_dir), fetch)
+	return with_settings(place(factory_dir), fetch, FETCH_LIMIT)

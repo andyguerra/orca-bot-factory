@@ -367,7 +367,7 @@ def _main_branch(repo: Path, base: str, fetch: bool, limit: float | None) -> tup
 			commit = host.git(repo, "rev-parse", "--verify", f"refs/remotes/origin/{base}^{{commit}}", check=True).stdout.strip()
 		return commit, files_in(repo, commit), []
 	except host.GitError as e:
-		return "", {}, [Problem(None, None, f"could not read the project's rules on origin/{base}: {e}")]
+		return "", {}, [Problem(None, None, f"could not read the project's rules on origin/{base} (a branch never pushed or fetched here has to be, once): {e}")]
 
 
 def read(factory_dir: Path, common: Path, fetch: bool = False, limit: float | None = None) -> Settings:
@@ -392,11 +392,12 @@ def read(factory_dir: Path, common: Path, fetch: bool = False, limit: float | No
 			catalog = catalog.plus(Catalog.read(program))
 	else:
 		catalog = Catalog.read(program)
-	below = {name: s.default for name, s in catalog.named.items()}
+	where = {name: v.text for name, v in addresses.items()}
+	below = {name: s.default for name, s in catalog.named.items()} | where
 	layers = project_layers(files, on, catalog, below)
 	if commit and not files.keys() - {LIST}:  # an install nobody has committed yet: the owner is still setting it up in the main checkout
 		layers = [read_layer("main checkout", checkout / "factory" / name, catalog, below) for name in PROJECT_FILES]
-	below.update({name: v.text for name, v in addresses.items()})
+	below.update(where)  # the old files name addresses too
 	if entry:
 		layers.append(read_layer("pc", entry / "config.sh", catalog, below))
 	problems += [p for layer in layers for p in layer.problems]

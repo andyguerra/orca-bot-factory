@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import line
@@ -36,9 +37,9 @@ class RulesCase(unittest.TestCase):
 	def file(self, path: str) -> str:
 		return (self.rig.root / path).read_text(encoding="utf-8")
 
-	def run_it(self, *args: str) -> tuple[int, str]:
+	def run_it(self, *args: str, cwd: Path | None = None) -> tuple[int, str]:
 		out = io.StringIO()
-		with contextlib.chdir(self.rig.root), contextlib.redirect_stdout(out):
+		with contextlib.chdir(cwd or self.rig.root), contextlib.redirect_stdout(out):
 			try:
 				rc = line.COMMANDS[args[0]](list(args[1:]))
 			except Die as e:
@@ -96,15 +97,15 @@ class NoNetworkTest(RulesCase):
 
 
 class GateTest(RulesCase):
-	def gate(self, scan: tuple[int, list[str]] = (0, [])) -> tuple[int, str]:
+	def gate(self, scan: tuple[int, list[str]] = (0, []), cwd: Path | None = None) -> tuple[int, str]:
 		with mock.patch.object(gate, "scan_secrets", return_value=scan):
-			return self.run_it("gate")
+			return self.run_it("gate", cwd=cwd)
 
-	def refused(self) -> str:
-		rc, out = self.gate()
+	def refused(self, cwd: Path | None = None) -> str:
+		rc, out = self.gate(cwd=cwd)
 		self.assertEqual(1, rc)
 		self.assertIn("GATE=fail:settings LOG=", out)
-		self.assertEqual("failure", self.rig.gh.statuses[self.rig.git("rev-parse", "HEAD").strip()][-1]["state"])
+		self.assertEqual("failure", self.rig.gh.statuses[self.rig.git("rev-parse", "factory/12-work").strip()][-1]["state"])
 		return out
 
 	def test_a_branch_whose_project_file_is_broken_is_refused_with_the_line(self):
@@ -122,9 +123,10 @@ class GateTest(RulesCase):
 	def test_a_branch_whose_list_is_broken_is_refused_with_the_line(self):
 		path = "factory/defaults/config.sh"
 		self.branch(path, f"FACTORY_NEW=1  # no mark\n{self.file(path)}")
-		(self.rig.root / path).rename(self.rig.repo.tmp / "list")  # or the command itself stops at it, before the gate starts
-		with mock.patch.object(gate, "uncommitted", return_value=""):
-			out = self.refused()
+		self.rig.git("checkout", "-q", "main")  # the command runs from here: the branch's own copy stops at the line by itself
+		wt = self.rig.repo.tmp / "wt"
+		self.rig.git("worktree", "add", "-q", str(wt), "factory/12-work")
+		out = self.refused(wt)
 		self.assertIn("factory/defaults/config.sh:1: FACTORY_NEW has no [home kind]", out)
 
 	def test_a_line_is_not_quoted_before_the_scan_has_passed_it(self):

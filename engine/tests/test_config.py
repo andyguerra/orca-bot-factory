@@ -266,6 +266,10 @@ class MainBranchTest(unittest.TestCase):
 			self.assertIn(f"{name}  .factory/config.sh:{n}", ignored)
 		self.assertRegex(out, r"Left over on the main branch.*\n  factory/config\.sh\n  factory/project\.env\n")
 
+	def test_the_project_folder_may_use_an_address_in_a_value(self):
+		self.on_main({".factory/config.sh": 'FACTORY_PROJECT_TITLE="$FACTORY_OWNER app"\n'})
+		self.assertEqual("acme app", self.r.ctx().cfg.get("FACTORY_PROJECT_TITLE"))
+
 	def test_without_an_entry_a_worktree_uses_the_addresses_of_the_main_checkout(self):
 		self.on_main({})
 		wt = self.worktree()
@@ -288,7 +292,7 @@ class MainBranchTest(unittest.TestCase):
 	def test_a_git_error_stops_and_is_not_taken_for_a_project_without_rules(self):
 		self.on_main({".factory/config.sh": "FACTORY_MAX_ROUNDS=0\n"})
 		self.r.git("update-ref", "-d", "refs/remotes/origin/main")
-		with self.assertRaisesRegex(ConfigError, "could not read the project's rules on origin/main: git rev-parse failed"):
+		with self.assertRaisesRegex(ConfigError, "could not read the project's rules on origin/main .*: git rev-parse failed"):
 			self.r.ctx()
 		self.assertEqual(1, self.show(self.r.root)[0])
 

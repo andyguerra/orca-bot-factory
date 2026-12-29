@@ -322,9 +322,15 @@ class Tick:
 				told.touch()
 				self.alarm(f"nothing starts since {self.fmt(since)}: {' '.join(str(e).split())}")
 			return False
-		failed.unlink(missing_ok=True)
-		told.unlink(missing_ok=True)
+		except ConfigError:  # fetched, but broken
+			self._online()
+			raise
+		self._online()
 		return True
+
+	def _online(self) -> None:
+		for name in ("fetch-failed", "fetch-told"):
+			(self.N / name).unlink(missing_ok=True)
 
 	def _alarm_owed_flags(self) -> None:
 		"""A Needs you flag the Medic has not raised in time: the alarm run, a chat of Laurie's, does it (owed.py)."""
