@@ -1,6 +1,6 @@
 ---
 name: job-model
-description: The TLA+ model of who holds a job and when a run counts as dead (tools/dev/model/). Use before and after a change to leases, dispatch, claims, recovery, the pause, or the checks before a verdict or a PR (tick.py, lease.py, awake.py, workspace.start, orca.chat_idle_since, claim.py, recover.py, has_work.py, next_pr.py, still_mine.py, verdict.py, open_pr.py), or when verify.sh says "FAIL job model".
+description: The TLA+ model of who holds a job and when a run counts as dead (tools/dev/model/). Use before and after a change to leases, dispatch, claims, recovery, the pause, or the checks before a verdict or a PR (tick.py, lease.py, awake.py, workspace.start, orca.chat_idle_since, claim.py, recover.py, has_work.py, next_pr.py, has_review.py, joins.py, still_mine.py, verdict.py, open_pr.py), or when verify.sh says "FAIL job model".
 ---
 
 # The job model
@@ -21,7 +21,8 @@ Each action in `tools/dev/model/Jobs.tla` names the function it stands for:
 | `engine/py/factory/workspace.py`: `start` (only its lease) | `RunStarts` |
 | `engine/py/factory/orca.py`: `chat_idle_since` | `Over` |
 | `lines/dev/py/line/claim.py`: `claim`; `lane.py`: `building`, `ready`, `rework` | `Takeable`, `RunPicks`, `RunEndsClaim` |
-| `lines/dev/py/line/next_pr.py`: `pick` | `Takeable`, `RunPicks` |
+| `lines/dev/py/line/next_pr.py`: `pick`, `_pick_in_run` | `Takeable`, `RunPicks` |
+| `lines/dev/py/line/has_review.py`: `run`; `joins.py`: `History.just_picked` | `SendsToJoin` |
 | `lines/dev/py/line/recover.py`: `gone`, `_recover`; `has_work.py`: `run` | `Gone`, `Recoverable`, `Recovers` |
 | `lines/dev/py/line/verdict.py`: `verdict`; `still_mine.py`: `run` | `MayWrite`, `RunChecks`, `RunMovesStage`, `RunIsRefused` |
 | `lines/dev/py/line/open_pr.py`: `open_pr` | `MayWrite` (build), `RunChecks`, `RunMovesStage` |
@@ -29,7 +30,7 @@ Each action in `tools/dev/model/Jobs.tla` names the function it stands for:
 Last confirmed against the code at `f5a4352`. To see what changed there since:
 
 ```
-git log --oneline f5a4352.. -- engine/py/factory/tick.py engine/py/factory/lease.py engine/py/factory/awake.py engine/py/factory/workspace.py engine/py/factory/orca.py lines/dev/py/line/claim.py lines/dev/py/line/lane.py lines/dev/py/line/next_pr.py lines/dev/py/line/recover.py lines/dev/py/line/has_work.py lines/dev/py/line/verdict.py lines/dev/py/line/still_mine.py lines/dev/py/line/open_pr.py
+git log --oneline f5a4352.. -- engine/py/factory/tick.py engine/py/factory/lease.py engine/py/factory/awake.py engine/py/factory/workspace.py engine/py/factory/orca.py lines/dev/py/line/claim.py lines/dev/py/line/lane.py lines/dev/py/line/next_pr.py lines/dev/py/line/has_review.py lines/dev/py/line/joins.py lines/dev/py/line/recover.py lines/dev/py/line/has_work.py lines/dev/py/line/verdict.py lines/dev/py/line/still_mine.py lines/dev/py/line/open_pr.py
 ```
 
 Move that commit forward (both places) only after you have read each of those changes and the model describes them.
@@ -38,7 +39,7 @@ Move that commit forward (both places) only after you have read each of those ch
 
 ```
 python tools/dev/setup_tlc.py                      # once per clone: the pinned TLC. It needs Java 11 or newer
-python tools/dev/model/check.py                    # all settings, about 35 seconds. verify.sh runs this
+python tools/dev/model/check.py                    # all settings, about a minute. verify.sh runs this
 python tools/dev/model/check.py review-known-228   # one setting, with the steps TLC found
 ```
 

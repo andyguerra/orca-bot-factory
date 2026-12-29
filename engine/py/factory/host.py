@@ -9,6 +9,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -19,6 +20,10 @@ WINDOWS = os.name == "nt"
 
 
 class GitError(RuntimeError):
+	pass
+
+
+class GitTimeout(GitError):
 	pass
 
 
@@ -104,17 +109,37 @@ def git(repo: str | Path, *args: str, check: bool = False) -> subprocess.Complet
 	return r
 
 
-def fetch_base(repo: str | Path, base: str) -> str:
+def fetch_within(timeout: float, repo: str | Path, *args: str) -> None:
+	"""`git fetch -q --no-tags <args>`. Raises GitError with git's message, or GitTimeout after `timeout` seconds. No pipes: on
+	Windows a timed-out run() waits for git-remote-https to let go of them, past the timeout (#88)."""
+	with tempfile.TemporaryFile() as err:
+		try:
+			r = subprocess.run(["git", "-C", str(repo), "fetch", "-q", "--no-tags", *args], stdout=subprocess.DEVNULL, stderr=err,
+				timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+		except subprocess.TimeoutExpired:
+			raise GitTimeout(f"git fetch took over {timeout} seconds in {repo}") from None
+		if r.returncode != 0:
+			err.seek(0)
+			raise GitError(f"git fetch failed in {repo}: {err.read().decode('utf-8', 'replace').strip()}")
+
+
+def fetch_base(repo: str | Path, base: str, timeout: float | None = None) -> str:
 	"""Fetch the branch `base` from origin and return the commit this fetch brought back. The fetch writes it to a ref of its own:
 	it need not write origin/<base>, and another fetch in the worktree rewrites FETCH_HEAD. Git refuses a fetch while another one
 	moves the same ref: with four at once 18 of 24 failed, none with up to three more tries (#159). Raises GitError when the last
-	try fails."""
+	try fails, and GitTimeout at once when a try takes over `timeout` seconds."""
 	own = f"refs/factory/fetched/{uuid.uuid4().hex}"
+	ref = f"refs/heads/{base}:{own}"
 	try:
 		for pause in (0.2, 0.4, 0.8, None):
 			try:
-				git(repo, "fetch", "-q", "--no-tags", "origin", f"refs/heads/{base}:{own}", check=True)
+				if timeout:
+					fetch_within(timeout, repo, "origin", ref)
+				else:
+					git(repo, "fetch", "-q", "--no-tags", "origin", ref, check=True)
 				break
+			except GitTimeout:
+				raise
 			except GitError:
 				if pause is None:
 					raise

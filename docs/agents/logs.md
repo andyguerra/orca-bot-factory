@@ -4,6 +4,10 @@
 UTC time beside it. Read a log by hand only for what it does not show. `<state>` is `<git common dir>/factory/`, shared by every worktree of the repo
 (`git rev-parse --git-common-dir`); on this install that is `D:/SPT/orca-bot-factory/.git/factory/`.
 
+The review queue remembers its joins in the run log only (`lines/dev/py/line/joins.py`, #366): `stage pr#<n> rework:join` (sent to be joined; the note starts with
+the PR's HEAD), `review pr#<n> picked` (a review run took it), `reviewer - joins-wait` (no review in this slot, for the joins to come back) and
+`reviewer join-unknown` (a conflict, `main` or its checks could not be read: reviewed as usual). `<state>/review-queue.lock` is held while a PR is picked or moved.
+
 The empty `runs.jsonl.lock`, `errors.log.lock` and `error.log.lock` beside three of these logs are what writers lock while they append (#19).
 The empty `<state>/gate-<workspace>.lock` is what a gate holds while it runs there; its modified time is when the last gate started (#196).
 `<state>/ship.lock` is what `factory ship` holds while it runs, and `<repo>-wt/factory-ship/<pr>-<time>/`, beside the main checkout, the folder its gate runs in, removed after the gate or by the next ship (#243).
