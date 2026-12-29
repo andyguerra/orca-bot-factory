@@ -1679,6 +1679,12 @@ class BranchMovesDuringVerify(unittest.TestCase):
 				self.assertEqual(["pending", "failure"], self.states(rig, sha))
 				self.assertEqual(["fail:moved"], [r["result"] for r in rig.runs() if r["station"] == "gate"])
 
+	def test_a_command_that_runs_the_gate_is_told_the_branch_moved(self):
+		rig, _ = self.rig()
+		with mock.patch.object(gitleaks, "find", return_value=passing_gitleaks()), contextlib.redirect_stdout(io.StringIO()):
+			done = gate.run_on(rig.ctx, rig.forge, rig.root, "factory/test-moves")
+		self.assertEqual("fail:moved", done.result)
+
 	def test_a_commit_that_was_green_before_stays_green(self):
 		rig, sha = self.rig()
 		rig.forge.set_check(sha, CheckState.SUCCESS, "an earlier gate")
