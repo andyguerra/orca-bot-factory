@@ -220,7 +220,8 @@ def checkout_folder(repo_root: Path, common: Path) -> Path:
 		raise ConfigError(f"{repo_root.as_posix()} is a submodule, or its git folder is bare or lies elsewhere ({common.as_posix()}): "
 			"the factory is not checked there, so it does not run")
 	if not (repo_root / ".git").is_dir():  # a worktree: its main checkout may still be a bare repository named .git
-		bare = subprocess.run(["git", f"--git-dir={common}", "rev-parse", "--is-bare-repository"], capture_output=True, text=True)
+		bare = subprocess.run(["git", f"--git-dir={common}", "rev-parse", "--is-bare-repository"], capture_output=True, text=True,
+			check=False)  # a failure prints no "false" and is refused below
 		if bare.stdout.strip() != "false":
 			raise ConfigError(f"{common.as_posix()} is a bare repository: the factory is not checked there, so it does not run")
 	return common.parent

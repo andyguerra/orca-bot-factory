@@ -103,7 +103,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 		except (lease.BadToken, OSError) as e:
 			print(f"factory: warning: could not mark lease {token} started: {e}", file=err)
 
-	name = stations.run_name(station, now or datetime.now())
+	name = stations.run_name(station, now or datetime.now().astimezone())
 	if token:
 		mark_lease(name)
 
@@ -112,7 +112,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 	try:
 		cleanup_failed = cleanup.run(ctx, [], out=err, err=err, orca=orca) != 0
 		why = "a worktree could not be removed"
-	except Exception as e:
+	except Exception as e:  # noqa: BLE001 see above; the reason is logged
 		cleanup_failed, why = True, f"{type(e).__name__}: {e}"
 	if cleanup_failed:
 		print(f"factory: warning: cleanup failed, skipping ({why})", file=err)
