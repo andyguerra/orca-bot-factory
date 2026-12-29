@@ -12,6 +12,7 @@ from unittest import mock
 from factory import notify, orca as orcas, owed
 from factory.orca import MARK, Orca
 from factorytest import TempRepo
+from fakes import HungOrca
 
 LINK = "https://github.com/acme/app/issues/41"
 
@@ -238,11 +239,11 @@ class HandOverTest(unittest.TestCase):
 		self.assertEqual("orca orchestration send: refused", notify.hand_over("Nobody", "s", "b", orca=fake.orca()))
 
 	def test_an_orca_that_is_missing_or_hangs_comes_back_as_a_reason(self):
-		for error in (FileNotFoundError("no orca here"), subprocess.TimeoutExpired("orca", 30)):
-			o = Orca(exe="orca")
-			o.run = mock.Mock(side_effect=error)
-			with self.subTest(error=error):
-				self.assertEqual(f"could not run orca: {error}", notify.hand_over("Monica", "s", "b", orca=o))
+		missing = Orca(exe="orca")
+		missing.run = mock.Mock(side_effect=FileNotFoundError("no orca here"))
+		for o, why in ((missing, "could not run orca: no orca here"), (HungOrca(), "orca orchestration send timed out after 30s")):
+			with self.subTest(why):
+				self.assertEqual(why, notify.hand_over("Monica", "s", "b", orca=o))
 
 
 class UnreachableTest(unittest.TestCase):
@@ -268,8 +269,10 @@ class UnreachableTest(unittest.TestCase):
 		self.assertEqual([("issue#41", LINK, "why")], [(f["ref"], f["link"], f["reason"]) for f in owed.flags(ctx)])
 
 	def test_a_hung_orca_is_logged_not_raised(self):
-		err = quietly(notify.left_needs_human, self.ctx(), LINK, "ready", orca=self.orca(subprocess.TimeoutExpired("orca", 30)))
-		self.assertIn("factory: needs-you: could not run orca", err)
+		err = quietly(notify.left_needs_human, self.ctx(), LINK, "ready", orca=HungOrca())
+		self.assertEqual("factory: needs-you: orca bot list timed out after 30s\n", err)
+		err = quietly(orcas.raise_needs_you, HungOrca(), LINK, "#41: t", "why")
+		self.assertEqual("factory: needs-you: orca bot item list timed out after 30s\n", err)
 
 	def test_a_refusal_is_logged_with_orcas_reason(self):
 		fake = FakeItems()

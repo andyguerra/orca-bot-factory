@@ -47,11 +47,11 @@ def _label(ctx: Context, tracker: Tracker, forge: Forge, station: str, stage: st
 	work = [tracker.get(ItemId(item))] if item else []
 	work += [forge.get(ChangeId(pr))] if pr else []
 	orca, path = Orca(), ctx.repo_root.as_posix()
-	refused = {
-		"orca worktree set": orca.set_worktree(path, name=_name(_bot(ctx, station), ref, work[0].title), status=STATUS[stage]),
-		"orca reference add": orca.add_references(path, [w.url for w in work]),
-	}
-	return [f"{command}: {why}" for command, why in refused.items() if why]
+	refused = [
+		orca.set_worktree(path, name=_name(_bot(ctx, station), ref, work[0].title), status=STATUS[stage]),
+		orca.add_references(path, [w.url for w in work]),
+	]
+	return [why for why in refused if why]
 
 
 def show(ctx: Context, tracker: Tracker, forge: Forge, stage: str, item: str, pr: str) -> None:
