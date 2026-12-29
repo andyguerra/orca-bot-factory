@@ -119,7 +119,7 @@ def _blocked(ctx: Context, tracker: Tracker, forge: Forge, change: Change, comme
 		runlog.append(ctx, "shipper", ref, result)
 		return
 	forge.set_stage(change.id, "needs-human")  # not its item: the Navigator moves only the PR on
-	bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT", "Monica")
+	bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT")
 	shown = str(tries or "unknown")
 	try:
 		untold = _tell_navigator(ctx, tracker, change, comments, bot, result, shown)
