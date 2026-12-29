@@ -23,6 +23,7 @@ Rules                 on main?    issue
  lease-one-step       no          none  reading a lease and then writing or deleting it is one step
  claim-line-first     no          none  a claim writes its run-log line before it moves the issue
  builder-checks-claim no          none  a builder opens its PR only while the claim is still its own
+ join-skips-picked    yes         #366  the scheduler sends no job to be joined that a run picked, up to the time limit
 
 Mishaps
  lost      the answer to "create" gets lost although the run was made, or Orca refuses to make it
@@ -49,7 +50,8 @@ VARIABLES
 	lease,   \* station -> its lease file
 	tick,    \* the scheduler: its next step, the run it reads or made, `started` as it read it, paused when it began
 	run,     \* what each run does. One that is over and that nothing names any more is used again as a new run
-	job,     \* its stage, round, claim (owner, run-log line, age) and the results written in this round
+	job,     \* its stage, round, claim (owner, run-log line, age) and the results written in this round. For a review, owner and
+	         \* age are only the `picked` line of the run log: a note that a run took the job, not a hold on it
 	calm     \* TRUE once nothing more goes wrong: only DeadIsPickedUp needs it, elsewhere it stays FALSE
 
 vars == <<lease, tick, run, job, calm>>
@@ -78,7 +80,7 @@ At(r, pc) == run[r].pc = pc
 Ended == {"over", "hung"}   \* over: finished, dead, or never started by Orca
 
 (* The runs become rs. A run that ended and that no lease, claim or tick names any more makes room for a new one. *)
-Named(r) == tick.run = r \/ (\E s \in Stations : lease[s].run = r) \/ (\E j \in Jobs : job[j].owner = r)
+Named(r) == tick.run = r \/ (\E s \in Stations : lease[s].run = r) \/ (Kind = "build" /\ \E j \in Jobs : job[j].owner = r)
 RunsAre(rs) == run' = [r \in Runs |-> IF rs[r].pc \in Ended /\ ~Named(r)' THEN NewRun ELSE rs[r]]
 Go(r, pc) == RunsAre([run EXCEPT ![r].pc = pc])
 End(r, pc) == RunsAre([run EXCEPT ![r] = [NewRun EXCEPT !.pc = pc, !.s = run[r].s]])
@@ -173,6 +175,18 @@ Recovers(j) ==
 	/\ UNCHANGED <<calm, lease, tick>>
 	/\ RunsAre(run)
 
+(* Tick._dispatch, the precheck of the review station: has_review.run sends a job that conflicts to be joined. It holds
+review-queue.lock, as a run does while it picks, so this is one step. The builder's work in between is not modelled: the job
+is back at once, as its next round, since its commit is new. *)
+SendsToJoin(j) ==
+	/\ Kind = "review" /\ tick.pc = "idle"
+	/\ \E s \in Stations : lease[s].run = NoRun
+	/\ job[j].stage = "ready" /\ job[j].round = 1
+	/\ On("join-skips-picked") => job[j].owner = NoRun \/ job[j].age >= Limit
+	/\ job' = [job EXCEPT ![j] = [Unclaimed EXCEPT !.round = 2]]
+	/\ UNCHANGED <<calm, lease, tick>>
+	/\ RunsAre(run)
+
 (* Tick._dispatch: orca.create, then lease.write. A recovery that cannot read what it needs does not hold it back. *)
 Free == {r \in Runs : At(r, "none") /\ ~Named(r)}
 NextRun == CHOOSE r \in Free : TRUE
@@ -245,7 +259,8 @@ RunPicks(r) ==
 		ELSE \E j \in Takeable :
 			/\ run' = [run EXCEPT ![r].pc = IF Kind = "review" THEN "work" ELSE "claiming", ![r].job = j,
 				![r].round = job[j].round]
-			/\ job' = IF Kind = "review" THEN job
+			/\ job' = IF Kind = "review" THEN
+					(IF On("join-skips-picked") THEN [job EXCEPT ![j].owner = r, ![j].age = 0] ELSE job)
 				ELSE IF On("claim-line-first") THEN [job EXCEPT ![j].owner = r, ![j].line = TRUE, ![j].age = 0]
 				ELSE [job EXCEPT ![j].owner = r, ![j].stage = "building", ![j].age = 0]
 
@@ -279,7 +294,13 @@ MayWrite(r) ==
 
 Moved(j) == [Closed(j) EXCEPT !.stage = "away"]
 
-RunIsRefused(r) == At(r, "work") /\ ~MayWrite(r) /\ UNCHANGED <<calm, lease, tick, job>> /\ Leaves(r)
+(* A review of an older commit writes `stale-sha`, which ends the note on the job, whichever run picked it. *)
+RunIsRefused(r) ==
+	/\ At(r, "work") /\ ~MayWrite(r)
+	/\ LET j == run[r].job IN
+		job' = IF Kind = "review" /\ job[j].round /= run[r].round THEN [job EXCEPT ![j] = Closed(j)] ELSE job
+	/\ UNCHANGED <<calm, lease, tick>>
+	/\ Leaves(r)
 
 (* verdict.verdict, open_pr.open_pr: check, comment (or PR), new stage. With "cut" the run can die or lose its job on the
 way, else it is one step. The comment counts with the check: from outside, dying between the two is dying before the check,
@@ -357,7 +378,7 @@ PcSleeps ==
 
 TickStep == \/ TickReleases \/ TickWritesLease \/ TickCreates \/ TickIsKilled
 	\/ (\E s \in Stations : TickReadsLease(s) \/ ModelLimited(s) \/ TickAsks(s) \/ AnswerIsLost(s))
-	\/ (\E j \in Jobs : Recovers(j))
+	\/ (\E j \in Jobs : Recovers(j) \/ SendsToJoin(j))
 RunGoesOn(r) == \/ OrcaFires(r) \/ RunStarts(r) \/ RunMarksLease(r) \/ RunPicks(r) \/ RunEndsClaim(r) \/ OwnerAnswers(r)
 	\/ CommandEnds(r) \/ RunIsRefused(r) \/ RunChecks(r) \/ RunMovesStage(r) \/ RunFinishes(r) \/ RunReleases(r)
 RunStep(r) == RunGoesOn(r) \/ OrcaSkips(r) \/ RunAsks(r) \/ RunWaits(r) \/ RunDies(r) \/ RunHangs(r)
@@ -410,6 +431,10 @@ NothingAfterLosing == [][\A r \in Runs : Passes(r) => ~HeldByAnother(r)]_vars
 
 (* 7. No run writes a result for an earlier round. *)
 NoOldResult == [][\A r \in Runs : Passes(r) => job[run[r].job].round = run[r].round]_vars
+
+(* 8. The scheduler sends no job to be joined while a run works on it. *)
+NoJobMovedUnderReview == [][\A j \in Jobs :
+	job[j].stage = "ready" /\ job'[j].round > job[j].round => ~\E r \in Runs : OnJob(r, j)]_vars
 
 (* Not a promise: it must fail, or a model where nothing ever finishes would pass the others. *)
 NoJobEverFinishes == \A j \in Jobs : ~(job[j].stage = "away" /\ job[j].round = 2)
