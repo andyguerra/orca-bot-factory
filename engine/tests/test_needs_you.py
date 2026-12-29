@@ -7,6 +7,7 @@ import io
 import json
 import subprocess
 import unittest
+from unittest import mock
 
 from factory import notify, orca as orcas, owed
 from factory.orca import MARK, Orca
@@ -23,6 +24,7 @@ class FakeItems:
 		self.items: list[dict] = []
 		self.calls: list[list[str]] = []
 		self.sent: list[dict] = []
+		self.woken: list[str] = []    # the bots an item was added for by another bot: Orca sends them the request
 		self.fail: set[str] = set()   # subcommands (add, set, done, list) that fail
 
 	def orca(self) -> Orca:
@@ -49,14 +51,20 @@ class FakeItems:
 		if args[:2] == ["bot", "list"]:
 			return self._answer(0, {"bots": [{"name": n} for n in self.names]})
 		if args[:2] == ["orchestration", "send"]:
-			self.sent.append({"to": opts["--to"], "item": opts["--item"], "body": text("--body-file")})
+			self.sent.append({"to": opts["--to"], "type": opts["--type"], "subject": opts["--subject"], "item": opts.get("--item"),
+				"body": text("--body-file")})
 			return self._answer(0, {})
 		if cmd == "list":
 			bot = opts.get("--bot", self.me)
 			found = [i for i in self.items if i["bot"] == bot and opts.get("--link", i["links"][0]) in i["links"] and i["status"] not in ("done", "canceled")]
 			return self._answer(0, {"items": found})
 		if cmd == "add":
-			it = self.item(self.me, opts["--title"], text("--description-file"), opts["--link"], "planned")
+			name = opts.get("--for", f"bot:{self.me}").removeprefix("bot:")
+			if name not in self.names:
+				return self._answer(1, error=f"There is no bot named {name} on this computer")
+			if name != self.me:
+				self.woken.append(name)
+			it = self.item(name, opts["--title"], text("--description-file"), opts["--link"], "planned")
 			return self._answer(0, {"item": it})
 		it = next(i for i in self.items if str(i["number"]) == args[3])
 		if it["bot"] != self.me:
@@ -213,6 +221,28 @@ class ApproveTest(unittest.TestCase):
 		err = quietly(orcas.sweep_approvals, fake.orca(), lambda link: "Decided: closed.")
 		self.assertEqual("needs-you", it["status"])
 		self.assertIn("orca bot item done: refused", err)
+
+
+class HandOverTest(unittest.TestCase):
+	"""#236: a job handed to a bot by message, about none of its items."""
+
+	def test_the_bot_gets_a_handoff_and_no_reason_comes_back(self):
+		fake = FakeItems()
+		self.assertEqual("", notify.hand_over("Monica", "PR 7 came back 2 times", "Read \"both\" reports.\n", orca=fake.orca()))
+		self.assertEqual([{"to": "bot:Monica", "type": "handoff", "subject": "PR 7 came back 2 times", "item": None,
+			"body": "Read \"both\" reports.\n"}], fake.sent)
+
+	def test_a_refusal_comes_back_as_orcas_reason(self):
+		fake = FakeItems()
+		fake.fail = {"send"}
+		self.assertEqual("orca orchestration send: refused", notify.hand_over("Nobody", "s", "b", orca=fake.orca()))
+
+	def test_an_orca_that_is_missing_or_hangs_comes_back_as_a_reason(self):
+		for error in (FileNotFoundError("no orca here"), subprocess.TimeoutExpired("orca", 30)):
+			o = Orca(exe="orca")
+			o.run = mock.Mock(side_effect=error)
+			with self.subTest(error=error):
+				self.assertEqual(f"could not run orca: {error}", notify.hand_over("Monica", "s", "b", orca=o))
 
 
 class UnreachableTest(unittest.TestCase):

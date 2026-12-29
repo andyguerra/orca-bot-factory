@@ -2,6 +2,7 @@
 here are real processes: `nap <seconds> <exit code>`, added to the temp install's own copy of cli.py."""
 from __future__ import annotations
 
+import re
 import subprocess
 import time
 import unittest
@@ -13,6 +14,7 @@ from test_tick import Rig, at
 NAP = '''
 
 def _nap(args):
+	print("pid", os.getpid(), flush=True)
 	print("napping", *args, "in", os.getcwd(), flush=True)
 	time.sleep(float(args[0]))
 	return int(args[1])
@@ -45,7 +47,7 @@ class ScriptStationTest(unittest.TestCase):
 
 	def tearDown(self):
 		for p in self.started:
-			host.kill_tree(p)  # nothing once it has ended
+			host.kill_tree(p.pid)  # nothing once it has ended
 			p.wait(30)
 
 	def station(self, task: str, extra: str = "") -> None:
@@ -59,6 +61,17 @@ class ScriptStationTest(unittest.TestCase):
 		while "napping" not in self.output():
 			self.assertLess(time.monotonic(), end, "the command did not start")
 			time.sleep(0.1)
+
+	def end_command(self, pid: int) -> None:
+		"""Kill a command whose run is gone, and wait until it lets go of ship.log, which the next test's reset deletes."""
+		host.kill_tree(pid)
+		end = time.monotonic() + 30
+		while (self.r.N / "ship.log").exists():
+			self.assertLess(time.monotonic(), end, "the command did not end")
+			try:
+				(self.r.N / "ship.log").unlink()
+			except PermissionError:
+				time.sleep(0.1)
 
 	def output(self) -> str:
 		return (self.r.N / "ship.log").read_text(encoding="utf-8")
@@ -157,7 +170,8 @@ class ScriptStationTest(unittest.TestCase):
 		self.station("nap 60 0")
 		r.tick("2026-11-30 10:01")
 		self.until_napping()
-		host.kill_tree(self.started[0])
+		self.addCleanup(self.end_command, int(re.search(r"^pid (\d+)$", self.output(), re.M)[1]))
+		self.started[0].kill()  # the run alone: with its command dead too, it could still log that before it dies
 		self.started[0].wait(30)
 		r.tick("2026-11-30 10:04")
 		self.assertIn("stopped before it finished", self.failure())
@@ -171,9 +185,10 @@ class ScriptStationTest(unittest.TestCase):
 
 	def test_a_command_that_cannot_be_stopped_is_reported_not_waited_for(self):
 		alive = []
-		kill = host.kill_tree
-		self.addCleanup(lambda: [(kill(p), p.wait(30)) for p in alive])
-		with mock.patch.object(host, "kill_tree", alive.append), mock.patch.object(script_station, "KILL_WAIT", 0.1):
+		popen, kill = subprocess.Popen, host.kill_tree
+		self.addCleanup(lambda: [(kill(p.pid), p.wait(30)) for p in alive])
+		with mock.patch.object(subprocess, "Popen", lambda *a, **k: alive.append(popen(*a, **k)) or alive[-1]), \
+				mock.patch.object(host, "kill_tree"), mock.patch.object(script_station, "KILL_WAIT", 0.1):
 			why = script_station._supervise(self.r.ctx, "ship", 0, ["nap", "60", "0"])
 		self.assertIsNone(alive[0].poll())
 		self.assertEqual("factory nap 60 0 ran past its limit of 0 minutes and could not be stopped", why)
