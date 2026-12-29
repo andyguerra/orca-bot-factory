@@ -40,9 +40,14 @@ def building(tracker: Tracker, lane: str) -> list[Item]:
 
 def ready(ctx: Context, tracker: Tracker, lane: str) -> list[Item]:
 	"""The owner's issues ready for this lane in `queue_key` order. A stranger's issue never reaches a builder."""
-	staffed = {st.section.removeprefix("builder-") for st in ctx.stations().stations
+	built = staffed(ctx)
+	return [i for i in tracker.query("ready", trusted_only=True) if lane_for(i.flags, built) == lane]
+
+
+def staffed(ctx: Context) -> set[str]:
+	"""The lanes a station builds for."""
+	return {st.section.removeprefix("builder-") for st in ctx.stations().stations
 		if st.section.startswith("builder-")}
-	return [i for i in tracker.query("ready", trusted_only=True) if lane_for(i.flags, staffed) == lane]
 
 
 def lane_for(flags: frozenset[str], staffed: set[str]) -> str:

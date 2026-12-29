@@ -11,7 +11,7 @@ import unittest
 from datetime import datetime
 from unittest import mock
 
-from factory import workspace
+from factory import stations
 from fakes import FakeOrca
 from line import claim, next_pr, open_pr, worktree, ws
 from linerig import BuilderRig
@@ -41,7 +41,7 @@ class WorkspaceLabelTest(unittest.TestCase):
 
 	def run_of(self, station: str):
 		"""The context of a command run inside `station`'s workspace."""
-		folder = workspace.run_name(station, datetime(2026, 12, 15, 12, 0, 0))
+		folder = stations.run_name(station, datetime(2026, 12, 15, 12, 0, 0))
 		return dataclasses.replace(self.rig.ctx, repo_root=self.rig.repo.tmp / folder)
 
 	def claim(self, ctx=None) -> str:

@@ -11,7 +11,8 @@ The verdict is a comment that opens with `<!-- factory:<station>:<verdict> sha=<
 verdict covers, so the Shipper merges only the approved commit. Everything that can fail is read before the first write: a
 verdict is never written without its SHA, for a PR that left the station's stage (a PR that waits at `needs-human` for the
 mouse counts as at `qa` for the run holding the mouse for it), for a commit the station did not check, or for a verdict that
-does not exist. A QA verdict, or its refusal as stale, ends that run's hold on the mouse; another run's lock stays.
+does not exist. A run whose station's lease another run holds now is refused too (still_mine.require_lease, #229). A QA
+verdict, or its refusal as stale or for its lease, ends that run's hold on the mouse; another run's lock stays.
 
 A `changes` past FACTORY_MAX_ROUNDS stops the PR at `needs-human` and hands it to the Navigator's bot, not to the owner
 (#236): a PR that keeps coming back often has an unclear issue. The owner is alerted only when that message cannot be sent.
@@ -27,7 +28,7 @@ from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import Change, ChangeId, Forge, ItemId, Refused, Tracker, Unverified, branch_item, verdicts_in
 
-from . import mouse, needs
+from . import mouse, needs, still_mine
 from .mouse import waits_for_mouse
 
 RESULTS = ("pass", "changes", "needs-human", "noship", "needs-mouse")
@@ -47,7 +48,7 @@ def _report(path: str) -> str:
 		return "(no report)"
 
 
-def _stage(tracker: Tracker, forge: Forge, pr: str, item: str | None, pr_stage: str, item_stage: str) -> None:
+def stage_both(tracker: Tracker, forge: Forge, pr: str, item: str | None, pr_stage: str, item_stage: str) -> None:
 	forge.set_stage(ChangeId(pr), pr_stage)
 	if item:
 		tracker.set_stage(ItemId(item), item_stage)
@@ -93,6 +94,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		raise Die(f"invalid verdict: {result}")
 	if result == "needs-mouse" and station != "qa":
 		raise Die("only QA may give needs-mouse")
+	still_mine.require_lease(ctx, station, pr)
 	if station in CHECKED and not FULL_SHA.fullmatch(reviewed):
 		raise Die(f"a {station} verdict needs the commit the run checked (the PR's HEAD read when the run started) as its "
 			f"5th argument, a full SHA; got '{reviewed}'. No verdict written. Do not read HEAD again now: "
@@ -135,10 +137,10 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		qa = [(v.result, v.sha) for v in earlier if v.station == "qa"]
 		if station == "review" and qa[-1:] == [("pass", change.head_sha)]:
 			nxt = "approved"  # QA already passed this commit (ship sent it back for review's): no second QA run
-		_stage(tracker, forge, pr, item, nxt, nxt)
+		stage_both(tracker, forge, pr, item, nxt, nxt)
 	elif result == "changes":
 		if rounds > ctx.cfg.int("FACTORY_MAX_ROUNDS"):
-			_stage(tracker, forge, pr, item, "needs-human", "needs-human")
+			stage_both(tracker, forge, pr, item, "needs-human", "needs-human")
 			given = "stuck"
 			bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT")
 			try:
@@ -151,9 +153,9 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 			else:
 				entry, note = WITH_NAVIGATOR, f"told {bot}"
 		else:
-			_stage(tracker, forge, pr, item, "rework", "building")
+			stage_both(tracker, forge, pr, item, "rework", "building")
 	else:  # needs-human, noship, needs-mouse
-		_stage(tracker, forge, pr, item, "needs-human", "needs-human")
+		stage_both(tracker, forge, pr, item, "needs-human", "needs-human")
 		alert = f"{station} gave {result} on PR #{pr}"
 		if result == "needs-mouse":
 			forge.set_flags(ChangeId(pr), add=["qa:needs-mouse"])

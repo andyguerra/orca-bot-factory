@@ -9,7 +9,7 @@ from __future__ import annotations
 import contextlib
 import sys
 
-from factory import runlog, workspace
+from factory import runlog, stations
 from factory.context import Context
 from factory.orca import Orca
 from factory.ports import ChangeId, Forge, ItemId, Tracker
@@ -56,7 +56,7 @@ def _label(ctx: Context, tracker: Tracker, forge: Forge, station: str, stage: st
 
 def show(ctx: Context, tracker: Tracker, forge: Forge, stage: str, item: str, pr: str) -> None:
 	"""Label this run's workspace with its work at `stage` (`item`, `pr` or both); nothing outside a run's workspace."""
-	station = workspace.station_of(ctx.repo_root.name)
+	station = stations.station_of(ctx.repo_root.name)
 	if not station:
 		return
 	ref = f"#{item}" if item else f"PR #{pr}"

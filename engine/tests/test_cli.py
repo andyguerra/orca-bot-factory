@@ -269,7 +269,7 @@ class InstalledLineTest(unittest.TestCase):
 		line = cli._line()
 		if line is None:
 			self.skipTest("no line installed")
-		self.assertTrue({"claim", "digest", "has-liaison", "has-medic", "has-qa-batch", "has-work", "liaison-feed", "liaison-post",
+		self.assertTrue({"claim", "digest", "has-liaison", "has-medic", "has-qa-batch", "has-review", "has-work", "liaison-feed", "liaison-post",
 			"next-pr", "ship", "still-mine"} <= set(line.COMMANDS))
 		for name in line.COMMANDS:
 			self.assertIsNotNone(cli._find(name))

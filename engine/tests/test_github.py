@@ -391,6 +391,62 @@ class CheckTest(GitHubCase):
 			self.forge.set_check(SHA, CheckState.NONE, "")
 
 
+class RequiredChecksTest(GitHubCase):
+	def required(self) -> dict:
+		return self.forge.required_checks(str(self.n), SHA, "main")
+
+	def setUp(self):
+		super().setUp()
+		self.n = self.gh.add_pr(sha=SHA)
+
+	def test_a_base_that_requires_nothing_has_none_whatever_ran(self):
+		self.assertEqual({}, self.required())
+		self.gh.add_check_run(SHA, "lint", "FAILURE", required=False)
+		self.assertEqual({}, self.required())
+
+	def test_a_required_check_that_has_not_reported_is_pending(self):
+		self.gh.protected = ["verify", "factory/checks"]
+		self.assertEqual({"verify": CheckState.PENDING, "factory/checks": CheckState.PENDING}, self.required())
+
+	def test_each_result_as_github_words_it(self):
+		self.gh.protected = ["verify"]
+		for conclusion, want in ((None, CheckState.PENDING), ("SUCCESS", CheckState.SUCCESS), ("NEUTRAL", CheckState.SUCCESS),
+				("SKIPPED", CheckState.SUCCESS), ("FAILURE", CheckState.FAILURE), ("CANCELLED", CheckState.FAILURE), ("TIMED_OUT", CheckState.FAILURE)):
+			with self.subTest(conclusion):
+				self.gh.check_runs.clear()
+				self.gh.add_check_run(SHA, "verify", conclusion)
+				self.assertEqual({"verify": want}, self.required())
+
+	def test_a_commit_status_can_be_a_required_check(self):
+		self.gh.protected = ["factory/checks"]
+		for state, want in (("pending", CheckState.PENDING), ("error", CheckState.FAILURE), ("success", CheckState.SUCCESS)):
+			self.gh.add_status(SHA, state)
+			self.assertEqual({"factory/checks": want}, self.required())
+
+	def test_a_check_only_githubs_mark_names_counts_on_any_page(self):
+		"""A ruleset's checks are not in the branch's protection."""
+		self.gh.page_size = 1
+		self.gh.add_check_run(SHA, "lint", "FAILURE", required=False)
+		self.gh.add_check_run(SHA, "ruled", "FAILURE")
+		self.assertEqual({"ruled": CheckState.FAILURE}, self.required())
+
+	def test_a_name_that_reported_twice_counts_by_its_worst_result(self):
+		self.gh.protected = ["verify"]
+		self.gh.add_check_run(SHA, "verify", "FAILURE")
+		self.gh.add_check_run(SHA, "verify", "SUCCESS")
+		self.assertEqual({"verify": CheckState.FAILURE}, self.required())
+
+	def test_an_answer_without_the_checks_is_unverified_never_none_required(self):
+		self.gh.protected = ["verify"]
+		for answer in ({"data": None}, {"data": {"repository": {"object": None}}}, {"errors": [{"message": "no"}]}, None):
+			with self.subTest(answer=answer), mock.patch.object(self.gh, "_graphql", return_value=(200, {}, answer)):
+				with self.assertRaises(Unverified):
+					self.required()
+		self.gh.fail("GET", "branches/main", 502)
+		with self.assertRaises(Unverified):
+			self.required()
+
+
 class MergeTest(GitHubCase):
 	def test_200_merges_the_approved_commit_by_squash_and_deletes_the_branch(self):
 		"""merge: 200 -> MERGED"""
