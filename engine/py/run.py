@@ -2,7 +2,6 @@
 import io
 import os
 import sys
-from typing import cast
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # No __pycache__ in factory/: a target repo that does not ignore it would always show factory/ as changed, which blocks the
@@ -42,7 +41,8 @@ class ReaderMayLeave:
 
 # The brief and the repo's text are UTF-8 with LF line endings; a Windows console would print them in its code page.
 for stream in (sys.stdout, sys.stderr):
-	cast(io.TextIOWrapper, stream).reconfigure(encoding="utf-8", errors="replace", newline="\n")
+	assert isinstance(stream, io.TextIOWrapper)
+	stream.reconfigure(encoding="utf-8", errors="replace", newline="\n")
 out = ReaderMayLeave(sys.stdout)
 sys.stdout = out
 

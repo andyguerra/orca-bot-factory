@@ -13,7 +13,7 @@ import json
 import re
 import shlex
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable, TypedDict
 
 from . import awake, host, stations
 from .context import Context
@@ -27,6 +27,18 @@ NHIP_BOT = "Laurie"  # the bot the Nhịp automation runs on
 
 class SetupError(Exception):
 	pass
+
+
+class _Automation(TypedDict):
+	"""What Orca.create and Orca.edit both take."""
+	agent: str
+	model: str
+	effort: str
+	prompt: str
+	timezone: str
+	trigger: str
+	precheck: str
+	grace: int
 
 
 def precheck_command(bin_dir: str, windows: bool = host.WINDOWS) -> str:
@@ -137,7 +149,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 		prompt = stations.run_prompt(P, M, repo, st.section, st.task)
 		if slot.is_file():
 			pre = _script(str(slot), *(["--wait"] if st.grace > 10 else []), *([pre] if pre else []))
-		args: dict[str, Any] = dict(agent="codex" if link.label == "codex" else "claude", model=link.model, effort=st.effort, prompt=prompt,
+		args = _Automation(agent="codex" if link.label == "codex" else "claude", model=link.model, effort=st.effort, prompt=prompt,
 			timezone=tz, trigger=st.cron, precheck=pre, grace=st.grace)
 		id_ = find_id(existing, name)
 		if id_:
@@ -157,7 +169,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 		name = nhip_name(P)
 		id_ = find_id(existing, name)
 		state = str(ctx.state_dir).replace("\\", "/") if host.WINDOWS else str(ctx.state_dir)
-		args: dict[str, Any] = dict(agent="claude", model="sonnet", effort="low", trigger="*/5 * * * *", timezone=tz,
+		args = _Automation(agent="claude", model="sonnet", effort="low", trigger="*/5 * * * *", timezone=tz,
 			prompt=alarm_prompt(P, M, state, f"{B}/{stations.LAUNCHER}", cfg.get("FACTORY_CHAT_LANGUAGE")),
 			precheck=precheck_command(B), grace=10)
 		if id_:

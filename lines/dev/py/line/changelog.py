@@ -12,7 +12,6 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import cast
 
 FOLDER = "lines/dev/changelog"
 WATCHED = ("engine", "lines")
@@ -61,7 +60,8 @@ def on_branch(repo: Path, base: str) -> str:
 def main(base: str) -> int:
 	why = on_branch(Path.cwd(), base)
 	if why:
-		cast(io.TextIOWrapper, sys.stdout).reconfigure(encoding="utf-8")
+		assert isinstance(sys.stdout, io.TextIOWrapper)
+		sys.stdout.reconfigure(encoding="utf-8")
 		print(why)
 		return 1
 	return 0
