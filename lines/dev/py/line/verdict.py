@@ -11,7 +11,8 @@ The verdict is a comment that opens with `<!-- factory:<station>:<verdict> sha=<
 verdict covers, so the Shipper merges only the approved commit. Everything that can fail is read before the first write: a
 verdict is never written without its SHA, for a PR that is closed or merged, for a PR that left the station's stage (a PR that
 waits at `needs-human` for the mouse counts as at `qa` for the run holding the mouse for it), for a commit the station did not
-check, or for a verdict that does not exist. A QA verdict, or its refusal as stale, ends that run's hold on the mouse; another run's lock stays.
+check, or for a verdict that does not exist. A QA verdict, or its refusal as stale, ends that run's hold
+on the mouse; another run's lock stays.
 
 A `changes` past FACTORY_MAX_ROUNDS stops the PR at `needs-human` and hands it to the Navigator's bot, not to the owner
 (#236): a PR that keeps coming back often has an unclear issue. The owner is alerted only when that message cannot be sent.
