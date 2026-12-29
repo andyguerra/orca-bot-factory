@@ -115,7 +115,7 @@ def fetch_within(timeout: float, repo: str | Path, *args: str) -> None:
 	with tempfile.TemporaryFile() as err:
 		try:
 			r = subprocess.run(["git", "-C", str(repo), "fetch", "-q", "--no-tags", *args], stdout=subprocess.DEVNULL, stderr=err,
-				timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+				timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, check=False)
 		except subprocess.TimeoutExpired:
 			raise GitTimeout(f"git fetch took over {timeout} seconds in {repo}") from None
 		if r.returncode != 0:

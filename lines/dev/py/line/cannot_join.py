@@ -49,7 +49,7 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT")
 	try:
 		untold = _tell_navigator(ctx, tracker, change, bot, unmoved)
-	except Exception as e:  # the PR is already stopped: whatever failed, the owner hears of it instead
+	except Exception as e:  # noqa: BLE001 the PR is already stopped: whatever failed, the owner hears of it instead
 		untold = f"{type(e).__name__}: {e}"
 	runlog.append(ctx, f"builder-{lanes.lane_of(change.flags)}", f"pr#{pr}", "stuck" if untold else WITH_NAVIGATOR, "0",
 		"cannot be joined with main; " + (f"could not tell {bot}: {untold}" if untold else f"told {bot}") + (f"; not moved: {unmoved}" if unmoved else ""))
