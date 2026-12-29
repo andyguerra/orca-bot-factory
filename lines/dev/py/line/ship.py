@@ -371,6 +371,8 @@ class Ship:
 			if combination.tip(ctx, change.branch) == head:
 				raise combination.Trouble(str(e)) from e
 			return None  # someone moved the branch meanwhile, and git refused
+		except host.GitError as e:
+			raise combination.Trouble(str(e)) from e
 		if done.result in ("pass", "fail:verify", "fail:settings"):
 			return None
 		if done.result == "stopped" and first:
