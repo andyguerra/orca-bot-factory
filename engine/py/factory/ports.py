@@ -14,6 +14,7 @@ from typing import Iterable, Mapping, NewType, Protocol
 ItemId = NewType("ItemId", str)
 ChangeId = NewType("ChangeId", str)
 
+STAGE_PREFIX = "factory:"
 ITEM_MARK = re.compile(r"<!-- factory:item=([A-Za-z0-9_-]+) -->")
 CLOSES = re.compile(r"\b(?:closes|fixes|resolves)\s+#(\d+)", re.IGNORECASE)
 DEPENDS_LINE = re.compile(r"depends on|phụ thuộc", re.IGNORECASE)  # "Phụ thuộc" is what older issues say

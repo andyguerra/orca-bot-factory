@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TextIO
 
-from . import brief, cleanup, host, lease
+from . import brief, cleanup, host, lease, stations
 from .context import Context
 from .errors import Die
 from .orca import Orca
@@ -73,17 +73,6 @@ def _share_build_folder(ctx: Context, main: Path, station: str, worktree: Path, 
 	host.link_dir(shared, worktree / name)
 
 
-def run_name(station: str, now: datetime) -> str:
-	"""The folder name of a run's workspace."""
-	return f"bot-{station}-{now:%Y%m%dT%H%M%S}"
-
-
-def station_of(name: str) -> str:
-	"""The station whose run made the workspace folder `name` (the inverse of run_name), or "" for any other folder."""
-	m = re.match(r"bot-(.+)-\d{8}T\d{6}$", name)
-	return m[1] if m else ""
-
-
 def _comment(station: str) -> str:
 	"""The workspace's Orca comment: the station, and the Orca session id of the chat running it (ORCA_AGENT_SESSION_ID), which
 	`orca agent show <id>` resolves to that chat. Orca has no link from a workspace to the chat that made it (#68)."""
@@ -114,7 +103,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 		except (lease.BadToken, OSError) as e:
 			print(f"factory: warning: could not mark lease {token} started: {e}", file=err)
 
-	name = run_name(station, now or datetime.now())
+	name = stations.run_name(station, now or datetime.now())
 	if token:
 		mark_lease(name)
 
