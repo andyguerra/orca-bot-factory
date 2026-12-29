@@ -209,7 +209,7 @@ class StationsCheckTest(unittest.TestCase):
 		self.assertEqual([], self.check(TABLE))
 
 	def test_equals_takes_the_programs_value_and_is_refused_where_it_may_not_be(self):
-		row = "ship\tLaurie\t=\tscript:-\t-\t0 21 * * *\t=\t=\t=\t="
+		row = "ship\tLaurie\t=\tscript:-\t-\t0 21 * * *\t=\t= \t=\t="
 		self.assertEqual([], self.check(row + "\n"))
 		self.assertEqual(["line 1: station ship bot may not be `=`: write its value",
 			"line 2: station gone does not start: it has a `=` cell, and the program's table has no station gone"],

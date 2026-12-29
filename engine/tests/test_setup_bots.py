@@ -71,7 +71,7 @@ class NhipModeTest(SetupCase):
 		self.addCleanup(shutil.rmtree, entry)
 		self.run_setup(self.ctx('FACTORY_SCHEDULER="stations"\n'))
 		self.assertEqual([("Monica", "5 * * * *")], [(c["bot"], c["trigger"]) for c in self.orca.created])
-		self.assertIn("station gone does not start: it has a `=` cell, and the program's table has no station gone", self.said)
+		self.assertTrue(any(x.startswith("station gone does not start") for x in self.said), self.said)
 
 	def test_alarm_prompt_names_no_shell_syntax(self):
 		self.run_setup(self.ctx('FACTORY_CHAT_LANGUAGE="Vietnamese"\n'))

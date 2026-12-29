@@ -121,7 +121,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 	loaded = ctx.stations()
 	table = loaded.stations
 	for d in loaded.dropped:
-		say(d.why)
+		say(f"{d.why}; if Orca still has an automation of its own for it, remove it there")
 	existing = orca.automations() or {}
 	# The machine-wide gate (~/.orca/bin/slot.sh): spaces out run starts, blocks when the machine is overloaded.
 	# Stations mode: an intraday job that misses its time is skipped (grace 10 minutes); daily/weekly jobs catch up and wait their turn (--wait).

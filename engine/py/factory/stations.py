@@ -127,7 +127,7 @@ def _program_rows(path: Path) -> dict[str, tuple[int, list[str]]]:
 
 def _follow(f: list[str], program: Path) -> tuple[list[str], dict[str, int]] | None:
 	"""The cells with each `=` replaced, and where those come from; None when the program's table has no such key."""
-	follows = [c for c, cell in zip(COLUMNS, f) if cell == "="]
+	follows = [c for c, cell in zip(COLUMNS, f) if cell.strip() == "="]
 	if not follows:
 		return f, {}
 	if own := [c for c in follows if c not in FOLLOWS]:
@@ -136,7 +136,7 @@ def _follow(f: list[str], program: Path) -> tuple[list[str], dict[str, int]] | N
 	if found is None:
 		return None
 	n, theirs = found
-	return [t if cell == "=" else cell for cell, t in zip(f, theirs)], dict.fromkeys(follows, n)
+	return [t if c in follows else cell for c, cell, t in zip(COLUMNS, f, theirs)], dict.fromkeys(follows, n)
 
 
 def _station(f: list[str]) -> Station:

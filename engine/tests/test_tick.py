@@ -771,7 +771,7 @@ class AlarmTest(TickCase):
 		self.assertEqual((1234, Path("x.tsv"), "my-orca", 7.0), (d.now, d.table, d.orca.exe, d.budget))
 		self.assertTrue(d.machine_slot())  # no such slot.sh: nothing gates the machine
 		self.assertEqual(r.ctx.factory_dir / "stations.tsv", tick.real_deps(r.ctx, {}).table)
-		entry = r.repo.add_entry(stations=HEADER)
+		entry = r.repo.add_entry(stations=HEADER + QA.replace("|", "\t") + "\n")
 		self.addCleanup(shutil.rmtree, entry)
 		self.assertEqual(entry / "stations.tsv", tick.real_deps(r.repo.ctx(), {}).table)
 
@@ -794,8 +794,30 @@ class AlarmTest(TickCase):
 			self.assertIsNone(tick.run_precheck(Path(d), ["pre.sh", "1"]))
 
 
-class DroppedStationTest(TickCase):
-	"""#266: a `=` row whose key the program's table does not have."""
+class ProgramValueTest(TickCase):
+	"""#266: a `=` cell takes the program's value; a row whose key the program's table does not have starts nothing."""
+
+	def test_a_command_the_program_renames_runs_under_its_new_name(self):
+		r = self.r
+		program = r.ctx.program_table
+		shipped = program.read_bytes()
+		self.addCleanup(program.write_bytes, shipped)
+		r.table("s|Laurie|=|script:-|-|*/15 * * * *|=|=|=|=")
+		started = []
+		for when, command in (("2026-11-30 10:03", "ship"), ("2026-11-30 10:18", "ship-it")):
+			program.write_text(HEADER + f"s\tx\tS\tscript:-\t-\t0 0 1 1 *\t10\t-\tshipper\t{command}\n", encoding="utf-8")
+			r.tick(when, start_script=lambda tok, minutes, words: started.append(words))
+			(r.N / "s.lease").unlink()
+		self.assertEqual([["ship"], ["ship-it"]], started)
+
+	def test_a_run_of_a_dropped_station_keeps_the_longest_lease_limit(self):
+		r = self.r
+		r.table("gone|Dinesh|=|opus:opus|high|0 0 1 1 *|=|=|=|=")
+		r.lease("gone", "2026-11-30 10:00", "opus", started=True)
+		r.tick("2026-11-30 13:55")
+		self.assertTrue(r.has_lease("gone"))
+		r.tick("2026-11-30 14:05")
+		self.assertFalse(r.has_lease("gone"))
 
 	def test_it_alarms_once_and_the_others_go_on(self):
 		r = self.r

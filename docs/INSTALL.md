@@ -133,7 +133,7 @@ so you create them once.
 
 ## 5. Choose the models
 
-Every scheduled job is one row of `factory/stations.tsv`: which bot runs it, on which schedule, with
+Every scheduled job is one row of `factory/stations.tsv` (or of your own table on this PC, section 2): which bot runs it, on which schedule, with
 which models, and which script decides whether there is work at all. The `chain` column lists models
 in order of preference: `fable:claude-fable-5-2,codex:gpt-6.2-astra,opus:opus` means Fable, then GPT
 through Codex when Fable is out of limit, then Opus. **Without Codex, remove the `codex:` entries.**

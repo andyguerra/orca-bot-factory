@@ -249,9 +249,12 @@ def entries_for(checkout: Path) -> list[Path]:
 
 # --- the station table ---
 
-def table_problems(path: Path, program: Path) -> list[Problem]:
+def table_problems(path: Path, program: Path, may_be_empty: bool = True) -> list[Problem]:
 	try:
-		return [Problem(path, n, why) for n, why in stations.problems(stations.read(path, program))]
+		table = stations.read(path, program)
+		if not may_be_empty and not (table.rows or table.dropped or table.unreadable):
+			return [Problem(path, None, "lists no station (a save cut short?); to stop the factory use `factory pause`")]
+		return [Problem(path, n, why) for n, why in stations.problems(table)]
 	except (OSError, ValueError) as e:
 		return [Problem(path, None, f"cannot be read ({e})")]
 
@@ -314,7 +317,7 @@ def read(factory_dir: Path, common: Path) -> Settings:
 	table, program_table = factory_dir / "stations.tsv", program.parent / "stations.tsv"
 	if entry and os.path.lexists(entry / "stations.tsv"):
 		table = entry / "stations.tsv"
-		problems += table_problems(table, program_table)
+		problems += table_problems(table, program_table, may_be_empty=False)
 	return Settings(catalog, program, checkout, entry, layers, problems, table, program_table)
 
 

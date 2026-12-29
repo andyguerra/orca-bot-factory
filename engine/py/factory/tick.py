@@ -182,6 +182,12 @@ class Tick:
 				return int(minutes)
 		return 60
 
+	def lease_minutes(self, key: str) -> int:
+		"""A dropped station's section may be unknown: its run, started before the update, keeps the longest limit."""
+		if any(d.key == key for d in self.dropped):
+			return max([60, *(int(p.partition("=")[2]) for p in self.ctx.cfg.get("FACTORY_LEASE_TTL").split())])
+		return self.ttl_minutes(self.table[key].section if key in self.table else "")
+
 	# --- entry points ---
 	def run(self, seed: bool = False) -> int:
 		"""One tick, alone: 1 normal, 0 alarm. If another tick holds the lock, stop quietly with 1 (--seed waits up to 30 s)."""
@@ -350,7 +356,7 @@ class Tick:
 					self.log(key, "failed", "the run stopped before it finished (killed, or the computer restarted)")
 				continue
 			st = self.table.get(key)
-			ttl = self.ttl_minutes(st.section if st else "")
+			ttl = self.lease_minutes(key)
 			ran = self.now - max(at, self.back)
 			why, note = "", ""
 			if ran > ttl * 60:

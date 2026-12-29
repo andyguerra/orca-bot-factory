@@ -322,6 +322,9 @@ class StationTableTest(unittest.TestCase):
 		(entry / "stations.tsv").write_text(PC_TABLE.replace("0 7", "0 27"), encoding="utf-8")
 		with self.assertRaisesRegex(ConfigError, "stations.tsv:2: .*not a 5-field cron"):
 			self.r.ctx()
+		(entry / "stations.tsv").write_text(HEADER, encoding="utf-8")
+		with self.assertRaisesRegex(ConfigError, "stations.tsv: lists no station"):
+			self.r.ctx()
 		(entry / "stations.tsv").unlink()
 		(entry / "stations.tsv").mkdir()
 		with self.assertRaisesRegex(ConfigError, "stations.tsv: cannot be read"):
