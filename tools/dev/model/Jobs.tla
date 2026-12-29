@@ -50,8 +50,8 @@ VARIABLES
 	lease,   \* station -> its lease file
 	tick,    \* the scheduler: its next step, the run it reads or made, `started` as it read it, paused when it began
 	run,     \* what each run does. One that is over and that nothing names any more is used again as a new run
-	job,     \* its stage, round, claim (owner, run-log line, age) and the results written in this round. For a review, owner and
-	         \* age are only the `picked` line of the run log: a note that a run took the job, not a hold on it
+	job,     \* its stage, round, claim (owner, run-log line, age) and the results written in this round. For a review, line
+	         \* and age are only the `picked` line of the run log: a note that a run took the job, not a hold on it
 	calm     \* TRUE once nothing more goes wrong: only DeadIsPickedUp needs it, elsewhere it stays FALSE
 
 vars == <<lease, tick, run, job, calm>>
@@ -80,7 +80,7 @@ At(r, pc) == run[r].pc = pc
 Ended == {"over", "hung"}   \* over: finished, dead, or never started by Orca
 
 (* The runs become rs. A run that ended and that no lease, claim or tick names any more makes room for a new one. *)
-Named(r) == tick.run = r \/ (\E s \in Stations : lease[s].run = r) \/ (Kind = "build" /\ \E j \in Jobs : job[j].owner = r)
+Named(r) == tick.run = r \/ (\E s \in Stations : lease[s].run = r) \/ (\E j \in Jobs : job[j].owner = r)
 RunsAre(rs) == run' = [r \in Runs |-> IF rs[r].pc \in Ended /\ ~Named(r)' THEN NewRun ELSE rs[r]]
 Go(r, pc) == RunsAre([run EXCEPT ![r].pc = pc])
 End(r, pc) == RunsAre([run EXCEPT ![r] = [NewRun EXCEPT !.pc = pc, !.s = run[r].s]])
@@ -182,7 +182,7 @@ SendsToJoin(j) ==
 	/\ Kind = "review" /\ tick.pc = "idle"
 	/\ \E s \in Stations : lease[s].run = NoRun
 	/\ job[j].stage = "ready" /\ job[j].round = 1
-	/\ On("join-skips-picked") => job[j].owner = NoRun \/ job[j].age >= Limit
+	/\ On("join-skips-picked") => ~job[j].line \/ job[j].age >= Limit
 	/\ job' = [job EXCEPT ![j] = [Unclaimed EXCEPT !.round = 2]]
 	/\ UNCHANGED <<calm, lease, tick>>
 	/\ RunsAre(run)
@@ -260,7 +260,8 @@ RunPicks(r) ==
 			/\ run' = [run EXCEPT ![r].pc = IF Kind = "review" THEN "work" ELSE "claiming", ![r].job = j,
 				![r].round = job[j].round]
 			/\ job' = IF Kind = "review" THEN
-					(IF On("join-skips-picked") THEN [job EXCEPT ![j].owner = r, ![j].age = 0] ELSE job)
+					\* Only a job of the first round can be sent, so only there does the note matter.
+					(IF On("join-skips-picked") /\ job[j].round = 1 THEN [job EXCEPT ![j].line = TRUE, ![j].age = 0] ELSE job)
 				ELSE IF On("claim-line-first") THEN [job EXCEPT ![j].owner = r, ![j].line = TRUE, ![j].age = 0]
 				ELSE [job EXCEPT ![j].owner = r, ![j].stage = "building", ![j].age = 0]
 
@@ -351,11 +352,12 @@ events. `up`, the time since a run started, only serves the assumption (b). *)
 
 Older(a) == Min(a + 1, Limit)
 CountsUp(r) == At(r, "start") \/ (~Allowed("late") /\ run[r].pc \in Started)
+Ages(j) == job[j].owner /= NoRun \/ (Kind = "review" /\ job[j].line)
 AgesAre(leaseAge(_), up(_), idle(_), claimAge(_)) ==
 	/\ lease' = [s \in Stations |-> IF lease[s].run = NoRun THEN NoLease ELSE [lease[s] EXCEPT !.age = leaseAge(@)]]
 	/\ run' = [r \in Runs |-> [run[r] EXCEPT !.up = IF CountsUp(r) THEN up(@) ELSE @,
 		!.idle = IF At(r, "background") THEN idle(@) ELSE @]]
-	/\ job' = [j \in Jobs |-> IF job[j].owner = NoRun THEN job[j] ELSE [job[j] EXCEPT !.age = claimAge(@)]]
+	/\ job' = [j \in Jobs |-> IF Ages(j) THEN [job[j] EXCEPT !.age = claimAge(@)] ELSE job[j]]
 
 TimePasses ==
 	/\ Allowed("late") \/ \A r \in Runs : run[r].pc \in Started => run[r].up + 1 < Limit

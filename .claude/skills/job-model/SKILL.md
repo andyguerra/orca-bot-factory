@@ -39,7 +39,7 @@ Move that commit forward (both places) only after you have read each of those ch
 
 ```
 python tools/dev/setup_tlc.py                      # once per clone: the pinned TLC. It needs Java 11 or newer
-python tools/dev/model/check.py                    # all settings, about 35 seconds. verify.sh runs this
+python tools/dev/model/check.py                    # all settings, about a minute. verify.sh runs this
 python tools/dev/model/check.py review-known-228   # one setting, with the steps TLC found
 ```
 
