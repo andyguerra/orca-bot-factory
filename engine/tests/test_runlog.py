@@ -31,6 +31,7 @@ builder-opus|ws-warning|-|build info -
 builder-opus|review-full|-|build skipped -
 reviewer|priority-error|-|review failed -
 gate|fail:verify|0123456789abcdef0123456789abcdef01234567|gate failed -
+push|fail:secret|0123456789abcdef0123456789abcdef01234567|ops failed -
 review|changes|pr#1|review changes build
 review|pass|pr#1|review pass qa
 qa|needs-mouse|pr#1|qa needs-human human
@@ -162,6 +163,18 @@ class RunLogTest(unittest.TestCase):
 			self.assertEqual(1, p.returncode)
 			self.assertIn("fail.sh:3: false", message)
 			self.assertRegex(log.read_text(encoding="utf-8"), rf"\A\d{{4}}-\d\d-\d\dT\d\d:\d\d:\d\dZ {re.escape(message)}\n\Z")
+
+	def test_the_shell_error_trap_writes_the_line_itself_when_log_error_could_not(self):
+		"""#278: a lock file that can't be opened (here a folder has its name) must not lose the line."""
+		with TempRepo() as r:
+			script = r.tmp / "fail.sh"
+			script.write_text("gh() { :; }; export -f gh\n. factory/bin/lib.sh\nfalse\n", encoding="utf-8", newline="\n")
+			r.install_code()
+			log = r.ctx().logs / "errors.log"
+			(r.ctx().logs / "errors.log.lock").mkdir()
+			self.assertEqual(1, host.run_bash(script, cwd=r.root).returncode)
+			(line,) = log.read_text(encoding="utf-8").splitlines()
+			self.assertIn("fail.sh:3: false", line)
 
 	def test_two_processes_appending_lose_no_line(self):
 		"""On Windows a plain append can overwrite another writer's line (#19); `host.append_line` must not."""

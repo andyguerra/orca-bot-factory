@@ -749,6 +749,8 @@ class QaAlreadyPassedTest(VerdictCase):
 		self.assertEqual(0, self.give("review", "pass")[0], self.why)
 		self.assertEqual("factory:approved", self.labels(7))
 		self.assertIn("factory:approved", self.gh.labels(12))
+		(line,) = [r for r in self.rig.runs() if r["station"] == "review"]
+		self.assertEqual(("pass", "ship"), (line["result"], line["place"]), "the run log says where the PR went (#278)")
 
 	def test_a_commit_QA_rejected_after_passing_it_still_goes_to_QA(self):
 		head = self.pr("factory:review")

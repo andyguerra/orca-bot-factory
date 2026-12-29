@@ -1785,6 +1785,14 @@ class BaseScriptTest(unittest.TestCase):
 		rig.commit()
 		self.assert_the_base_s_script_ran(rig)
 
+	def test_the_script_sees_the_environment_s_own_variables(self):
+		"""#278: the gate kept the script in a shell variable named `text`, which replaced the environment's."""
+		rig = self.rig('[ "$text" = theirs ]')
+		rig.commit()
+		with mock.patch.dict(os.environ, {"text": "theirs"}):
+			rc, out, why = run_gate(passing_gitleaks(), rig=rig)
+		self.assertEqual((0, ""), (rc, why), out)
+
 	def test_a_script_that_reads_bash_source_is_refused(self):
 		for script in ('main() { exit 1; }\nif [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi',
 				'cd "$(dirname "${BASH_SOURCE[0]}")/../.."; [ -d tools ] || exit 0; exit 1'):

@@ -65,6 +65,14 @@ class PostTest(unittest.TestCase):
 		self.assertEqual(filled.rstrip("\n"), self.gh.items[8]["body"])
 		self.assertEqual(["7"], dependencies_in(filled))
 
+	def test_the_template_with_its_needs_line_untouched_is_refused(self):
+		"""#278: the placeholder counted as a line that says what each need was done with."""
+		self.write((FACTORY_DIR / "tests" / "shipped-issue-template.md").read_text(encoding="utf-8"))
+		with self.assertRaises(Die):
+			self.post("new", "{file}", "Show the queue", "size:S")
+		self.assertEqual([7], list(self.gh.items))
+		needs.require(f"{needs.FORMAT}\n{NEEDS}", "a file that quotes the placeholder and has a line of its own")
+
 	def test_any_other_stage_label_is_refused_and_nothing_is_filed(self):
 		self.write(f"Root cause: …\n\n{NEEDS}")
 		for name in ("design", "arch", "ready", "building", "review", "rework", "qa", "approved", "needs-human"):

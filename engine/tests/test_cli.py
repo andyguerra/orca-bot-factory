@@ -228,6 +228,19 @@ class StationsCheckTest(unittest.TestCase):
 			"line 7: station q7 effort 'medium,rework:high,rework:max' names rework twice",
 			f"line 8: station q8 effort 'medium,rework:high:x' {form}"], self.check(bad))
 
+	def test_refuses_an_effort_that_cannot_work(self):
+		"""#278: a misspelt rework effort showed only when the first PR was sent back."""
+		rows = TABLE.splitlines()
+		qa, digest = rows[1], rows[2]
+		bad = "\n".join([rows[0], qa.replace("\thigh\t", "\tmedium,rework:hgih\t"), digest.replace("\tlow\t", "\tlow,rework:high\t"),
+			qa.replace("\thigh\t", "\tmediun\t").replace("qa\t", "q4\t", 1)]) + "\n"
+		known = "none, off, minimal, low, medium, high, xhigh, max, ultra"
+		self.assertEqual([
+			f"line 2: station qa effort 'hgih' is not one Orca knows: {known}",
+			"line 3: station digest has an effort for a word its precheck prints, but no precheck",
+			f"line 4: station q4 effort 'mediun' is not one Orca knows: {known}"], self.check(bad))
+		self.assertEqual([], self.check("\n".join([rows[0], qa.replace("\thigh\t", "\tmedium,rework:xhigh\t"), digest]) + "\n"))
+
 	def test_the_command_exits_1_with_the_problems_on_stdout(self):
 		import subprocess
 		import sys

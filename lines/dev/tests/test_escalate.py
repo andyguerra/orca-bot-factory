@@ -46,7 +46,7 @@ class EscalateTest(unittest.TestCase):
 		self.assertFalse(self.rig.remote_has("factory/7-add-thing"))
 		self.assertEqual({"factory:building", "builder:sonnet", "size:M"}, self.gh.labels(7))
 		self.assertEqual([], self.gh.called("POST") + self.gh.called("PATCH") + self.gh.called("DELETE") + self.gh.called("PUT"))
-		self.assertEqual([], [r for r in self.rig.runs() if r["result"] == "escalated"])
+		self.assertEqual(["escalate"], [r["station"] for r in self.rig.runs()], "only the stop, and not as a failed gate (#278)")
 
 	def escalate(self, pr: str = "", repo="default") -> str:
 		return escalate.escalate(self.rig.ctx, self.rig.tracker, self.rig.forge, "7", WHY, pr, self.rig.root if repo == "default" else repo)

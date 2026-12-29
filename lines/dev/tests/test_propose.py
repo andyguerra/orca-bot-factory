@@ -7,6 +7,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from factory import orca as orcas
 from factory.config import Config
@@ -119,12 +120,26 @@ class ProposeTest(unittest.TestCase):
 		self.assertEqual("proposed", line["result"])
 		self.assertIn("no item on the filing bot's card either", line["note"])
 
-	def test_the_run_log_says_when_the_filed_issue_could_not_be_read(self):
+	def test_a_filed_issue_that_cannot_be_read_is_handed_in_all_the_same(self):
+		"""#278: the read gives only the link, which the project's address and the number give too."""
 		self.gh.fail("GET", "/issues/")
 		self.propose("Check the lease first", self.body_file(BODY))
-		self.assertEqual([], self.cards.items)
+		self.assertEqual(("Monica", "Proposal: Check the lease first", "planned"), self.card())
+		self.assertEqual([""], [r["note"] for r in self.rig.runs()])
+
+	def test_the_run_log_says_when_the_item_did_not_get_its_flag(self):
+		"""#278: the filing bot's item stayed planned, so nobody was asked, and nothing said so."""
+		self.navigator("Nobody")
+		self.cards.fail = {"set"}
+		quietly(self.propose, "Check the lease first", self.body_file(BODY))
+		self.assertEqual(("Laurie", "Approve: Check the lease first", "planned"), self.card())
 		(line,) = self.rig.runs()
-		self.assertIn("no item made: could not read the issue", line["note"])
+		self.assertIn("; item 1 on the filing bot's card stays planned: Orca did not take its Needs you flag", line["note"])
+
+	def test_a_failed_print_still_leaves_the_run_log_line(self):
+		with mock.patch("builtins.print", side_effect=OSError("closed")), self.assertRaises(OSError):
+			propose.run(self.ctx, self.rig.tracker, self.rig.forge, ["Check the lease first", self.body_file(BODY)], orca=self.cards.orca())
+		self.assertEqual(["proposed"], [r["result"] for r in self.rig.runs()])
 
 	def test_a_propose_stopped_after_filing_still_leaves_its_run_log_line(self):
 		def stop(*args, **kwargs):
@@ -133,7 +148,7 @@ class ProposeTest(unittest.TestCase):
 		orca.run = stop
 		with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
 			propose.run(self.ctx, self.rig.tracker, self.rig.forge, ["Check the lease first", self.body_file(BODY)], orca=orca)
-		self.assertEqual([(f"issue#{next(iter(self.gh.items))}", "proposed", "propose stopped before Orca answered")],
+		self.assertEqual([(f"issue#{next(iter(self.gh.items))}", "proposed", "propose stopped before the hand-in finished")],
 			[(r["ref"], r["result"], r["note"]) for r in self.rig.runs()])
 
 	def test_a_body_without_a_needs_line_is_refused_and_files_nothing(self):
