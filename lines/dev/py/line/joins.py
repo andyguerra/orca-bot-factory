@@ -19,6 +19,7 @@ from .verdict import WITH_NAVIGATOR
 JOIN, PICKED, WAIT = "rework:join", "picked", "joins-wait"
 MOST_JOINS = 2  # since the last review verdict; then the PR is reviewed as it is, so it can't circle
 PLACE_LASTS = timedelta(hours=24)  # a join whose builder died gives its place back
+FETCH_TIMEOUT = 20  # seconds; at most three fetches before a PR is taken, and Orca stops the scheduler's precheck at 120
 REVIEWED = {"pass", "changes", "needs-human", "noship", "stuck", WITH_NAVIGATOR}
 DROPPED = {"stale", "stale-sha"}  # a review run let go of its PR without a verdict
 
@@ -81,7 +82,7 @@ class Queue:
 		self.ctx = ctx
 		self.history = history(ctx)
 		self.lanes = {f"builder:{lane}" for lane in lanes.staffed(ctx)}
-		self.base = host.fetch_base(ctx.repo_root, ctx.cfg.get("FACTORY_BASE"))
+		self.base = host.fetch_base(ctx.repo_root, ctx.cfg.get("FACTORY_BASE"), FETCH_TIMEOUT)
 		self._fetch(c.head_sha for c in waiting)
 
 	def to_join(self, change: Change) -> list[str]:
@@ -90,13 +91,18 @@ class Queue:
 		joined = len(self.history.joins.get(change.id, [])) >= MOST_JOINS or (change.id, change.head_sha) in self.history.heads
 		if joined or not branch_item(change.branch) or not change.flags & self.lanes:
 			return []
-		self._fetch([change.head_sha])  # one commit that origin does not give fails the fetch of them all
+		self._fetch([change.head_sha])
 		return conflicts(self.ctx.repo_root, change.head_sha, self.base)
 
 	def _fetch(self, shas) -> None:
 		missing = [s for s in shas if host.git(self.ctx.repo_root, "cat-file", "-e", f"{s}^{{commit}}").returncode]
 		if missing:
-			host.git(self.ctx.repo_root, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "origin", *missing)
+			try:
+				host.fetch_within(FETCH_TIMEOUT, self.ctx.repo_root, "--no-write-fetch-head", "origin", *missing)
+			except host.GitTimeout:
+				raise
+			except host.GitError:  # one commit that origin does not give fails them all; `to_join` asks for each alone
+				pass
 
 
 def conflicts(repo: Path, head: str, base: str) -> list[str]:

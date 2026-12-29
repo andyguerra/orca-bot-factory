@@ -16,7 +16,6 @@ from factory.ports import Change, CheckState, Forge, Refused, Tracker, Unverifie
 
 from . import joins
 from .next_pr import in_queue_order
-from .verdict import stage_both
 
 MOST_ON_THEIR_WAY = 3  # more would conflict again while they wait, and new building would stand still
 MOST_FILES = 20
@@ -70,7 +69,11 @@ class _Joiner:
 		self.queue.history.sent(change.id, change.head_sha, line["time"])
 		self.on_their_way.add(change.id)
 		self.forge.comment(change.id, _comment(files))
-		stage_both(self.tracker, self.forge, change.id, branch_item(change.branch), "rework", "building")
+		self.forge.set_stage(change.id, "rework")
+		try:
+			self.tracker.set_stage(branch_item(change.branch), "building")
+		except Refused as e:  # the builder finds its work by the PR, and open-pr moves the issue again
+			_unknown(self.ctx, f"pr#{change.id}", f"sent to be joined, but its issue did not move: {e}")
 
 
 def _review_now(ctx: Context, tracker: Tracker, forge: Forge, changes: list[Change], waiting: list[Change], may_move: bool,

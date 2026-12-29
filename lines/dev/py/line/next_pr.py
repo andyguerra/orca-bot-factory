@@ -72,15 +72,17 @@ def _conflicts(queue: joins.Queue, change: Change) -> bool:
 
 def _pick_in_run(ctx: Context, tracker: Tracker, forge: Forge, size: str) -> Change | None:
 	"""A review run picks and notes its PR in one step for `has-review`, which could move the PR in between. Neither a lock that
-	stays busy nor a line that cannot be written stops the review."""
-	with host.lock(joins.queue_lock(ctx), PICK_WAIT):
-		found = pick(ctx, tracker, forge, "review", size)
-		if found:
-			try:
+	stays busy or cannot be opened nor a line that cannot be written stops the review."""
+	found = None
+	try:
+		with host.lock(joins.queue_lock(ctx), PICK_WAIT):
+			found = pick(ctx, tracker, forge, "review", size)
+			if found:
 				runlog.append(ctx, "review", f"pr#{found.id}", joins.PICKED)
-			except OSError as e:
-				print(f"factory: could not note the pick in the run log: {e}", file=sys.stderr)
-		return found
+	except OSError as e:
+		print(f"factory: could not note the pick: {e}", file=sys.stderr)
+		found = found or pick(ctx, tracker, forge, "review", size)
+	return found
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:

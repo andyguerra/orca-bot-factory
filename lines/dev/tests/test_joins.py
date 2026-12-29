@@ -289,6 +289,25 @@ class HasReviewTest(JoinsCase):
 					self.assertTrue(self.has_review())
 				self.assertEqual(([], []), (self.results(), self.gh.comments(1)))
 
+	def test_an_issue_that_cannot_be_moved_does_not_start_a_review_of_an_empty_queue(self):
+		self.pr(1)
+		self.gh.fail("POST", "/issues/101/labels")
+		self.assertFalse(self.has_review())
+		self.assertEqual((["rework"], ["rework:join", "join-unknown", "joins-wait"]), (self.stages(1), [r for _, r in self.results()]))
+
+	def test_every_review_verdict_ends_the_count_of_joins(self):
+		for result in ("pass", "changes", "needs-human", "noship", "stuck", "stuck:navigator"):
+			with self.subTest(result):
+				self.rig.reset()
+				self.joined(1)
+				self.log("review", "pr#1", result)
+				self.assertEqual({}, joins.history(self.ctx).joins)
+
+	def test_a_long_list_of_files_is_cut(self):
+		text = has_review._comment([f"f{n}.txt" for n in range(23)])
+		self.assertIn("- `f19.txt`\n- and 3 more", text)
+		self.assertNotIn("f20.txt", text)
+
 	def test_a_wrong_command_line_is_a_usage_error(self):
 		with self.assertRaises(Usage):
 			has_review.run(self.ctx, self.rig.tracker, self.rig.forge, ["1"])
@@ -296,7 +315,7 @@ class HasReviewTest(JoinsCase):
 
 class PickedTest(JoinsCase):
 	def test_a_picked_pr_stays_until_its_verdict_or_the_time_limit(self):
-		for since, stage in ((None, "review"), ("stale-sha", "rework"), ("changes", "rework"), ("lease-lost", "review")):
+		for since, stage in ((None, "review"), ("stale", "rework"), ("stale-sha", "rework"), ("changes", "rework"), ("lease-lost", "review")):
 			with self.subTest(since):
 				self.rig.reset()
 				self.gh = self.rig.gh
@@ -336,6 +355,12 @@ class PickedTest(JoinsCase):
 		self.pr(1)
 		with mock.patch.object(runlog, "append", side_effect=OSError("disk full")), contextlib.redirect_stderr(io.StringIO()):
 			self.assertEqual("1", self.next_pr(in_run=True))
+
+	def test_a_lock_that_cannot_be_opened_stops_no_review(self):
+		self.pr(1, 11)
+		with mock.patch.object(host, "lock", side_effect=PermissionError("in use")), contextlib.redirect_stderr(io.StringIO()):
+			self.assertEqual((True, "11"), (self.has_review(), self.next_pr(in_run=True)))
+		self.assertEqual(["review"], self.stages(1))
 
 	def test_a_busy_queue_moves_nothing_and_holds_up_no_run_for_ever(self):
 		self.pr(1, 11)
@@ -386,6 +411,14 @@ class CannotJoinTest(JoinsCase):
 		self.give()
 		self.assertEqual((["needs-human", "needs-human"], 1), (self.stages(1, 101), len(self.rig.alerts)))
 		self.assertEqual([("pr#1", "stuck")], self.results())
+
+	def test_the_navigator_also_hears_of_an_issue_that_did_not_move(self):
+		self.pr(1, stage="building")
+		self.gh.fail("POST", "/issues/101/labels")
+		self.give()
+		self.assertEqual(["needs-human"], self.stages(1))
+		self.assertIn("move it by hand", self.rig.handed[0][2])
+		self.assertEqual([("pr#1", "stuck:navigator")], self.results())
 
 	def test_nothing_is_written_without_a_report_or_for_a_pr_that_moved_on(self):
 		self.pr(1, stage="building")
