@@ -169,13 +169,22 @@ class PauseTest(StatusCase):
 		self.assertFalse(status.status(ctx, FakeOrca())["paused"])
 		status.resume(ctx)
 
-	def test_pause_refuses_in_stations_mode(self):
-		self.ctx('FACTORY_SCHEDULER="stations"\n')
-		for cmd in ("pause", "resume"):
-			p = self.repo.run_factory(cmd)
-			self.assertEqual(1, p.returncode)
-			self.assertIn(b"pause applies to the Nh", p.stderr)
-		self.assertFalse((self.repo.ctx().state_dir / "nhip" / "paused").exists())
+	def test_a_run_can_finish_and_the_owner_can_pause_while_the_settings_are_broken(self):
+		from factory import lease
+		state = self.ctx().state_dir
+		lease.write(state, "qa", 1000, 900, "auto-1", "codex")
+		self.repo.append_config("not a setting line\n")
+		for args in (("lease", "start", "qa:1000"), ("log-run", "qa", "pr#1", "pass"), ("log-error", "boom"), ("pause",)):
+			p = self.repo.run_factory(*args)
+			self.assertEqual((0, b""), (p.returncode, p.stderr), args)
+		self.assertTrue((state / "nhip" / "paused").is_file())
+		self.assertIn("boom", (state / "logs" / "errors.log").read_text(encoding="utf-8"))
+		self.assertIn('"ref":"pr#1"', (state / "runs.jsonl").read_text(encoding="utf-8"))
+		for args in (("resume",), ("lease", "done", "qa:1000")):
+			self.assertEqual(0, self.repo.run_factory(*args).returncode, args)
+		self.assertFalse((state / "nhip" / "paused").exists())
+		self.assertIsNone(lease.read(state, "qa"))
+		self.assertEqual(1, self.repo.run_factory("status", "--json").returncode)
 
 
 class StationsCheckTest(unittest.TestCase):

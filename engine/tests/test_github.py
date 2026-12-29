@@ -3,16 +3,17 @@ Also the token, the settings and the choice of adapter (factory.trackers)."""
 from __future__ import annotations
 
 import dataclasses
+import http.client
 import json
 import os
 import unittest
 from unittest import mock
 
 from factory import github, trackers
-from factory.config import Config
 from factory.errors import Die
 from factory.ports import CheckState, MergeResult, Priority, Refused, Unverified, item_in, verdicts_in
-from fakegithub import Rig
+from fakegithub import Rig, cut_off, no_user, not_json
+from factorytest import config
 
 SHA = "a" * 40
 
@@ -73,6 +74,17 @@ class QueryTest(GitHubCase):
 		self.gh.add_pr(number=3, labels=["factory:ready"])
 		self.assertEqual(["1"], [i.id for i in self.tracker.query("ready")])
 		self.assertEqual(["1", "2"], [i.id for i in self.tracker.query("ready", trusted_only=False)])
+
+	def test_an_item_without_an_account_is_read_and_not_trusted(self):
+		self.gh.add_issue(number=1, labels=["factory:ready"])
+		self.gh.add_issue(number=2, labels=["factory:ready"], author=None)
+		self.gh.add_pr(number=3, author=None)
+		no_owner, _ = github.pair(dataclasses.replace(self.rig.settings, owner=""), self.gh.transport, lambda: self.gh.token)
+		for tracker in (self.tracker, no_owner):
+			self.assertEqual([False, False], [tracker.get(n).trusted for n in ("2", "3")])
+			self.assertEqual({"1": tracker is self.tracker, "2": False},
+				{i.id: i.trusted for i in tracker.query("ready", trusted_only=False)})
+		self.assertEqual(["1"], [i.id for i in self.tracker.query("ready")])
 
 	def test_lists_are_oldest_created_first_with_the_id_breaking_ties(self):
 		"""query order: oldest created first (ties: id), for items and changes; a change's priority label changes nothing"""
@@ -138,6 +150,17 @@ class QueryTest(GitHubCase):
 			self.tracker.query("ready")
 		with self.assertRaises(Unverified):
 			self.forge.get("1")
+
+	def test_an_answer_that_cannot_be_understood_is_unverified_and_names_the_request_and_the_error(self):
+		self.gh.add_issue(number=1)
+		for how, error in ((not_json, "JSONDecodeError: Expecting value"), (no_user, "KeyError: 'user'"), (cut_off, "IncompleteRead")):
+			with self.subTest(how=how.__name__):
+				self.gh.spoil("GET", "issues", how)
+				with self.assertRaises(Unverified) as got:
+					self.tracker.query()
+				self.assertIn("GET repos/acme/app/issues?state=open", str(got.exception))
+				self.assertIn(error, str(got.exception))
+				self.assertNotIn("\n", str(got.exception))
 
 
 class SetStageTest(GitHubCase):
@@ -409,6 +432,15 @@ class MergeTest(GitHubCase):
 	def test_the_ref_to_fetch(self):
 		self.assertEqual("pull/7/head", self.forge.fetch_ref("7"))
 
+	def test_a_write_whose_answer_cannot_be_understood_is_not_called_refused(self):
+		self.gh.spoil("POST", "issues", not_json)
+		with self.assertRaises(json.JSONDecodeError):
+			self.tracker.create("T", "B", [])
+		n = self.gh.add_pr(sha=SHA)
+		self.gh.spoil("PUT", f"pulls/{n}/merge", cut_off)
+		with self.assertRaises(http.client.IncompleteRead):
+			self.forge.merge(str(n), SHA)
+
 
 class ClosesTest(GitHubCase):
 	def test_the_issues_of_this_repository_github_lists(self):
@@ -494,6 +526,16 @@ class ForgeListsTest(GitHubCase):
 		self.assertEqual([True, False, True], [c.trusted for c in got])
 		self.assertEqual(["changes"], [v.result for v in verdicts_in(got)])
 
+	def test_a_comment_without_an_account_is_not_trusted_whatever_the_owner_and_the_account_are(self):
+		n = self.gh.add_pr()
+		self.gh.add_comment(n, f"<!-- factory:review:pass sha={SHA} -->", author=None)
+		for owner, account in (("", "factory-bot"), ("acme", "")):
+			with self.subTest(owner=owner, account=account), mock.patch.object(github.Client, "login", account):
+				_, forge = github.pair(dataclasses.replace(self.rig.settings, owner=owner), self.gh.transport, lambda: self.gh.token)
+				got = forge.comments(str(n))
+				self.assertEqual([False], [c.trusted for c in got])
+				self.assertEqual([], verdicts_in(got))
+
 	def test_both_ports_share_one_read_of_the_factorys_account(self):
 		n = self.gh.add_pr()
 		for port in (self.forge, self.rig.tracker):
@@ -552,7 +594,7 @@ class DependenciesAndThreadsTest(GitHubCase):
 class SettingsTest(unittest.TestCase):
 	def cfg(self, **kv):
 		base = {"FACTORY_REPO": "acme/app", "FACTORY_OWNER": "acme", "FACTORY_STAGES": "ready building"}
-		return Config({**base, **kv}, {})
+		return config(**{**base, **kv})
 
 	def test_the_settings_come_from_config(self):
 		s = github.Settings.from_config(self.cfg(FACTORY_PROJECT_ID="P", FACTORY_STATUS_FIELD_ID="F", FACTORY_OPT_BUILDING="o1",
@@ -617,7 +659,7 @@ class TokenTest(unittest.TestCase):
 
 class TrackersTest(GitHubCase):
 	def ctx(self, **kv):
-		cfg = Config({"FACTORY_REPO": "acme/app", "FACTORY_OWNER": "acme", **kv}, {})
+		cfg = config(**{"FACTORY_REPO": "acme/app", "FACTORY_OWNER": "acme", **kv})
 		return dataclasses.replace(self.rig.ctx, cfg=cfg)
 
 	def test_github_is_the_default_and_the_named_one(self):

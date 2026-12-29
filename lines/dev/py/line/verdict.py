@@ -84,7 +84,7 @@ def _tell_navigator(ctx: Context, tracker: Tracker, forge: Forge, change: Change
 		"What to do: factory/PLAYBOOK.md, Navigator, \"A PR sent back past the round limit\". The owner was not alerted.\n")
 
 
-def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str, result: str, report: str = "",
+def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str, result: str, report: str = "",  # noqa: C901 older than the limit (#177)
 		reviewed: str = "") -> tuple[str, int]:
 	"""Give the verdict. Returns the verdict (`stuck` when a send-back passed the round limit) and the rounds so far."""
 	if not re.fullmatch(r"[a-z]+", station):
@@ -137,10 +137,10 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 			nxt = "approved"  # QA already passed this commit (ship sent it back for review's): no second QA run
 		_stage(tracker, forge, pr, item, nxt, nxt)
 	elif result == "changes":
-		if rounds > ctx.cfg.int("FACTORY_MAX_ROUNDS", 1):
+		if rounds > ctx.cfg.int("FACTORY_MAX_ROUNDS"):
 			_stage(tracker, forge, pr, item, "needs-human", "needs-human")
 			given = "stuck"
-			bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT", "Monica")
+			bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT")
 			try:
 				untold = _tell_navigator(ctx, tracker, forge, change, bot, rounds)
 			except Exception as e:  # the PR is already stopped: whatever failed, the owner hears of it instead
