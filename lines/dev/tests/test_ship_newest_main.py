@@ -83,7 +83,8 @@ class CombinationTest(NewestMainCase):
 	def test_a_main_that_moved_is_merged_in_gated_and_exactly_that_commit_lands_with_no_new_review(self):
 		self.first()
 		self.main("MOVED")
-		checkout = lambda: (worktree.branch(self.rig.root), worktree.head(self.rig.root), self.rig.git("status", "--porcelain"))
+		checkout = lambda: (worktree.branch(self.rig.root), worktree.head(self.rig.root), self.rig.git("status", "--porcelain"),
+			self.rig.git("config", "--local", "--list"))
 		before = checkout()
 		with mock.patch.object(self.rig.forge, "merge", wraps=self.rig.forge.merge) as merge:
 			self.assertEqual("PR=7 MERGED", self.only())

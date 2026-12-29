@@ -437,9 +437,10 @@ def scan_and_push(ctx: Context, repo: Path, base: str, branch: str, sha: str, lo
 	pushed = host.git(repo, "push", "-q", "--no-follow-tags", "--no-recurse-submodules", *lease, "origin", f"{sha}:refs/heads/{branch}")
 	if pushed.returncode != 0:
 		raise PushFailed(f"could not push {branch}: {(pushed.stderr or pushed.stdout).strip()}")
-	# What `push -u` records; it records nothing when the source is a commit.
-	host.git(repo, "config", f"branch.{branch}.remote", "origin")
-	host.git(repo, "config", f"branch.{branch}.merge", f"refs/heads/{branch}")
+	if not over:  # else `branch` is not checked out here, and the settings are the main checkout's too
+		# What `push -u` records; it records nothing when the source is a commit.
+		host.git(repo, "config", f"branch.{branch}.remote", "origin")
+		host.git(repo, "config", f"branch.{branch}.merge", f"refs/heads/{branch}")
 	now = worktree.head(repo)
 	if now != sha:
 		print(f"{branch} is now at {now[:12]}: only {sha[:12]} was scanned and pushed")
