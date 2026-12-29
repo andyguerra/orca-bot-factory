@@ -185,7 +185,7 @@ class FetchTimeoutTest(unittest.TestCase):
 			subprocess.run(["git", "-C", tmp, "remote", "add", "origin", f"http://127.0.0.1:{silent.getsockname()[1]}/x.git"], check=True)
 			begin = time.monotonic()
 			with self.assertRaises(host.GitTimeout):
-				host.fetch_base(tmp, "main", timeout=1)
+				host.fetch_within(1, tmp, "origin", "main")
 			self.assertLess(time.monotonic() - begin, 10)
 
 
