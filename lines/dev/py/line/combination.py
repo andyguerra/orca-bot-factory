@@ -28,11 +28,12 @@ class Trouble(Exception):
 def newest_base(ctx: Context) -> str:
 	"""The base's newest commit on origin, fetched now. Raises Unverified: an old one would wrongly answer "up to date"."""
 	base = ctx.cfg.get("FACTORY_BASE")
-	for _ in range(2):
-		fetched = host.git(ctx.repo_root, "fetch", "-q", "origin", base)
-		if fetched.returncode == 0:
-			return host.git(ctx.repo_root, "rev-parse", f"origin/{base}", check=True).stdout.strip()
-	raise Unverified(f"could not fetch {base} from origin: {fetched.stderr.strip()}")
+	try:
+		newest = host.fetch_base(ctx.repo_root, base)
+		host.git(ctx.repo_root, "update-ref", f"refs/remotes/origin/{base}", newest, check=True)  # what `ship.carried` compares with
+	except host.GitError as e:
+		raise Unverified(f"could not fetch {base} from origin: {e}") from e
+	return newest
 
 
 def holds(ctx: Context, head: str, main: str) -> bool:
@@ -100,7 +101,7 @@ def _remove(ctx: Context, folders: list[Path]) -> None:
 def failure_log(ctx: Context, sha: str) -> Path | None:
 	"""The newest kept log of a gate on the commit whose verify.sh failed, whichever run it was."""
 	kept = sorted(ctx.logs.glob(f"gate-{sha[:12]}*-fail-*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
-	return next((p for p in kept if f"== {gate.VERIFY}\n" in p.read_text(encoding="utf-8", errors="replace")), None)
+	return next((p for p in kept if gate.VERIFY_LINE in p.read_text(encoding="utf-8", errors="replace")), None)
 
 
 def failed_names(log: Path) -> list[str]:

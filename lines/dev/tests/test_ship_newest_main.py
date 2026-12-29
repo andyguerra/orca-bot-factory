@@ -152,7 +152,7 @@ class CombinationTest(NewestMainCase):
 
 class PushTest(NewestMainCase):
 	def before_the_push(self, happens) -> None:
-		def scan(repo, base, binary, commits):
+		def scan(repo, base, binary, commit, leaking):
 			happens()
 			return 0, ["== scan"]
 		self.patch(gate, "scan_secrets", scan)
@@ -251,10 +251,10 @@ class FaultTest(NewestMainCase):
 	"""What is the PR's fault blocks it; what is not leaves it at approved and ends the run with exit 1, which wakes the Medic."""
 
 	def scan(self, code: int, findings=lambda repo: []) -> None:
-		def scan(repo, base, binary, commits):
+		def scan(repo, base, binary, commit, leaking):
 			if self.rig.ctx.state_dir / "ship" not in repo.parents or not repo.name.startswith("7-"):
 				return 0, ["== scan"]
-			commits.update(findings(repo))
+			leaking.update(findings(repo))
 			return code, ["== scan", "RuleID:      some-rule"]
 		self.patch(gate, "scan_secrets", scan)
 		self.first()
@@ -420,7 +420,7 @@ class TimeTest(NewestMainCase):
 		self.during = lambda: setattr(self, "clock", self.clock + minutes * 60)
 
 	def stopped(self) -> None:
-		self.patch(gate, "_verify", lambda repo, out, stop: self.gated.append(worktree.head(repo)))
+		self.patch(gate, "_run_script", lambda script, repo, out, stop: self.gated.append(worktree.head(repo)))
 
 	def test_a_gate_that_had_the_whole_run_and_did_not_finish_blocks_the_PR(self):
 		"""The real verify.sh, really stopped."""
@@ -496,7 +496,7 @@ class FailedNamesTest(NewestMainCase):
 		self.first(gate=False)
 		self.gh.add_status(MADE["P"], "failure")
 		log = self.rig.ctx.logs / f"gate-{MADE['P'][:12]}-fail-20260101T000000Z.log"
-		log.write_text(f"== {gate.VERIFY}\n{output}\n", encoding="utf-8")
+		log.write_text(f"{gate.VERIFY_LINE}origin/main at {MADE['P']}\n{output}\n", encoding="utf-8")
 		os.utime(log, (1_700_000_000, 1_700_000_000))
 		if later:
 			log.with_name(f"gate-{MADE['P'][:12]}-2-fail-20260101T000100Z.log").write_text(later, encoding="utf-8")

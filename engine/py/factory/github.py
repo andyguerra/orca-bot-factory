@@ -7,6 +7,7 @@ behind a label change. A stage is the label `factory:<stage>` for a stage of FAC
 from __future__ import annotations
 
 import functools
+import http.client
 import json
 import os
 import re
@@ -25,7 +26,6 @@ from .ports import (CheckState, ChangeId, Change, Comment, ITEM_MARK, Item, Item
 API = "https://api.github.com"
 STAGE_PREFIX = "factory:"
 PRIORITY_LABELS = {"priority:high": Priority.HIGH, "priority:low": Priority.LOW}  # no label: NORMAL; both: the higher; any case
-DEFAULT_STAGES = "idea ready building review approved needs-human"  # what the engine assumes when config.sh names none
 
 Transport = Callable[[str, str, Mapping[str, str], "bytes | None"], "tuple[int, Mapping[str, str], bytes]"]
 
@@ -84,9 +84,11 @@ class Client:
 
 	def __init__(self, token: Callable[[], str] = default_token, transport: Transport = urllib_transport, api: str = API):
 		self._token, self._transport, self.api = token, transport, api
+		self.last_request = ""
 
 	def call(self, method: str, path: str, body: Any = None) -> Response:
 		"""One request; any HTTP status comes back as a Response. A missing token or a dead network raises ApiError."""
+		self.last_request = f"{method} {path}"
 		url = path if path.startswith("http") else f"{self.api}/{path}"
 		headers = {"Authorization": f"Bearer {self._token()}", "Accept": "application/vnd.github+json",
 			"X-GitHub-Api-Version": "2022-11-28", "User-Agent": "orca-bot-factory"}
@@ -142,20 +144,27 @@ def _reason(r: Response) -> str:
 		return ""
 
 
-def _guard(raises: type[Exception]):
+# What an answer that is cut off, is not JSON or lacks a field raises while it is read.
+_NOT_UNDERSTOOD = (http.client.HTTPException, ValueError, LookupError, TypeError, AttributeError)
+
+
+def _guard(raises: type[Exception], unclear: tuple[type[Exception], ...] = ()):
 	def deco(fn):
 		@functools.wraps(fn)
-		def inner(*a, **kw):
+		def inner(self, *a, **kw):
 			try:
-				return fn(*a, **kw)
+				return fn(self, *a, **kw)
 			except ApiError as e:
 				raise raises(str(e)) from e
+			except unclear as e:
+				raise raises(f"{self.c.last_request}: could not understand the answer: {type(e).__name__}: {' '.join(str(e).split())}") from e
 		return inner
 	return deco
 
 
-reads = _guard(Unverified)  # an adapter method that reads: whatever the API fails at, the answer is unknown
+reads = _guard(Unverified, _NOT_UNDERSTOOD)  # an adapter method that reads: whatever the API fails at, the answer is unknown
 writes = _guard(Refused)    # one that changes something: whatever it fails at, assume nothing changed
+merges = _guard(Unverified)  # a write that may have happened when it fails; an answer it can't understand is left alone, as in `writes`
 
 
 @dataclass(frozen=True)
@@ -180,21 +189,24 @@ class Settings:
 	def from_config(cls, cfg: Config) -> "Settings":
 		repo, owner = cfg.get("FACTORY_REPO"), cfg.get("FACTORY_OWNER")
 		if "/" not in repo:
-			raise Die("FACTORY_REPO in factory/config.sh must look like owner/name")
-		if not owner:
-			raise Die("FACTORY_OWNER in factory/config.sh is empty: no issue could be trusted")
-		stages = tuple((cfg.get("FACTORY_STAGES") or DEFAULT_STAGES).split())
+			raise Die("FACTORY_REPO must look like owner/name")
+		stages = tuple(cfg.get("FACTORY_STAGES").split())
 		board = None
 		if cfg.get("FACTORY_PROJECT_ID") and cfg.get("FACTORY_STATUS_FIELD_ID"):
 			options = {s: cfg.get("FACTORY_OPT_" + s.upper().replace("-", "_")) for s in stages}
 			board = Board(cfg.get("FACTORY_PROJECT_ID"), cfg.get("FACTORY_STATUS_FIELD_ID"), {s: o for s, o in options.items() if o})
 		return cls(repo, owner, stages, tuple(cfg.get("FACTORY_PR_CLEAR_OFF_NEEDS_HUMAN").split()),
-			cfg.get("FACTORY_STATUS_CONTEXT") or "factory/checks", board,
+			cfg.get("FACTORY_STATUS_CONTEXT"), board,
 			{"digest": cfg.get("FACTORY_DIGEST_ISSUE"), "liaison": cfg.get("FACTORY_LIAISON_ISSUE")})
 
 
 def _label(name: str) -> str:
 	return urllib.parse.quote(name, safe="")
+
+
+def _author(row: dict) -> str:
+	"""The login an issue, a pull request or a comment names, "" for none: GitHub's schema lets `user` be null."""
+	return (row["user"] or {}).get("login", "")
 
 
 class _Repo:
@@ -256,8 +268,8 @@ class _Repo:
 		q = f"?per_page=100" + (f"&since={urllib.parse.quote(since)}" if since else "")
 		trusted = {self.c.login.lower(), self.s.owner.lower()}
 		rows = self.c.all(f"{self.base}/issues/{id}/comments{q}")
-		authors = [(c["user"] or {}).get("login", "") for c in rows]  # GitHub's schema lets `user` be null
-		return [Comment(who, c["body"] or "", c["created_at"], c["html_url"], who.lower() in trusted) for who, c in zip(authors, rows)]
+		authors = [_author(c) for c in rows]
+		return [Comment(who, c["body"] or "", c["created_at"], c["html_url"], bool(who) and who.lower() in trusted) for who, c in zip(authors, rows)]
 
 
 class GitHubTracker(_Repo):
@@ -265,8 +277,9 @@ class GitHubTracker(_Repo):
 
 	def _item(self, i: dict) -> Item:
 		stages, flags = self._split(i)
+		who = _author(i)
 		return Item(ItemId(str(i["number"])), i["title"], i.get("body") or "", stages, flags,
-			i["user"]["login"].lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
+			bool(who) and who.lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
 			min((PRIORITY_LABELS[f.lower()] for f in flags if f.lower() in PRIORITY_LABELS), default=Priority.NORMAL))
 
 	@reads
@@ -503,7 +516,7 @@ class GitHubForge(_Repo):
 			except (AttributeError, KeyError, TypeError) as e:
 				raise ApiError(f"could not read the checks of #{id}: unexpected answer") from e
 
-	@reads
+	@merges
 	def merge(self, id, expected_sha: str) -> MergeResult:
 		"""Squash-merge only `expected_sha`: GitHub answers 409 when the head moved and 405 when it cannot merge it. Then delete the branch."""
 		pr = self.c.json("GET", f"{self.base}/pulls/{id}")
