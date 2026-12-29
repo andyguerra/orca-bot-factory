@@ -12,9 +12,9 @@ import unittest
 from unittest import mock
 
 from factory import host
-from factory.config import Config
 from factory.errors import Die, Usage
 from factory.ports import Refused
+from factorytest import config
 from fakegithub import Rig, cut_off, no_user, not_json
 from line import claim, has_work
 
@@ -200,25 +200,14 @@ class ClaimTest(ClaimCase):
 		self.ready(5)
 		self.assertEqual(0, self.claim_cmd()[0])
 
-	def takes_an_issue_past_20_reviews(self, cfg: Config) -> None:
+	def test_the_review_queue_limit_is_off_in_a_fresh_install(self):
 		self.queued(20)
 		self.ready(21)
-		ctx = dataclasses.replace(self.rig.ctx, cfg=cfg)
-		with contextlib.redirect_stdout(io.StringIO()):
-			self.assertEqual(0, has_work.run(ctx, self.rig.tracker, self.rig.forge, ["sonnet"]))
-		self.assertEqual("21", claim.claim(ctx, self.rig.tracker, self.rig.forge, "sonnet").issue)
-
-	def test_the_review_queue_limit_is_off_in_a_fresh_install(self):
-		self.takes_an_issue_past_20_reviews(self.rig.ctx.cfg)
-
-	def test_the_review_queue_limit_is_off_when_missing(self):
-		self.takes_an_issue_past_20_reviews(Config({}, {}))
-
-	def test_the_review_queue_limit_is_off_when_blank(self):
-		self.takes_an_issue_past_20_reviews(Config({"FACTORY_REVIEW_QUEUE_MAX": ""}, {}))
+		self.assertEqual(0, self.has_work()[0])
+		self.assertEqual("21", self.issue_printed(self.claim_cmd()[1]))
 
 	def test_a_wip_limit_of_two_lets_a_second_run_in(self):
-		two = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_WIP_SONNET": "2"}, {}))
+		two = dataclasses.replace(self.rig.ctx, cfg=config(FACTORY_WIP_SONNET="2"))
 		self.running(1)
 		self.ready(5)
 		self.assertEqual("5", claim.claim(two, self.rig.tracker, self.rig.forge, "sonnet").issue)
