@@ -27,7 +27,7 @@ def _hand_in(ctx: Context, orca: Orca, tracker: Tracker, item: ItemId, title: st
 		link = tracker.get(item).url
 	except Unverified as e:
 		return f"no item made: could not read the issue: {e}"
-	bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT", "Monica")
+	bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT")
 	why = orca.add_item_for(bot, f"Proposal: {title}", approve_description(link, CHECK), link)
 	if not why:
 		return ""
