@@ -168,6 +168,34 @@ class ExceptionsOnlyShrink(Repo):
 				self.write(MODULE, excepted("old") + excepted("new"))
 				self.assertFails("2 exceptions", "main has 1")
 
+	def test_the_message_says_where_the_branch_s_exceptions_are(self):
+		self.on_main(excepted("old"))
+		self.write(MODULE, excepted("old") + excepted("new"))
+		self.write("lines/dev/py/line/b.py", "\n" + excepted("other"))
+		self.assertFails("3 exceptions", f"{MODULE}:1, {MODULE}:32, lines/dev/py/line/b.py:2")
+
+	def test_a_comment_that_hides_a_useless_exception_fails(self):
+		self.on_main("")
+		useless = function("f", 15, "  # noqa: C901")
+		for form, code in {
+			"on the line": function("f", 15, "  # noqa: C901, RUF100"),
+			"for the file": "# ruff: noqa: RUF100\n" + useless,
+			"every rule, for the file": "# ruff: noqa\n" + useless,
+			"flake8's form": "# flake8: noqa: RUF100\n" + useless,
+			"with words after the codes": function("f", 15, "  # noqa: C901 RUF100 will flag this"),
+		}.items():
+			with self.subTest(form):
+				self.write(MODULE, code)
+				self.assertFails(f"{MODULE}:1", "hides")
+		self.write(MODULE, '# Ruff: noqa comments are counted\nTEXT = "# noqa: C901, RUF100"\n')
+		self.assertPasses()
+
+	def test_settings_in_another_file_fail(self):
+		self.on_main("")
+		self.write("other.toml", "line-length = 100\n")
+		self.write("pyproject.toml", SETTINGS + '\n[tool.ruff]\nextend = "other.toml"\n')
+		self.assertFails("pyproject.toml: extend")
+
 	def test_a_main_that_cannot_be_read_fails(self):
 		self.on_main("")
 		self.assertFails("cannot compare the exceptions with origin/main", base="origin/main")
@@ -276,6 +304,101 @@ class SetupMypy(Repo):
 			self.assertNotEqual(old, setup_mypy.path(self.repo))
 
 
+class Layers(Repo):
+	def setUp(self):
+		super().setUp()
+		self.write("engine/py/factory/__init__.py", "")
+		self.write("lines/dev/py/line/__init__.py", "from . import b\n")
+		for name in ("github", "orca", "host", "b", "c"):
+			self.write(f"engine/py/factory/{name}.py", "")
+		self.on_main("")
+
+	def engine(self, name: str, code: str) -> None:
+		self.write(f"engine/py/factory/{name}.py", code)
+
+	def test_an_engine_module_that_imports_a_line_fails(self):
+		for code in ("import line\n", "from line import b\n", "from line.b import x\n", "def f():\n\timport line.b\n"):
+			with self.subTest(code):
+				self.engine("a", code)
+				self.assertFails(f"{MODULE}:{code.count(chr(10))}: layers: the engine imports lines/dev/py/line/")
+
+	def test_a_line_that_imports_another_line_fails(self):
+		self.write("lines/docs/py/line/__init__.py", "")
+		self.write("lines/docs/py/line/only_here.py", "")
+		self.write("lines/dev/py/line/b.py", "from factory import a\nfrom line import only_here\n")
+		self.assertFails("lines/dev/py/line/b.py:2: layers: a line imports lines/docs/py/line/only_here.py")
+
+	def test_a_line_may_import_the_engine_and_itself(self):
+		self.write("lines/docs/py/line/__init__.py", "from line import b\n")  # lines/dev has a line.b too
+		self.write("lines/docs/py/line/b.py", "")
+		self.write("lines/dev/py/line/c.py", "")
+		self.write("lines/dev/py/line/b.py", "from factory.a import x\nfrom line import c\nfrom . import c\n")
+		self.assertPasses()
+
+	def test_a_cycle_of_two_fails(self):
+		self.engine("a", "from . import b\n")
+		self.engine("b", "\nfrom .a import x\n")
+		self.assertFails(f"cycle: {MODULE}:1 imports engine/py/factory/b.py, engine/py/factory/b.py:2 imports {MODULE}")
+
+	def test_a_cycle_of_three_fails(self):
+		self.engine("a", "from . import b\n")
+		self.engine("b", "import factory.c\n")
+		self.engine("c", "from factory import a\n")
+		self.assertFails(f"cycle: {MODULE}:1 imports", "b.py:1 imports", f"c.py:1 imports {MODULE}")
+
+	def test_a_cycle_through_an_import_inside_a_function_or_for_types_fails(self):
+		self.engine("a", "from . import b\n")
+		for code in ("def f():\n\tfrom . import a\n", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n\tfrom . import a\n"):
+			with self.subTest(code):
+				self.engine("b", code)
+				self.assertFails("cycle: ", f"b.py:{code.count(chr(10))} imports {MODULE}")
+
+	def test_a_call_to_github_outside_its_module_fails(self):
+		for code in ('subprocess.run(["gh", "pr", "view"])', 'cmd = ["gh", *args]', 'os.system("gh pr view")', 'run(f"gh pr view {n}")',
+				'Popen(("C:/bin/gh.exe", "api"))', 'subprocess.run([shutil.which("gh"), "api"])', 'urlopen(f"https://api.github.com/{path}")'):
+			with self.subTest(code):
+				self.engine("a", f"\n{code}\n")
+				self.assertFails(f"{MODULE}:2: one door to GitHub", "engine/py/factory/github.py")
+				self.engine("a", "")
+				self.engine("github", f"\n{code}\n")
+				self.assertPasses()
+				self.engine("github", "")
+
+	def test_only_the_modules_that_build_the_objects_import_github(self):
+		self.engine("trackers", "from . import github\n")
+		self.assertPasses()
+		self.write("lines/dev/py/line/b.py", "from factory.github import Client\n")
+		self.assertFails("lines/dev/py/line/b.py:1: one door to GitHub: imports engine/py/factory/github.py", "ports.py")
+
+	def test_a_call_to_orca_outside_its_module_fails(self):
+		for code in ('subprocess.run(["orca", "status"])', 'subprocess.run([host.find_orca(), "status"])', 'subprocess.run([Orca().exe, "status"])',
+				'os.system("orca status")'):
+			with self.subTest(code):
+				self.engine("a", f"\n{code}\n")
+				self.assertFails(f"{MODULE}:2: one door to Orca", "engine/py/factory/orca.py")
+				self.engine("a", "")
+				self.engine("orca", f"\n{code}\n")
+				self.assertPasses()
+				self.engine("orca", "")
+
+	def test_host_may_find_orca_but_not_run_it(self):
+		self.engine("host", 'def find_orca():\n\treturn shutil.which("orca")\nexe = orca_program(find_orca())\n')
+		self.assertPasses()
+		for program in ('"orca"', "find_orca()", 'orca_program("orca")', 'shutil.which("orca")'):
+			with self.subTest(program):
+				self.engine("host", f'subprocess.run([{program}, "status"])\n')
+				self.assertFails("host.py:1: one door to Orca")
+
+	def test_text_that_names_the_programs_passes(self):
+		self.engine("a", '"""Runs gh, and orca; see https://api.github.com."""\nNAMES = ("gh", "orca")\nprint("gh auth login")\n'
+			'print("api.github.com does not answer")\nfor name in ["gh", "orca"]:\n\tfound = name in ["orca", "gh"]\n')
+		self.assertPasses()
+
+	def test_a_module_that_is_not_python_fails(self):
+		self.engine("a", "def\n")
+		self.assertFails(f"{MODULE} can't be read as Python")
+
+
 class SetupRuff(Repo):
 	def setUp(self):
 		super().setUp()
@@ -313,6 +436,16 @@ class SetupRuff(Repo):
 			self.install(name, self.archive(name), pinned="0" * 64)
 		self.assertIn("SHA-256", str(e.exception))
 		self.assertFalse(setup_ruff.path(self.repo).exists())
+
+	def test_an_archive_without_the_program_installs_nothing(self):
+		for name in ("ruff-x86_64-pc-windows-msvc.zip", "ruff-x86_64-unknown-linux-musl.tar.gz"):
+			with self.subTest(name), mock.patch.object(setup_ruff, "EXE", "other"):
+				data = self.archive(name)
+			with self.subTest(name):
+				with self.assertRaises(SystemExit) as e:
+					self.install(name, data)
+				self.assertIn(f"{name} {setup_ruff.VERSION}: no {setup_ruff.EXE} in it; nothing installed", str(e.exception))
+				self.assertFalse(setup_ruff.path(self.repo).parent.exists())
 
 	def test_no_ruff_or_another_version_and_no_mypy_fail_with_the_install_commands(self):
 		wanted = setup_ruff.path(self.repo)

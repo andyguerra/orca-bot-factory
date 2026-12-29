@@ -8,7 +8,6 @@ import re
 import subprocess
 import sys
 import tokenize
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Iterator
@@ -58,5 +57,10 @@ def malformed(tree: Path) -> list[str]:
 		for place, comment in _exceptions(tree) if not IGNORE.fullmatch(comment)]
 
 
-def ignores(tree: Path) -> Counter[str]:
-	return Counter(code.strip() for _, comment in _exceptions(tree) if (m := IGNORE.fullmatch(comment)) for code in m[1].split(","))
+def ignores(tree: Path) -> dict[str, list[str]]:
+	places: dict[str, list[str]] = {}
+	for place, comment in _exceptions(tree):
+		if m := IGNORE.fullmatch(comment):
+			for code in m[1].split(","):
+				places.setdefault(code.strip(), []).append(place)
+	return places
