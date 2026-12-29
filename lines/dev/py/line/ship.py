@@ -123,12 +123,12 @@ def _blocked(ctx: Context, tracker: Tracker, forge: Forge, change: Change, comme
 	shown = str(tries or "unknown")
 	try:
 		untold = _tell_navigator(ctx, tracker, change, comments, bot, result, shown)
-	except Exception as e:  # the PR is already stopped: whatever failed, the owner hears of it instead
+	except Exception as e:  # noqa: BLE001 the PR is already stopped: whatever failed, the owner hears of it instead
 		untold = f"{type(e).__name__}: {e}"
 	if untold:
 		try:
 			link, title = notify.work_of(tracker, change)
-		except Exception:  # the read that kept the message from going out can fail here again
+		except Exception:  # noqa: BLE001 the read that kept the message from going out can fail here again
 			link, title = notify.own_work(change)
 		notify.needs_human(ctx, ref, change.item or change.id, f"PR #{change.id} is approved but could not be merged: "
 			f"{RETRIED[result]}. It waits for a decision, and nobody could be told: {untold}", link=link, title=title)
