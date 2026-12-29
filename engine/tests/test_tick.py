@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from factory import cli, host, lease, script_station, setup_bots, stations, tick
+from factory import awake, cli, github, host, lease, limits, script_station, setup_bots, stations, tick
 from factory.orca import Orca
 from factorytest import TempRepo
 from fakes import FakeOrca
@@ -767,10 +767,10 @@ class AlarmTest(TickCase):
 	def test_environment_still_sets_the_clock_table_and_orca(self):
 		"""TICK_NOW, FACTORY_STATIONS, ORCA, SLOT and TICK_BUDGET are honored"""
 		r = self.r
-		d = tick.real_deps(r.ctx, {"TICK_NOW": "1234", "FACTORY_STATIONS": "x.tsv", "ORCA": "my-orca", "SLOT": "my-slot", "TICK_BUDGET": "7"})
+		d = tick.real_deps(r.ctx, cli.main, {"TICK_NOW": "1234", "FACTORY_STATIONS": "x.tsv", "ORCA": "my-orca", "SLOT": "my-slot", "TICK_BUDGET": "7"})
 		self.assertEqual((1234, Path("x.tsv"), "my-orca", 7.0), (d.now, d.table, d.orca.exe, d.budget))
 		self.assertTrue(d.machine_slot())  # no such slot.sh: nothing gates the machine
-		self.assertEqual(r.ctx.factory_dir / "stations.tsv", tick.real_deps(r.ctx, {}).table)
+		self.assertEqual(r.ctx.factory_dir / "stations.tsv", tick.real_deps(r.ctx, cli.main, {}).table)
 
 
 	def test_a_factory_command_precheck_runs_in_this_process_and_prints_nothing(self):
@@ -779,16 +779,38 @@ class AlarmTest(TickCase):
 			print("oldest PR: 7")
 			return 0 if argv == ["next-pr", "qa"] else 1
 		out = io.StringIO()
-		with mock.patch("factory.cli.main", side_effect=main), contextlib.redirect_stdout(out):
-			self.assertEqual("oldest PR: 7\n", tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "qa"]))
-			self.assertIsNone(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "review"]))
+		with contextlib.redirect_stdout(out):
+			self.assertEqual("oldest PR: 7\n", tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "qa"], main))
+			self.assertIsNone(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "review"], main))
 		self.assertEqual("", out.getvalue())
+
+	def test_factory_tick_runs_its_factory_prechecks_in_this_process_with_one_github_token(self):
+		r, ran, asked, real = self.r, [], [], subprocess.run
+		r.table(*(f"{key}|Big Head|QA|opus:opus|high|*/15 * * * *|10|factory probe {key}|qa|-" for key in ("one", "two")))
+
+		def probe(args):
+			ran.append((*args, os.getpid(), github.default_token()))
+			return 1
+
+		def run(cmd, *args, **kw):
+			if cmd[0] != "gh":
+				return real(cmd, *args, **kw)
+			asked.append(cmd)
+			return subprocess.CompletedProcess(cmd, 0, "a-token\n", "")
+		env = {"TICK_NOW": str(at("2026-11-30 10:03")), "FACTORY_STATIONS": str(r.table_path), "ORCA": "no-orca", "GH_TOKEN": "", "GITHUB_TOKEN": ""}
+		with mock.patch.dict(os.environ, env), mock.patch.object(cli, "FACTORY_DIR", r.ctx.factory_dir), \
+				mock.patch.dict(cli.COMMANDS, {"probe": probe}), mock.patch.object(github, "_gh_token", []), \
+				mock.patch.object(subprocess, "run", run), mock.patch.object(limits, "fable_limited", return_value=(False, "")), \
+				mock.patch.object(limits, "codex_limited", return_value=(False, "")):
+			self.assertEqual(1, cli.main(["tick"]))
+		self.assertEqual([("one", os.getpid(), "a-token"), ("two", os.getpid(), "a-token")], ran)
+		self.assertEqual(1, len(asked))
 
 	def test_a_script_precheck_hands_back_what_it_prints(self):
 		with tempfile.TemporaryDirectory() as d:
 			Path(d, "pre.sh").write_text('echo rework; exit "$1"\n', encoding="utf-8", newline="\n")
-			self.assertEqual("rework\n", tick.run_precheck(Path(d), ["pre.sh", "0"]))
-			self.assertIsNone(tick.run_precheck(Path(d), ["pre.sh", "1"]))
+			self.assertEqual("rework\n", tick.run_precheck(Path(d), ["pre.sh", "0"], cli.main))
+			self.assertIsNone(tick.run_precheck(Path(d), ["pre.sh", "1"], cli.main))
 
 
 class SeedTest(TickCase):
@@ -921,10 +943,10 @@ class WrapperTest(unittest.TestCase):
 			self.assertEqual(0, run_shell(setup_bots.precheck_command(str(r.factory / "khong-co"))))
 
 	def test_a_failure_before_the_state_folder_alarms_at_most_once_an_hour(self):
-		"""A tick that cannot even read its config has no state folder to keep its alarm hour in; it still alarms (0) once,
+		"""A tick outside a git repository has no state folder to keep its alarm hour in; it still alarms (0) once,
 		then stays quiet (1) for an hour, so a broken install does not start a model run every 5 minutes."""
 		with TempRepo() as r:
-			r.append_config("FACTORY_BROKEN=\"no closing quote\n")
+			(r.root / ".git").rename(r.root / "not-git")
 			env = {**os.environ, "TEMP": str(r.tmp), "TMP": str(r.tmp), "TMPDIR": str(r.tmp)}
 			codes = []
 			for when in ("2026-11-30 10:00", "2026-11-30 10:05", "2026-11-30 10:59", "2026-11-30 11:00"):
@@ -932,6 +954,50 @@ class WrapperTest(unittest.TestCase):
 				self.assertIn(b"tick failed", p.stderr)
 				codes.append(p.returncode)
 			self.assertEqual([0, 1, 1, 0], codes)
+
+
+class BrokenSettingsTest(unittest.TestCase):
+	def setUp(self):
+		self.r = TempRepo()
+		self.addCleanup(self.r.close)
+		self.entry = self.r.add_entry()
+		self.N = self.r.ctx().state_dir / "nhip"
+		(self.r.factory / "stations.tsv").write_text(HEADER, encoding="utf-8")
+
+	def ticks(self, *when: str) -> list[int]:
+		return [self.r.run_factory("tick", env={**os.environ, "TICK_NOW": str(at(w))}).returncode for w in when]
+
+	def pc(self, text: str) -> None:
+		(self.entry / "config.sh").write_text(text, encoding="utf-8")
+
+	def errors(self) -> list[str]:
+		f = self.N / "error.log"
+		return f.read_text(encoding="utf-8").splitlines() if f.is_file() else []
+
+	def test_one_alarm_and_one_line_per_reason_until_the_settings_can_be_read(self):
+		self.pc('FACTORY_WIP_OPUS="two"\n')
+		self.assertEqual([0, 1, 1], self.ticks("2026-11-30 10:00", "2026-11-30 10:05", "2026-11-30 12:00"))
+		(line,) = self.errors()
+		self.assertIn(f"{(self.entry / 'config.sh').as_posix()}:1: FACTORY_WIP_OPUS must be a number", line)
+		self.assertFalse((self.N / "last").exists())
+		self.pc('FACTORY_TZ="open\n')
+		self.assertEqual([0, 1], self.ticks("2026-11-30 12:05", "2026-11-30 12:10"))
+		self.assertEqual(2, len(self.errors()))
+		self.pc("")
+		self.assertEqual([1], self.ticks("2026-11-30 12:15"))
+		self.pc('FACTORY_WIP_OPUS="two"\n')
+		self.assertEqual([0], self.ticks("2026-11-30 12:20"))
+
+	def test_broken_settings_are_not_taken_for_a_computer_that_was_off(self):
+		self.ticks("2026-11-30 10:00")
+		self.pc('FACTORY_WIP_OPUS="two"\n')
+		self.ticks("2026-11-30 10:10", "2026-11-30 10:20")
+		self.assertEqual(0, awake.back(self.N.parent, at("2026-11-30 10:20")))
+
+	def test_a_missing_address_is_not_set_up_and_starts_nothing(self):
+		(self.r.factory / "config.sh").write_text("", encoding="utf-8")
+		self.assertEqual([0, 1], self.ticks("2026-11-30 10:00", "2026-11-30 10:05"))
+		self.assertIn("not set up on this PC: no value for FACTORY_REPO, FACTORY_OWNER, FACTORY_BASE", self.errors()[0])
 
 
 class EffortTest(TickCase):
