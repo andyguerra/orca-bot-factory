@@ -25,6 +25,7 @@ builder-opus|claimed-rework|pr#1|build claimed build
 builder-sonnet|opened|pr#1|build opened review
 builder-sonnet|escalated|issue#1|build handed-off build
 builder-opus|recovered|issue#1|build released ready
+builder-opus|recovered|pr#1|build released build
 builder-opus|recovered-pr|issue#1|build info review
 builder-opus|wip-full|-|build skipped -
 builder-opus|ws-warning|-|build info -
@@ -43,6 +44,11 @@ qa|lease-lost|pr#1|qa skipped qa
 qa-mouse|released|pr#1|qa released -
 shipper|merged|pr#1|ship merged done
 shipper|blocked:merge|pr#1|ship blocked ship
+shipper|blocked:check-failed|pr#1|ship blocked ship
+shipper|blocked:check-stuck|pr#1|ship blocked ship
+shipper|blocked:gate-timeout|pr#1|ship blocked ship
+shipper|waiting|pr#1|ship skipped ship
+gate|stopped|0123456789abcdef0123456789abcdef01234567|gate info -
 shipper|item-not-closed|issue#3|ship needs-human human
 nhip|lease-skipped|review|schedule skipped -
 nhip|failed|ship|schedule failed -

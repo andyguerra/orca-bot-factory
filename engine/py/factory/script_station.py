@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -27,6 +28,7 @@ from .errors import Die, Usage
 _DETACHED = {"creationflags": subprocess.CREATE_NO_WINDOW} if host.WINDOWS else {"start_new_session": True}
 
 KILL_WAIT = 60  # seconds a killed command has to end
+STOP_ENV = "FACTORY_STOP_AT"  # tells the command when its time is up: epoch seconds
 
 
 def _factory(ctx: Context, *words: str) -> list[str]:
@@ -69,7 +71,7 @@ def _supervise(ctx: Context, key: str, minutes: int, words: list[str]) -> str:
 		out.flush()
 		begin = os.fstat(out.fileno()).st_size
 		p = subprocess.Popen(_factory(ctx, *words), stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-			start_new_session=not host.WINDOWS)
+			start_new_session=not host.WINDOWS, env={**os.environ, STOP_ENV: str(int(time.time()) + minutes * 60)})
 		try:
 			code = p.wait(minutes * 60)
 		except subprocess.TimeoutExpired:

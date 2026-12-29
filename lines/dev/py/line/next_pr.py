@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from factory import runlog, workspace
+from factory import runlog, stations
 from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import Change, Forge, Priority, Tracker, Unverified, branch_item, change_queue_key
@@ -58,6 +58,6 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	if found is None:
 		return 1
 	print(found.id, flush=True)
-	if workspace.station_of(ctx.repo_root.name) == _STATION.get(args[0]):  # any other run only looks at the queue
+	if stations.station_of(ctx.repo_root.name) == _STATION.get(args[0]):  # any other run only looks at the queue
 		ws.show(ctx, tracker, forge, args[0], found.item or "", found.id)
 	return 0
