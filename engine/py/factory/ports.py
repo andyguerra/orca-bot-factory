@@ -162,6 +162,7 @@ class Tracker(Protocol):
 	def comment(self, id: ItemId, markdown: str) -> None: ...
 	def comments(self, id: ItemId, since: str | None = None) -> list[Comment]: ...  # raises Unverified
 	def create(self, title: str, body: str, flags: Iterable[str]) -> ItemId: ...  # a new open item with these labels
+	def url(self, id: ItemId) -> str: ...                       # its web address, worked out without a read
 	def assign_owner(self, id: ItemId) -> None: ...
 	def close(self, id: ItemId) -> None: ...                    # its done state; nothing when already closed
 	def open_dependencies(self, id: ItemId) -> list[ItemId]: ...  # raises Unverified when any one cannot be read

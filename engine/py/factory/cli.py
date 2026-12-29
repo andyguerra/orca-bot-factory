@@ -67,8 +67,7 @@ def usage() -> str:
 def _log_error(args: list[str]) -> int:
 	if len(args) != 1 or not args[0]:
 		raise Usage("log-error <message>")
-	context.load(FACTORY_DIR).log_error(args[0])
-	return 0
+	return 0 if context.load(FACTORY_DIR).log_error(args[0]) else 1  # 1: lib.sh's error trap writes the line itself (#278)
 
 
 def _log_run(args: list[str]) -> int:

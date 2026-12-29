@@ -1,7 +1,7 @@
 """stage issue|pr <id> <stage> [reason]: move an item or a change to a stage by hand or from an agent. The reason is
 commented on it and goes in the run log; a move to needs-human also raises the owner's desktop alert with it and the
 Needs you flag on the bot's card, which a move out of needs-human takes down; a move of an issue out of idea takes down
-its Approve item (#125). An issue moves to ready only with exactly one `size:*` label."""
+its Approve item (#125). An issue moves to ready only with exactly one size label, `size:S` or `size:M`."""
 from __future__ import annotations
 
 from . import notify, runlog
@@ -28,8 +28,8 @@ def _check_size(tracker: Tracker, id: str) -> None:
 		sizes = sorted(f for f in tracker.get(ItemId(id)).flags if f.startswith("size:"))
 	except Unverified as e:
 		raise Die(f"could not move issue {id} to ready: {e}") from e
-	if len(sizes) != 1:
-		raise Die(f"issue {id} needs exactly one size label to be ready, and it has {' and '.join(sizes) or 'none'}: "
+	if sizes not in (["size:S"], ["size:M"]):
+		raise Die(f"issue {id} needs exactly one size label, size:S or size:M, to be ready, and it has {' and '.join(sizes) or 'none'}: "
 			f"choose size:S (one place, clear) or size:M with `factory label {id} +<label>` (`-<label>` removes one), then move it again")
 
 

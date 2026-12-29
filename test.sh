@@ -11,7 +11,9 @@ for line in "${lines[@]}"; do
 	"$here/install.sh" --line "$line" "$tmp" >/dev/null || { echo "FAIL install $line"; fail=1; continue; }
 	for t in "$tmp"/factory/tests/*-test.sh; do
 		if bash "$t" >"$tmp/out" 2>&1; then echo "ok   $line/$(basename "$t")"
-		else echo "FAIL $line/$(basename "$t")"; tail -5 "$tmp/out" | sed 's/^/     /'; fail=1; fi
+		else echo "FAIL $line/$(basename "$t")"
+			# Its FAIL lines first, which can be far above the tail (#278).
+			{ grep '^FAIL' "$tmp/out" | head -20; tail -5 "$tmp/out" | grep -v '^FAIL'; } | sed 's/^/     /'; fail=1; fi
 	done
 	if FACTORY_SOURCE="$here" "$tmp/factory/bin/factory" test >"$tmp/out" 2>&1; then echo "ok   $line/python tests ($(grep -cE ' \.\.\. ok$' "$tmp/out") passed)"
 	else echo "FAIL $line/python tests"

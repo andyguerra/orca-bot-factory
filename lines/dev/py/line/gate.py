@@ -338,9 +338,9 @@ def keep_fail_log(ctx: Context, log: Path) -> Path:
 	return kept
 
 
-def _stop_before_push(ctx: Context, sha: str, log: Path, why: str) -> None:
+def _stop_before_push(ctx: Context, sha: str, log: Path, why: str, station: str = "gate") -> None:
 	kept = keep_fail_log(ctx, log)
-	runlog.append(ctx, "gate", sha, f"fail:{why}", "0", kept.as_posix())
+	runlog.append(ctx, station, sha, f"fail:{why}", "0", kept.as_posix())
 	print(f"GATE=fail:{why} (not pushed) LOG={kept.as_posix()}")
 	_tail(log)
 
@@ -364,12 +364,13 @@ def _base_script(repo: Path, base: str, sha: str) -> tuple[bytes, str, str]:
 def _run_script(script: bytes, repo: Path, out: BinaryIO) -> int:
 	"""Run the base's VERIFY in `repo` and return its exit code. Bash evaluates the text of a copy kept outside the checkout,
 	with $0 set to VERIFY: the script finds the branch's files from its own path, and the checkout gets no extra file. The copy
-	is not sourced, so a script that asks whether it is runs its checks."""
+	is not sourced, so a script that asks whether it is runs its checks. Bash hands on a variable the environment already has, so
+	the text goes in one with a name of our own (#278)."""
 	with tempfile.TemporaryDirectory(prefix="factory-verify-") as own:
 		copy = Path(own) / "verify.sh"
 		copy.write_bytes(script)
 		# One file for both streams, as the script wrote them, and growing while it runs.
-		return subprocess.run([host.find_bash(), "-c", 'text=$(cat "$1") || exit 1; shift; eval "$text"', VERIFY, copy.as_posix()],
+		return subprocess.run([host.find_bash(), "-c", 'factory_verify_script=$(cat "$1") || exit 1; shift; eval "$factory_verify_script"', VERIFY, copy.as_posix()],
 			cwd=repo, stdout=out, stderr=subprocess.STDOUT).returncode
 
 
@@ -385,17 +386,19 @@ def _post(forge: Forge, sha: str, state: CheckState, description: str) -> None:
 
 
 @_stored_history()
-def scan_and_push(ctx: Context, repo: Path, base: str, branch: str, sha: str, log: Path | None = None) -> Path | None:
+def scan_and_push(ctx: Context, repo: Path, base: str, branch: str, sha: str, log: Path | None = None,
+		station: str = "gate") -> Path | None:
 	"""Scan the commits `sha` adds to origin's `base`, then push exactly `sha` as `branch` and nothing else, whatever this machine's
 	git settings say. No other code pushes a work branch (GHSA-3prw-mgmj-c3h5). Returns the scan's log; None when the scan stopped
-	the push, after printing `GATE=fail:<why> (not pushed) LOG=<log>` and the log's tail."""
+	the push, after printing `GATE=fail:<why> (not pushed) LOG=<log>` and the log's tail, and logging it as `station`: only the gate
+	logs `gate` rows, since `factory where` shows a commit's last one as its gate (#278)."""
 	if branch in ("", "HEAD"):
 		raise Die("no branch is checked out: nothing pushed")
 	log = log or _new_log(ctx, sha)
 	found, facts = scan_secrets(repo, base, gitleaks.find(ctx), sha)
 	log.write_text("\n".join(facts) + "\n", encoding="utf-8", newline="\n")
 	if found:
-		_stop_before_push(ctx, sha, log, "secret" if found == 1 else "scanner")
+		_stop_before_push(ctx, sha, log, "secret" if found == 1 else "scanner", station)
 		return None
 	pushed = host.git(repo, "push", "-q", "--no-follow-tags", "--no-recurse-submodules", "origin", f"{sha}:refs/heads/{branch}")
 	if pushed.returncode != 0:

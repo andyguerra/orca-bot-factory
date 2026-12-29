@@ -198,6 +198,7 @@ class OpenPrTest(unittest.TestCase):
 				"Closes #7\n\nSame failure as before: `<!-- factory:item=N -->`."):
 			with self.subTest(body=damaged):
 				self.gh.items.pop(8, None)
+				self.summary(SUMMARY)
 				self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework", "builder:sonnet"], body=damaged)
 				self.open()
 				self.assertEqual(self.body(), self.gh.items[8]["body"])

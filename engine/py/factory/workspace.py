@@ -133,7 +133,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 		ctx.log_error(f"factory start: {msg}")
 		raise Die(msg) from None
 	if not path:
-		raise Die(f"orca worktree create failed: {why}")
+		raise Die(f"orca worktree create failed: {why} (path:{main.as_posix()})")
 	worktree = Path(host.native_path(path))
 	if token and worktree.name != name:
 		mark_lease(worktree.name)

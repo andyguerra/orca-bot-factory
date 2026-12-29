@@ -36,7 +36,13 @@ def approved_sha(ctx: Context, forge: Forge, change: Change, comments: list[Comm
 	if "qa:skip" in change.flags:
 		return review
 	qa = last_pass(verdicts, "qa")
-	return qa if review == qa or (qa and carried(ctx, forge, change, review, qa)) else ""
+	if review == qa:
+		return qa
+	if not qa or not carried(ctx, forge, change, review, qa):
+		return ""
+	runlog.append(ctx, "shipper", f"pr#{change.id}", "carried", "0",
+		f"review passed {_twelve(review)} → QA passed {_twelve(qa)} (clean merge of {ctx.cfg.get('FACTORY_BASE')})")
+	return qa
 
 
 def carried(ctx: Context, forge: Forge, change: Change, approved: str, head: str) -> bool:
@@ -44,7 +50,7 @@ def carried(ctx: Context, forge: Forge, change: Change, approved: str, head: str
 	was, so the approval stands (owner's call on 30/11: 13 PRs went through review and QA again only because of a main
 	merge). Any miss voids it:
 	  - the approved commit is an ancestor of HEAD;
-	  - every commit on the first-parent path from HEAD back to it is a merge of exactly 2 parents, the second on origin/<base>;
+	  - every commit on the first-parent path from HEAD back to it is a merge of exactly 2 parents, the second on origin's base;
 	  - each merge's tree equals the tree git makes by itself (`git merge-tree`): no conflicts, no hand edits in the merge;
 	  - at most 20 such merges, and at least one.
 	A rebase, a plain commit or a hand-edited merge needs a fresh review. The gate must still be green on the new HEAD."""
@@ -55,11 +61,15 @@ def carried(ctx: Context, forge: Forge, change: Change, approved: str, head: str
 	def git(*args: str):
 		return host.git(ctx.repo_root, *args)
 
-	git("fetch", "-q", "origin", forge.fetch_ref(change.id), base)  # best effort: what is already here may be enough
+	git("fetch", "-q", "origin", forge.fetch_ref(change.id))  # best effort: what is already here may be enough
 	if git("cat-file", "-e", f"{head}^{{commit}}").returncode or git("cat-file", "-e", f"{approved}^{{commit}}").returncode:
 		return False
 	if git("merge-base", "--is-ancestor", approved, head).returncode:
 		return False
+	try:
+		base_commit = host.fetch_base(ctx.repo_root, base)
+	except host.GitError:  # best effort too
+		base_commit = f"refs/remotes/origin/{base}"
 	commit, steps = head, 0
 	while commit != approved:
 		steps += 1
@@ -69,7 +79,7 @@ def carried(ctx: Context, forge: Forge, change: Change, approved: str, head: str
 		if len(parents) != 3:  # not a 2-parent merge
 			return False
 		_, first, second = parents
-		if git("merge-base", "--is-ancestor", second, f"origin/{base}").returncode:
+		if git("merge-base", "--is-ancestor", second, base_commit).returncode:
 			return False
 		made = git("merge-tree", "--write-tree", first, second)
 		tree = made.stdout.splitlines()[:1]

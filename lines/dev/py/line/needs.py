@@ -9,7 +9,7 @@ from pathlib import Path
 from factory.errors import Die
 
 FORMAT = 'Needs: <need> → <skill or "by hand">'
-LINE = re.compile(r"^Needs: \S.* → \S", re.M)
+LINE = re.compile(rf"^(?!{re.escape(FORMAT)}\s*$)Needs: \S.* → \S", re.M)  # the placeholder itself is no answer (#278)
 
 
 def require(text: str, what: str) -> None:

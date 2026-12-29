@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from factory import cleanup
+from factory import cleanup, host
 from factory.context import Context
 from factory.errors import Die, Usage
 
@@ -17,7 +17,8 @@ from . import gate, worktree
 def push(ctx: Context, repo: Path) -> int:
 	"""Exit code: 0 when the branch is pushed or has nothing to push, 1 when the scan stopped it (the gate's refusal is printed)."""
 	if cleanup.on_a_remote(repo):
-		print(f"nothing to push: {worktree.head(repo)[:12]} is already on a remote branch")
+		left = "; the changes that are not committed stay in this workspace" if host.git(repo, "status", "--porcelain").stdout.strip() else ""
+		print(f"nothing to push: {worktree.head(repo)[:12]} is already on a remote branch{left}")
 		return 0
 	base, branch = worktree.base(ctx), worktree.branch(repo)
 	if branch in ("", "HEAD", base):
@@ -25,7 +26,7 @@ def push(ctx: Context, repo: Path) -> int:
 	if gate.uncommitted(repo):
 		raise Die("uncommitted changes: nothing pushed")
 	sha = worktree.head(repo)
-	if not gate.scan_and_push(ctx, repo, base, branch, sha):
+	if not gate.scan_and_push(ctx, repo, base, branch, sha, station="push"):
 		return 1
 	print(f"PUSHED {sha[:12]} to origin/{branch}")
 	return 0

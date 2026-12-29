@@ -171,8 +171,8 @@ class UpstreamTest(Case):
 	def test_a_tag_with_the_base_s_name_hides_no_news(self):
 		"""#278: `git fetch upstream main` takes the tag, and the branch it reads after that stays an older one."""
 		self.add_upstream()
-		self.repo.git("push", "-q", "upstream", "main:refs/tags/main")
 		self.upstream_commit()
+		self.repo.git("push", "-q", "upstream", "main:refs/tags/main")
 		self.repo.git("update-ref", "refs/remotes/upstream/main", "refs/heads/main")  # as the last fetch left it
 		self.assertEqual(0, self.quiet())
 
