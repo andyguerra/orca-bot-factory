@@ -32,6 +32,7 @@ def setUpModule():
 		"Q": h.commit("q", "a PR that needs the first one", {"q.txt": "q\n", "checks/needs_p": "[ -e p.txt ]\n"}),
 		"AGAIN": h.commit("again", "main moved again", {"n.txt": "n\n"}, moved),
 		"CLASH": h.commit("clash", "main has its own p.txt", {"p.txt": "other\n"}),
+		"BROKEN": h.commit("broken", "a PR with broken settings", {".factory/config.sh": 'FACTORY_APP="open\n'}),
 		"SLOW": h.commit("slow", "main has a slow test", {"checks/slow": "sleep 3\n"})}
 	MADE.update({name: sha for sha, name in zip(map(h.write(test_ship.RIG).get, marks.values()), marks)})
 
@@ -289,6 +290,15 @@ class FaultTest(NewestMainCase):
 		self.assertRegex(waiting, "^PR=7 WAITING not tested: the gate ended with fail:scanner")
 		self.assertEqual("PR=8 MERGED", second)
 		self.stays_approved()
+
+	def test_broken_settings(self):
+		self.pr(MADE["BROKEN"], comments=passed(MADE["BROKEN"]))
+		self.second(test_ship.A)
+		self.main("MOVED")
+		self.assertEqual(["PR=7 BLOCKED gate", "PR=8 MERGED"], self.ship())
+		self.stays_approved()
+		self.assertIn("`settings files` (log `gate-", self.last_comment())
+		self.assertNotIn("FACTORY_APP", self.last_comment())
 
 	def test_a_main_that_cannot_be_read_merges_nothing(self):
 		self.first()

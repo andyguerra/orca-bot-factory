@@ -34,6 +34,7 @@ from . import decoded, gitleaks, worktree
 
 VERIFY = "tools/dev/verify.sh"
 VERIFY_LINE = f"== {VERIFY} from "  # opens the log line before VERIFY's own output
+SETTINGS_FAILED = "FAIL settings files"  # opens what the log says about the branch's broken settings, in the form of combination.FAILED_STEP
 KEEP_FAIL_LOGS = 20
 STOP_WAIT = 30  # seconds a stopped VERIFY has to end
 # Git prints each file's own lines and whole path whatever attributes, drivers and settings this machine's git config holds, and a
@@ -529,7 +530,7 @@ def run_on(ctx: Context, forge: Forge, repo: Path, branch: str, over: str = "", 
 		return _fail_moved(ctx, sha, log)
 	if wrong := broken_settings(ctx, repo, sha):  # after the scan: it quotes the branch's lines
 		with open(log, "ab") as out:
-			out.write("\n".join(["== this branch's own settings are broken; merged, they would stop every command, a repair's gate too", *wrong, ""]).encode())
+			out.write("\n".join([SETTINGS_FAILED, "== this branch's own settings are broken; merged, they would stop every command, a repair's gate too", *wrong, ""]).encode())
 		return _failed(ctx, forge, sha, log, "settings")
 	try:
 		already_passed = forge.check(sha) == CheckState.SUCCESS

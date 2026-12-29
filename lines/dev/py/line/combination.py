@@ -107,9 +107,10 @@ def _remove(ctx: Context, folders: list[Path]) -> None:
 
 
 def failure_log(ctx: Context, sha: str) -> Path | None:
-	"""The newest kept log of a gate on the commit whose verify.sh failed, whichever run it was."""
+	"""The newest kept log of a gate on the commit that failed on its settings or in verify.sh, whichever run it was."""
 	kept = sorted(ctx.logs.glob(f"gate-{sha[:12]}*-fail-*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
-	return next((p for p in kept if gate.VERIFY_LINE in p.read_text(encoding="utf-8", errors="replace")), None)
+	said = ((p, p.read_text(encoding="utf-8", errors="replace")) for p in kept)
+	return next((p for p, text in said if gate.VERIFY_LINE in text or gate.SETTINGS_FAILED in text), None)
 
 
 def failed_names(log: Path) -> list[str]:

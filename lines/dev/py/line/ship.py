@@ -371,7 +371,7 @@ class Ship:
 			if combination.tip(ctx, change.branch) == head:
 				raise combination.Trouble(str(e)) from e
 			return None  # someone moved the branch meanwhile, and git refused
-		if done.result in ("pass", "fail:verify"):
+		if done.result in ("pass", "fail:verify", "fail:settings"):
 			return None
 		if done.result == "stopped" and first:
 			return self._block(change, "blocked:gate-timeout", "gate timeout", f"the gate on PR #{id} did not finish in a whole run of ship. {TOO_SLOW}")
