@@ -25,7 +25,9 @@ CFG
 out="$(cd "$repo/sub" && "$repo/factory/bin/run-app.sh" qa-7 2>&1)"; check "K1 exits 0" 0 "$?"
 qa="$state/qa/qa-7"
 check "K1 prints the QA folder" "QA_DIR=$qa SHOTS=$qa/shots" "$(sed -n 1p <<<"$out")"
-check "K1 runs at the top folder" "PWD=$(cd "$repo" && pwd -P)" "$(grep '^PWD=' <<<"$out")"
+# The folder, not its spelling: Git Bash can name one folder /tmp/x and /c/Users/me/Temp/x (#278).
+ran_in="$(sed -n 's/^PWD=//p' <<<"$out")"; if [ "$ran_in" -ef "$repo" ]; then ran_in="$repo"; fi
+check "K1 runs at the top folder" "$repo" "$ran_in"
 check "K1 TMPDIR is the QA temp folder" "TMPDIR=$qa/tmp/" "$(grep '^TMPDIR=' <<<"$out")"
 check "K1 the project gets its data folder" "DATA=$qa/data" "$(grep '^DATA=' <<<"$out")"
 check "K1 the project's own variables pass" "FULL=1" "$(grep '^FULL=' <<<"$out")"

@@ -25,8 +25,8 @@ def _hand_in(ctx: Context, orca: Orca, tracker: Tracker, item: ItemId, title: st
 	it, for the run log. Orca's calls never raise, so the filed issue stands without an item."""
 	try:
 		link = tracker.get(item).url
-	except Unverified as e:
-		return f"no item made: could not read the issue: {e}"
+	except Unverified:
+		link = tracker.url(item)
 	bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT", "Monica")
 	why = orca.add_item_for(bot, f"Proposal: {title}", approve_description(link, CHECK), link)
 	if not why:
@@ -34,8 +34,9 @@ def _hand_in(ctx: Context, orca: Orca, tracker: Tracker, item: ItemId, title: st
 	number = orca.add_item(f"Approve: {title}", approve_description(link, ASK), link)
 	if number is None:
 		return f"could not give it to {bot}: {why}; no item on the filing bot's card either"
-	orca.set_item(number, "needs-you", ASK)
-	return f"could not give it to {bot}: {why}"
+	asked = orca.set_item(number, "needs-you", ASK)
+	return f"could not give it to {bot}: {why}" + ("" if asked
+		else f"; item {number} on the filing bot's card stays planned: Orca did not take its Needs you flag")
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str], orca: Orca | None = None) -> int:
@@ -43,9 +44,9 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str], orca: Orc
 		raise Usage("propose <title> <body-file>")
 	title, body = args[0].strip(), needs.read(args[1])
 	item = tracker.create(title, body, [IDEA])
-	print(f"ISSUE={item}")
-	note = "propose stopped before Orca answered"
+	note = "propose stopped before the hand-in finished"
 	try:
+		print(f"ISSUE={item}")
 		note = _hand_in(ctx, orca or Orca(), tracker, item, title)
 	finally:
 		runlog.append(ctx, "propose", f"issue#{item}", "proposed", note=note)

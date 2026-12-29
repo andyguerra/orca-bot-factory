@@ -322,6 +322,9 @@ class GitHubTracker(_Repo):
 		made = self.c.json("POST", f"{self.base}/issues", {"title": title, "body": body, "labels": list(flags)})
 		return ItemId(str(made["number"]))
 
+	def url(self, id) -> str:
+		return f"https://github.com/{self.s.repo}/issues/{id}"
+
 	@writes
 	def assign_owner(self, id) -> None:
 		self.c.json("POST", f"{self.base}/issues/{id}/assignees", {"assignees": [self.s.owner]})

@@ -58,10 +58,11 @@ def upstream_news(ctx: Context, mark: str) -> bool:
 	root, base = ctx.repo_root, ctx.cfg.get("FACTORY_BASE") or "main"
 	if "upstream" not in host.git(root, "remote").stdout.split():
 		return False
+	theirs = f"refs/remotes/upstream/{base}"  # full names, or a tag with the branch's name is fetched instead (#278)
 	# No pipes: on Windows a timed-out run() waits for git-remote-https to let go of them, past the timeout (#88).
-	subprocess.run(["git", "-C", str(root), "fetch", "-q", "upstream", base], stdout=subprocess.DEVNULL,
+	subprocess.run(["git", "-C", str(root), "fetch", "-q", "upstream", f"+refs/heads/{base}:{theirs}"], stdout=subprocess.DEVNULL,
 		stderr=subprocess.DEVNULL, check=True, timeout=FETCH_TIMEOUT, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
-	head = host.git(root, "rev-parse", f"upstream/{base}", check=True).stdout.strip()
+	head = host.git(root, "rev-parse", theirs, check=True).stdout.strip()
 	if head == mark:
 		return False
 	merged = host.git(root, "merge-base", "--is-ancestor", head, f"origin/{base}")

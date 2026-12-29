@@ -10,6 +10,7 @@ from datetime import timezone
 from unittest import mock
 
 from factory import runlog
+from factory.errors import Usage
 from factory.orca import Orca
 from fakegithub import Rig
 from line import where
@@ -88,6 +89,34 @@ class WhereTest(unittest.TestCase):
 		self.assertEqual([f"orca_session_id:{SESSION} · done · Build (Opus) run 1 · updated 2023-11-14 22:13:20 +0000 (2023-11-14T22:13:20Z)"], got["chat"])
 		self.assertEqual(["I opened nothing yet."], got["last said"])
 		self.assertEqual(2, len(got["log"]))
+
+	def test_a_pull_request_is_followed_to_its_item(self):
+		"""#278: `where <PR>` read as if nobody had worked on it."""
+		self.gh.add_issue("Fix it", labels=["factory:review", "builder:opus"], number=76)
+		self.gh.add_pr(number=108, title="The fix", labels=["factory:review"], branch="factory/76-fix")
+		got = self.where(108)
+		self.assertEqual(["108 is a pull request; its item is 76"], got["asked"])
+		self.assertRegex(got["item"][0], r"^#76 Fix it · open")
+		self.assertRegex(got["change"][0], r"^#108 open · review")
+		self.assertNotIn("asked", self.where(76))
+
+	def test_a_pull_request_that_names_no_item_is_said_to_be_one(self):
+		self.gh.add_pr(number=109, title="By hand", branch="by-hand", body="")
+		self.assertEqual(["109 is a pull request that names no item"], self.where(109)["asked"])
+
+	def test_a_word_that_is_no_item_is_a_usage_error(self):
+		"""#278"""
+		for word in ("--help", "abc", "", "#", "12x"):
+			with self.subTest(word), self.assertRaises(Usage):
+				where.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [word], StubOrca())
+
+	def test_a_ready_issue_without_a_builder_label_shows_the_lane_that_takes_it(self):
+		"""#278: `lane none` is the usual case since #139."""
+		for n, size, lane in ((44, "size:S", "sonnet"), (45, "size:M", "opus")):
+			self.gh.add_issue("Next", labels=["factory:ready", size], number=n)
+			self.assertEqual([f"ready · lane {lane} (worked out: no label sets it) · priority normal"], self.where(n)["stage"])
+		self.gh.add_issue("Later", labels=["factory:idea"], number=46)
+		self.assertEqual(["idea · lane none · priority normal"], self.where(46)["stage"])
 
 	def test_uncommitted_and_unpushed_work_is_named(self):
 		self.gh.add_issue("Fix it", labels=["factory:building", "builder:opus"], number=42)

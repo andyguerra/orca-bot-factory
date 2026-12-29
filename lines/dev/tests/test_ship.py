@@ -56,6 +56,7 @@ class History:
 		subprocess.run(["git", "-C", str(repo), "fast-import", "--quiet", f"--export-marks={marks}"],
 			input="\n".join(self.out).encode(), check=True)
 		subprocess.run(["git", "-C", str(repo), "update-ref", "refs/remotes/origin/main", "refs/heads/main"], check=True)
+		subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", str(repo)], check=True)  # it is its own origin
 		got = dict(line.split() for line in marks.read_text().splitlines())
 		marks.unlink()
 		return {int(m[1:]): sha for m, sha in got.items()}
@@ -577,6 +578,30 @@ class CarriedTest(ShipCase):
 		"""#158: review passed P, main was merged cleanly while the PR waited at qa, QA passed the merge"""
 		self.pr(self.MG, comments=[mark("review", "pass", self.P), mark("qa", "pass", self.MG)])
 		self.assertEqual("PR=7 MERGED", self.only())
+
+	def test_a_merge_between_the_review_pass_and_the_QA_pass_is_logged_as_carried(self):
+		"""#278: the run log said only `merged`."""
+		self.pr(self.MG, comments=[mark("review", "pass", self.P), mark("qa", "pass", self.MG)])
+		self.only()
+		self.assertEqual([("pr#7", "carried"), ("pr#7", "merged")], self.results())
+		(carried,) = [r for r in self.rig.runs() if r["result"] == "carried"]
+		self.assertEqual(f"review passed {self.P[:12]} → QA passed {self.MG[:12]} (clean merge of main)", carried["note"])
+
+	def git(self, *args: str) -> None:
+		self.rig.repo.git(*args)
+
+	def test_a_tag_with_the_base_s_name_does_not_hide_a_merged_base(self):
+		"""#278: the fetch took the tag, and the older origin/main lacked the commit that was merged into the PR."""
+		self.git("tag", "main", "main~2")
+		self.addCleanup(self.git, "tag", "-d", "main")
+		self.git("update-ref", "refs/remotes/origin/main", "refs/heads/main~2")
+		self.addCleanup(self.git, "update-ref", "refs/remotes/origin/main", "refs/heads/main")
+		self.assertEqual("PR=7 MERGED", self.decide(self.MG))
+
+	def test_without_the_origin_what_is_already_here_is_enough(self):
+		self.git("remote", "set-url", "origin", (self.rig.repo.tmp / "missing.git").as_posix())
+		self.addCleanup(self.git, "remote", "set-url", "origin", str(self.rig.repo.root))
+		self.assertEqual("PR=7 MERGED", self.decide(self.MG))
 
 	def test_any_other_commit_between_the_review_pass_and_the_QA_pass_needs_re_review(self):
 		for name in ("X", "EVIL", "SIDE"):

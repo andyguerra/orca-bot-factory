@@ -129,12 +129,13 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		mouse.give_back(ctx, pr)
 	given = entry = result  # what the caller is told, and the run log's result
 	note = ""  # the run log's note
+	place = None  # and its place, when the PR does not go where the verdict usually sends it
 	alert = ""  # the reason for the owner's alert when the PR moves to needs-human
 	if result == "pass":
 		nxt = NEXT_STAGE.get(station, "approved")
 		qa = [(v.result, v.sha) for v in earlier if v.station == "qa"]
 		if station == "review" and qa[-1:] == [("pass", change.head_sha)]:
-			nxt = "approved"  # QA already passed this commit (ship sent it back for review's): no second QA run
+			nxt, place = "approved", "ship"  # QA already passed this commit (ship sent it back for review's): no second QA run
 		_stage(tracker, forge, pr, item, nxt, nxt)
 	elif result == "changes":
 		if rounds > ctx.cfg.int("FACTORY_MAX_ROUNDS", 1):
@@ -162,7 +163,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		if not alert:  # the PR no longer waits on the owner: take its Needs you flag down (#41)
 			where = "the Navigator" if entry == WITH_NAVIGATOR else "rework" if result == "changes" else "approved"
 			notify.left_needs_human(ctx, notify.work_of(tracker, change)[0], where)
-	runlog.append(ctx, station, f"pr#{pr}", entry, str(before), note)
+	runlog.append(ctx, station, f"pr#{pr}", entry, str(before), note, place=place)
 	if alert:
 		try:
 			link, title = notify.work_of(tracker, change)

@@ -600,7 +600,7 @@ class OrcaRefusesTest(ScenarioTest):
 			cls.died = str(e)
 
 	def test_the_run_stops_with_orcas_message(self):
-		self.assertEqual("orca worktree create failed: repo_not_found", self.died)
+		self.assertEqual(f"orca worktree create failed: repo_not_found (path:{self.r.root.as_posix()})", self.died)
 
 	def test_nothing_is_printed_and_no_worktree_is_made(self):
 		self.assertEqual("", self.out.getvalue())

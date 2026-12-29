@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from factory import runlog
+from factory import host, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import CheckState, Forge, ItemId, Tracker, branch_item
@@ -20,11 +20,17 @@ from . import changelog, needs, worktree, ws
 # A closing word and the issue numbers after it: GitHub also closes the later ones of a comma list ("fixes #3, #13").
 CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s*(#\d+(?:\s*,\s*#\d+)*)", re.IGNORECASE)
 CHECKED_FORMAT = "Checked: <what the helper found> → <what was done>"
-CHECKED = re.compile(r"^Checked: (?:(?:no helper \(\S.*\), read it myself: )?nothing found\b|[^\s→].* → \S)", re.M)
+CHECKED_BY_HAND = "Checked: no helper (<why>), read it myself: <what you found> → <what was done>"
+CHECKED = re.compile(rf"^(?!{re.escape(CHECKED_FORMAT)}\s*$|Checked: no helper \(<why>\))"  # a placeholder is no answer (#278)
+	r"Checked: (?:(?:no helper \(\S.*\), read it myself: )?nothing found\b|[^\s→].* → \S)", re.M)
+
+
+def _summary_file(ctx: Context, item: str) -> Path:
+	return ctx.state_dir / f"summary-{item}.md"
 
 
 def _summary(ctx: Context, item: str) -> str:
-	path = ctx.state_dir / f"summary-{item}.md"
+	path = _summary_file(ctx, item)
 	try:
 		text = path.read_text(encoding="utf-8", errors="replace").rstrip("\n")
 	except OSError:
@@ -32,12 +38,22 @@ def _summary(ctx: Context, item: str) -> str:
 	needs.require(text, str(path))
 	if not CHECKED.search(text):
 		raise Die(f"{path} has no `{CHECKED_FORMAT}` line (or `Checked: nothing found`; when the helper failed, "
-			"`Checked: no helper (<why>), read it myself: <what you found> → <what was done>`): PLAYBOOK §Builder step 7a. Nothing written.")
+			f"`{CHECKED_BY_HAND}`), filled in, in these letters, with nothing before `Checked: `, no list dash and no bold: "
+			"PLAYBOOK §Builder step 7a. Nothing written.")
 	others = [n for n in dict.fromkeys(re.findall(r"\d+", " ".join(CLOSING.findall(text)))) if n != item]
 	if others:  # ship asks GitHub for the real list; refusing here spares a review and QA round
 		raise Die(f"{path} has a closing word before {', '.join('#' + n for n in others)}, which GitHub would close with item {item} "
 			f"on merge: use other words, such as \"issue {others[0]}\". Nothing written.")
 	return text
+
+
+def _drop_checked(ctx: Context, item: str) -> None:
+	"""Take the `Checked:` line out of the summary file, which outlives the run: the next round must write its own (#278)."""
+	path = _summary_file(ctx, item)
+	try:
+		host.write_atomic(path, re.sub(r"^Checked: .*\n?", "", path.read_text(encoding="utf-8", errors="replace"), flags=re.M))
+	except OSError as e:  # the PR is open: a line left behind must not fail the run
+		ctx.log_error(f"factory open-pr: could not take the Checked line out of {path.as_posix()}: {e}")
 
 
 def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Path, branch: str, sha: str) -> str:
@@ -67,6 +83,7 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Pa
 	forge.set_stage(pr, "review")
 	tracker.set_stage(item.id, "review")
 	runlog.append(ctx, f"builder-{lane}", f"pr#{pr}", "opened")
+	_drop_checked(ctx, item.id)  # last: a run that stops before this can call open-pr again
 	return pr
 
 

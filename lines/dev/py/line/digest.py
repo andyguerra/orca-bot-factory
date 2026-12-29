@@ -52,7 +52,7 @@ def build(ctx: Context, tracker: Tracker, forge: Forge, since: str, today: str) 
 	if held := mouse.holder(ctx):
 		out.append(f"- 🖱 PR #{held.pr}: {held.run or 'an unnamed run'} has held the real mouse since {held.since}. If that "
 			f"run has stopped, free the mouse from the main checkout: `factory/bin/factory mouse release pr#{held.pr}`")
-	ideas = waiting("idea")
+	ideas = [i for i in waiting("idea") if "parked" not in i.flags]  # a parked one waits for a moment, not for a person
 	if nav_prs or ideas:
 		out += ["", "**Waiting on the Navigator**"]
 		out += [f"- #{i.id} {i.title}" for i in issues if i.id in nav_items]

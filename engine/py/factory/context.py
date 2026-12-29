@@ -32,12 +32,14 @@ class Context:
 	def logs(self) -> Path:
 		return self.state_dir / "logs"
 
-	def log_error(self, message: str) -> None:
-		"""Append a timestamped line to errors.log, where the Medic looks. Best effort: a full disk must not stop the run."""
+	def log_error(self, message: str) -> bool:
+		"""Append a timestamped line to errors.log, where the Medic looks; False when it was not written. Best effort: a full
+		disk must not stop the run."""
 		try:
 			host.append_line(self.logs / "errors.log", f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} {message}\n")
 		except OSError:
-			pass
+			return False
+		return True
 
 
 def load(factory_dir: Path) -> Context:

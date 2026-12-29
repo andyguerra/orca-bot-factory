@@ -1,4 +1,5 @@
-"""where <item>: what happened to an item and its run, read from every place that knows, in one go (#76).
+"""where <item>: what happened to an item and its run, read from every place that knows, in one go (#76). A change's id is
+followed to the item the change is for.
 
 Each fact comes from its own source: the item and its labels from the tracker, the claim and the gate from the run log,
 the workspace from git, the change from the forge, the chat from Orca. A fact that cannot be read prints as
@@ -7,6 +8,7 @@ them. docs/agents/logs.md lists where each log lives and its clock.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone, tzinfo
 from pathlib import Path
@@ -15,8 +17,11 @@ from factory import clock, host, runlog
 from factory.context import Context
 from factory.errors import Usage
 from factory.orca import Orca
-from factory.ports import Change, Forge, Item, Tracker, Unverified, branch_item
+from factory.ports import Change, ChangeId, Forge, Item, Tracker, Unverified, branch_item
 
+from . import lane as lanes
+
+ITEM = re.compile(r"#?(\d+|[A-Z][A-Z0-9]*-\d+)")  # the ids ports.BRANCH_ITEM knows
 HISTORY = 15  # run-log lines shown
 CHATS = 5  # chats Orca is asked about
 UNREAD = "the change could not be read"  # on the rows that need the item's PR; the `change` row says why
@@ -126,6 +131,27 @@ def _change(forge: Forge, id: str, since: str) -> tuple[Change | None, str]:
 	return (found[-1] if found else None), ""
 
 
+def _lane(ctx: Context, item: Item) -> str:
+	"""The item's `builder:*` flags; for a ready item without one, the lane `claim` would work out (#139)."""
+	named = ", ".join(sorted(f for f in item.flags if f.startswith("builder:")))
+	if named or "ready" not in item.stages:
+		return named or "none"
+	try:
+		return f"{lanes.lane_for(item.flags, lanes.staffed(ctx))} (worked out: no label sets it)"
+	except (OSError, ValueError) as e:
+		return unknown(f"the station table cannot be read: {e}")
+
+
+def _item_of(forge: Forge, id: str) -> tuple[str, str]:
+	"""(the item to look up, what to say first): `id` itself and "", or, when `id` is a change, the item the change is for."""
+	try:
+		change = forge.get(ChangeId(id))
+	except Unverified:  # no change has that id, or the forge does not answer, which the facts then say
+		return id, ""
+	item = branch_item(change.branch) or change.item
+	return (item, f"{id} is a pull request; its item is {item}") if item else (id, f"{id} is a pull request that names no item")
+
+
 def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz: tzinfo | None = None) -> Where:  # noqa: C901 older than the limit (#177)
 	w = Where(id)
 	repo = ctx.repo_root
@@ -134,10 +160,9 @@ def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz
 	except Unverified as e:
 		item_why = str(e)
 	if w.item:
-		lane = ", ".join(sorted(f for f in w.item.flags if f.startswith("builder:"))) or "none"
 		stage = ", ".join(sorted(w.item.stages)) or "none"
 		w.facts.append(("item", f"#{id} {w.item.title} · {'open' if w.item.open else 'closed'} · {w.item.url}"))
-		w.facts.append(("stage", f"{stage} · lane {lane} · priority {w.item.priority.name.lower()}"))
+		w.facts.append(("stage", f"{stage} · lane {_lane(ctx, w.item)} · priority {w.item.priority.name.lower()}"))
 	else:
 		w.facts.append(("stage", unknown(f"the tracker did not answer: {item_why}")))
 
@@ -257,7 +282,12 @@ def render(w: Where) -> str:
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str], orca: Orca | None = None,
 		tz: tzinfo | None = None) -> int:
-	if len(args) != 1 or not args[0].lstrip("#"):
+	asked = ITEM.fullmatch(args[0]) if len(args) == 1 else None
+	if not asked:
 		raise Usage("where <item>")
-	print(render(gather(ctx, tracker, forge, args[0].lstrip("#"), orca or Orca(), tz)))
+	id, said = _item_of(forge, asked[1])
+	found = gather(ctx, tracker, forge, id, orca or Orca(), tz)
+	if said:
+		found.facts.insert(0, ("asked", said))
+	print(render(found))
 	return 0

@@ -14,7 +14,7 @@ from pathlib import Path
 
 FOLDER = "lines/dev/changelog"
 WATCHED = ("engine", "lines")
-EXEMPT = re.compile(r"^Changelog: none \(\S.*\)", re.M)
+EXEMPT = re.compile(r"^Changelog: none \((?!<reason>\))\S.*\)", re.M)
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:

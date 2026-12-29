@@ -62,9 +62,9 @@ class PushCase(unittest.TestCase):
 		rows = (line.split("\t") for line in self.rig.git("ls-remote", "--heads", "origin").splitlines())
 		return {ref.removeprefix("refs/heads/"): sha for sha, ref in rows}
 
-	def assert_nothing_to_push(self) -> None:
+	def assert_nothing_to_push(self, more: str = "") -> None:
 		before = self.on_origin()
-		self.assertEqual((0, f"nothing to push: {worktree.head(self.ws)[:12]} is already on a remote branch\n"), self.push())
+		self.assertEqual((0, f"nothing to push: {worktree.head(self.ws)[:12]} is already on a remote branch{more}\n"), self.push())
 		self.assertEqual(before, self.on_origin())
 
 	def assert_refused(self, why: str) -> None:
@@ -114,14 +114,26 @@ class UnfinishedWorkTest(PushCase):
 	def test_an_uncommitted_change_on_work_already_on_origin_stays_in_its_workspace(self):
 		self.commit()
 		self.assertEqual(0, self.push()[0])
-		(self.ws / "work.txt").write_text("more\n", encoding="utf-8")
-		self.assert_nothing_to_push()
+		for name in ("work.txt", "new.txt"):
+			with self.subTest(name):
+				(self.ws / name).write_text("more\n", encoding="utf-8")
+				self.assert_nothing_to_push("; the changes that are not committed stay in this workspace")
+				self.rig.repo.git("checkout", "-q", "work.txt", cwd=self.ws)
 		self.clean_up()
 		self.assertTrue(self.ws.exists())
 
 	def test_the_base_branch_as_it_is_on_origin(self):
 		self.rig.repo.git("checkout", "-q", "--ignore-other-worktrees", "main", cwd=self.ws)
 		self.assert_nothing_to_push()
+
+	def test_a_tag_named_like_the_branch_makes_no_new_branch(self):
+		"""#278: git's short name for the branch is then `heads/<name>`."""
+		sha = self.commit()
+		self.rig.git("tag", BRANCH, "main")
+		self.addCleanup(self.rig.git, "tag", "-d", BRANCH)
+		self.assertEqual((0, f"PUSHED {sha[:12]} to origin/{BRANCH}\n"), self.push())
+		self.assertEqual(sha, self.on_origin()[BRANCH])
+		self.assertNotIn(f"heads/{BRANCH}", self.on_origin())
 
 	def test_it_reads_the_commits_as_they_are_stored(self):
 		sha = self.commit()
@@ -146,6 +158,13 @@ class StoppedByTheScanTest(PushCase):
 		self.assertNotIn(BRANCH, self.on_origin())
 		self.clean_up()
 		self.assertTrue((self.ws / "d.txt").exists())
+
+	def test_the_run_log_does_not_call_it_a_failed_gate(self):
+		"""#278: `factory where` shows a commit's last `gate` row."""
+		self.commit()
+		self.use_gitleaks(None)
+		self.assertEqual(1, self.push()[0])
+		self.assertEqual([("push", "fail:scanner")], [(r["station"], r["result"]) for r in self.rig.runs()])
 
 	def test_a_later_commit_does_not_move_a_branch_already_on_origin(self):
 		self.use_gitleaks(real_gitleaks())

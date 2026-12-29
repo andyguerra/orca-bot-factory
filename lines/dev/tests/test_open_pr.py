@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 from factory.errors import Die, Usage
+from factory.ports import Refused
 from line import changelog, open_pr, worktree
 from linerig import BuilderRig
 
@@ -78,14 +79,17 @@ class OpenPrTest(unittest.TestCase):
 	def test_a_summary_without_the_checked_line_opens_nothing(self):
 		"""#234: the builder says what the fresh helper found in the diff and what it did about it."""
 		needs = "Adds the thing.\n\nNeeds: a cleanup pass → deslop\n"
-		for line in ("", "Checked:\n", "Checked: \nnothing found\n", "Checked: a stale label\n", "Checked: a stale label → \n", "Checked: → fixed\n"):
+		for line in ("", "Checked:\n", "Checked: \nnothing found\n", "Checked: a stale label\n", "Checked: a stale label → \n", "Checked: → fixed\n",
+				f"{open_pr.CHECKED_FORMAT}\n", "Checked: no helper (<why>), read it myself: <what you found> → <what was done>\n",  # the placeholders (#278)
+				"Checked: no helper (<why>), read it myself: nothing found\n",
+				"- Checked: a stale label → fixed\n", "**Checked:** a stale label → fixed\n", "Checked: Nothing found\n"):
 			with self.subTest(line=line):
 				self.summary(needs + line)
 				with self.assertRaises(Die) as caught:
 					self.open()
 				self.assertEqual(f"{self.rig.ctx.state_dir / 'summary-7.md'} has no `Checked: <what the helper found> → <what was done>` line "
-					"(or `Checked: nothing found`; when the helper failed, `Checked: no helper (<why>), read it myself: <what you found> → <what was done>`): "
-					"PLAYBOOK §Builder step 7a. Nothing written.",
+					"(or `Checked: nothing found`; when the helper failed, `Checked: no helper (<why>), read it myself: <what you found> → <what was done>`), "
+					"filled in, in these letters, with nothing before `Checked: `, no list dash and no bold: PLAYBOOK §Builder step 7a. Nothing written.",
 					str(caught.exception))
 				self.assertEqual([], self.gh.called("POST"))
 				self.assertEqual({"factory:building", "builder:sonnet", "size:S"}, self.gh.labels(7))
@@ -93,6 +97,25 @@ class OpenPrTest(unittest.TestCase):
 	def test_a_builder_whose_helper_failed_can_say_so_and_that_it_found_nothing(self):
 		self.summary("Adds the thing.\n\nNeeds: a cleanup pass → deslop\nChecked: no helper (timeout), read it myself: nothing found\n")
 		self.assertEqual("8", self.open())
+
+	def test_a_builder_whose_helper_failed_can_say_what_it_found_itself(self):
+		self.summary("Adds the thing.\n\nNeeds: a cleanup pass → deslop\nChecked: no helper (timeout), read it myself: a stale label → fixed\n")
+		self.assertEqual("8", self.open())
+
+	def test_a_rework_cannot_pass_with_the_checked_line_of_the_round_before(self):
+		"""#278: the summary file outlives the run."""
+		self.open()
+		path = self.rig.ctx.state_dir / "summary-7.md"
+		self.assertEqual(SUMMARY.replace("Checked: the retry was never tried → tried it, it works\n", ""), path.read_text(encoding="utf-8"))
+		self.gh.items[8]["labels"] = ["factory:rework", "builder:sonnet"]
+		with self.assertRaises(Die):
+			self.open()
+
+	def test_an_open_pr_that_stops_earlier_keeps_the_checked_line(self):
+		self.gh.fail("POST", "/pulls")
+		with self.assertRaises(Refused):
+			self.open()
+		self.assertEqual(SUMMARY, (self.rig.ctx.state_dir / "summary-7.md").read_text(encoding="utf-8"))
 
 	def test_a_rework_without_the_checked_line_changes_nothing(self):
 		self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework", "builder:sonnet"], body="Closes #7")
@@ -176,6 +199,7 @@ class OpenPrTest(unittest.TestCase):
 				"Closes #7\n\nSame failure as before: `<!-- factory:item=N -->`."):
 			with self.subTest(body=damaged):
 				self.gh.items.pop(8, None)
+				self.summary(SUMMARY)
 				self.gh.add_pr(number=8, branch="factory/7-add-thing", labels=["factory:rework", "builder:sonnet"], body=damaged)
 				self.open()
 				self.assertEqual(self.body(), self.gh.items[8]["body"])
@@ -297,9 +321,12 @@ class ChangelogTest(unittest.TestCase):
 		self.assertEqual(REFUSED + ". No PR opened.", str(caught.exception))
 
 	def test_changelog_none_without_a_reason_is_refused(self):
-		self.summary.write_text(SUMMARY + "Changelog: none\n", encoding="utf-8", newline="\n")
-		with self.assertRaises(Die):
-			self.open(self.build("lines/dev/py/line/thing.py"))
+		sha = self.build("lines/dev/py/line/thing.py")
+		for line in ("Changelog: none", "Changelog: none ()", "Changelog: none (<reason>)"):
+			with self.subTest(line=line):
+				self.summary.write_text(f"{SUMMARY}{line}\n", encoding="utf-8", newline="\n")
+				with self.assertRaises(Die):
+					self.open(sha)
 
 	def test_verify_refuses_the_branch_unless_its_last_commit_says_changelog_none(self):
 		self.build("engine/py/factory/thing.py")

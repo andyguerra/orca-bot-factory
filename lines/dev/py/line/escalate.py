@@ -36,7 +36,7 @@ def _change_for_branch(ctx: Context, forge: Forge, repo: Path, title: str, item:
 	base = worktree.base(ctx)
 	if branch == base or _commits_ahead(repo, base) == 0:
 		return ""
-	if not gate.scan_and_push(ctx, repo, base, branch, worktree.head(repo)):
+	if not gate.scan_and_push(ctx, repo, base, branch, worktree.head(repo), station="escalate"):
 		raise Die(f"the secret scan stopped {branch}: nothing was pushed or changed, issue {item} is not escalated")
 	return forge.open(branch, base, title, f"Builder Sonnet did not finish ({why}); Opus continues on this branch.", item, ESCALATED)
 

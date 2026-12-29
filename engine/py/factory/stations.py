@@ -17,6 +17,11 @@ from . import host
 LAUNCHER = "factory.cmd" if host.WINDOWS else "factory"  # what a run types: Codex on Windows runs PowerShell, which cannot run `factory`
 
 
+# The effort levels Orca knows by name (KNOWN_EFFORT_LEVELS in src/shared/agent-session/options/view/effort-level-order.ts in
+# github.com/stablyai/orca). Orca itself refuses no other word: it checks only the shape (AGENT_EFFORT_LEVEL in
+# src/shared/agent-launch/choices/agent-effort-level.ts).
+EFFORTS = ("none", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+
 SCRIPT = "script"  # the chain `script:-`: no model; the task column is the `factory` command that does the whole job (#163)
 
 
@@ -105,6 +110,17 @@ def load(path: Path) -> list[Station]:
 	return out
 
 
+def _effort_problems(st: Station) -> list[str]:
+	"""What keeps the station's efforts from working. Only `check` asks: a table in use must not stop the tick for it."""
+	if st.script:
+		return []
+	out = [f"station {st.key} effort {e!r} is not one Orca knows: {', '.join(EFFORTS)}"
+		for e in (st.effort, *(e for _, e in st.effort_when)) if e not in EFFORTS]
+	if st.effort_when and not st.precheck:
+		out.append(f"station {st.key} has an effort for a word its precheck prints, but no precheck")
+	return out
+
+
 def check(path: Path, known_precheck: Callable[[tuple[str, ...]], bool], known_command: Callable[[str], bool]) -> list[str]:
 	"""Every problem of the table, one `line N: problem` each; [] when the scheduler and setup-bots can use it."""
 	out: list[str] = []
@@ -120,6 +136,7 @@ def check(path: Path, known_precheck: Callable[[tuple[str, ...]], bool], known_c
 		keys.add(st.key)
 		if not _cron_ok(st.cron):
 			out.append(f"line {n}: station {st.key} schedule {st.cron!r} is not a 5-field cron expression")
+		out += [f"line {n}: {p}" for p in _effort_problems(st)]
 		if st.precheck and not known_precheck(st.precheck):
 			out.append(f"line {n}: station {st.key} precheck {' '.join(st.precheck)!r} is neither a script in factory/bin nor a factory command")
 		if st.script and not known_command(st.task.partition(" ")[0]):

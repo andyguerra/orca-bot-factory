@@ -217,6 +217,12 @@ class ContentTest(DigestCase):
 - 2 shipper merged
 """, text)
 
+	def test_a_parked_idea_waits_for_no_one(self):
+		"""#278"""
+		before = self.run_digest()[1]
+		self.gh.add_issue(number=17, title="Some day", labels=["factory:idea", "parked"])
+		self.assertEqual(before, self.run_digest()[1])
+
 	def sections(self) -> tuple[str, str]:
 		"""(what waits on the owner, what waits on the Navigator) in a digest built now."""
 		text = self.run_digest()[1]

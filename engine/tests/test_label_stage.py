@@ -197,7 +197,7 @@ class StageTest(LabelStageCase):
 
 	def test_an_issue_moves_to_ready_only_with_exactly_one_size(self):
 		"""#139: nobody guesses the size, so the move is refused and nothing changes"""
-		for sizes in ((), ("size:S", "size:M")):
+		for sizes in ((), ("size:S", "size:M"), ("size:L",)):
 			with self.subTest(sizes=sizes):
 				n = self.gh.add_issue(labels=["factory:idea", "ui", *sizes])
 				with self.assertRaises(Die) as e:

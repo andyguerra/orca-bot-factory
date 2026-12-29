@@ -27,9 +27,10 @@ def base(ctx: Context) -> str:
 
 
 def branch(repo: Path) -> str:
-	"""The checked-out branch, or "" when it cannot be read (no commit yet, not a checkout)."""
-	r = host.git(repo, "rev-parse", "--abbrev-ref", "HEAD")
-	return r.stdout.strip() if r.returncode == 0 else ""
+	"""The checked-out branch, "HEAD" when none is, or "" when it cannot be read (no commit yet, not a checkout). Git's short
+	name for it is `heads/<name>` when a tag has the same name (#278), so this reads the full one."""
+	r = host.git(repo, "rev-parse", "--symbolic-full-name", "HEAD")
+	return r.stdout.strip().removeprefix("refs/heads/") if r.returncode == 0 else ""
 
 
 def head(repo: Path) -> str:

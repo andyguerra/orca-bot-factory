@@ -1674,7 +1674,7 @@ class OnlyTheGatePushes(unittest.TestCase):
 				if path.is_file() and path.suffix not in (".pyc", ".toml"):
 					found = re.findall(r"""["']push["']|\bgit\b[^|;&\n]*\spush\b""", path.read_text(encoding="utf-8", errors="replace"))
 					pushes[path.relative_to(FACTORY_DIR).as_posix()] += len(found)
-		name_of_the_push_command = {"py/line/__init__.py": 1, "py/line/push.py": 1}
+		name_of_the_push_command = {"py/line/__init__.py": 1, "py/line/push.py": 2}  # push.py: its usage text and its run-log station
 		self.assertEqual({"py/line/gate.py": 1, "bin/evidence.sh": 1} | name_of_the_push_command, dict(+pushes))
 
 
@@ -1784,6 +1784,13 @@ class BaseScriptTest(unittest.TestCase):
 		rig = self.rig("(return 0 2>/dev/null) && { echo sourced; return 0; }\necho base-says-no; exit 1")
 		rig.commit()
 		self.assert_the_base_s_script_ran(rig)
+
+	def test_the_script_sees_the_environment_s_own_variables(self):
+		"""#278: the gate kept the script in a shell variable named `text`, which replaced the environment's."""
+		os.putenv("text", "theirs")  # not os.environ, which writes the name in capitals on Windows
+		self.addCleanup(os.unsetenv, "text")
+		with tempfile.TemporaryFile() as out:
+			self.assertEqual(0, gate._run_script(b'[ "$text" = theirs ]\n', RIG.root, out))
 
 	def test_a_script_that_reads_bash_source_is_refused(self):
 		for script in ('main() { exit 1; }\nif [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi',
