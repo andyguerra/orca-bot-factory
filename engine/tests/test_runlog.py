@@ -29,6 +29,7 @@ builder-opus|recovered-pr|issue#1|build info review
 builder-opus|wip-full|-|build skipped -
 builder-opus|ws-warning|-|build info -
 builder-opus|review-full|-|build skipped -
+reviewer|priority-error|-|review failed -
 gate|fail:verify|0123456789abcdef0123456789abcdef01234567|gate failed -
 review|changes|pr#1|review changes build
 review|pass|pr#1|review pass qa
