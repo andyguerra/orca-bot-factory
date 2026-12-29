@@ -36,7 +36,7 @@ def codex_limited(probe_min: int, root: str | None = None, now: float | None = N
 					continue
 				try:
 					ev = json.loads(line)
-				except ValueError:
+				except (ValueError, RecursionError):  # not JSON, or nested too deep to read
 					continue
 				stack = [ev]
 				rl = None
@@ -100,7 +100,7 @@ def fable_limited(probe_min: int, root: str | None = None, now: float | None = N
 					continue
 				try:
 					ev = json.loads(line)
-				except ValueError:
+				except (ValueError, RecursionError):  # not JSON, or nested too deep to read
 					continue
 				stack = [ev]
 				rli = None
