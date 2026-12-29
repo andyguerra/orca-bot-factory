@@ -9,11 +9,12 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
+import test_ship
 from factory import awake, host, runlog
 from factory.errors import Die, Usage
 from factory.ports import Refused, Unverified, verdicts_in
 from line import cannot_join, claim, comments, digest, has_review, joins, next_pr, ws
-from linerig import BuilderRig, as_run
+from linerig import as_run
 from test_ship import History
 
 NOW = datetime(2026, 12, 29, 12, 0, 0, tzinfo=timezone.utc)
@@ -25,7 +26,8 @@ CONFLICTING, CLEAN = range(1, 9), range(11, 14)  # PR numbers with a commit of t
 class JoinsCase(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
-		cls.rig = BuilderRig()
+		test_ship.setUpModule()  # History builds on its rig
+		cls.rig = test_ship.RIG
 		h = History()
 		old = h.commit("base", "M0", {"a.txt": "0\n", "b.txt": "0\n"})
 		main = h.commit("base", "M1", {"a.txt": "main\n"}, old)
@@ -33,16 +35,16 @@ class JoinsCase(unittest.TestCase):
 		marks |= {n: h.commit(f"pr{n}", f"P{n}", {f"new{n}.txt": "x\n"}, old) for n in CLEAN}
 		again = {n: h.commit(f"pr{n}", f"P{n} again", {f"new{n}.txt": "y\n"}, marks[n]) for n in CONFLICTING}
 		third = {n: h.commit(f"pr{n}", f"P{n} third", {f"new{n}.txt": "z\n"}, again[n]) for n in CONFLICTING}
-		sha = h.write(cls.rig.root)
+		sha = h.write(cls.rig)
 		cls.main = sha[main]
 		cls.sha, cls.again, cls.third = ({n: sha[m] for n, m in of.items()} for of in (marks, again, third))
-		cls.rig.git("push", "-q", "--force", "origin", "base:main")
+		cls.rig.git("push", "-q", "--force", "origin", f"{cls.main}:refs/heads/main")
 		cls.run_ctx = as_run(cls.rig.ctx, "bot-reviewer-20261229T120000")
 		cls.rig.git("worktree", "add", "-q", "--detach", str(cls.run_ctx.repo_root))
 
 	@classmethod
 	def tearDownClass(cls):
-		cls.rig.close()
+		test_ship.tearDownModule()
 
 	def setUp(self):
 		self.rig.reset()
