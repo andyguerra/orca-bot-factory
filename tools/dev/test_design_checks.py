@@ -270,6 +270,17 @@ class Types(Repo):
 				self.write(MODULE, code)
 				self.assertFails("a.py:1", "# type: ignore[<error code>]  # <reason>")
 
+	def test_the_whole_check_fails_on_a_type_error_or_without_mypy_when_ruff_finds_nothing(self):
+		self.on_main("")
+		for case, code, mypy, rc, said in (("clean", "", MYPY, 0, ""), ("a type error", 'x: int = ""\n', MYPY, 1, "a.py:1"),
+				("no mypy", "", self.tmp / "none", 1, setup_mypy.SETUP)):
+			out = io.StringIO()
+			self.write(MODULE, code)
+			with self.subTest(case), mock.patch.object(setup_ruff, "path", return_value=RUFF), \
+					mock.patch.object(setup_mypy, "path", return_value=mypy), contextlib.redirect_stdout(out):
+				self.assertEqual(rc, design_checks.main(self.repo, "main"))
+				self.assertIn(said, out.getvalue())
+
 
 class SetupMypy(Repo):
 	def test_only_a_file_with_the_pinned_checksum_is_installed(self):
