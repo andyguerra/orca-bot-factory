@@ -787,7 +787,9 @@ class AlarmTest(TickCase):
 		self.assertEqual("", out.getvalue())
 
 	def test_factory_tick_runs_its_factory_prechecks_in_this_process_with_one_github_token(self):
-		r, ran, asked, real = self.r, [], [], subprocess.run
+		r, ran, asked, real = Rig(), [], [], subprocess.run
+		self.addCleanup(r.close)
+		r.repo.publish()  # the tick fetches the main branch before it starts anything
 		r.table(*(f"{key}|Big Head|QA|opus:opus|high|*/15 * * * *|10|factory probe {key}|qa|-" for key in ("one", "two")))
 
 		def probe(args):
