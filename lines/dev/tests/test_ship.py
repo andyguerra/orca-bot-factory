@@ -49,6 +49,7 @@ def passed(sha: str) -> list[str]:
 def setUpModule():
 	global RIG, A, B, C
 	RIG = BuilderRig(VERIFY)
+	RIG.git("--git-dir", RIG.remote.as_posix(), "config", "receive.autogc", "false")  # it packs the refs that Origin reads as files
 	RIG.start = RIG.git("rev-parse", "HEAD").strip()
 	h = History()
 	marks = [h.commit(n, n, {f"{n}.txt": f"{n}\n"}) for n in "abc"]

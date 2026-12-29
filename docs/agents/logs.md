@@ -6,11 +6,12 @@ UTC time beside it. Read a log by hand only for what it does not show. `<state>`
 
 The empty `runs.jsonl.lock`, `errors.log.lock` and `error.log.lock` beside three of these logs are what writers lock while they append (#19).
 The empty `<state>/gate-<workspace>.lock` is what a gate holds while it runs there; its modified time is when the last gate started (#196).
-`<state>/ship.lock` is what `factory ship` holds while it runs, and `<state>/ship/<pr>-<time>/` the checkout its gate runs in, removed after the gate or by the next ship (#243).
+`<state>/ship.lock` is what `factory ship` holds while it runs, and `<repo>-wt/factory-ship/<pr>-<time>/`, beside the main checkout, the folder its gate runs in, removed after the gate or by the next ship (#243).
 
 Ship's results in the run log (station `shipper`): `merged`, `carried`, `waiting` (the PR stays at `approved`, the note says why) and
 `blocked:<why>`. Those of the test with the newest `main`: `blocked:merge` (a conflict, or GitHub refused for 10 minutes), `blocked:gate-not-green`,
-`blocked:gate-timeout`, `blocked:check-failed` and `blocked:check-stuck` (a check that GitHub requires).
+`blocked:gate-timeout`, `blocked:check-failed` and `blocked:check-stuck` (a check that GitHub requires). After `merge`, `gate-not-green` and `check-failed`
+the PR stays at `approved` and the note says why; the 6th in a row is `stuck:navigator` (`stuck` when that bot could not be told).
 
 | What | Where | Clock |
 |---|---|---|

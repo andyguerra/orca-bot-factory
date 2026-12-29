@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
-from factory import host
+from factory import cleanup, config, host
 from factory.context import Context
 from factory.ports import Unverified
 
@@ -19,6 +19,7 @@ from . import gate
 FAILED_TEST = re.compile(r"\s*(?:FAIL|ERROR): \S+ \((?=[^)]{1,150}\))(\w+(?:\.\w+)+)\)", re.ASCII)
 FAILED_STEP = re.compile(r"\s*FAIL ([A-Za-z /.()-]{1,60})\s*")
 MAX_NAMES = 10
+OWN_FOLDER = re.compile(r"\d+-\d{8}T\d{12}")  # <pr>-<time>, as `checkout` names them
 
 
 class Trouble(Exception):
@@ -68,7 +69,11 @@ def tip(ctx: Context, branch: str) -> str:
 @contextlib.contextmanager
 def checkout(ctx: Context, id: str, commit: str) -> Iterator[Path]:
 	"""A folder of its own with `commit` checked out, for the block. Detached: git refuses a branch another workspace holds."""
-	folder = _folders(ctx) / f"{id}-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}"
+	folder = folders_dir(ctx) / f"{id}-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}"
+	try:
+		folder.parent.mkdir(parents=True, exist_ok=True)
+	except OSError as e:
+		raise Trouble(f"could not make {folder.parent.as_posix()}: {e}") from e
 	try:
 		made = host.git(ctx.repo_root, "worktree", "add", "-q", "--detach", str(folder), commit)
 		if made.returncode != 0:
@@ -79,14 +84,19 @@ def checkout(ctx: Context, id: str, commit: str) -> Iterator[Path]:
 
 
 def sweep(ctx: Context) -> None:
-	"""Remove what a run that died left behind, by what is on disk: git no longer lists a folder that is half removed."""
-	_remove(ctx, list(_folders(ctx).iterdir()))
+	"""Remove what a run that died left behind, by what is on disk: git no longer lists a folder that is half removed. Only
+	folders with a name ship gives: people keep worktrees of their own beside the checkout."""
+	try:
+		left = [f for f in folders_dir(ctx).iterdir() if OWN_FOLDER.fullmatch(f.name)]
+	except OSError:  # no gate has made it yet, or it cannot be read; `checkout` says so when a gate needs it
+		return
+	_remove(ctx, left)
 
 
-def _folders(ctx: Context) -> Path:
-	folders = ctx.state_dir / "ship"
-	folders.mkdir(exist_ok=True)
-	return folders
+def folders_dir(ctx: Context) -> Path:
+	"""Where the gates run: beside the checkout that `ctx.state_dir` belongs to, so that this checkout's ship.lock protects it.
+	Outside .git/, where some test runners (Jest) find no tests."""
+	return cleanup.worktrees_dir(config.checkout_folder(ctx.repo_root, ctx.state_dir.parent)) / "factory-ship"
 
 
 def _remove(ctx: Context, folders: list[Path]) -> None:
