@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # panel's Go live. -I makes Python ignore PYTHONDONTWRITEBYTECODE, so it is set here.
 sys.dont_write_bytecode = True
 
-from factory.cli import main  # noqa: E402
+from factory.cli import main
 
 
 class ReaderMayLeave:

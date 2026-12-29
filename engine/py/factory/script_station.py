@@ -73,7 +73,7 @@ def _supervise(ctx: Context, key: str, minutes: int, words: list[str]) -> str:
 		try:
 			code = p.wait(minutes * 60)
 		except subprocess.TimeoutExpired:
-			host.kill_tree(p)
+			host.kill_tree(p.pid)
 			try:
 				p.wait(KILL_WAIT)
 				end = "was stopped"
