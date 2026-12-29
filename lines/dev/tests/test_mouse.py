@@ -305,6 +305,36 @@ class MouseTest(MouseCase):
 		self.assertEqual(1, self.mouse("borrow", "1")[0])
 
 
+class NewCommitTest(MouseCase):
+	"""A loan covers only the mouse scenarios, so the background part must have been checked on the PR's HEAD (#279)."""
+
+	def lent_after(self, *verdicts: str) -> None:
+		self.pr(7, "factory:needs-human", "qa:needs-mouse", "qa:mouse-ok")
+		for result in verdicts:
+			self.gh.add_comment(7, f"<!-- factory:qa:{result} sha={self.gh.items[7]['head_sha']} -->\nreport")
+
+	def test_a_commit_pushed_since_needs_mouse_asks_for_the_background_part_again(self):
+		self.lent_after("needs-mouse")
+		self.gh.push(7)
+		self.assertEqual((0, "MOUSE=pr#7\nBACKGROUND=again\n"), self.mouse("claim", "7")[:2])
+
+	def test_the_same_commit_does_not(self):
+		self.lent_after("needs-mouse")
+		self.assertEqual((0, "MOUSE=pr#7\n"), self.mouse("claim", "7")[:2])
+
+	def test_only_the_last_needs_mouse_counts(self):
+		self.lent_after("needs-mouse")
+		self.gh.push(7)
+		self.gh.add_comment(7, f"<!-- factory:qa:needs-mouse sha={self.gh.items[7]['head_sha']} -->\nreport")
+		self.assertEqual("MOUSE=pr#7\n", self.mouse("claim", "7")[1])
+
+	def test_a_report_that_cannot_be_read_asks_for_it_and_keeps_the_mouse(self):
+		self.lent_after("needs-mouse")
+		self.gh.fail("GET", "issues/7/comments")
+		self.assertEqual((0, "MOUSE=pr#7\nBACKGROUND=again\n"), self.mouse("claim", "7")[:2])
+		self.assertTrue(self.held())
+
+
 class OneRunTest(MouseCase):
 	"""The lock belongs to the run that took it (#132)."""
 
@@ -339,11 +369,30 @@ class OneRunTest(MouseCase):
 	def test_a_main_checkout_named_like_a_bot_is_still_the_owners(self):
 		self.claim(7)
 		self.ctx = as_run(self.rig.ctx, "bot-factory")
+		self.rig.repo.git("init", "-q", str(self.ctx.repo_root))
 		self.assertEqual(0, self.mouse("release", "7")[0])
 		self.assertFalse(self.held())
 		self.pr(8, "factory:qa", "qa:mouse-ok")
 		self.assertEqual(1, self.claim(8))
 		self.assertTrue(self.lent(8))
+
+	def test_a_linked_worktree_not_named_like_a_run_cannot_release_it(self):
+		self.claim(7)
+		self.ctx = as_run(self.rig.ctx, "bot-qa-fix")
+		self.rig.repo.git("commit", "-q", "--allow-empty", "-m", "a commit to check out")
+		self.rig.repo.git("worktree", "add", "-q", "--detach", str(self.ctx.repo_root))
+		rc, _, why = self.mouse("release", "7")
+		self.assertEqual(1, rc)
+		self.assertIn(self.C, why)
+		self.assertTrue(self.held())
+
+	def test_a_second_claim_by_the_holder_says_it_already_has_the_mouse(self):
+		self.claim(7)
+		rc, _, why = self.mouse("claim", "7")
+		self.assertEqual(1, rc)
+		self.assertIn("this run already holds the mouse for PR #7", why)
+		self.assertNotIn("without a verdict", why)
+		self.assertTrue(mouse.holds(self.ctx, "7"))
 
 	def test_a_lock_that_names_no_run_is_nobodys_and_only_the_owner_releases_it(self):
 		lock = mouse.lock_dir(self.rig.ctx)

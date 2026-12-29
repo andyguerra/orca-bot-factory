@@ -9,7 +9,7 @@ moved since, nobody checked the new commit: nothing is written, the PR keeps its
 
 The verdict is a comment that opens with `<!-- factory:<station>:<verdict> sha=<HEAD> -->`. The mark records the commit the
 verdict covers, so the Shipper merges only the approved commit. Everything that can fail is read before the first write: a
-verdict is never written without its SHA, for a PR that left the station's stage (a PR that waits at `needs-human` for the
+verdict is never written without its SHA, for a PR that is closed or merged, for a PR that left the station's stage (a PR that waits at `needs-human` for the
 mouse counts as at `qa` for the run holding the mouse for it), for a commit the station did not check, or for a verdict that
 does not exist. A QA verdict, or its refusal as stale, ends that run's hold on the mouse; another run's lock stays.
 
@@ -77,11 +77,32 @@ def _tell_navigator(ctx: Context, tracker: Tracker, forge: Forge, change: Change
 		report = [c.url for c in forge.comments(change.id) if verdicts_in([c])][-1]
 	except (Unverified, IndexError):
 		report = change.url
-	issue = f"Issue: {notify.work_of(tracker, change)[0]}\n" if branch_item(change.branch) else ""
+	issue = ""
+	if item := branch_item(change.branch):
+		try:
+			issue = f"Issue: {notify.read_work(tracker, change)[0]}\n"
+		except Unverified as e:
+			issue = f"Issue: #{item} (could not be read: {e})\n"
 	return notify.hand_over(bot, f"PR {change.id} came back {rounds} times",
 		f"Project {ctx.cfg.get('FACTORY_REPO')}. This PR came back {rounds} times and waits at needs-human for you, the Navigator.\n\n"
 		f"PR: {change.url}\n{issue}Last report: {report}\n\n"
-		"What to do: factory/PLAYBOOK.md, Navigator, \"A PR sent back past the round limit\". The owner was not alerted.\n")
+		"What to do: factory/PLAYBOOK.md, Navigator, \"A PR sent back past the round limit\".\n")
+
+
+def _refuse_closed(ctx: Context, pr: str, station: str, state: str) -> NoReturn:
+	runlog.append(ctx, station, f"pr#{pr}", "stale", "", f"PR is {state}")
+	if station == "qa":
+		mouse.give_back(ctx, pr)
+	raise Die(f"PR #{pr} is {state}, no longer open. No verdict written; stopping this run.")
+
+
+def _flag_work(ctx: Context, tracker: Tracker, change: Change) -> tuple[str, str]:
+	"""The link and title of the owner's flag. Any failure to read the issue is logged and leaves the PR's own: the alert must go out."""
+	try:
+		return notify.read_work(tracker, change)
+	except Exception as e:
+		ctx.log_error(f"verdict: the flag for PR #{change.id} links the PR, because its issue could not be read: {type(e).__name__}: {e}")
+		return notify.own_work(change)
 
 
 def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str, result: str, report: str = "",  # noqa: C901 older than the limit (#177)
@@ -105,6 +126,8 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		earlier = verdicts_in(forge.comments(ChangeId(pr)))
 	except Unverified as e:
 		raise Die(f"could not read PR #{pr}: {e}. No verdict written, run again later.") from e
+	if change.state != "open":
+		_refuse_closed(ctx, pr, station, change.state)
 	# A run that hung (Codex out of limit, resumed by Orca later) may wake up after the other lane finished the PR;
 	# then it must not change the stage.
 	# The run holding the mouse for a PR that waits at needs-human (`qa:needs-mouse`) gives that PR its verdict as if it were at qa.
@@ -155,20 +178,19 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 	else:  # needs-human, noship, needs-mouse
 		_stage(tracker, forge, pr, item, "needs-human", "needs-human")
 		alert = f"{station} gave {result} on PR #{pr}"
-		if result == "needs-mouse":
-			forge.set_flags(ChangeId(pr), add=["qa:needs-mouse"])
-	if lent and result != "needs-mouse":
+	# The log row and the alert come before the label writes below, which GitHub can refuse: a stop is never silent (#279).
+	runlog.append(ctx, station, f"pr#{pr}", entry, str(before), note)
+	if alert:
+		link, title = _flag_work(ctx, tracker, change)
+		notify.needs_human(ctx, f"pr#{pr}", item or pr, alert, link=link, title=title)
+	if result == "needs-mouse":
+		forge.set_flags(ChangeId(pr), add=["qa:needs-mouse"])
+	elif lent:
 		forge.set_flags(ChangeId(pr), remove=["qa:needs-mouse"])
 		if not alert:  # the PR no longer waits on the owner: take its Needs you flag down (#41)
 			where = "the Navigator" if entry == WITH_NAVIGATOR else "rework" if result == "changes" else "approved"
-			notify.left_needs_human(ctx, notify.work_of(tracker, change)[0], where)
-	runlog.append(ctx, station, f"pr#{pr}", entry, str(before), note)
-	if alert:
-		try:
-			link, title = notify.work_of(tracker, change)
-		except Exception:  # the read that kept the message from going out can fail here again
-			link, title = notify.own_work(change)
-		notify.needs_human(ctx, f"pr#{pr}", item or pr, alert, link=link, title=title)
+			for link in dict.fromkeys((notify.work_of(tracker, change)[0], change.url)):  # the PR's own when the issue could not be read
+				notify.left_needs_human(ctx, link, where)
 	return given, rounds
 
 

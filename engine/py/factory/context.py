@@ -25,6 +25,14 @@ class Context:
 		return name if station_of(name) else ""
 
 	@property
+	def in_main_checkout(self) -> bool:
+		"""This is the repository's main checkout, not a linked worktree, whatever its folder is called. False when git can't say."""
+		r = subprocess.run(["git", "-C", str(self.repo_root), "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+			capture_output=True, text=True)
+		dirs = r.stdout.splitlines()
+		return r.returncode == 0 and len(dirs) == 2 and dirs[0] == dirs[1]
+
+	@property
 	def runs(self) -> Path:
 		return self.state_dir / "runs.jsonl"
 
