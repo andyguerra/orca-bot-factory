@@ -12,6 +12,7 @@ was given to another run can be told from one started by hand (`lost`).
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import host
+from .config import Config
 
 # Orca sets it for every command a chat's agent runs (src/main/runtime/agent-session/environment/structured-session-child-env.ts
 # in github.com/stablyai/orca); `orca agent read` and `orca bot chats` name the chat by the same id.
@@ -46,6 +48,16 @@ class Token:
 
 	def __str__(self) -> str:
 		return f"{self.key}:{self.at}"
+
+
+def ttl_minutes(cfg: Config, section: str) -> int:
+	"""How long a run of the section may hold its lease: the first matching "<glob>=<minutes>" of the setting
+	FACTORY_LEASE_TTL, else 60."""
+	for p in cfg.get("FACTORY_LEASE_TTL").split():
+		pat, _, minutes = p.partition("=")
+		if fnmatch.fnmatchcase(section, pat):
+			return int(minutes)
+	return 60
 
 
 def path(state_dir: Path, key: str) -> Path:
