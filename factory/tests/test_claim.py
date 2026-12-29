@@ -12,10 +12,10 @@ import unittest
 from unittest import mock
 
 from factory import host
-from factory.config import Config
 from factory.errors import Die, Usage
 from factory.ports import Refused
-from fakegithub import Rig
+from factorytest import config
+from fakegithub import Rig, cut_off, no_user, not_json
 from line import claim, has_work
 
 
@@ -129,6 +129,20 @@ class ClaimTest(ClaimCase):
 		self.gh.add_pr(number=9, labels=["factory:rework", "builder:sonnet"], branch="factory/3-new")
 		self.assertEqual(["MODE=rework", "PR=9", "ISSUE=3", "BRANCH=factory/3-new"], self.claim_cmd()[1].splitlines())
 
+	def test_sent_back_work_is_claimed_oldest_first_when_the_issues_cannot_be_understood(self):
+		for how in (not_json, no_user, cut_off):
+			with self.subTest(how=how.__name__):
+				self.rig.reset()
+				self.gh = self.rig.gh
+				self.gh.add_issue(number=2)
+				self.gh.add_issue(number=3, labels=["priority:high"])
+				self.gh.add_pr(number=8, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old")
+				self.gh.add_pr(number=9, labels=["factory:rework", "builder:sonnet"], branch="factory/3-new")
+				self.gh.spoil("GET", "issues", how)
+				self.assertEqual(["MODE=rework", "PR=8", "ISSUE=2", "BRANCH=factory/2-old"], self.claim_cmd()[1].splitlines())
+				self.assertEqual([("builder-sonnet", "priority-error"), ("builder-sonnet", "claimed-rework")],
+					[(r["station"], r["result"]) for r in self.rig.runs()])
+
 	def test_a_rework_whose_body_has_no_mark_takes_its_item_from_the_branch(self):
 		"""#89: ship sends such a PR to rework so open-pr writes the description again; the builder needs the item for that."""
 		self.gh.add_pr(number=8, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old", body="hand-edited, no mark")
@@ -186,25 +200,14 @@ class ClaimTest(ClaimCase):
 		self.ready(5)
 		self.assertEqual(0, self.claim_cmd()[0])
 
-	def takes_an_issue_past_20_reviews(self, cfg: Config) -> None:
+	def test_the_review_queue_limit_is_off_in_a_fresh_install(self):
 		self.queued(20)
 		self.ready(21)
-		ctx = dataclasses.replace(self.rig.ctx, cfg=cfg)
-		with contextlib.redirect_stdout(io.StringIO()):
-			self.assertEqual(0, has_work.run(ctx, self.rig.tracker, self.rig.forge, ["sonnet"]))
-		self.assertEqual("21", claim.claim(ctx, self.rig.tracker, self.rig.forge, "sonnet").issue)
-
-	def test_the_review_queue_limit_is_off_in_a_fresh_install(self):
-		self.takes_an_issue_past_20_reviews(self.rig.ctx.cfg)
-
-	def test_the_review_queue_limit_is_off_when_missing(self):
-		self.takes_an_issue_past_20_reviews(Config({}, {}))
-
-	def test_the_review_queue_limit_is_off_when_blank(self):
-		self.takes_an_issue_past_20_reviews(Config({"FACTORY_REVIEW_QUEUE_MAX": ""}, {}))
+		self.assertEqual(0, self.has_work()[0])
+		self.assertEqual("21", self.issue_printed(self.claim_cmd()[1]))
 
 	def test_a_wip_limit_of_two_lets_a_second_run_in(self):
-		two = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_WIP_SONNET": "2"}, {}))
+		two = dataclasses.replace(self.rig.ctx, cfg=config(FACTORY_WIP_SONNET="2"))
 		self.running(1)
 		self.ready(5)
 		self.assertEqual("5", claim.claim(two, self.rig.tracker, self.rig.forge, "sonnet").issue)

@@ -11,7 +11,7 @@
 # One lane per station: a lease stops a second run while one is running; with no work the precheck skips the slot and no model runs.
 #key	bot	name	chain	effort	cron	grace	precheck	section	task
 build-opus	Dinesh	Build (Opus)	opus:opus	medium,rework:high	0,30 8-23 * * *	10	factory has-work opus	builder-opus	-
-review	Gilfoyle	Review	fable:claude-fable-5-2,opus:opus	high	10,40 8-23 * * *	10	factory next-pr review	reviewer	-
+review	Gilfoyle	Review	fable:claude-fable-5-2,opus:opus	high	10,40 8-23 * * *	10	factory has-review	reviewer	-
 qa	Big Head	QA	opus:opus	high	20,50 8-23 * * *	10	factory next-pr qa	qa	-
 ship	Laurie	Ship	script:-	-	25,55 8-23 * * *	10	factory next-pr approved	shipper	ship
 medic	Laurie	Medic	opus:opus	medium	5 8-23 * * *	10	factory has-medic	medic	-

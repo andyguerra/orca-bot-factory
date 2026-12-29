@@ -17,12 +17,12 @@ def check(lane: str) -> str:
 
 
 def wip_limit(ctx: Context, lane: str) -> int:
-	return ctx.cfg.int(f"FACTORY_WIP_{lane.upper()}", 1)
+	return ctx.cfg.int(f"FACTORY_WIP_{lane.upper()}")
 
 
 def review_full(ctx: Context, forge: Forge) -> int | None:
 	"""The open-PR count at `review` (all lanes) when it is at or above FACTORY_REVIEW_QUEUE_MAX, else None. Off at 0."""
-	limit = ctx.cfg.int("FACTORY_REVIEW_QUEUE_MAX", 0)
+	limit = ctx.cfg.int("FACTORY_REVIEW_QUEUE_MAX")
 	if limit <= 0:
 		return None
 	waiting = len(forge.query("review"))
@@ -41,9 +41,14 @@ def building(tracker: Tracker, lane: str) -> list[Item]:
 
 def ready(ctx: Context, tracker: Tracker, lane: str) -> list[Item]:
 	"""The owner's issues ready for this lane in `queue_key` order. A stranger's issue never reaches a builder."""
-	staffed = {st.section.removeprefix("builder-") for st in stations.load(ctx.factory_dir / "stations.tsv")
+	built = staffed(ctx)
+	return [i for i in tracker.query("ready", trusted_only=True) if lane_for(i.flags, built) == lane]
+
+
+def staffed(ctx: Context) -> set[str]:
+	"""The lanes a station builds for."""
+	return {st.section.removeprefix("builder-") for st in stations.load(ctx.factory_dir / "stations.tsv")
 		if st.section.startswith("builder-")}
-	return [i for i in tracker.query("ready", trusted_only=True) if lane_for(i.flags, staffed) == lane]
 
 
 def lane_for(flags: frozenset[str], staffed: set[str]) -> str:
