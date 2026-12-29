@@ -48,7 +48,7 @@ def _report(path: str) -> str:
 		return "(no report)"
 
 
-def _stage(tracker: Tracker, forge: Forge, pr: str, item: str | None, pr_stage: str, item_stage: str) -> None:
+def stage_both(tracker: Tracker, forge: Forge, pr: str, item: str | None, pr_stage: str, item_stage: str) -> None:
 	forge.set_stage(ChangeId(pr), pr_stage)
 	if item:
 		tracker.set_stage(ItemId(item), item_stage)
@@ -137,10 +137,10 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		qa = [(v.result, v.sha) for v in earlier if v.station == "qa"]
 		if station == "review" and qa[-1:] == [("pass", change.head_sha)]:
 			nxt = "approved"  # QA already passed this commit (ship sent it back for review's): no second QA run
-		_stage(tracker, forge, pr, item, nxt, nxt)
+		stage_both(tracker, forge, pr, item, nxt, nxt)
 	elif result == "changes":
 		if rounds > ctx.cfg.int("FACTORY_MAX_ROUNDS"):
-			_stage(tracker, forge, pr, item, "needs-human", "needs-human")
+			stage_both(tracker, forge, pr, item, "needs-human", "needs-human")
 			given = "stuck"
 			bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT")
 			try:
@@ -153,9 +153,9 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 			else:
 				entry, note = WITH_NAVIGATOR, f"told {bot}"
 		else:
-			_stage(tracker, forge, pr, item, "rework", "building")
+			stage_both(tracker, forge, pr, item, "rework", "building")
 	else:  # needs-human, noship, needs-mouse
-		_stage(tracker, forge, pr, item, "needs-human", "needs-human")
+		stage_both(tracker, forge, pr, item, "needs-human", "needs-human")
 		alert = f"{station} gave {result} on PR #{pr}"
 		if result == "needs-mouse":
 			forge.set_flags(ChangeId(pr), add=["qa:needs-mouse"])
