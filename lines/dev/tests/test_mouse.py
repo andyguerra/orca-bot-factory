@@ -317,6 +317,7 @@ class NewCommitTest(MouseCase):
 		self.lent_after("needs-mouse")
 		self.gh.push(7)
 		self.assertEqual((0, "MOUSE=pr#7\nBACKGROUND=again\n"), self.mouse("claim", "7")[:2])
+		self.assertIn("BACKGROUND=again", self.mouse("claim", "7")[2])  # a second claim, by a run that lost the first answer
 
 	def test_the_same_commit_does_not(self):
 		self.lent_after("needs-mouse")

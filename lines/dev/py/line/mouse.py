@@ -87,7 +87,8 @@ def claim(ctx: Context, forge: Forge, pr: str) -> None:
 		os.mkdir(lock)
 	except FileExistsError:
 		if holds(ctx, pr):
-			raise Die(f"this run already holds the mouse for PR #{pr}: go on with the mouse scenarios and give the verdict") from None
+			first = "do the background part again (BACKGROUND=again), then " if background_again(forge, pr) else ""
+			raise Die(f"this run already holds the mouse for PR #{pr}: {first}go on with the mouse scenarios and give the verdict") from None
 		held = holder(ctx) or Holder()
 		raise Die(f"the mouse is taken ({held}). PR #{pr} at qa: do the background part only. At needs-human: end this run "
 			"without a verdict. If the run holding it has fully stopped, the owner releases the lock from the main checkout with: "

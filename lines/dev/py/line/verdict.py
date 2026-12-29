@@ -178,7 +178,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 	else:  # needs-human, noship, needs-mouse
 		_stage(tracker, forge, pr, item, "needs-human", "needs-human")
 		alert = f"{station} gave {result} on PR #{pr}"
-	# The log row and the alert come before the label writes below, which GitHub can refuse: a stop is never silent (#279).
+	# The log row and the alert come before the label writes below, which GitHub can refuse (#279).
 	runlog.append(ctx, station, f"pr#{pr}", entry, str(before), note)
 	if alert:
 		link, title = _flag_work(ctx, tracker, change)

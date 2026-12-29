@@ -26,7 +26,8 @@ USAGE = """dev line:
                                                     the WIP limit full, first recovers issues whose builder is gone
   liaison-feed                                      print Jared's data as JSON: merges since his last update, work in progress, feedback
   liaison-post <file>                               post the file as Jared's update on the liaison thread, then move his time mark
-  mouse claim|release|status [pr]                   the exclusive real mouse for QA, held by one run; a run releases only its own lock
+  mouse claim|release|status [pr]                   the exclusive real mouse for QA, held by one run; a run releases only its own lock;
+                                                  a claim prints BACKGROUND=again when the PR has a new commit since needs-mouse
   next-pr <stage> [S|M]                             print the next open PR at the stage, in `in_queue_order` (size S, or not S); exit 1 when none.
                                                     qa: a PR lent the mouse goes first while no run holds the mouse
   open-pr <item>                                    open the PR for this branch (the gate must be green on HEAD); prints PR=<id>
@@ -40,7 +41,7 @@ USAGE = """dev line:
                                                     mouse is given back); 2 when unreadable
   verdict <pr> <station> <verdict> [report] [sha]   a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse);
                                                     review and QA pass the PR HEAD read when the run started; a QA verdict
-                                                    gives back the mouse this run holds for the PR
+                                                    gives back the mouse this run holds for the PR; a closed or merged PR gets none
   where <item>                                      what happened to an item and its run: stage, claim, workspace, gate, change, chat"""
 
 
