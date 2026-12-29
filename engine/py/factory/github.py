@@ -365,6 +365,15 @@ class GitHubTracker(_Repo):
 _STATUS = {"success": CheckState.SUCCESS, "failure": CheckState.FAILURE, "error": CheckState.FAILURE, "pending": CheckState.PENDING}
 
 
+def _check_state(check: dict) -> CheckState:
+	"""A check run's or a commit status's place in GitHub's rollup."""
+	if "context" in check:
+		return {"SUCCESS": CheckState.SUCCESS, "PENDING": CheckState.PENDING, "EXPECTED": CheckState.PENDING}.get(check["state"], CheckState.FAILURE)
+	if check["status"] != "COMPLETED":
+		return CheckState.PENDING
+	return CheckState.SUCCESS if check["conclusion"] in ("SUCCESS", "NEUTRAL", "SKIPPED") else CheckState.FAILURE
+
+
 class GitHubForge(_Repo):
 	"""Forge: the repository's pull requests."""
 
@@ -468,6 +477,44 @@ class GitHubForge(_Repo):
 		if not mine:
 			return CheckState.NONE
 		return _STATUS.get(max(mine, key=lambda s: (s["created_at"], s["id"]))["state"], CheckState.NONE)
+
+	@reads
+	def required_checks(self, id, sha: str, base: str) -> Mapping[str, CheckState]:
+		"""The names come from the base branch, which any reader may see, and from GitHub's own mark on the commit's checks (a
+		ruleset's checks have only that). A name that reported more than once counts by its worst result."""
+		protection = self.c.json("GET", f"{self.base}/branches/{urllib.parse.quote(base, safe='')}").get("protection") or {}
+		names = (protection.get("required_status_checks") or {}).get("contexts") or []
+		results: dict[str, list[CheckState]] = {n: [] for n in names}
+		for check in self._rollup(id, sha):
+			name = check.get("name") or check.get("context")
+			if name in results or check["isRequired"]:
+				results.setdefault(name, []).append(_check_state(check))
+		worst = (CheckState.FAILURE, CheckState.PENDING, CheckState.SUCCESS)
+		return {name: min(got, key=worst.index, default=CheckState.PENDING) for name, got in results.items()}
+
+	def _rollup(self, id, sha: str) -> Iterator[dict]:
+		"""Every check run and status GitHub shows on the commit."""
+		owner, name = self.s.repo.split("/")
+		query = ("query($o:String!,$r:String!,$n:Int!,$c:GitObjectID!,$a:String){repository(owner:$o,name:$r){object(oid:$c){"
+			"... on Commit{statusCheckRollup{contexts(first:100,after:$a){pageInfo{hasNextPage endCursor} nodes{"
+			"... on CheckRun{name status conclusion isRequired(pullRequestNumber:$n)} "
+			"... on StatusContext{context state isRequired(pullRequestNumber:$n)}}}}}}}}")
+		after = None
+		while True:
+			got = self.c.json("POST", "graphql", {"query": query, "variables": {"o": owner, "r": name, "n": int(id), "c": sha, "a": after}})
+			try:
+				if got.get("errors"):
+					raise ApiError(f"could not read the checks of #{id}: {got['errors'][0]['message']}")
+				rollup = got["data"]["repository"]["object"]["statusCheckRollup"]
+				if rollup is None:  # nothing has reported yet
+					return
+				page = rollup["contexts"]
+				yield from page["nodes"]
+				if not page["pageInfo"]["hasNextPage"]:
+					return
+				after = page["pageInfo"]["endCursor"]
+			except (AttributeError, KeyError, TypeError) as e:
+				raise ApiError(f"could not read the checks of #{id}: unexpected answer") from e
 
 	@merges
 	def merge(self, id, expected_sha: str) -> MergeResult:
