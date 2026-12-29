@@ -6,6 +6,9 @@ workspace is made, with the Orca session it runs in (`session`) and the workspac
 cleanup.py leaves that one alone), and releases it when it finishes. A token whose <at> differs from the file's belongs to
 an older run that was already released (past its TTL, which counts from the return when the computer was off (awake.py), or
 its model ran out of limit), so it changes nothing.
+
+<state>/nhip/chats.jsonl keeps the token each chat's run started with, one line per `factory start`, so a run whose station
+was given to another run can be told from one started by hand (`lost`).
 """
 from __future__ import annotations
 
@@ -91,6 +94,38 @@ def done(state_dir: Path, tok: Token) -> bool:
 		return False
 	path(state_dir, tok.key).unlink(missing_ok=True)
 	return True
+
+
+def chats(state_dir: Path) -> Path:
+	return state_dir / "nhip" / "chats.jsonl"
+
+
+def record_chat(state_dir: Path, session: str, token: str) -> None:
+	"""Note that Orca session `session` started a run with this lease token, "" for a run without one."""
+	host.append_line(chats(state_dir), json.dumps({"session": session, "lease": token}, separators=(",", ":")) + "\n")
+
+
+def lost(state_dir: Path, session: str) -> Token | None:
+	"""The lease this chat's latest run started with, when another run holds that station's lease now. None when nobody else
+	holds it, the run had no lease, or either file cannot be read."""
+	try:
+		lines = chats(state_dir).read_text(encoding="utf-8").splitlines()
+	except (OSError, ValueError):
+		return None
+	token = ""
+	for line in lines:
+		try:
+			d = json.loads(line)
+		except ValueError:
+			continue
+		if isinstance(d, dict) and d.get("session") == session:
+			token = str(d.get("lease"))
+	try:
+		tok = Token.parse(token)
+	except BadToken:
+		return None
+	now = read(state_dir, tok.key)
+	return tok if now is not None and now["at"] != tok.at else None
 
 
 def workspaces(state_dir: Path) -> set[str] | None:

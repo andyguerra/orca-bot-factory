@@ -37,11 +37,13 @@ USAGE = """dev line:
   push                                              scan the branch for secrets and push it, with no verify.sh and no status: unfinished work
   setup-gitleaks                                    install the pinned gitleaks the gate runs (SHA-256 checked) in the state folder
   ship                                              merge the approved PRs whose HEAD passed review and QA and the gate; print PR=<id> lines
-  still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale; a QA run's
-                                                    mouse is given back); 2 when unreadable
+  still-mine <pr> <stage> <station>                 exit 0 while the PR is at the stage; 1 once it left (logged stale) or another run
+                                                    holds this run's station (logged lease-lost), and a QA run's mouse is
+                                                    given back; 2 when unreadable
   verdict <pr> <station> <verdict> [report] [sha]   a station's verdict: pass|changes|needs-human|noship (QA also needs-mouse);
                                                     review and QA pass the PR HEAD read when the run started; a QA verdict
-                                                    gives back the mouse this run holds for the PR
+                                                    gives back the mouse this run holds for the PR; refused when another run
+                                                    holds this run's station (logged lease-lost)
   where <item>                                      what happened to an item and its run: stage, claim, workspace, gate, change, chat"""
 
 
