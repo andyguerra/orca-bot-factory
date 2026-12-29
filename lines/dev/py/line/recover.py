@@ -164,7 +164,7 @@ def _drop_workspace(ctx: Context, orca: Orca, ws: Path, id: str) -> None:
 			branch = host.git(ws, "branch", "--show-current").stdout.strip()
 			host.git(ws, "switch", "-q", "--detach", check=True)
 			host.git(ws, "branch", "-f", branch, f"origin/{branch}")  # fails when it was never pushed: it stays
-	except Exception as e:
+	except Exception as e:  # noqa: BLE001 best effort, logged
 		ctx.log_error(f"factory has-work: could not clean up {ws.as_posix()}: {type(e).__name__}: {e}")
 
 

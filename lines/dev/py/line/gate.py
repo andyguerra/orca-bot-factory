@@ -116,7 +116,7 @@ class PushFailed(Die):
 @dataclass(frozen=True)
 class Outcome:
 	"""True only for a commit that was pushed and, when the gate ran, passed."""
-	result: str  # pushed, pass, stopped (the time ran out), or fail: with secret, scanner, verify-source, verify or workspace-gone
+	result: str  # pushed, pass, stopped (the time ran out), or fail: with secret, scanner, verify-source, moved, verify or workspace-gone
 	log: Path
 	commits: frozenset[str] = frozenset()  # fail:secret: the commits the findings are in
 
@@ -145,8 +145,14 @@ def _stored_history() -> Iterator[None]:
 					os.environ[name] = value
 
 
+def git_env_problem() -> str:
+	"""Why git runs no command in this environment: a GIT_CONFIG_COUNT it cannot read. "" when it can."""
+	count = os.environ.get("GIT_CONFIG_COUNT", "").strip()
+	return "" if not count or count.removeprefix("+").isdecimal() else "GIT_CONFIG_COUNT in this environment is not a count git accepts, so git does not run"
+
+
 def _git_bytes(repo: Path, *args: str, stdin: bytes = b"", env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
-	return subprocess.run(["git", "-C", str(repo), *args], input=stdin, capture_output=True, env=env)
+	return subprocess.run(["git", "-C", str(repo), *args], input=stdin, capture_output=True, env=env, check=False)
 
 
 def _plain(text: str) -> str:
@@ -178,7 +184,7 @@ def run_gitleaks(binary: str, gitdir: Path, log_opts: list[str], env: dict[str, 
 		# to findings, whose lookup logs an error for an ordinary remote such as user@host:path (checked with gitleaks 8.30.1).
 		return subprocess.run([binary, "git", f"--log-opts={' '.join(log_opts)}", f"--config={config}", "--ignore-gitleaks-allow",
 			"--redact", "--report-format", "json", "--report-path", "-", "--platform=none", "--no-banner", str(gitdir)], cwd=own, env=env,
-			capture_output=True, text=True, encoding="utf-8", errors="replace")
+			capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
 
 
 def _name_lines(paths: Iterable[bytes]) -> bytes:
@@ -439,18 +445,33 @@ def scan_and_push(ctx: Context, repo: Path, base: str, branch: str, sha: str, lo
 		raise PushFailed(f"could not push {branch}: {(pushed.stderr or pushed.stdout).strip()}")
 	if not over:  # else `branch` is not checked out here, and the settings are the main checkout's too
 		# What `push -u` records; it records nothing when the source is a commit.
-		host.git(repo, "config", f"branch.{branch}.remote", "origin")
-		host.git(repo, "config", f"branch.{branch}.merge", f"refs/heads/{branch}")
+		for key, value in ((f"branch.{branch}.remote", "origin"), (f"branch.{branch}.merge", f"refs/heads/{branch}")):
+			made = host.git(repo, "config", key, value)
+			if made.returncode != 0:
+				print(f"could not set {key}, so {branch} here does not follow the branch just pushed: {(made.stderr or made.stdout).strip()}")
 	now = worktree.head(repo)
 	if now != sha:
 		print(f"{branch} is now at {now[:12]}: only {sha[:12]} was scanned and pushed")
 	return Outcome("pushed", log)
 
 
+@contextlib.contextmanager
+def alone_in(ctx: Context, repo: Path) -> Iterator[None]:
+	"""Hold the workspace `repo` for the block, as a gate does while it runs. Refuses while another process holds it."""
+	running = ctx.state_dir / f"gate-{repo.name}.lock"
+	with host.lock(running) as held:
+		if not held:
+			since = datetime.fromtimestamp(running.stat().st_mtime, timezone.utc)
+			raise Die(f"another gate has been running in this workspace since {since:%Y-%m-%dT%H:%M:%SZ}: do not start one, wait for "
+				"the GATE=pass or GATE=fail line in its output")
+		os.utime(running)  # the start time a refused gate reads
+		yield
+
+
 def uncommitted(repo: Path) -> str:
 	"""The changes to tracked files that are not committed, as `git status` lists them; "" for none."""
 	with _stored_history():
-		return host.git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip()
+		return host.git(repo, "status", "--porcelain", "--untracked-files=no", check=True).stdout.strip()
 
 
 def gate(ctx: Context, forge: Forge, repo: Path) -> int:
@@ -459,16 +480,25 @@ def gate(ctx: Context, forge: Forge, repo: Path) -> int:
 	base, branch = worktree.base(ctx), worktree.branch(repo)
 	if branch == base:
 		raise Die(f"do not run the gate on {base}: it is for a feature branch")
+	if branch in ("", "HEAD"):
+		raise Die("no branch is checked out: nothing pushed")
 	if uncommitted(repo):
 		raise Die("uncommitted changes")
-	running = ctx.state_dir / f"gate-{repo.name}.lock"
-	with host.lock(running) as held:
-		if not held:
-			since = datetime.fromtimestamp(running.stat().st_mtime, timezone.utc)
-			raise Die(f"another gate has been running in this workspace since {since:%Y-%m-%dT%H:%M:%SZ}: do not start one, wait for "
-				"the GATE=pass or GATE=fail line in its output")
-		os.utime(running)  # the start time a refused gate reads
+	with alone_in(ctx, repo):
 		return 0 if run_on(ctx, forge, repo, branch) else 1
+
+
+def _moved(repo: Path, sha: str) -> bool:
+	"""The checkout is not on `sha` any more, or cannot be read."""
+	return host.git(repo, "rev-parse", "HEAD").stdout.strip() != sha
+
+
+def _fail_moved(ctx: Context, sha: str, log: Path) -> Outcome:
+	kept = keep_fail_log(ctx, log)
+	runlog.append(ctx, "gate", sha, "fail:moved", "0", kept.as_posix())
+	print(f"GATE=fail:moved (the branch has moved off {sha[:12]}: run the gate again) LOG={kept.as_posix()}")
+	_tail(log)
+	return Outcome("fail:moved", kept)
 
 
 def run_on(ctx: Context, forge: Forge, repo: Path, branch: str, over: str = "", limit: float | None = None) -> Outcome:
@@ -486,6 +516,8 @@ def run_on(ctx: Context, forge: Forge, repo: Path, branch: str, over: str = "", 
 	pushed = scan_and_push(ctx, repo, base, branch, sha, log, over)
 	if not pushed:
 		return pushed
+	if _moved(repo, sha):
+		return _fail_moved(ctx, sha, log)
 	try:
 		already_passed = forge.check(sha) == CheckState.SUCCESS
 	except Unverified as e:
@@ -500,6 +532,11 @@ def run_on(ctx: Context, forge: Forge, repo: Path, branch: str, over: str = "", 
 		runlog.append(ctx, "gate", sha, "stopped", "0", log.as_posix())
 		print(f"GATE=stopped LOG={log.as_posix()}")
 		return Outcome("stopped", log)
+	# Without its .git the checkout cannot be read; after a failed verify.sh the check for a deleted workspace below says so.
+	if _moved(repo, sha) and (code == 0 or (repo / ".git").exists()):
+		if not already_passed:
+			_post(forge, sha, CheckState.FAILURE, "the branch moved while verify.sh ran: run the gate again")
+		return _fail_moved(ctx, sha, log)
 	if code == 0:
 		_post(forge, sha, CheckState.SUCCESS, f"verify.sh green · log {log.name}")
 		runlog.append(ctx, "gate", sha, "pass")

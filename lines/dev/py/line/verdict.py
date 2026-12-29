@@ -145,7 +145,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 			bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT")
 			try:
 				untold = _tell_navigator(ctx, tracker, forge, change, bot, rounds)
-			except Exception as e:  # the PR is already stopped: whatever failed, the owner hears of it instead
+			except Exception as e:  # noqa: BLE001 the PR is already stopped: whatever failed, the owner hears of it instead
 				untold = f"{type(e).__name__}: {e}"
 			if untold:
 				entry, note = given, f"could not tell {bot}: {untold}"
@@ -168,7 +168,8 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 	if alert:
 		try:
 			link, title = notify.work_of(tracker, change)
-		except Exception:  # the read that kept the message from going out can fail here again
+		except Exception as e:  # noqa: BLE001 the read that kept the message from going out can fail here again
+			ctx.log_error(f"factory verdict: the alert for PR #{pr} links the PR, its issue could not be read: {type(e).__name__}: {e}")
 			link, title = notify.own_work(change)
 		notify.needs_human(ctx, f"pr#{pr}", item or pr, alert, link=link, title=title)
 	return given, rounds

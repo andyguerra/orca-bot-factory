@@ -34,7 +34,7 @@ def copy_env() -> dict[str, str]:
 
 def _git(folder: Path, *args: str, stdin: bytes | IO[bytes] = b"", env: dict[str, str] | None = None) -> bytes:
 	given, source = (stdin, None) if isinstance(stdin, bytes) else (None, stdin)
-	r = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, env=env, input=given, stdin=source)
+	r = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, env=env, check=False, input=given, stdin=source)
 	if r.returncode != 0:
 		raise Failed(f"git {' '.join(args)} exited {r.returncode}")
 	return r.stdout
