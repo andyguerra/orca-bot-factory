@@ -631,6 +631,16 @@ class MouseLoanVerdictTest(VerdictCase):
 		self.assertEqual(1, len(self.gh.comments(7)))
 		self.assertIsNone(mouse.holder(self.ctx))
 
+	def test_a_flag_raised_on_the_PRs_link_comes_down_with_the_next_verdict(self):
+		self.lend()
+		with mock.patch.object(self.rig.tracker, "get", side_effect=Unverified("offline")):
+			self.give("qa", "needs-mouse")
+		((raised, _),) = self.rig.flags
+		self.rig.forge.set_flags(ChangeId("7"), add=["qa:mouse-ok"])
+		mouse.claim(self.ctx, self.rig.forge, "7")
+		self.assertEqual(0, self.give("qa", "pass")[0], self.why)
+		self.assertIn((raised, "approved"), self.rig.lowered)
+
 	def test_a_mark_that_cannot_be_taken_off_does_not_silence_the_stop(self):
 		self.lend()
 		self.earlier_changes(1)
