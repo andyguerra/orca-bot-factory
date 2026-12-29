@@ -35,7 +35,7 @@ def _role(station: str) -> str:
 		"publish": "ship", "nhip": "schedule", "navigator": "plan", "architect": "plan", "designer": "plan"}.get(station, "ops")
 
 
-def _place(role: str, word: str, outcome: str) -> str | None:
+def _place(role: str, word: str, outcome: str, ref: str) -> str | None:
 	if outcome == "needs-human":
 		return "human"
 	if role == "board":
@@ -49,6 +49,8 @@ def _place(role: str, word: str, outcome: str) -> str | None:
 	if role == "gate":
 		return "build"
 	if role == "build":
+		if word == "recovered" and ref.startswith("pr#"):
+			return "build"
 		return {"opened": "review", "recovered": "ready", "recovered-pr": "review"}.get(word, "build")
 	return None
 
@@ -63,7 +65,7 @@ def words(station: str, result: str, ref: str) -> tuple[str, str, str | None]:
 		outcome = "skipped"
 	else:
 		outcome = _OUTCOME.get(word) or (word if word in _SAME_WORD else "info")
-	place = _place(role, word, outcome) if _TASK_REF.match(ref) else None
+	place = _place(role, word, outcome, ref) if _TASK_REF.match(ref) else None
 	return role, outcome, place
 
 

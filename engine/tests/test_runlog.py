@@ -25,6 +25,7 @@ builder-opus|claimed-rework|pr#1|build claimed build
 builder-sonnet|opened|pr#1|build opened review
 builder-sonnet|escalated|issue#1|build handed-off build
 builder-opus|recovered|issue#1|build released ready
+builder-opus|recovered|pr#1|build released build
 builder-opus|recovered-pr|issue#1|build info review
 builder-opus|wip-full|-|build skipped -
 builder-opus|ws-warning|-|build info -
