@@ -40,6 +40,7 @@ module = [
 	"line.open_pr",
 	"line.post",
 	"line.propose",
+	"line.protected",
 	"line.push",
 	"line.still_mine",
 	"line.verdict",
