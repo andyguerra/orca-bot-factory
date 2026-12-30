@@ -69,11 +69,13 @@ class TempRepo:
 		with open(entry / "config.sh", "a", encoding="utf-8", newline="\n") as f:
 			f.write(text)
 
-	def add_entry(self, name: str = "repo", path: Path | None = None, config: str = "") -> Path:
+	def add_entry(self, name: str = "repo", path: Path | None = None, config: str = "", stations: str | None = None) -> Path:
 		entry = self.home / "projects" / name
 		entry.mkdir(parents=True)
 		(entry / "path").write_text(f"{(path or self.root).as_posix()}\n", encoding="utf-8", newline="\n")
 		(entry / "config.sh").write_text(config, encoding="utf-8", newline="\n")
+		if stations is not None:
+			(entry / "stations.tsv").write_text(stations, encoding="utf-8", newline="\n")
 		return entry
 
 	def ctx(self) -> context.Context:

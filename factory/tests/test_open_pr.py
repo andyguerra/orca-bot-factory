@@ -320,6 +320,12 @@ class ChangelogTest(unittest.TestCase):
 		self.rig.git("merge", "-q", "--no-ff", "-m", "Merge abc into def", "factory/7-add-thing")
 		self.assertEqual("", changelog.on_branch(self.rig.root, "origin/main"))
 
+	def test_verify_fails_when_git_cannot_list_the_changes(self):
+		self.build("engine/py/factory/thing.py")
+		self.rig.git("config", "diff.algorithm", "bogus")  # `git diff` refuses it, `git merge-base` does not read it
+		self.addCleanup(self.rig.git, "config", "--unset", "diff.algorithm")
+		self.assertTrue(changelog.on_branch(self.rig.root, "origin/main").startswith("cannot check the changelog file: git diff failed ("))
+
 	def test_verify_passes_on_main_and_fails_without_a_base(self):
 		self.rig.git("checkout", "-q", "main")
 		self.assertEqual("", changelog.on_branch(self.rig.root, "origin/main"))

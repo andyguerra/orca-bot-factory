@@ -7,12 +7,14 @@ import dataclasses
 import io
 import json
 import os
+import shutil
 import subprocess
 import unittest
 from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 from factory import awake, lease
+from factory.errors import Die
 from factory.host import GitError
 from factory.ports import Unverified, verdicts_in
 from factorytest import config
@@ -106,6 +108,42 @@ class RecoverTest(unittest.TestCase):
 		self.push_work()
 		self.beat(timedelta(minutes=5))
 		self.assertEqual(0, self.recover(after=timedelta(days=1)))
+
+	def use_table(self, text: str) -> None:
+		entry = self.rig.repo.add_entry(stations=text)
+		self.addCleanup(shutil.rmtree, entry)
+		self.ctx = self.rig.repo.ctx()
+
+	def test_the_PCs_table_names_the_leases_of_the_lane(self):
+		row = "mine\tDinesh\tB\topus:opus\thigh\t0 8 * * *\t10\t-\tbuilder-opus\t-\n"
+		self.use_table(row)
+		self.push_work()
+		lease.write(self.ctx.state_dir, "mine", 1, 1, "auto-1", "opus")
+		self.assertEqual(0, self.recover())
+		(self.ctx.state_dir / "nhip" / "mine.lease").unlink()
+		lease.write(self.ctx.state_dir, "build-opus", 1, 1, "auto-1", "opus")
+		self.assertEqual(1, self.recover())
+
+	def test_a_lease_of_a_station_the_program_dropped_may_be_the_lanes(self):
+		self.use_table("old-build\tDinesh\t=\topus:opus\thigh\t0 8 * * *\t=\t=\t=\t=\n")
+		self.push_work()
+		lease.write(self.ctx.state_dir, "old-build", 1, 1, "auto-1", "opus")
+		self.assertEqual(0, self.recover())
+
+	def test_a_table_that_cannot_be_read_is_reported_and_recovers_nothing(self):
+		self.push_work()
+		log = self.ctx.logs / "errors.log"
+		for name, text in (("no-such.tsv", None), ("bad.tsv", "short\trow\n")):
+			with self.subTest(name=name):
+				log.unlink(missing_ok=True)
+				table = self.rig.repo.tmp / name
+				if text:
+					table.write_text(text, encoding="utf-8")
+				self.ctx = dataclasses.replace(self.ctx, table_file=table)
+				with self.assertRaisesRegex(Die, f"recovery of lane opus stopped: the station table .*{name} cannot be read"):
+					self.recover()
+				self.assertIn(name, log.read_text(encoding="utf-8"))
+				self.assertIn("factory:building", self.gh.labels(7))
 
 	def test_a_lease_of_the_lane_means_its_run_may_be_alive(self):
 		lease.write(self.ctx.state_dir, "build-opus", 1, 1, "auto-1", "opus")

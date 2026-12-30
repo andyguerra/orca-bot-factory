@@ -7,6 +7,7 @@ import contextlib
 import dataclasses
 import io
 import os
+import shutil
 import threading
 import unittest
 from unittest import mock
@@ -319,6 +320,15 @@ class LaneTest(ClaimCase):
 		kept = [row for row in rows if not row.startswith(b"build-sonnet\t")]
 		self.assertEqual(len(rows) - 1, len(kept))
 		table.write_bytes(b"".join(kept))
+
+	def test_the_PCs_table_says_which_lanes_have_a_station(self):
+		self.gh.add_issue(number=3, labels=["factory:ready", "size:S"])
+		self.assertEqual((0, 1), (self.has_work("sonnet")[0], self.has_work("opus")[0]))
+		entry = self.rig.repo.add_entry(stations="build-opus\tDinesh\t=\topus:opus\thigh\t0 8 * * *\t=\t=\t=\t=\n")
+		self.addCleanup(shutil.rmtree, entry)
+		self.addCleanup(setattr, self.rig, "ctx", self.rig.ctx)
+		self.rig.ctx = self.rig.repo.ctx()
+		self.assertEqual((1, 0), (self.has_work("sonnet")[0], self.has_work("opus")[0]))
 
 	def assert_taken_by(self, lane: str, *labels: str) -> None:
 		"""Only `lane` has work in an issue with these labels, and its claim leaves its own builder label as the only one."""
