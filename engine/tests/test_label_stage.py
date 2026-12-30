@@ -11,15 +11,19 @@ from unittest import mock
 from factory import label, notify, stage
 from factory.errors import Die, Usage
 from factory.orca import Orca
+from factorytest import TempRepo
 from fakegithub import Rig
 
 REAL_NEEDS_HUMAN = notify.needs_human  # taken before a Rig replaces it with its recorder
 
 
+RUN_APP = 'FACTORY_RUN_APP="./run-the-app.sh"\n'  # with the shipped table's qa-batch row, what +qa:batch needs (#376)
+
+
 class LabelStageCase(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
-		cls.rig = Rig()
+		cls.rig = Rig(RUN_APP)
 
 	@classmethod
 	def tearDownClass(cls):
@@ -86,6 +90,64 @@ class LabelTest(LabelStageCase):
 		with self.assertRaises(Die) as e:
 			self.label(str(n), "+size:S")
 		self.assertIn(f"could not change the labels on #{n}", str(e.exception))
+
+
+class BatchLabelTest(LabelStageCase):
+	"""#376: +qa:batch promises a later batch run, so it is refused where none can happen"""
+
+	def setUp(self):
+		super().setUp()
+		self.repo = TempRepo()
+		self.addCleanup(self.repo.close)
+		self.table = self.repo.factory / "stations.tsv"
+		self.with_row = self.table.read_text(encoding="utf-8")
+		self.without_row = "".join(x for x in self.with_row.splitlines(True) if "factory has-qa-batch" not in x)
+		self.assertNotEqual(self.with_row, self.without_row)
+		self.pr = self.gh.add_pr(labels=["factory:qa"])
+
+	def label_here(self, *args: str) -> int:
+		return label.run(self.repo.ctx(), self.rig.tracker, self.rig.forge, ["pr", str(self.pr), *args])
+
+	def refused(self, *args: str) -> str:
+		with self.assertRaises(Die) as e:
+			self.label_here(*args)
+		self.assertEqual({"factory:qa"}, self.gh.labels(self.pr))
+		self.assertEqual([], [m for m, _ in self.gh.calls if m != "GET"])
+		return str(e.exception)
+
+	def test_without_the_station_no_label_changes_and_the_message_names_it(self):
+		self.table.write_text(self.without_row, encoding="utf-8")
+		self.repo.append_config(RUN_APP)
+		why = self.refused("+size:S", "+qa:batch", "-factory:qa")
+		self.assertIn("`factory has-qa-batch`", why)
+		self.assertNotIn("FACTORY_RUN_APP", why)
+		self.assertIn("check the change now", why)
+
+	def test_without_a_command_that_starts_the_app_the_message_names_the_setting(self):
+		why = self.refused("+qa:batch")
+		self.assertIn("FACTORY_RUN_APP is empty", why)
+		self.assertNotIn("has-qa-batch", why)
+
+	def test_the_table_on_the_PC_counts_not_the_checkouts(self):
+		self.repo.append_config(RUN_APP)
+		self.table.write_text(self.without_row, encoding="utf-8")
+		entry = self.repo.add_entry(stations=self.with_row)
+		self.assertEqual(0, self.label_here("+qa:batch"))
+		self.assertEqual({"factory:qa", "qa:batch"}, self.gh.labels(self.pr))
+		self.label_here("-qa:batch")
+		self.gh.calls.clear()
+		self.table.write_text(self.with_row, encoding="utf-8")
+		(entry / "stations.tsv").write_text(self.without_row, encoding="utf-8")
+		self.assertIn("`factory has-qa-batch`", self.refused("+qa:batch"))
+
+	def test_a_table_that_cannot_be_read_refuses_only_this_label(self):
+		self.repo.append_config(RUN_APP)
+		self.table.write_text("not a station row\n", encoding="utf-8")
+		self.assertIn("a station row needs at least 6", self.refused("+qa:batch"))
+		self.table.unlink()
+		self.assertIn("stations.tsv", self.refused("+qa:batch"))
+		self.assertEqual(0, self.label_here("+qa:batch-done", "-qa:batch"))
+		self.assertEqual({"factory:qa", "qa:batch-done"}, self.gh.labels(self.pr))
 
 
 class StageTest(LabelStageCase):
