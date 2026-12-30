@@ -49,11 +49,9 @@ layer that names a value wins, for that value only. The format stays `KEY="value
   count, so that a new project can be set up. A git error is not that case: the command stops.
 - **The gate refuses a branch whose own list or project files are broken,** because after the merge no command would run, a
   repair's gate included.
-
-Decided here and built in later parts:
-
 - **Role notes are printed one after the other** (#267), in the order of the layers, each under a heading that says where it
-  comes from. `factory start` prints the combined settings instead of `config.sh`.
+  comes from. The program's and the project's are read from `origin/<base>`. Until `.factory/` is there, `factory/roles/` takes
+  the place of both, and the PC's notes still count. `factory start` prints the combined settings instead of `config.sh`.
 
 ## Rejected
 

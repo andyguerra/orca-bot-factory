@@ -43,7 +43,7 @@ class RoleNeedsTest(unittest.TestCase):
 			r.publish()
 			done = r.run_factory("start", "builder-opus", cwd=r.tmp)
 			self.assertEqual(0, done.returncode, done.stderr.decode("utf-8", "replace"))
-			printed = done.stdout.decode("utf-8").split("===== factory/roles/builder-opus.md\n", 1)[1].split("\n===== ", 1)[0]
+			printed = done.stdout.decode("utf-8").split("===== factory/roles/builder-opus.md (the project's notes, from the main branch)\n", 1)[1].split("\n===== ", 1)[0]
 			(gate,) = [line for line in printed.splitlines() if line.startswith("- Gate:")]
 			self.assertIn("Before it: a slop and style cleanup of your own diff", gate)
 			self.assertIn(needs.FORMAT, printed)

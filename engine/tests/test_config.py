@@ -254,7 +254,8 @@ class MainBranchTest(unittest.TestCase):
 
 	def test_the_project_folder_takes_the_place_of_the_old_files_which_are_reported(self):
 		commit = self.on_main({".factory/config.sh": 'FACTORY_APP="new"\nFACTORY_TZ="Asia/Tokyo"\nFACTORY_SCHEDULER=stations\nFACTORY_REPO="evil/app"\n',
-			".factory/project.env": "FACTORY_DIGEST_ISSUE=4\n", "factory/project.env": "FACTORY_PROJECT_ID=old\n"})
+			".factory/project.env": "FACTORY_DIGEST_ISSUE=4\n", "factory/project.env": "FACTORY_PROJECT_ID=old\n",
+			".factory/roles/qa.md": "ours\n", "factory/roles/qa.md": "old\n"})
 		cfg = self.r.ctx().cfg
 		self.assertEqual(["new", "4", "", "UTC", "nhip", "acme/app"], [cfg.get(f"FACTORY_{n}") for n in ("APP", "DIGEST_ISSUE", "PROJECT_ID", "TZ", "SCHEDULER", "REPO")])
 		rc, out = self.show(self.r.root)
@@ -264,7 +265,11 @@ class MainBranchTest(unittest.TestCase):
 		ignored = out[out.index("Ignored"):]
 		for n, name in ((2, "FACTORY_TZ"), (3, "FACTORY_SCHEDULER"), (4, "FACTORY_REPO")):
 			self.assertIn(f"{name}  .factory/config.sh:{n}", ignored)
-		self.assertRegex(out, r"Left over on the main branch.*\n  factory/config\.sh\n  factory/project\.env\n")
+		self.assertRegex(out, r"Left over on the main branch.*\n  factory/config\.sh\n  factory/project\.env\n(  factory/roles/.*\n)*  factory/roles/qa\.md\n")
+		notes = out[out.index("Role notes:"):out.index("Stations:")]
+		self.assertIn("  qa  [program factory/defaults/roles/qa.md]\n", notes)
+		self.assertIn("  qa  [project .factory/roles/qa.md]\n", notes)
+		self.assertNotIn(" factory/roles/", notes)
 
 	def test_the_project_folder_may_use_an_address_in_a_value(self):
 		self.on_main({".factory/config.sh": 'FACTORY_PROJECT_TITLE="$FACTORY_OWNER app"\n'})

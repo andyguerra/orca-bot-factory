@@ -1,5 +1,5 @@
-"""factory settings: every setting and every cell of the station table with the layer it comes from, the settings as shell
-lines, and a check of one file.
+"""factory settings: every setting and every cell of the station table with the layer it comes from, the files of role notes,
+the settings as shell lines, and a check of one file.
 
   settings [<project>] [--json|--shell]   <project> is a folder in <home>/projects/; without it, the project of this factory/
   settings check <file>
@@ -64,16 +64,16 @@ def _table(s: config.Settings) -> dict:
 		"dropped": [{"key": d.key, "file": s.stations.as_posix(), "line": d.line, "problem": d.why} for d in table.dropped]}
 
 
-def as_json(s: config.Settings, factory_dir: Path) -> dict:
+def as_json(s: config.Settings, notes: list[config.RoleNote], old_notes: list[str]) -> dict:
 	def where(names: str) -> list[dict]:
 		return [{"name": name, "file": layer.file.as_posix(), "line": n} for layer in s.layers for name, n in getattr(layer, names).items()]
 	listed = [{"name": name, "value": v.text, "source": v.source, "file": v.file.as_posix(), "line": v.line,
 		"home": setting.home, "kind": setting.kind} for name, v in s.values().items() if (setting := s.catalog.find(name))]
 	return {"schema": SCHEMA, "checkout": s.checkout.as_posix(), "entry": s.entry.as_posix() if s.entry else None, "commit": s.commit or None,
 		"files": {"program": s.program.as_posix(), "project": [x.file.as_posix() for x in s.layers if x.source != "pc"],
-			"pc": (s.entry / "config.sh").as_posix() if s.entry else None, "stations": s.stations.as_posix(),
-			"roles": (factory_dir / "roles").as_posix()},
-		"settings": listed, **_table(s), "unknown": where("unknown"), "ignored": where("ignored"), "left_over": s.left_over,
+			"pc": (s.entry / "config.sh").as_posix() if s.entry else None, "stations": s.stations.as_posix()},
+		"settings": listed, **_table(s), "roles": [{"station": n.station, "source": n.source, "file": n.file.as_posix()} for n in notes],
+		"unknown": where("unknown"), "ignored": where("ignored"), "left_over": s.left_over + old_notes,
 		"problems": [{"file": p.file.as_posix() if p.file else None, "line": p.line, "problem": p.text} for p in _problems(s)]}
 
 
@@ -96,7 +96,8 @@ def text(d: dict) -> str:
 	rules = f"origin/{base} at {d['commit']}" if d["commit"] else "not read"
 	out = [f"Settings of {d['checkout']}", f"Project's rules: {rules}", f"PC folder: {d['entry'] or 'none'}", ""]
 	out += [f"{x['name']:<{width}}  {x['value'] or '(empty)'}  [{source(x)}]" for x in d["settings"]]
-	out += ["", f"Role notes: {d['files']['roles']}", "", f"Stations: {d['files']['stations']}"]
+	out += ["", "Role notes:", *(f"  {x['station']}  [{x['source']} {x['file']}]" for x in d["roles"])]
+	out += ["", f"Stations: {d['files']['stations']}"]
 	for row in d["stations"]:
 		cells = [f"{c} {x['value'] or '-'} [{x['source']}]" for c, x in row.items() if c != "key"]
 		out.append(f"  {row['key']['value']} (line {row['key']['line']}): {' · '.join(cells)}")
@@ -125,7 +126,13 @@ def run(factory_dir: Path, args: list[str]) -> int:
 	if flags == ["--shell"]:
 		print(shell(s), end="")
 		return 0
-	d = as_json(s, factory_dir)
+	notes: list[config.RoleNote] = []
+	old_notes: list[str] = []
+	try:
+		notes, old_notes = config.role_notes(s)
+	except config.ConfigError as e:
+		s.problems.append(config.Problem(None, None, str(e)))
+	d = as_json(s, notes, old_notes)
 	print(json.dumps(d, ensure_ascii=False) if flags else text(d), end="\n" if flags else "")
 	found = _problems(s)
 	for p in found:
