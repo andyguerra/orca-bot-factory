@@ -85,13 +85,13 @@ def orca_program(exe: str) -> str:
 def run_bash(script: str | Path, *args: str, cwd: str | Path | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
 	"""Run one of the factory's shell scripts with the right bash, capturing its output as text."""
 	return subprocess.run([find_bash(), str(script), *args], cwd=cwd, capture_output=True, text=True,
-		encoding="utf-8", errors="replace", timeout=timeout)
+		encoding="utf-8", errors="replace", timeout=timeout, check=False)
 
 
 def kill_tree(pid: int) -> None:
 	"""Kill a process and every process it started. On POSIX, start it with `start_new_session`: it must lead its own process group."""
 	if WINDOWS:
-		subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
+		subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, check=False)  # it fails when the process is already gone
 	else:
 		try:
 			os.killpg(pid, signal.SIGKILL)
@@ -102,7 +102,8 @@ def kill_tree(pid: int) -> None:
 def git(repo: str | Path, *args: str, check: bool = False) -> subprocess.CompletedProcess:
 	"""Run `git -C <repo> <args>` and capture its output as text. A failure raises GitError, with git's own message, only
 	when `check` is set; otherwise the caller reads returncode."""
-	r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+	r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+		check=False)
 	if check and r.returncode != 0:
 		raise GitError(f"git {args[0]} failed in {repo}: {(r.stderr or r.stdout).strip()}")
 	return r
@@ -114,7 +115,7 @@ def fetch_within(timeout: float, repo: str | Path, *args: str) -> None:
 	with tempfile.TemporaryFile() as err:
 		try:
 			r = subprocess.run(["git", "-C", str(repo), "fetch", "-q", "--no-tags", *args], stdout=subprocess.DEVNULL, stderr=err,
-				timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+				timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, check=False)
 		except subprocess.TimeoutExpired:
 			raise GitTimeout(f"git fetch took over {timeout} seconds in {repo}") from None
 		if r.returncode != 0:
@@ -155,7 +156,7 @@ def read_base(repo: str | Path, base: str, path: str) -> tuple[str, bytes | None
 	commit = fetch_base(repo, base)
 	if not git(repo, "--no-replace-objects", "ls-tree", "--full-tree", commit, "--", path, check=True).stdout:
 		return commit, None
-	r = subprocess.run(["git", "-C", str(repo), "--no-replace-objects", "cat-file", "blob", f"{commit}:{path}"], capture_output=True)
+	r = subprocess.run(["git", "-C", str(repo), "--no-replace-objects", "cat-file", "blob", f"{commit}:{path}"], capture_output=True, check=False)
 	if r.returncode != 0:
 		raise GitError(f"git cat-file failed in {repo}: {r.stderr.decode('utf-8', 'replace').strip()}")
 	return commit, r.stdout

@@ -157,7 +157,7 @@ class Tick:
 			try:
 				from zoneinfo import ZoneInfo
 				self._tz = ZoneInfo(self.tzname)
-			except Exception as e:
+			except (ImportError, KeyError, ValueError, OSError) as e:
 				raise TickError(f"time zone {self.tzname} cannot be loaded ({type(e).__name__}: {e}); "
 					"on Windows run: py -3 -m pip install tzdata") from None
 		return self._tz
@@ -192,7 +192,7 @@ class Tick:
 				return self._tick()
 			except TickError as e:
 				self.alarm(str(e))
-			except Exception as e:
+			except Exception as e:  # noqa: BLE001 logged, and the tick becomes an alarm
 				where = traceback.extract_tb(e.__traceback__)[-1]
 				self.err(f"error: {type(e).__name__}: {e} at {Path(where.filename).name}:{where.lineno}")
 				self.alarm("factory tick failed midway")
@@ -243,8 +243,8 @@ class Tick:
 		# Model limits: read once per tick, only when a station is due or a lease exists (the rules of `factory lane`).
 		lim = {"fable": False, "codex": False}
 		if due or any(N.glob("*.lease")):
-			lim["fable"] = self._limited(self.d.fable_limited)
-			lim["codex"] = self._limited(self.d.codex_limited)
+			lim["fable"] = self._limited("fable", self.d.fable_limited)
+			lim["codex"] = self._limited("codex", self.d.codex_limited)
 		self._release_leases(lim)
 
 		noslot = False
@@ -264,7 +264,7 @@ class Tick:
 			try:
 				if self._dispatch(st, s, lim) == "no-slot":
 					noslot = True
-			except Exception as e:
+			except Exception as e:  # noqa: BLE001 logged, and the other stations still run
 				where = traceback.extract_tb(e.__traceback__)[-1]
 				self.err(f"station {st.key}: error {type(e).__name__}: {e} at {Path(where.filename).name}:{where.lineno}")
 				self.alarm(f"station {st.key} failed (code 2)")
@@ -307,11 +307,11 @@ class Tick:
 		if not w.is_file():
 			self.put(w.name, self.now)
 
-	@staticmethod
-	def _limited(check: Callable[[], bool]) -> bool:
+	def _limited(self, model: str, check: Callable[[], bool]) -> bool:
 		try:
 			return bool(check())
-		except Exception:  # a check that fails to run counts as usable, as a failing script did
+		except Exception as e:  # noqa: BLE001 a check that fails to run counts as usable, as a failing script did
+			self.ctx.log_error(f"factory tick: could not check the limit of {model}, taken as usable: {type(e).__name__}: {e}")
 			return False
 
 	# --- leases ---

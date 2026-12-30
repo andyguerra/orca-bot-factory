@@ -91,6 +91,13 @@ class Complexity(Repo):
 		self.assertFails("RUF100")
 
 
+class HiddenFailures(Repo):
+	def test_an_error_swallowed_in_silence_fails_with_its_line_and_rule(self):
+		self.on_main("")
+		self.write(MODULE, "try:\n\tprint()\nexcept Exception:\n\tpass\n")
+		self.assertFails("a.py:3", "S110")
+
+
 class ExceptionsOnlyShrink(Repo):
 	def test_one_more_than_main_fails_whatever_its_form(self):
 		self.on_main(excepted("old"))
@@ -205,7 +212,7 @@ class Layers(Repo):
 		self.write("lines/dev/py/line/__init__.py", "from . import b\n")
 		for name in ("github", "orca", "host", "b", "c"):
 			self.write(f"engine/py/factory/{name}.py", "")
-		self.on_main("")
+		self.on_main("", '[tool.ruff.lint]\nselect = ["C901", "RUF100"]\n')  # the short code here has undefined names: F would fail it
 
 	def engine(self, name: str, code: str) -> None:
 		self.write(f"engine/py/factory/{name}.py", code)

@@ -8,7 +8,7 @@ import unittest
 
 from factory import host
 from factory.errors import Die, Usage
-from fakegithub import Rig
+from fakegithub import Rig, cut_off, no_user, not_json
 from line import mouse, next_pr
 from linerig import as_run
 
@@ -152,6 +152,24 @@ class NextPrTest(unittest.TestCase):
 		self.waiting("review", (10, 1, ""), (20, 2, "priority:high"))
 		self.gh.fail("GET", "/issues")
 		self.assertEqual((0, "10"), self.next_pr("review"))
+
+	def test_issues_that_cannot_be_understood_leave_the_oldest_first_and_one_line_in_the_run_log(self):
+		for stage, station in (("review", "reviewer"), ("qa", "qa")):
+			for how in (not_json, no_user, cut_off):
+				with self.subTest(stage=stage, how=how.__name__):
+					self.rig.reset()
+					self.gh = self.rig.gh
+					self.waiting(stage, (10, 1, ""), (20, 2, "priority:high"))
+					self.gh.spoil("GET", "issues", how)
+					self.assertEqual((0, "10"), self.next_pr(stage))
+					(line,) = self.rig.runs()
+					self.assertEqual((station, "-", "priority-error"), (line["station"], line["ref"], line["result"]))
+					self.assertIn("GET repos/acme/app/issues?", line["note"])
+
+	def test_priorities_that_can_be_read_leave_no_line_in_the_run_log(self):
+		self.waiting("review", (10, 1, ""), (20, 2, "priority:high"))
+		self.next_pr("review")
+		self.assertEqual([], self.rig.runs())
 
 	def test_the_issues_are_read_in_one_query_whatever_the_number_of_prs(self):
 		self.waiting("review", (10, 1, ""), (20, 2, "priority:high"), (30, 3, "priority:low"))
