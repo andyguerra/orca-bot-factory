@@ -39,6 +39,7 @@ ADDRESSES = ("FACTORY_REPO", "FACTORY_OWNER", "FACTORY_BASE", "FACTORY_MAIN_CHEC
 ONLY_ON_THE_PC = ("FACTORY_TZ", "FACTORY_SCHEDULER")  # with the addresses: needed before the project's files may be read
 LIST = "factory/defaults/config.sh"
 MOVED = ".factory/"
+OLD_CONFIG = "factory/config.sh"
 PROJECT_FILES = ("config.sh", "project.env")
 PROGRAM_ROLES, MOVED_ROLES, OLD_ROLES = "factory/defaults/roles/", f"{MOVED}roles/", "factory/roles/"
 _MARK = re.compile(r"^#\s*\[(address|project|pc|program) (text|number|durations|one-of:[^\s,\]]+)(, may be empty)?\]")
@@ -207,9 +208,9 @@ class Layer:
 		return self.moved and (setting.home in ("program", "address") or setting.name in ONLY_ON_THE_PC)
 
 
-def read_layer(source: str, path: Path, catalog: Catalog, below: dict[str, str]) -> Layer:
+def read_layer(source: str, path: Path, catalog: Catalog, below: dict[str, str], moved: bool = False) -> Layer:
 	"""Read one file on this PC as a layer; one that is not there names nothing."""
-	layer = Layer(source, path)
+	layer = Layer(source, path, moved=moved)
 	try:
 		return fill(layer, path.read_bytes(), catalog, below)
 	except FileNotFoundError:
@@ -359,7 +360,7 @@ def read_addresses(checkout: Path, entry: Path | None) -> tuple[dict[str, Value]
 	and what that lacks from factory/config.sh in the main checkout, never in the workspace a command runs in."""
 	below: dict[str, str] = {}
 	addresses, layers = Catalog([Setting(name, "", "address", "text", False) for name in ADDRESSES]), []
-	layers.append(read_layer("main checkout", checkout / "factory" / "config.sh", addresses, below))
+	layers.append(read_layer("main checkout", checkout / OLD_CONFIG, addresses, below))
 	if entry:
 		layers.append(read_layer("pc", entry / "config.sh", addresses, below))
 	found = {name: Value(text, x.source, x.file, line) for x in layers for name, (text, line) in x.values.items()}
@@ -399,7 +400,7 @@ def _main_branch(repo: Path, base: str, fetch: bool, limit: float | None) -> tup
 def read(factory_dir: Path, common: Path, fetch: bool = False, limit: float | None = None) -> Settings:
 	"""The settings of the project whose installed factory/ is `factory_dir` and whose git common directory is `common`.
 	`fetch`: fetch the main branch first, for at most `limit` seconds, and raise CannotFetch when that fails."""
-	program, repo = factory_dir / "defaults" / "config.sh", factory_dir.parent
+	repo = factory_dir.parent
 	checkout = checkout_folder(repo, common)
 	entries = entries_for(checkout)
 	entry = entries[0] if entries else None
@@ -412,7 +413,13 @@ def read(factory_dir: Path, common: Path, fetch: bool = False, limit: float | No
 		on = f"origin/{base.text}"
 		commit, files, wrong = _main_branch(repo, base.text, fetch, limit)
 		problems += wrong
+	return combine(factory_dir, checkout, entry, addresses, commit, on, files, problems)
 
+
+def combine(factory_dir: Path, checkout: Path, entry: Path | None, addresses: dict[str, Value], commit: str, on: str,
+		files: Mapping[str, bytes], problems: list[Problem]) -> Settings:
+	"""The layers over each other: the program's list and the project's among `files` (the branch `on` at `commit`), then `entry`."""
+	program = factory_dir / "defaults" / "config.sh"
 	if LIST in files:
 		catalog = Catalog.parse(files[LIST], f"{on} {LIST}")
 		if program.is_file():
@@ -422,12 +429,13 @@ def read(factory_dir: Path, common: Path, fetch: bool = False, limit: float | No
 	where = {name: v.text for name, v in addresses.items()}
 	below = {name: s.default for name, s in catalog.named.items()} | where
 	layers = project_layers(files, on, catalog, below)
-	if commit and not files.keys() - {LIST}:  # an install nobody has committed yet: the owner is still setting it up in the main checkout
-		layers = [read_layer("main checkout", checkout / "factory" / name, catalog, below) for name in PROJECT_FILES]
+	old = (checkout / OLD_CONFIG).is_file()
+	if commit and not files.keys() - {LIST} and (old or not files):  # an install nobody has committed yet: the owner is still setting it up in the main checkout
+		layers = [read_layer("main checkout", checkout / ("factory" if old else MOVED) / name, catalog, below, not old) for name in PROJECT_FILES]
 	below.update(where)  # the old files name addresses too
 	if entry:
 		layers.append(read_layer("pc", entry / "config.sh", catalog, below))
-	problems += [p for layer in layers for p in layer.problems]
+	problems = problems + [p for layer in layers for p in layer.problems]
 	moved = any(path.startswith(MOVED) for path in files)
 	left_over = [path for path in files if moved and not path.startswith(MOVED) and path != LIST]
 	table, program_table = factory_dir / "stations.tsv", program.parent / "stations.tsv"
@@ -447,8 +455,8 @@ class RoleNote:
 
 def role_notes(s: Settings, station: str = "") -> tuple[list[RoleNote], list[str]]:
 	"""(the notes in the order of the layers, the old ones that .factory/ has replaced), of one station or of all. The program's
-	and the project's come from the commit the settings do. Until .factory/ is there, factory/roles/ takes the place of both.
-	Only the notes asked for are decoded, so that a broken one stops no other station."""
+	and the project's come from the commit the settings do. Until .factory/ is there, factory/roles/ takes the place of both; a
+	project with neither has no notes of its own. Only the notes asked for are decoded, so that a broken one stops no other station."""
 	def wanted(p: Path) -> bool:
 		return p.suffix == ".md" and station in ("", p.stem)
 	try:
@@ -456,7 +464,8 @@ def role_notes(s: Settings, station: str = "") -> tuple[list[RoleNote], list[str
 	except host.GitError as e:
 		raise ConfigError(f"could not read the role notes on the main branch: {e}") from e
 	moved = any(path.startswith(MOVED) for path in files)
-	folders = [("program", PROGRAM_ROLES), ("project", MOVED_ROLES)] if moved else [("project", OLD_ROLES)]
+	old = not moved and any(path.startswith(OLD_ROLES) for path in files)
+	folders = [("project", OLD_ROLES)] if old else [("program", PROGRAM_ROLES), ("project", MOVED_ROLES)]
 	found = [(source, Path(path), data) for source, folder in folders for path, data in files.items() if path.startswith(folder) and wanted(Path(path))]
 	if s.entry:
 		try:
@@ -519,4 +528,4 @@ class Config:
 
 	@staticmethod
 	def _not_set_up(names: list[str]) -> str:
-		return f"not set up on this PC: no value for {', '.join(names)} (set it in factory/config.sh of the main checkout, or in this project's folder in {(home() / 'projects').as_posix()})"
+		return f"not set up on this PC: no value for {', '.join(names)} (run `factory/bin/factory settings init`; a project that has its folder in {(home() / 'projects').as_posix()} gets it in the config.sh there)"

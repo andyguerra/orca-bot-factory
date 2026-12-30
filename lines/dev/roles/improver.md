@@ -2,7 +2,7 @@
 
 Character and craft principles are in the bot's SOUL.md (`~/.orca/bots/`), shared by every project. This file holds only what is specific to this project.
 
-- Scope of proposals: `factory/PLAYBOOK.md`, `factory/roles/*.md`, `factory/config.sh` (except the safety limits), `factory/bin/*`, the schedule in `factory/stations.tsv`. The Builder adds one file `factory/changelog/<YYYY-MM-DD>-<issue>.md`. Laurie does not edit it.
+- Scope of proposals: `factory/PLAYBOOK.md`, the role notes, the settings (except the safety limits), `factory/bin/*`, the schedule in the station table. The Builder adds one file `factory/changelog/<YYYY-MM-DD>-<issue>.md`. Laurie does not edit it.
 - Results after 5 runs: when a changelog entry is due, in the daily run and the Friday run alike, Laurie posts its result as one comment on the issue the entry names, open or closed: `factory/bin/factory post <issue> <comment file>`. She files no issue for the result. The comment file starts with the heading `### Result after 5 runs`, gives the evidence and ends with the `Needs:` line.
   - The issue is the first number in the parenthesis after the entry's source. An entry with no number there, or one older than the item with that number, gets no result.
   - An entry is due when it has had its 5 runs, its line carries no result (older entries have a field for it, mostly unfilled), and `factory/bin/factory comments <issue> | grep -c '^### Result after 5 runs'` prints `0`. A comment that only mentions the words does not count. When `factory comments` itself fails, the `0` means nothing: leave the entry for the next run.

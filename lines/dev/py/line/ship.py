@@ -48,7 +48,7 @@ REFUSED_FOR = 600    # seconds the forge may refuse the same merge before it cou
 MARGIN = 120         # seconds ship stops before its supervisor would kill it, which counts as a failure
 SECRET = "the secret scan stopped it"
 NO_STOP_TIME = 3600  # seconds a run may take when nothing says when it is stopped
-TOO_SLOW = "Either something hangs, or the time limit of `shipper` in FACTORY_LEASE_TTL (factory/config.sh) is too short for this project"
+TOO_SLOW = "Either something hangs, or the time limit of `shipper` in the setting FACTORY_LEASE_TTL is too short for this project"
 
 
 def last_pass(verdicts: list[Verdict], station: str) -> str:
@@ -419,7 +419,7 @@ class Ship:
 
 	def _not_in_a_chat(self, id: str, why: str) -> str:
 		self.troubles.append("a chat cuts a run this long off, so ship tests and waits for nothing here: give the `ship` row of "
-			"factory/stations.tsv the chain `script:-` and the task `ship`")
+			"the station table the chain `script:-` and the task `ship`")
 		return self._waiting(id, why)
 
 	def _difference(self, sha: str) -> str:
