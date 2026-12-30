@@ -21,6 +21,7 @@ OLD = '''FACTORY_PROJECT_TITLE="Acme · Factory"
 FACTORY_MAX_ROUNDS=1
 FACTORY_RUN_APP='DATA="$FACTORY_QA_DIR/data" ./run.sh'
 FACTORY_RELEASE="./it's.sh $FACTORY_BASE"
+FACTORY_APP="$FACTORY_MAIN_CHECKOUT/app.exe"
 FACTORY_LEASE_TTL=""
 FACTORY_WIP_HAIKU=2
 FACTORY_TZ="Europe/Madrid"
@@ -108,13 +109,15 @@ class InitTest(unittest.TestCase):
 		printed = self.init()
 		self.assertEqual(before, self.state())
 		mine = (self.entry / "config.sh").read_text(encoding="utf-8")
-		self.assertCountEqual(["FACTORY_REPO", "FACTORY_OWNER", "FACTORY_BASE", "FACTORY_WIP_HAIKU", "FACTORY_TZ"], re.findall(r"(?m)^(\w+)=", mine))
+		self.assertCountEqual(["FACTORY_REPO", "FACTORY_OWNER", "FACTORY_BASE", "FACTORY_WIP_HAIKU", "FACTORY_TZ", "FACTORY_APP"], re.findall(r"(?m)^(\w+)=", mine))
 		self.assertEqual(ROWS.replace("\tfactory next-pr qa\tqa\t-", "\t=\t=\t="), (self.entry / "stations.tsv").read_text(encoding="utf-8").split("\ttask\n", 1)[1])
 		self.assertIn("FACTORY_RETIRED (factory/config.sh:", printed)
 
 		files = dict(re.findall(r"(?ms)^===== (\S+)\n(.*?)(?=^=====|^Your settings)", printed))
 		self.assertEqual([".factory/config.sh", ".factory/project.env", ".factory/roles/medic.md"], list(files))
 		self.assertCountEqual(["FACTORY_PROJECT_TITLE", "FACTORY_RUN_APP", "FACTORY_RELEASE", "FACTORY_LEASE_TTL"], re.findall(r"(?m)^(\w+)=", files[".factory/config.sh"]))
+		self.assertIn('FACTORY_RELEASE="./it\'s.sh $FACTORY_BASE"\n', files[".factory/config.sh"])
+		self.assertNotIn(self.r.root.as_posix(), printed.split("Your settings")[0])
 		for path, text in files.items():
 			(self.r.root / path).parent.mkdir(parents=True, exist_ok=True)
 			(self.r.root / path).write_text(text, encoding="utf-8", newline="\n")
@@ -123,6 +126,35 @@ class InitTest(unittest.TestCase):
 		self.assertEqual(before, self.state())
 		s = self.r.settings()
 		self.assertEqual([], [*s.left_over, *(name for x in s.layers for name in (*x.unknown, *x.ignored))])
+
+	def test_a_checkout_without_the_old_files_that_are_still_on_the_main_branch_is_refused(self):
+		self.old()
+		self.r.git("remote", "set-url", "origin", "https://github.com/acme/app.git")
+		self.r.git("rm", "-qf", "factory/config.sh", "factory/stations.tsv")
+		self.refused("nothing written: origin/main still has factory/config.sh, this checkout does not")
+
+	def test_an_old_table_without_the_old_config_is_not_replaced_by_the_programs(self):
+		self.new()
+		(self.r.factory / "stations.tsv").write_text(ROWS, encoding="utf-8")
+		self.refused("nothing written: factory/stations.tsv is there, but factory/config.sh is not")
+
+	def test_after_the_merge_a_PC_that_never_moved_is_told_which_of_its_lines_stopped_counting(self):
+		self.old()
+		(self.r.root / ".factory").mkdir()
+		(self.r.root / ".factory" / "config.sh").write_text("FACTORY_MAX_ROUNDS=2\n", encoding="utf-8")
+		self.push("moved elsewhere")
+		before = self.state()
+		printed = self.init()
+		self.assertEqual(before, self.state())
+		self.assertIn('FACTORY_WIP_HAIKU="2"\nFACTORY_TZ="Europe/Madrid"\n', printed)
+		self.assertNotIn("=====", printed)
+
+	def test_old_files_that_were_never_committed_are_moved_too(self):
+		self.r.exclude("/factory/config.sh")
+		self.r.exclude("/factory/project.env")
+		self.old()
+		self.assertEqual("Acme · Factory", self.r.ctx().cfg.get("FACTORY_PROJECT_TITLE"))
+		self.assertIn('FACTORY_PROJECT_TITLE="Acme · Factory"', self.init())
 
 	def test_a_value_that_cannot_be_carried_over_is_named_and_nothing_is_written(self):
 		for line, why in (('FACTORY_LINE="other"\n', "FACTORY_LINE: 'other' before, 'dev' after"), ('FACTORY_MAIN_CHECKOUT="/gone"\n', "FACTORY_MAIN_CHECKOUT: '/gone' before"),

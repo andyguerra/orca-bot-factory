@@ -11,6 +11,7 @@ import re
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Mapping
 
 from . import config, context, host, stations
 from .errors import Die
@@ -33,6 +34,7 @@ class Plan:
 	entry: dict[str, str]  # file name -> text
 	project: dict[str, str] = field(default_factory=dict)  # path in the repository -> text
 	unused: list[str] = field(default_factory=list)        # what the old files name and nothing uses
+	stopped: list[str] = field(default_factory=list)       # the owner's lines that stopped counting when .factory/ was merged
 
 
 def _line(name: str, value: str) -> str:
@@ -65,13 +67,21 @@ def _table(path: Path, program: Path) -> str:
 
 
 def _new(factory_dir: Path, checkout: Path) -> Plan:
+	if (checkout / "factory" / "stations.tsv").is_file():
+		raise Die(f"nothing written: factory/stations.tsv is there, but {config.OLD_CONFIG} is not. Put that file back to move this project's settings, "
+			"or delete the table to start with the program's stations")
 	urls = [host.git(checkout, *args).stdout.strip() for args in (("config", "remote.origin.url"), ("remote", "get-url", "origin"))]
 	repo = next((m[1] for url in urls if (m := _GITHUB.fullmatch(url))), "")
 	if not repo:
 		raise Die("nothing written: the remote `origin` is not a GitHub repository, so nothing says which one this project is. "
 			"Set it (git remote add origin https://github.com/<owner>/<repo>.git), then run `factory/bin/factory settings init`")
 	head = host.git(checkout, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").stdout.strip()
-	addresses = {"FACTORY_REPO": repo, "FACTORY_OWNER": repo.partition("/")[0], "FACTORY_BASE": head.removeprefix("origin/") or "main"}
+	base = head.removeprefix("origin/") or "main"
+	commit = host.git(checkout, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{base}^{{commit}}").stdout.strip()
+	files = config.files_in(checkout, commit) if commit else {}
+	if config.OLD_CONFIG in files and not any(path.startswith(config.MOVED) for path in files):
+		raise Die(f"nothing written: origin/{base} still has {config.OLD_CONFIG}, this checkout does not. Switch it to {base}, bring it up to date and run this again")
+	addresses = {"FACTORY_REPO": repo, "FACTORY_OWNER": repo.partition("/")[0], "FACTORY_BASE": base}
 	program = factory_dir / "defaults" / "stations.tsv"
 	return Plan(_entry(checkout, addresses, "", _table(program, program)))
 
@@ -88,19 +98,33 @@ def _roles(before: config.Settings) -> dict[str, str]:
 	return {config.MOVED_ROLES + n.file.name: n.text for n in config.role_notes(before)[0] if n.source == "project" and not same(n)}
 
 
-def _move(before: config.Settings, moved: bool) -> Plan:
-	"""Each value that is not the default goes to its home. A project with .factory/ on the main branch has its part there."""
+def _as_written(v: config.Value, main: Mapping[str, bytes]) -> str:
+	"""The line `v` comes from when it names an address, so that `.factory/` holds the name and not this PC's value; else ""."""
+	data = main.get(v.file.as_posix()) or v.file.read_bytes()
+	line = data.decode("utf-8-sig").splitlines()[(v.line or 1) - 1].strip()
+	return line + "\n" if re.search(rf"\$\{{?({'|'.join(config.ADDRESSES)})\b", line) else ""
+
+
+def _move(before: config.Settings, main: Mapping[str, bytes], moved: bool) -> Plan:
+	"""Each value that is not the default goes to its home, and one that holds the checkout's folder to the PC. A project with
+	.factory/ on the main branch has its part there."""
 	values = before.values()
+	folder = values["FACTORY_MAIN_CHECKOUT"].text
 	parts = {"pc": "", "config.sh": "", "project.env": ""}
 	for name, v in values.items():
 		setting = before.catalog.find(name)
 		if moved or setting is None or v.source == "program" or v.text == setting.default or setting.home in ("address", "program"):
 			continue
-		parts["pc" if setting.home == "pc" else v.file.name] += _line(name, v.text)
+		if setting.home == "pc" or folder in v.text:
+			parts["pc"] += _line(name, v.text)
+		else:
+			parts[v.file.name] += _as_written(v, main) or _line(name, v.text)
 	entry = _entry(before.checkout, {name: values[name].text for name in config.ADDRESSES}, parts["pc"], _table(before.stations, before.program_stations))
 	unused = [f"{name} ({layer.file.as_posix()}:{n})" for layer in before.layers for name, n in layer.unknown.items()]
 	if moved:
-		return Plan(entry, unused=unused)
+		stopped = config.read_layer("main checkout", before.checkout / config.OLD_CONFIG, before.catalog, {name: v.text for name, v in values.items()})
+		return Plan(entry, unused=unused, stopped=[_line(name, text).strip() for name, (text, _) in stopped.values.items()
+			if (s := before.catalog.find(name)) and s.home == "pc" and text != before.config().get(name)])
 	project = {f"{config.MOVED}config.sh": PROJECT_HEAD + parts["config.sh"]}
 	if parts["project.env"]:
 		project[f"{config.MOVED}project.env"] = BOARD_HEAD + parts["project.env"]
@@ -154,7 +178,7 @@ def _old(checkout: Path, common: Path) -> tuple[Plan, int]:
 	main = config.files_in(checkout, before.commit)
 	if config.LIST not in main:
 		raise Die(f"nothing written: {config.LIST} is not on the main branch yet. Commit and push the updated factory/ first")
-	plan = _move(before, any(path.startswith(config.MOVED) for path in main))
+	plan = _move(before, main, any(path.startswith(config.MOVED) for path in main))
 	_compare(factory_dir, before, plan, main)
 	return plan, len(stations.read(before.stations, before.program_stations).rows)
 
@@ -187,10 +211,12 @@ def run(factory_dir: Path) -> int:
 	at = context.place(factory_dir)
 	common = at.state_dir.parent
 	checkout = config.checkout_folder(at.repo_root, common)
+	old = (checkout / config.OLD_CONFIG).is_file()
 	if have := config.entries_for(checkout):
 		print(f"This project has its settings on this PC already, nothing changed: {' and '.join(e.as_posix() for e in have)}")
+		if old:
+			print("To print the files for .factory/ again, move that folder away and run this again.")
 		return 0
-	old = (checkout / config.OLD_CONFIG).is_file()
 	plan, count = _old(checkout, common) if old else (_new(at.factory_dir, checkout), 0)
 	folder = _folder(checkout)
 	for path, text in plan.project.items():
@@ -199,6 +225,9 @@ def run(factory_dir: Path) -> int:
 	print(f"Your settings for this project: {folder.as_posix()} (config.sh, stations.tsv)")
 	if old:
 		print(f"Every value and all {count} stations are the same as before.")
+	if plan.stopped:
+		print("These lines of factory/config.sh stopped counting when .factory/ was merged. Add the ones you want to config.sh in that folder:")
+		print("\n".join(plan.stopped))
 	if plan.unused:
 		print(f"Left out, because no command uses them: {', '.join(plan.unused)}")
 	if plan.project:

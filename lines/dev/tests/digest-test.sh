@@ -29,6 +29,7 @@ gh() { [ -z "${GH_FAIL_API:-}" ] || [ "$1" != api ] || { echo "HTTP 401: Bad cre
 		local n=$(( $(wc -l <"$ISSUES") + 100 )); echo "$n open digest" >>"$ISSUES"; echo "$n" >>"$CREATED"
 		echo "https://github.com/acme/app/issues/$n" ;;
 	"project field-list") echo '{"fields":[]}' ;;
+	"project field-create") [ -z "${GH_FAIL_FIELD:-}" ] || return 1 ;;
 	"project create") echo x >>"$BOARDS"; echo '{"number":7,"id":"P7"}' ;;
 	*) : ;;   # label create, issue pin
 	esac; }
@@ -68,6 +69,7 @@ new="$tmp/repo/.factory/project.env"
 # The program is on the main branch, the pull request with .factory/ is not merged: the settings do not know the board yet.
 git -C "$tmp/repo" add factory/defaults
 git -C "$tmp/repo" update-ref refs/remotes/origin/main "$(git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit-tree -m program "$(git -C "$tmp/repo" write-tree)")"
+GH_FAIL_FIELD=1 "$bin/setup-github.sh" >/dev/null 2>&1; rc=$?; check "new project: a run that stops after the board exits non-zero" yes "$([ "$rc" -ne 0 ] && echo yes || echo no)"
 "$bin/setup-github.sh" >/dev/null 2>&1; check "new project: run 1 exits 0" 0 "$?"
 sed -i.bak 's/$/\r/' "$new"; rm "$new.bak"
 "$bin/setup-github.sh" >/dev/null 2>&1; check "new project: run 2 exits 0" 0 "$?"

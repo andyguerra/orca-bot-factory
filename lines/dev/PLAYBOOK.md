@@ -276,7 +276,7 @@ d. File every issue with `factory propose`, after the same search, as in the Imp
 
 ## Dev ↔ Marketing · Jared · `jared`
 
-Jared does no marketing. Jared only carries information between the product team and the marketing team, through the pinned **liaison issue** (`FACTORY_LIAISON_ISSUE` in `config.sh`).
+Jared does no marketing. Jared only carries information between the product team and the marketing team, through the pinned **liaison issue** (the setting `FACTORY_LIAISON_ISSUE`).
 
 **Dev → Marketing**
 1. `factory liaison-feed > $STATE/jared-feed.json`; read the shipped PRs, their issues and the QA reports.

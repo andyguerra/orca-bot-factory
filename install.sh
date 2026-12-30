@@ -27,7 +27,7 @@ git -C "$dest" rev-parse --git-dir >/dev/null 2>&1 || { echo "install.sh: $dest 
 f="$dest/factory"
 
 old=0; [ ! -f "$f/config.sh" ] || old=1
-new=0; [ -e "$f" ] || new=1
+new=0; [ -e "$f/.factory-version" ] || new=1
 
 # 0. An install from before the Python port names bash scripts that this version no longer ships. Its stations.tsv, which is
 # never replaced, would still call them, so stop before changing anything.
@@ -104,8 +104,9 @@ if [ "$old" = 1 ]; then
 	echo "To move them to .factory/ and to this PC: docs/INSTALL.md, \"Move an existing project\"."
 	exit 0
 fi
-"$f/bin/factory" settings init || { echo "install.sh: the program is installed, but this project is not set up on this PC yet (see above)" >&2; exit 1; }
-[ "$new" = 1 ] || exit 0
+said="$("$f/bin/factory" settings init)" || { echo "install.sh: the program is installed, but this project is not set up on this PC yet (see above)" >&2; exit 1; }
+echo "$said"
+case "$said" in *"already, nothing changed"*) exit 0 ;; esac
 cat <<EOF
 Next:
   1. Your settings on this PC, in the folder above: config.sh (FACTORY_TZ, FACTORY_CHAT_LANGUAGE...) and stations.tsv (bots, models, schedule).

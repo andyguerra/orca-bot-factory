@@ -429,9 +429,9 @@ def combine(factory_dir: Path, checkout: Path, entry: Path | None, addresses: di
 	where = {name: v.text for name, v in addresses.items()}
 	below = {name: s.default for name, s in catalog.named.items()} | where
 	layers = project_layers(files, on, catalog, below)
-	if commit and not files:  # an install nobody has committed yet: the owner is still setting it up in the main checkout
-		moved = (checkout / MOVED).is_dir()
-		layers = [read_layer("main checkout", checkout / (MOVED if moved else "factory") / name, catalog, below, moved) for name in PROJECT_FILES]
+	old = (checkout / OLD_CONFIG).is_file()
+	if commit and not files.keys() - {LIST} and (old or not files):  # an install nobody has committed yet: the owner is still setting it up in the main checkout
+		layers = [read_layer("main checkout", checkout / ("factory" if old else MOVED) / name, catalog, below, not old) for name in PROJECT_FILES]
 	below.update(where)  # the old files name addresses too
 	if entry:
 		layers.append(read_layer("pc", entry / "config.sh", catalog, below))

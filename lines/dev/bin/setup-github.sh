@@ -50,11 +50,18 @@ env="$REPO_ROOT/.factory/project.env"
 if [ -z "${FACTORY_PROJECT_ID:-}" ]; then
 	p="$(gh project create --owner "$FACTORY_OWNER" --title "$FACTORY_PROJECT_TITLE" --format json)"
 	FACTORY_PROJECT_NUMBER="$(echo "$p" | jq -r .number)"; FACTORY_PROJECT_ID="$(echo "$p" | jq -r .id)"
+	# At once: when anything below fails, the next run goes on with this board.
+	mkdir -p "$(dirname "$env")"
+	printf 'FACTORY_PROJECT_NUMBER=%s\nFACTORY_PROJECT_ID=%s\n' "$FACTORY_PROJECT_NUMBER" "$FACTORY_PROJECT_ID" >>"$env"
 	gh project link "$FACTORY_PROJECT_NUMBER" --owner "$FACTORY_OWNER" --repo "${FACTORY_REPO#*/}" >/dev/null || true
+fi
+list_fields() { gh project field-list "$FACTORY_PROJECT_NUMBER" --owner "$FACTORY_OWNER" --format json; }
+fields="$(list_fields)"
+if [ -z "$(echo "$fields" | jq -r '.fields[]|select(.name=="Stage")|.id')" ]; then
 	gh project field-create "$FACTORY_PROJECT_NUMBER" --owner "$FACTORY_OWNER" --name Stage --data-type SINGLE_SELECT \
 		--single-select-options "Ideas,Design,Architecture,Ready,Building,Review,QA,Shipping,Needs you,Done" >/dev/null
+	fields="$(list_fields)"
 fi
-fields="$(gh project field-list "$FACTORY_PROJECT_NUMBER" --owner "$FACTORY_OWNER" --format json)"
 fid="$(echo "$fields" | jq -r '.fields[]|select(.name=="Stage")|.id')"
 opt() { echo "$fields" | jq -r --arg n "$1" '.fields[]|select(.name=="Stage")|.options[]|select(.name==$n)|.id'; }
 FACTORY_DIGEST_ISSUE="$(digest_issue)"

@@ -110,7 +110,7 @@ on counting, and an update leaves them alone, until you move them:
 1. Update the program: `install.sh --force <your repo>` (note your edits to the playbook first). Commit and push `factory/`.
 2. In the main checkout, on the base branch and up to date, run `factory/bin/factory settings init`. It writes your folder on this PC and prints
    the files for `.factory/`. First it compares: unless every value and every station stays the same, it names what differs and
-   writes nothing. A role note equal to the program's is left out.
+   writes nothing. A role note equal to the program's is left out. To print the files again, move your folder away and run it again.
 3. In one pull request, add the printed files and delete `factory/config.sh`, `factory/stations.tsv`, `factory/project.env` and
    `factory/roles/`. From a role note, keep only what is your project's own: the program's note is now printed before it. A note you
    never edited is also printed when the program's has changed since: leave that one out.
