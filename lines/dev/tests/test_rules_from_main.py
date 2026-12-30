@@ -85,7 +85,7 @@ class VerdictTest(RulesCase):
 
 	def test_every_file_that_can_change_the_protected_list_is_on_it_in_a_new_install(self):
 		paths = self.rig.ctx.cfg.get("FACTORY_PROTECTED_PATHS").split()
-		for file in (*(f"factory/{name}" for name in config.PROJECT_FILES), *(config.MOVED + name for name in config.PROJECT_FILES)):
+		for file in (config.LIST, *(f"factory/{name}" for name in config.PROJECT_FILES), *(config.MOVED + name for name in config.PROJECT_FILES)):
 			with self.subTest(file):
 				self.assertTrue(any(protected._covers(p, file) for p in paths))
 
