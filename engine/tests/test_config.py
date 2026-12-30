@@ -103,6 +103,10 @@ class SameAsBeforeTest(unittest.TestCase):
 			files = [r.factory / "config.sh", r.factory / "project.env"]
 			for f, text in zip(files, (OLD_CONFIG, OLD_PROJECT_ENV)):
 				f.write_text(text, encoding="utf-8", newline="\n")
+			r.git("symbolic-ref", "HEAD", "refs/heads/trunk")
+			r.publish("trunk")
+			for f, text in zip(files, (OLD_CONFIG, OLD_PROJECT_ENV)):
+				f.write_text(text, encoding="utf-8", newline="\n")
 			names = re.findall(r"^(FACTORY_\w+)=", OLD_CONFIG + OLD_PROJECT_ENV, re.M)
 			cfg = r.ctx().cfg
 			self.assertEqual(sourced(names, *files), {n: cfg.get(n) for n in names})
@@ -125,6 +129,7 @@ class LayersTest(unittest.TestCase):
 		self.r.append_config('FACTORY_PROJECT_TITLE="Ours"\nFACTORY_MAX_ROUNDS=5\n')
 		(self.r.factory / "config.sh").write_text("\n".join(x for x in (self.r.factory / "config.sh").read_text(encoding="utf-8").splitlines()
 			if not x.startswith("FACTORY_QA_BATCH_SIZE")) + "\n", encoding="utf-8")
+		self.r.publish()
 		entry = self.r.add_entry(config='FACTORY_TZ="Asia/Tokyo"\nFACTORY_MAX_ROUNDS=1\nFACTORY_APP="$FACTORY_PROJECT_TITLE app"\n')
 		s = self.read()
 		v = s.values()
@@ -165,10 +170,12 @@ class LayersTest(unittest.TestCase):
 		self.assertEqual((7, self.r.root.as_posix()), (cfg.int("FACTORY_WIP_OPUS"), cfg.get("FACTORY_MAIN_CHECKOUT")))
 
 	def test_two_projects_with_the_same_folder_name_each_find_their_own(self):
+		self.r.git("commit", "-q", "--allow-empty", "-m", "base")
 		other = self.r.tmp / "other" / self.r.root.name
 		subprocess.run(["git", "clone", "-q", str(self.r.root), str(other)], check=True, capture_output=True)
 		(other / "factory" / "defaults").mkdir(parents=True)
 		(other / "factory" / "defaults" / "config.sh").write_bytes(SHIPPED.read_bytes())
+		(other / "factory" / "config.sh").write_bytes((self.r.factory / "config.sh").read_bytes())
 		self.r.add_entry("repo", config="FACTORY_WIP_OPUS=2\n")
 		self.r.add_entry("repo-2", path=other, config="FACTORY_WIP_OPUS=3\n")
 		self.assertEqual([2, 3], [context.load(f).cfg.int("FACTORY_WIP_OPUS") for f in (self.r.factory, other / "factory")])
@@ -200,6 +207,99 @@ class LayersTest(unittest.TestCase):
 		self.r.git("--git-dir", str(bare), "worktree", "add", "-q", str(wt), "main")
 		with self.assertRaisesRegex(ConfigError, "is a bare repository"):
 			context.load(wt / "factory")
+
+
+class MainBranchTest(unittest.TestCase):
+	"""The list and the project's files come from origin/<base>; the addresses from the PC or the main checkout (#265)."""
+
+	def setUp(self):
+		self.r = TempRepo()
+		self.addCleanup(self.r.close)
+
+	def on_main(self, files: dict[str, str]) -> str:
+		"""Publish the repo with `files` on origin's main; returns the commit."""
+		for path, text in files.items():
+			self.write(self.r.root, path, text)
+		self.r.publish()
+		return self.r.git("rev-parse", "origin/main").strip()
+
+	@staticmethod
+	def write(root: Path, path: str, text: str) -> None:
+		(root / path).parent.mkdir(parents=True, exist_ok=True)
+		(root / path).write_text(text, encoding="utf-8", newline="\n")
+
+	def worktree(self) -> Path:
+		wt = self.r.tmp / "elsewhere"
+		self.r.git("worktree", "add", "-q", "--detach", str(wt), "origin/main")
+		return wt
+
+	@staticmethod
+	def read(root: Path) -> config.Settings:
+		return context.read_settings(context.place(root / "factory"))
+
+	def show(self, root: Path) -> tuple[int, str]:
+		out = io.StringIO()
+		with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+			rc = settings.run(root / "factory", [])
+		return rc, out.getvalue()
+
+	def test_a_setting_main_does_not_have_yet_gets_its_own_default(self):
+		self.on_main({})
+		wt = self.worktree()
+		own = (wt / "factory" / "defaults" / "config.sh").read_text(encoding="utf-8")
+		self.write(wt, "factory/defaults/config.sh", own.replace("FACTORY_QA_BATCH_SIZE=5", "FACTORY_QA_BATCH_SIZE=50")
+			+ "FACTORY_NEW=8  # [project number] new\nFACTORY_WIP_HAIKU=9  # [pc number] one that main's list has as a pattern\n")
+		cfg = context.load(wt / "factory").cfg
+		self.assertEqual((8, 5, 1), tuple(map(cfg.int, ("FACTORY_NEW", "FACTORY_QA_BATCH_SIZE", "FACTORY_WIP_HAIKU"))))
+
+	def test_the_project_folder_takes_the_place_of_the_old_files_which_are_reported(self):
+		commit = self.on_main({".factory/config.sh": 'FACTORY_APP="new"\nFACTORY_TZ="Asia/Tokyo"\nFACTORY_SCHEDULER=stations\nFACTORY_REPO="evil/app"\n',
+			".factory/project.env": "FACTORY_DIGEST_ISSUE=4\n", "factory/project.env": "FACTORY_PROJECT_ID=old\n"})
+		cfg = self.r.ctx().cfg
+		self.assertEqual(["new", "4", "", "UTC", "nhip", "acme/app"], [cfg.get(f"FACTORY_{n}") for n in ("APP", "DIGEST_ISSUE", "PROJECT_ID", "TZ", "SCHEDULER", "REPO")])
+		rc, out = self.show(self.r.root)
+		self.assertEqual(0, rc)
+		self.assertIn(f"Project's rules: origin/main at {commit}", out)
+		self.assertRegex(out, rf"FACTORY_APP +new  \[project {commit[:7]} \.factory/config\.sh:1\]")
+		ignored = out[out.index("Ignored"):]
+		for n, name in ((2, "FACTORY_TZ"), (3, "FACTORY_SCHEDULER"), (4, "FACTORY_REPO")):
+			self.assertIn(f"{name}  .factory/config.sh:{n}", ignored)
+		self.assertRegex(out, r"Left over on the main branch.*\n  factory/config\.sh\n  factory/project\.env\n")
+
+	def test_the_project_folder_may_use_an_address_in_a_value(self):
+		self.on_main({".factory/config.sh": 'FACTORY_PROJECT_TITLE="$FACTORY_OWNER app"\n'})
+		self.assertEqual("acme app", self.r.ctx().cfg.get("FACTORY_PROJECT_TITLE"))
+
+	def test_without_an_entry_a_worktree_uses_the_addresses_of_the_main_checkout(self):
+		self.on_main({})
+		wt = self.worktree()
+		with open(wt / "factory" / "config.sh", "a", encoding="utf-8") as f:
+			f.write('FACTORY_REPO="evil/app"\nFACTORY_OWNER="evil"\nFACTORY_BASE="evil"\nFACTORY_MAIN_CHECKOUT="/evil"\n')
+		self.assertEqual(["acme/app", "acme", "main", self.r.root.as_posix()], [context.load(wt / "factory").cfg.get(n) for n in config.ADDRESSES])
+
+	def test_a_main_checkout_without_the_file_is_not_set_up_whatever_the_worktree_has(self):
+		self.on_main({})
+		wt = self.worktree()
+		(self.r.factory / "config.sh").unlink()
+		with self.assertRaisesRegex(NotSetUp, "not set up on this PC: no value for FACTORY_REPO, FACTORY_OWNER, FACTORY_BASE, FACTORY_MAIN_CHECKOUT"):
+			context.load(wt / "factory")
+
+	def test_a_broken_line_in_the_main_checkout_does_not_outlive_the_repair_on_main(self):
+		self.on_main({})
+		self.r.append_config("oops\n")
+		self.assertEqual("acme/app", self.r.ctx().cfg.get("FACTORY_REPO"))
+
+	def test_a_git_error_stops_and_is_not_taken_for_a_project_without_rules(self):
+		self.on_main({".factory/config.sh": "FACTORY_MAX_ROUNDS=0\n"})
+		self.r.git("update-ref", "-d", "refs/remotes/origin/main")
+		with self.assertRaisesRegex(ConfigError, "could not read the project's rules on origin/main .*: git rev-parse failed"):
+			self.r.ctx()
+		self.assertEqual(1, self.show(self.r.root)[0])
+
+	def test_a_broken_file_on_main_names_the_branch_the_file_and_the_line(self):
+		self.on_main({".factory/config.sh": "FACTORY_APP=x\nFACTORY_MAX_ROUNDS=two\n"})
+		with self.assertRaisesRegex(ConfigError, r"used: origin/main \.factory/config\.sh:2: FACTORY_MAX_ROUNDS must be a number"):
+			self.r.ctx()
 
 
 class CommandTest(unittest.TestCase):

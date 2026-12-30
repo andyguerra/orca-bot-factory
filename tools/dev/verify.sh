@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The factory gate's check for this repo: ShellCheck every tracked shell script outside factory/ (any finding fails,
 # since an unquoted $var is only a note), then the changelog file a factory change must add (#59), then the design checks
-# of the Python code (design_checks.py, which needs the Ruff that setup_ruff.py installs) and their tests, then install every
+# of the Python code (design_checks.py, which needs the Ruff and mypy that setup_ruff.py and setup_mypy.py install) and their tests, then install every
 # line fresh, run all its tests and check that the bots' instructions name only commands and files that exist (test.sh,
 # #282), then check the verification map against stations.tsv (test_verify_map.py) and test the instructions check itself,
 # then the model of who holds a job (model/check.py, #251), then the Bot Factory plugin's tests, so a change to the engine
