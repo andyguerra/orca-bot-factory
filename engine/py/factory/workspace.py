@@ -119,8 +119,8 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 		ctx.log_error(f"factory start: cleanup failed ({why})")
 
 	host.git(main, "fetch", "-q", "origin", check=True)
-	fetched = read_settings(ctx)  # again: `ctx` holds what the main branch said before this fetch
-	values, (notes, _) = settings.shell(fetched), config.role_notes(fetched, station)
+	after_fetch = read_settings(ctx)
+	values, (notes, _) = settings.shell(after_fetch), config.role_notes(after_fetch, station)
 	try:
 		path, why = orca.create_worktree(repo=main.as_posix(), base=f"origin/{base}",
 			name=name, comment=_comment(station))

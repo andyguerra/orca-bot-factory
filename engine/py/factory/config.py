@@ -441,7 +441,7 @@ def read(factory_dir: Path, common: Path, fetch: bool = False, limit: float | No
 class RoleNote:
 	station: str
 	source: str
-	file: Path  # as in Layer: a path on the main branch, or a file on this PC
+	file: Path
 	text: str
 
 
@@ -482,7 +482,7 @@ def check_commit(repo: Path, commit: str, catalog: Catalog) -> list[str]:
 	try:
 		catalog = Catalog.parse(files[LIST], LIST) if LIST in files else catalog
 		for path in files:
-			if path.startswith(MOVED_ROLES):
+			if path.startswith(MOVED_ROLES) and path.endswith(".md"):
 				_note(Path(path), files[path])
 	except ConfigError as e:
 		return [str(e)]

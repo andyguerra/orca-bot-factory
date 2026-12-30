@@ -620,7 +620,7 @@ class LayersInTheBriefTest(unittest.TestCase):
 		(branch / ".factory" / "config.sh").write_text("FACTORY_MAX_ROUNDS=99\n", encoding="utf-8")
 		before = self.r.git("rev-parse", "HEAD").strip()
 		self.push({".factory/roles/qa.md": "stricter\n", ".factory/config.sh": "FACTORY_MAX_ROUNDS=1\n"})
-		self.r.git("update-ref", "refs/remotes/origin/main", before)  # somebody else pushed: only a fetch brings it
+		self.r.git("update-ref", "refs/remotes/origin/main", before)
 		text = self.start(branch / "factory")
 		self.assertIn("\nstricter\n", text)
 		self.assertNotIn("lenient", text)
