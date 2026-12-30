@@ -33,13 +33,10 @@ class FakeOrca:
 		self.disabled: list[str] = []
 		self.worktrees: list[dict] = []   # the arguments of each create_worktree call
 		self.fail_worktree = ""           # when set, create_worktree fails with this message
-		self.children: dict[str, list[str]] = {}  # workspace path (posix) -> ids of its worker workspaces, as `worktree show` lists them
-		self.hung_shows: set[str] = set()         # the selectors whose `worktree show` times out
 		self.removed_worktrees: list[str] = []    # the path of each workspace remove_worktree removed
 		self.fail_rm = ""                         # when set, remove_worktree refuses with this message
 		self.in_use = 0                           # how many remove_worktree calls fail because a process works in the folder
 		self.forgotten: list[Path] = []           # the workspaces Orca still lists after git forgot them
-		self.agent_states: dict[str, list[str]] = {}  # workspace path (posix) -> the states of its agents, as `worktree ps` shows them
 		self.labels: list[dict] = []              # the path and fields of each set_worktree call
 		self.fail_set = ""                        # when set, set_worktree refuses with this message
 		self.references: list[tuple[str, list[str]]] = []  # the path and addresses of each add_references call
@@ -73,32 +70,11 @@ class FakeOrca:
 		self.references.append((path, urls))
 		return self.fail_reference
 
-	@staticmethod
-	def id_of(path: Path) -> str:
-		"""A workspace id the way Orca writes one: <repo id>::<path>."""
-		return f"fake::{path.as_posix()}"
-
-	def worktree(self, selector: str) -> dict | None:
-		"""Orca's record of an existing folder, selected by `path:<path>` or `id:<id_of(path)>`."""
-		self.events.append(("show_worktree", selector))
-		if selector in self.hung_shows:
-			return HungOrca().worktree(selector)
-		kind, _, value = selector.partition(":")
-		path = value.partition("::")[2] if kind == "id" else value
-		if not Path(path).is_dir():
-			return None
-		return {"id": self.id_of(Path(path)), "path": path, "childWorktreeIds": self.children.get(path, [])}
-
 	def list_worktrees(self, repo: str) -> list[dict] | None:
 		"""Every worktree git lists, and the `forgotten` ones."""
 		out = subprocess.run(["git", "-C", repo, "worktree", "list", "--porcelain"], capture_output=True, text=True).stdout
 		paths = [line[len("worktree "):] for line in out.splitlines() if line.startswith("worktree ")]
 		return [{"path": p} for p in [*paths, *(d.as_posix() for d in self.forgotten)]]
-
-	def agents(self, path: str) -> list[dict] | None:
-		"""The agents of an existing folder, from `agent_states`."""
-		self.events.append(("agents", path))
-		return [{"state": s} for s in self.agent_states.get(path, [])] if Path(path).is_dir() else None
 
 	def chat_idle_since(self, bot: str, session: str) -> float | None:
 		self.events.append(("chat", bot, session))
