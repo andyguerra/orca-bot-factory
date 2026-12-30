@@ -1,7 +1,8 @@
 """The design checks of the factory's own Python code (engine/py and lines/*/py), run by verify.sh:
 
 - Ruff, with the rules in pyproject.toml.
-- mypy, for the types (type_checks.py).
+- mypy, for the types (type_checks.py), in strict mode for the modules on the list in pyproject.toml. The list only grows, and
+  a new module has to be on it.
 - Exceptions to a rule, and mypy's ignores, can only shrink: no rule has more of them than main had where the branch left it.
 - The layers stay apart (apart()): the engine, the lines, and one module each for GitHub and Orca.
 
@@ -300,16 +301,38 @@ def check_ruff(repo: Path, base: str, ruff: Path) -> int:
 	return 1 if more else 0
 
 
+def module_names(tree: Path) -> set[str]:
+	return {name for root in roots(tree) for name in modules(root)}
+
+
+def unlisted(repo: Path, strict: set[str], was: Path) -> list[str]:
+	"""What is wrong with the strict list, against the one main had. An entry `line.x` is for the x of every line."""
+	try:
+		had = type_checks.strict_modules(was)
+	except ValueError as e:
+		raise Unreadable(str(e)) from e
+	now, old = module_names(repo), module_names(was)
+	return [f"{name}: taken off the strict list in {SETTINGS}, which only grows: put it back" for name in sorted(had & now - strict)] + [
+		f"{name}: a new module: add it to the list of strict modules in {SETTINGS}" for name in sorted(now - old - strict)] + [
+		f"{name}: on the strict list in {SETTINGS}, but there is no such module" for name in sorted(strict - now)]
+
+
 def check_types(repo: Path, base: str, mypy: Path) -> int:
+	try:
+		strict = type_checks.strict_modules(repo)
+	except ValueError as e:
+		print(e)
+		return 1
 	found = type_checks.errors(mypy, repo) or type_checks.malformed(repo)
 	if not found:
 		now = type_checks.ignores(repo)
 		try:
 			with fork_tree(repo, base) as was:
 				had = type_checks.ignores(was)
-			found = grown(now, {code: len(had.get(code, ())) for code in now})
+				found = unlisted(repo, strict, was)
+			found += grown(now, {code: len(had.get(code, ())) for code in now})
 		except Unreadable as e:
-			found = [f"cannot compare the ignores with {base}: {e}"]
+			found = [f"cannot compare the ignores and the strict list with {base}: {e}"]
 	print("\n".join(found), end="\n" if found else "")
 	return 1 if found else 0
 
