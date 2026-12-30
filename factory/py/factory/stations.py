@@ -8,6 +8,7 @@ precheck prints that word gets that effort; any other run, and setup-bots, get t
 from __future__ import annotations
 
 import datetime
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -15,6 +16,9 @@ from typing import Callable
 from . import host
 
 LAUNCHER = "factory.cmd" if host.WINDOWS else "factory"  # what a run types: Codex on Windows runs PowerShell, which cannot run `factory`
+
+
+SCRIPT = "script"  # the chain `script:-`: no model; the task column is the `factory` command that does the whole job (#163)
 
 
 @dataclass(frozen=True)
@@ -42,6 +46,10 @@ class Station:
 		"""The run's effort: the pair whose word the precheck printed as a whole line, else the first value."""
 		lines = report.splitlines()
 		return next((e for w, e in self.effort_when if w in lines), self.effort)
+
+	@property
+	def script(self) -> bool:
+		return self.chain[0].label == SCRIPT
 
 
 def _dash(s: str) -> str:
@@ -77,6 +85,8 @@ def _station(line: str) -> Station:
 	chain = tuple(Link(*p.split(":", 1)) if ":" in p else Link(p, p) for p in f[3].split(",") if p)
 	if not chain:
 		raise ValueError(f"station {f[0]} has an empty model chain")
+	if any(c.label == SCRIPT for c in chain) and chain != (Link(SCRIPT, "-"),):
+		raise ValueError(f"station {f[0]} chain {f[3]!r}: a script station's chain is exactly script:-")
 	try:
 		grace = int(f[6])
 	except ValueError:
@@ -96,7 +106,7 @@ def load(path: Path) -> list[Station]:
 	return out
 
 
-def check(path: Path, known_precheck: Callable[[tuple[str, ...]], bool]) -> list[str]:
+def check(path: Path, known_precheck: Callable[[tuple[str, ...]], bool], known_command: Callable[[str], bool]) -> list[str]:
 	"""Every problem of the table, one `line N: problem` each; [] when the scheduler and setup-bots can use it."""
 	out: list[str] = []
 	keys: set[str] = set()
@@ -113,6 +123,8 @@ def check(path: Path, known_precheck: Callable[[tuple[str, ...]], bool]) -> list
 			out.append(f"line {n}: station {st.key} schedule {st.cron!r} is not a 5-field cron expression")
 		if st.precheck and not known_precheck(st.precheck):
 			out.append(f"line {n}: station {st.key} precheck {' '.join(st.precheck)!r} is neither a script in factory/bin nor a factory command")
+		if st.script and not known_command(st.task.partition(" ")[0]):
+			out.append(f"line {n}: station {st.key} task {st.task!r} is not a factory command, which a script station runs")
 	return out
 
 
@@ -190,3 +202,14 @@ def run_prompt(project: str, main: str, repo: str, section: str, task: str = "",
 	start = f"{main}/factory/bin/{LAUNCHER} start {section}" + (f" {lease}" if lease else "")
 	return (f"{p} Start with this one command; its first line WORKTREE=<path> is this run's worktree, "
 		f"then it prints everything this station must read: {start}")
+
+
+def run_name(station: str, now: datetime.datetime) -> str:
+	"""The folder name of a run's workspace."""
+	return f"bot-{station}-{now:%Y%m%dT%H%M%S}"
+
+
+def station_of(name: str) -> str:
+	"""The station whose run made the workspace folder `name` (the inverse of run_name), or "" for any other folder."""
+	m = re.match(r"bot-(.+)-\d{8}T\d{6}$", name)
+	return m[1] if m else ""

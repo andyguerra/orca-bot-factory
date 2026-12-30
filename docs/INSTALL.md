@@ -39,7 +39,7 @@ orca plugin install andyguerra/orca-bot-factory      # then again with --approve
 ```
 
 ```sh
-git clone https://github.com/ngoclinh93qt/orca-bot-factory ~/orca-bot-factory
+git clone https://github.com/andyguerra/orca-bot-factory ~/orca-bot-factory
 ~/orca-bot-factory/install.sh --line dev /path/to/your-repo
 cd /path/to/your-repo
 ```
@@ -47,7 +47,8 @@ cd /path/to/your-repo
 This creates `factory/`: the engine and dev line scripts in `factory/bin`, the Python program behind `factory <command>`
 in `factory/py` (the engine's and the line's commands), their tests in `factory/tests`, and the
 line's playbook, stations, role notes and a new `config.sh`. To update later, run the same command: scripts and
-tests are replaced, your edited files are kept.
+tests are replaced, your edited files are kept. `factory/defaults` holds the program's own settings: an update always
+replaces it, so never edit it.
 
 ## 2. Point it at your repository
 
@@ -64,13 +65,25 @@ repository. Check them, and edit the rest of `factory/config.sh`:
 | `FACTORY_APP` | the app window QA records (an app name, or `pid:N`); empty for none |
 | `FACTORY_RUN_APP` | the command that starts your app for QA and review, run at the worktree's top folder with `FACTORY_QA_DIR` and `TMPDIR` set |
 | `FACTORY_RELEASE` | the command that builds and installs `origin/<base>` after `verify.sh` passes; empty for no releases |
-| `FACTORY_MAX_ROUNDS` | how many times a PR may be sent back before it needs you (default 2) |
+| `FACTORY_MAX_ROUNDS` | how many times a PR may go back to its builder; the next return stops it and hands it to the Navigator (default 1) |
+| `FACTORY_NAVIGATOR_BOT` | the Orca bot that is told about such a PR and checks the other bots' proposals (default `Monica`); you are asked only when it can't be told |
 | `FACTORY_REVIEW_QUEUE_MAX` | off by default (`0`); a number switches it on: builders take no new issue while that many PRs wait for review, but still take PRs sent back to them. An install whose `config.sh` already says `4` keeps that limit until its owner sets `0` |
 | `FACTORY_LIAISON_ISSUE` | the issue Jared uses to talk with a marketing team; ignore it if you have none |
 | `FACTORY_TZ` | the time zone of the schedule in `stations.tsv` (default `UTC`) |
 | `FACTORY_CHAT_LANGUAGE` | the language of the bots' chat summaries; everything in the repo stays English |
 | `FACTORY_SHARED_TARGET` | a build folder every worktree shares (`target` for Rust); empty for none |
 | `FACTORY_LEASE_TTL` | minutes before a stuck station run is freed, per station glob |
+
+`factory/bin/factory settings` shows every setting, its value and the file it comes from. Values that are yours and not the
+project's (your time zone, how many runs at once) can live outside the repository: make the folder
+`~/.orca-bot-factory/projects/<any name>/` with a file `path` that holds this checkout's folder, and a `config.sh` with only
+the lines you want to change. It wins over `factory/config.sh`. Environment variables set nothing.
+
+The same folder may hold your own `stations.tsv`. It then replaces `factory/stations.tsv` as a whole: only the stations it
+lists run. In the columns name, grace, precheck, section and task you can write `=`, which takes the program's value
+(`factory/defaults/stations.tsv`), also after an update. Bot, models, effort and hours are always written out, so an update
+never changes them. If an update drops a station your table takes a `=` value for, that station stops and you get one alarm.
+Check a table with `factory/bin/factory stations check <file>`: a broken one stops every station.
 
 ## 3. Set up GitHub
 
@@ -120,7 +133,7 @@ so you create them once.
 
 ## 5. Choose the models
 
-Every scheduled job is one row of `factory/stations.tsv`: which bot runs it, on which schedule, with
+Every scheduled job is one row of `factory/stations.tsv` (or of your own table on this PC, section 2): which bot runs it, on which schedule, with
 which models, and which script decides whether there is work at all. The `chain` column lists models
 in order of preference: `fable:claude-fable-5-2,codex:gpt-6.2-astra,opus:opus` means Fable, then GPT
 through Codex when Fable is out of limit, then Opus. **Without Codex, remove the `codex:` entries.**
@@ -132,7 +145,10 @@ A chain may be a single model. The chain `script:-` means no model at all: the `
 These parts are specific to each project. Fill them in for your repo:
 
 - **`tools/dev/verify.sh`**: `factory/bin/factory gate` runs this script on every PR, instead of CI. Create
-  it in your repo so that it builds, tests and exits non-zero on failure.
+  it in your repo so that it builds, tests and exits non-zero on failure, and merge it to the base branch first: the
+  gate always runs the base branch's copy, on the PR's files, and fails without one. The script must find the repo
+  from `$0` or the folder it starts in (the repo's root); the gate refuses one that names `BASH_SOURCE`. Every file the
+  script starts, `$0` itself included, is the PR's.
 - **`FACTORY_RUN_APP`** and **`FACTORY_RELEASE`** in `factory/config.sh`: the commands that start your app for QA
   and install a release. Leave `FACTORY_RELEASE` empty, or remove the `release` row from `stations.tsv`, if you do
   not install releases on the factory's machine.
@@ -176,8 +192,9 @@ labels them, and routes UI work through design and bigger changes through archit
 idea → [design] → [arch] → ready → building → review → qa → approved → merged
 ```
 
-You only step in when an issue or PR gets `factory:needs-human`. Every evening the digest issue sums up
-the day.
+You only step in when an issue or PR gets `factory:needs-human`, except a PR sent back past the round
+limit (`FACTORY_MAX_ROUNDS`) and an approved PR whose merge stays blocked: the Navigator takes those.
+Every evening the digest issue sums up the day.
 
 ## 9. Watch it and see what it costs
 

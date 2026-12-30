@@ -1,6 +1,6 @@
 """Nhịp (#118), the scheduler: the only precheck of the automation "<project> · Nhịp" (every 5 minutes), replacing one automation per station.
 
-For each station in factory/stations.tsv: a new cron slot -> the station's precheck -> a machine slot (~/.orca/bin/slot.sh)
+For each station of the station table (stations.py): a new cron slot -> the station's precheck -> a machine slot (~/.orca/bin/slot.sh)
 -> a one-off run for the station's bot on the right model of its fallback chain (`orca automations create --once`) -> lease.
 A script station (chain `script:-`) has no model: after its precheck its `factory` command starts in the background (script_station.py).
 Exit 1: normal, Nhịp spends no model run. Exit 0: alarm (the Nhịp run reads nhip/error.log and tells the owner),
@@ -8,15 +8,14 @@ at most once an hour. The automation wraps it (setup_bots.precheck_command), so 
 other than 1) also becomes an alarm. Any exception during a tick is written to error.log and becomes an alarm too.
   factory tick --seed   writes .slot = the latest slot for each station that has none (setup-bots calls it when switching
                         to Nhịp, so a job the old schedule just ran is not dispatched again).
-State in <state>/nhip/ (not committed): <key>.slot, <key>.lease, <key>.wait, last, begin, alarm-last, error.log, error.log.lock,
-paused, tick.lock, and a script station's <key>.log and <key>.run.lock. Tests: engine/tests/test_tick.py runs a Tick in-process with the clock, the table, Orca, the prechecks, the machine
+State in <state>/nhip/ (not committed): <key>.slot, <key>.lease, <key>.wait, chats.jsonl (lease.py), last, begin, awake (awake.py), alarm-last, error.log, error.log.lock,
+paused, settings-told, stations-told, tick.lock, and a script station's <key>.log and <key>.run.lock. Tests: engine/tests/test_tick.py runs a Tick in-process with the clock, the table, Orca, the prechecks, the machine
 slot and the limit checks replaced by fakes. In a real run the environment can replace some too: TICK_NOW=<epoch>,
 FACTORY_STATIONS=<table>, ORCA=<orca command>, SLOT=<slot.sh>, TICK_BUDGET=<seconds>.
 """
 from __future__ import annotations
 
 import contextlib
-import fnmatch
 import io
 import os
 import time
@@ -26,8 +25,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Mapping
 
-from . import host, lease, limits, owed, runlog, script_station, stations
-from .context import Context
+from . import awake, host, lease, limits, owed, runlog, script_station, stations
+from .context import Context, Place
 from .orca import Orca, last_run_at
 
 _NO_WAIT = 9999999999  # sorts after any real wait: a station that never waited goes after the ones that did
@@ -55,35 +54,56 @@ class Deps:
 	wall: Callable[[], float] = time.time      # the real clock: error.log lines and the `--by` time of a one-off run
 
 
-def run_precheck(bin_dir: Path, words: list[str]) -> str | None:
+def run_precheck(bin_dir: Path, words: list[str], factory: Callable[[list[str]], int]) -> str | None:
 	"""A station's precheck: exit 0 means there is work, and what it prints may pick the run's effort (Station.effort_for);
 	None when there is none. `factory <command>` runs in this process, with no spawn and one GitHub token for every station;
 	any other first word is a script in factory/bin, run with Git's bash."""
 	if words[0] == "factory":
-		from . import cli
 		out = io.StringIO()
 		with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-			return out.getvalue() if cli.main(words[1:]) == 0 else None
+			return out.getvalue() if factory(words[1:]) == 0 else None
 	r = host.run_bash(bin_dir / words[0], *words[1:])
 	return r.stdout if r.returncode == 0 else None
 
 
-def real_deps(ctx: Context, env: Mapping[str, str] | None = None) -> Deps:
+def real_deps(ctx: Context, factory: Callable[[list[str]], int], env: Mapping[str, str] | None = None) -> Deps:
 	env = os.environ if env is None else env
 	bin_dir = ctx.factory_dir / "bin"
-	probe = ctx.cfg.int("FACTORY_CODEX_PROBE_MIN", 60)
+	probe = ctx.cfg.int("FACTORY_CODEX_PROBE_MIN")
 	slot = Path(env.get("SLOT") or Path.home() / ".orca" / "bin" / "slot.sh")
 	return Deps(
 		orca=Orca(env.get("ORCA") or None),
 		now=int(env["TICK_NOW"]) if env.get("TICK_NOW") else int(time.time()),
-		table=Path(env.get("FACTORY_STATIONS") or ctx.factory_dir / "stations.tsv"),
-		precheck=lambda words: run_precheck(bin_dir, words),
+		table=Path(env.get("FACTORY_STATIONS") or ctx.table_file),
+		precheck=lambda words: run_precheck(bin_dir, words, factory),
 		machine_slot=lambda: not slot.is_file() or host.run_bash(slot).returncode == 0,
 		fable_limited=lambda: limits.fable_limited(probe)[0],
 		codex_limited=lambda: limits.codex_limited(probe)[0],
 		start_script=lambda tok, minutes, words: script_station.start(ctx, tok, minutes, words),
 		budget=float(env.get("TICK_BUDGET") or 90),
 	)
+
+
+def settings_broken(at: Place, reason: str) -> int:
+	"""A tick that cannot use the settings starts nothing. The reason goes to error.log and raises the alarm (0) once, until the
+	settings can be read again: each line there also wakes the Medic."""
+	N = at.state_dir / "nhip"
+	N.mkdir(parents=True, exist_ok=True)
+	reason = " ".join(reason.split())
+	with host.lock(N / "tick.lock", 0) as held:
+		if not held:
+			return 1
+		awake.beat(at.state_dir, int(os.environ.get("TICK_NOW") or time.time()), at.log_error)  # the computer is on (#228)
+		told = N / "settings-told"
+		if told.is_file() and reason in told.read_text(encoding="utf-8").splitlines():
+			return 1
+		host.append_line(N / "error.log", f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} alarm: {reason}\n")
+		host.append_line(told, reason + "\n")
+		return 0
+
+
+def settings_read(at: Place) -> None:
+	(at.state_dir / "nhip" / "settings-told").unlink(missing_ok=True)
 
 
 def _read_int(p: Path, default: int) -> int:
@@ -100,13 +120,15 @@ class Tick:
 		self.now = deps.now
 		self.start = deps.monotonic()
 		cfg = ctx.cfg
-		self.tzname = cfg.get("FACTORY_TZ") or "UTC"
+		self.tzname = cfg.get("FACTORY_TZ")
 		self.repo = cfg.get("FACTORY_REPO")
 		self.M = stations.native_main(cfg.get("FACTORY_MAIN_CHECKOUT"))
 		self.P = stations.project_name(self.M)
 		self.alarmed = False
+		self.back = 0
 		self._tz = None
 		self.table: dict[str, stations.Station] = {}  # every station of the table by key, set by slots()
+		self.dropped: list[stations.Dropped] = []
 
 	# --- the files of the state folder ---
 	def put(self, name: str, value: object) -> None:
@@ -135,7 +157,7 @@ class Tick:
 			try:
 				from zoneinfo import ZoneInfo
 				self._tz = ZoneInfo(self.tzname)
-			except Exception as e:
+			except (ImportError, KeyError, ValueError, OSError) as e:
 				raise TickError(f"time zone {self.tzname} cannot be loaded ({type(e).__name__}: {e}); "
 					"on Windows run: py -3 -m pip install tzdata") from None
 		return self._tz
@@ -145,17 +167,16 @@ class Tick:
 		return datetime.fromtimestamp(epoch, self.tz()).strftime("%d/%m %H:%M")
 
 	def slots(self) -> list[tuple[stations.Station, int]]:
-		table = stations.load(self.d.table)
-		self.table = {st.key: st for st in table}
-		return stations.slots(table, self.now, self.tz())
+		table = stations.load(self.d.table, self.ctx.program_table)
+		self.table = {st.key: st for st in table.stations}
+		self.dropped = table.dropped
+		return stations.slots(table.stations, self.now, self.tz())
 
-	def ttl_minutes(self, section: str) -> int:
-		"""The first matching "<glob>=<minutes>" of FACTORY_LEASE_TTL (config.sh), else 60."""
-		for p in self.ctx.cfg.get("FACTORY_LEASE_TTL").split():
-			pat, _, minutes = p.partition("=")
-			if fnmatch.fnmatchcase(section, pat):
-				return int(minutes)
-		return 60
+	def lease_minutes(self, key: str) -> int:
+		"""A dropped station's section may be unknown: its run, started before the update, keeps the longest limit."""
+		if any(d.key == key for d in self.dropped):
+			return max([60, *(int(p.partition("=")[2]) for p in self.ctx.cfg.get("FACTORY_LEASE_TTL").split())])
+		return lease.ttl_minutes(self.ctx.cfg, self.table[key].section if key in self.table else "")
 
 	# --- entry points ---
 	def run(self, seed: bool = False) -> int:
@@ -165,10 +186,13 @@ class Tick:
 			if not held:
 				return 1
 			try:
-				return self._seed() if seed else self._tick()
+				if seed:
+					return self._seed()
+				self.back = awake.beat(self.ctx.state_dir, self.now, self.err)
+				return self._tick()
 			except TickError as e:
 				self.alarm(str(e))
-			except Exception as e:
+			except Exception as e:  # noqa: BLE001 logged, and the tick becomes an alarm
 				where = traceback.extract_tb(e.__traceback__)[-1]
 				self.err(f"error: {type(e).__name__}: {e} at {Path(where.filename).name}:{where.lineno}")
 				self.alarm("factory tick failed midway")
@@ -219,8 +243,8 @@ class Tick:
 		# Model limits: read once per tick, only when a station is due or a lease exists (the rules of `factory lane`).
 		lim = {"fable": False, "codex": False}
 		if due or any(N.glob("*.lease")):
-			lim["fable"] = self._limited(self.d.fable_limited)
-			lim["codex"] = self._limited(self.d.codex_limited)
+			lim["fable"] = self._limited("fable", self.d.fable_limited)
+			lim["codex"] = self._limited("codex", self.d.codex_limited)
 		self._release_leases(lim)
 
 		noslot = False
@@ -240,13 +264,30 @@ class Tick:
 			try:
 				if self._dispatch(st, s, lim) == "no-slot":
 					noslot = True
-			except Exception as e:
+			except Exception as e:  # noqa: BLE001 logged, and the other stations still run
 				where = traceback.extract_tb(e.__traceback__)[-1]
 				self.err(f"station {st.key}: error {type(e).__name__}: {e} at {Path(where.filename).name}:{where.lineno}")
 				self.alarm(f"station {st.key} failed (code 2)")
+		self._alarm_dropped()
 		self._alarm_owed_flags()
 		self.put("last", self.now)
 		return self.verdict()
+
+	def _alarm_dropped(self) -> None:
+		"""Report each station that does not start once, until its row or the program's table changes: every line in error.log
+		also wakes the Medic."""
+		told = self.N / "stations-told"
+		before = told.read_text(encoding="utf-8").splitlines() if told.is_file() else []
+		now = [d.why for d in self.dropped]
+		new = [why for why in now if why not in before]
+		if new and not (self.alarmed or self._may_alarm()):
+			return
+		for why in new:
+			self.alarm(why)
+		if now:
+			host.write_atomic(told, "".join(f"{why}\n" for why in now))
+		else:
+			told.unlink(missing_ok=True)
 
 	def _alarm_owed_flags(self) -> None:
 		"""A Needs you flag the Medic has not raised in time: the alarm run, a chat of Laurie's, does it (owed.py)."""
@@ -266,15 +307,15 @@ class Tick:
 		if not w.is_file():
 			self.put(w.name, self.now)
 
-	@staticmethod
-	def _limited(check: Callable[[], bool]) -> bool:
+	def _limited(self, model: str, check: Callable[[], bool]) -> bool:
 		try:
 			return bool(check())
-		except Exception:  # a check that fails to run counts as usable, as a failing script did
+		except Exception as e:  # noqa: BLE001 a check that fails to run counts as usable, as a failing script did
+			self.ctx.log_error(f"factory tick: could not check the limit of {model}, taken as usable: {type(e).__name__}: {e}")
 			return False
 
 	# --- leases ---
-	def _release_leases(self, lim: dict[str, bool]) -> None:
+	def _release_leases(self, lim: dict[str, bool]) -> None:  # noqa: C901 older than the limit (#177)
 		"""Release a lease: (b) past the station's TTL, (c') after 5 minutes, the run fired but Orca skipped it
 		(skipped_*/dispatch_failed, e.g. bot paused): release with `lease-skipped`. (c) the run has not started after 15
 		minutes: not fired (still listed, lastRunAt empty: remove it) or no longer listed; fired but not marked started is
@@ -285,7 +326,11 @@ class Tick:
 		and then removes it (removeFinishedWait in src/main/automations/automation-due-runs.ts), while a run waiting on a
 		background command ends its turn and wakes again. No session in the lease, or no clear answer: kept until the TTL.
 		(a) is `factory lease done`. A script station's run releases its own lease, also at its time limit; here only when it
-		died before that: logged as `failed`."""
+		died before that: logged as `failed`.
+		Every limit on a model's run counts from the later of its own start and `back`, when the computer was last back
+		(awake.py, #228): a run cannot start, work or end while it is off. Orca resumes the chats it cut when it launches
+		(src/main/runtime/agent-session/lifecycle/structured-agent-session-launch-continuation.ts in github.com/stablyai/orca);
+		whether that is before or after the first tick is not confirmed, and the rule holds in either order."""
 		listing = _UNREAD  # id -> lastRunAt from automations list, read once; None means the read failed (no release under rule c)
 		for f in sorted(self.N.glob("*.lease")):
 			key = f.name[:-len(".lease")]
@@ -301,11 +346,12 @@ class Tick:
 					self.log(key, "failed", "the run stopped before it finished (killed, or the computer restarted)")
 				continue
 			st = self.table.get(key)
-			ttl = self.ttl_minutes(st.section if st else "")
+			ttl = self.lease_minutes(key)
+			ran = self.now - max(at, self.back)
 			why, note = "", ""
-			if self.now - at > ttl * 60:
+			if ran > ttl * 60:
 				why = "ttl"
-			elif not started and self.now - at > 300:
+			elif not started and ran > 300:
 				if listing is _UNREAD:
 					raw = self.d.orca.automations()
 					listing = last_run_at(raw) if raw is not None else None
@@ -320,13 +366,13 @@ class Tick:
 						why, note = "skipped", f"{status} {code}".strip()
 						if not self.d.orca.remove(id_):
 							self.err(f"could not remove run {id_} of {key}")
-				elif self.now - at > 900:
+				elif ran > 900:
 					why = "unstarted"
 					if listing.get(id_) == "" and not self.d.orca.remove(id_):  # listed, never fired: remove it
 						self.err(f"could not remove run {id_} of {key}")
 			elif lim.get(model):
 				why = "limited"
-			elif started and st and d.get("session") and self.now - at > CHAT_QUIET:
+			elif started and st and d.get("session") and ran > CHAT_QUIET:
 				idle = self.d.orca.chat_idle_since(st.bot, str(d["session"]))
 				if idle is not None and self.now - idle > CHAT_QUIET:
 					why = "ended"
@@ -374,7 +420,7 @@ class Tick:
 		self.put(f"{st.key}.slot", s)
 		self.log(st.key, "dispatched", f"script {st.task}")
 		try:
-			self.d.start_script(tok, self.ttl_minutes(st.section), st.task.split() or ["-"])
+			self.d.start_script(tok, lease.ttl_minutes(self.ctx.cfg, st.section), st.task.split() or ["-"])
 		except OSError as e:
 			lease.done(self.ctx.state_dir, tok)
 			self.log(st.key, "failed", f"could not start factory {st.task}: {e}")

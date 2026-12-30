@@ -12,7 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 from factory import orca as orca_mod
-from factory import setup_bots, stations
+from factory import awake, setup_bots, stations
+from factory.config import ConfigError
 from factory.orca import CALL_TIMEOUT, Orca
 from factorytest import TempRepo
 from fakes import FakeOrca, HungOrca
@@ -64,6 +65,14 @@ class NhipModeTest(SetupCase):
 		self.assertEqual(setup_bots.precheck_command(self.B), c["precheck"])
 		self.assertEqual(["created acme-app · Nhịp"], self.said)
 
+	def test_the_PCs_table_picks_the_bots_and_a_dropped_station_is_said(self):
+		row = "\tMonica\t=\topus:opus\thigh\t5 * * * *\t=\t=\t=\t=\n"
+		entry = self.repo.add_entry(stations=f"digest{row}gone{row}")
+		self.addCleanup(shutil.rmtree, entry)
+		self.run_setup(self.ctx('FACTORY_SCHEDULER="stations"\n'))
+		self.assertEqual([("Monica", "5 * * * *")], [(c["bot"], c["trigger"]) for c in self.orca.created])
+		self.assertTrue(any(x.startswith("station gone does not start") for x in self.said), self.said)
+
 	def test_alarm_prompt_names_no_shell_syntax(self):
 		self.run_setup(self.ctx('FACTORY_CHAT_LANGUAGE="Vietnamese"\n'))
 		p = self.orca.created[0]["prompt"]
@@ -105,7 +114,7 @@ class NhipModeTest(SetupCase):
 			self.run_setup(self.ctx())
 
 	def test_scheduler_must_be_nhip_or_stations(self):
-		with self.assertRaisesRegex(setup_bots.SetupError, "FACTORY_SCHEDULER must be nhip or stations"):
+		with self.assertRaisesRegex(ConfigError, "FACTORY_SCHEDULER must be nhip or stations"):
 			self.run_setup(self.ctx('FACTORY_SCHEDULER="cron"\n'))
 
 
@@ -139,6 +148,14 @@ class StationsModeTest(SetupCase):
 		self.assertIn("Task for this run: only run factory digest.", d["prompt"])
 		self.assertEqual(["removed acme-app · Nhịp", "removed pending run p1", "created acme-app · QA",
 			"created acme-app · QA (Opus fallback)", "updated acme-app · Digest"], self.said)
+
+	def test_the_heartbeat_goes_with_nhip_so_recovery_counts_as_before(self):
+		"""No tick writes it in this mode: left behind, it would read as a computer that is always just back (#228)."""
+		ctx, now = self.ctx('FACTORY_SCHEDULER="stations"\n'), 1_800_000_000
+		(ctx.state_dir / "nhip").mkdir(parents=True, exist_ok=True)
+		awake.beat(ctx.state_dir, now, self.fail)
+		self.run_setup(ctx)
+		self.assertEqual(0, awake.back(ctx.state_dir, now + 86400))
 
 	def test_a_factory_command_precheck_runs_through_the_launcher_not_bash(self):
 		table = self.repo.factory / "stations.tsv"
