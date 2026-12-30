@@ -9,7 +9,7 @@ import {
   startJob, writeFactoryFile,
   type Env, type Job
 } from './core'
-import { git, makeMachine, SRC } from './fixture'
+import { addOldFiles, git, makeMachine, SRC } from './fixture'
 
 const pyc = (dir: string): string[] =>
   fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.pyc'))
@@ -27,6 +27,7 @@ test('looks at a repository before and after installing the dev line', async () 
 
     const job = await until(env, 'install', repo, 'dev')
     assert.equal(job.code, 0, job.out)
+    addOldFiles(repo)
     info = await repoInfo(repo)
     assert.equal(info.installed?.line, 'dev')
     assert.deepEqual(info.missing, ['tools/dev/verify.sh', 'AGENTS.md'])
@@ -76,6 +77,7 @@ test('checks and saves the station table through the engine', async () => {
   const { env, repo, root } = makeMachine()
   try {
     await until(env, 'install', repo, 'dev')
+    addOldFiles(repo)
     const now = () => fs.readFileSync(path.join(repo, 'factory', 'stations.tsv'), 'utf8')
     const table = now()
     const opened = await readFactoryFile(env, repo, 'stations.tsv')

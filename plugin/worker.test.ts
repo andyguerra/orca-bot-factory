@@ -2,7 +2,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { makeMachine } from './fixture'
+import { addOldFiles, makeMachine } from './fixture'
 import type { Job } from './core'
 import { activateWith } from './worker'
 
@@ -22,6 +22,7 @@ test('lists repos, installs, refuses a second step at once, and holds Go live un
     for (let i = 0; i < 3000 && !worker.posts.some((p) => (p.payload as Job).id === job.id && (p.payload as Job).done); i++) await new Promise((r) => setTimeout(r, 100))
     const done = worker.posts.map((p) => p.payload as Job).find((j) => j.id === job.id && j.done)!
     assert.equal(done.code, 0)
+    addOldFiles(repo)
 
     await assert.rejects(worker.request('job.start', { repo, kind: 'golive' }), /origin\/main does not have factory, .*tools\/dev\/verify\.sh/)
     fs.rmSync(`${repo}/factory/.factory-version`)

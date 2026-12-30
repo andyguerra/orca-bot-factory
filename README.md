@@ -4,7 +4,7 @@
 
 A bot team that builds a real product on its own: a pipeline of [Orca](https://orca.dev) bots that picks up GitHub issues, builds them, reviews, tests, and ships, with the owner only deciding design and architecture.
 
-The scripts are general. A project fills in `tools/dev/verify.sh`, the settings in `factory/config.sh` (`FACTORY_RUN_APP`, `FACTORY_RELEASE`) and its role notes in `factory/roles/` ([INSTALL.md](docs/INSTALL.md) step 6).
+The scripts are general. A project fills in `tools/dev/verify.sh`, its settings in `.factory/config.sh` (`FACTORY_RUN_APP`, `FACTORY_RELEASE`) and its role notes in `.factory/roles/` ([INSTALL.md](docs/INSTALL.md) step 6).
 
 ## Watch it run
 
@@ -34,7 +34,7 @@ The repo has an **engine** shared by every line of work, and **lines**, each a p
 
 ```sh
 git clone https://github.com/andyguerra/orca-bot-factory ~/orca-bot-factory
-~/orca-bot-factory/install.sh --line dev /path/to/your-repo   # then edit factory/config.sh and stations.tsv
+~/orca-bot-factory/install.sh --line dev /path/to/your-repo   # then edit your settings on this PC and .factory/config.sh
 cd /path/to/your-repo
 gh auth refresh -s project && factory/bin/setup-github.sh      # labels, board, digest issue
 factory/bin/factory setup-gitleaks                             # the secret scanner the gate needs, once per clone
@@ -42,8 +42,8 @@ factory/bin/factory setup-gitleaks                             # the secret scan
 factory/bin/factory setup-bots                                 # one scheduler, every 5 minutes
 ```
 
-Run `install.sh` again to update: scripts and tests are replaced, your `config.sh`, playbook and stations are
-kept (`--force` replaces everything except `config.sh`).
+Run `install.sh` again to update: scripts and tests are replaced, your playbook is kept (`--force`
+replaces it too), and no update touches your settings: yours are on this PC, the project's in `.factory/`.
 
 Needs macOS (or Windows, see [docs/INSTALL.md](docs/INSTALL.md)), Orca with Claude Code (Codex optional), `gh`, `jq`, Python 3 and a script that builds and tests
 your project. **The step-by-step guide, including what each project fills in, is in

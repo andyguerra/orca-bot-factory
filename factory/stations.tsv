@@ -15,6 +15,7 @@ review	Gilfoyle	Review	fable:claude-fable-5-2,opus:opus	high	10,40 8-23 * * *	10
 qa	Big Head	QA	opus:opus	high	20,50 8-23 * * *	10	factory next-pr qa	qa	-
 ship	Laurie	Ship	script:-	-	25,55 8-23 * * *	10	factory next-pr approved	shipper	ship
 medic	Laurie	Medic	opus:opus	medium	5 8-23 * * *	10	factory has-medic	medic	-
+security	Gilfoyle	Weekly security	fable:claude-fable-5-2,opus:opus	high	0 18 * * 5	4320	-	security	-
 compass	Monica	Weekly compass	opus:opus	high	30 8 * * 1	720	-	navigator	the Weekly compass run: follow the PLAYBOOK section "Weekly compass"
 improve	Laurie	Improve	opus:opus	high	0 11 * * *	1440	factory has-improve	improver	-
 digest	Laurie	Digest	script:-	-	0 21 * * *	1440	-	shipper	digest
