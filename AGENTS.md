@@ -34,6 +34,8 @@ To check a change the way a bot uses the factory (a fresh install, real Orca wor
 
 Before you change who holds a job or when a run counts as dead (leases, dispatch, claims, recovery, the checks before a result), use the `job-model` skill. The rules are in `docs/design/who-holds-a-job.md`.
 
+Reviewer: a PR that removes or loosens a promise in `tools/dev/model/Jobs.tla`, or changes in `tools/dev/model/check.py` which result a setting must have, so that the check passes, gets `changes`, unless its issue asks for that. `factory changed-tests` does not list these files.
+
 ### Issue tracker
 
 GitHub issues in the fork `andyguerra/orca-bot-factory`; always pass `-R`, since `gh` defaults to upstream. A bot session files through `factory propose` or `factory post new`, never `gh issue create`. See `docs/agents/issue-tracker.md`.

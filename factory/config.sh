@@ -6,6 +6,7 @@ FACTORY_MAIN_CHECKOUT="D:/SPT/orca-bot-factory"
 FACTORY_STATUS_CONTEXT="factory/checks"
 FACTORY_PROJECT_TITLE="Orca Bot Factory"
 FACTORY_MAX_ROUNDS=1          # a PR sent back more often than this stops and goes to the Navigator; safety: only the owner may raise it
+FACTORY_PROTECTED_PATHS="tools/dev/verify.sh test.sh .github/ factory/config.sh factory/project.env .factory/"   # only the owner can approve a PR that changes one of these; safety: only the owner may change it
 FACTORY_NAVIGATOR_BOT="Monica"     # the Orca bot that hears about such a PR and gets the bots' proposals; when it can't be told, the owner is asked
 FACTORY_WIP_OPUS=1
 FACTORY_WIP_SONNET=1

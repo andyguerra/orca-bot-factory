@@ -4,7 +4,8 @@ and goes through the gate first (#243). It never merges any other change.
 
 The approved commit is the one QA's last `pass` verdict names, when review's last `pass` names it too, or names a commit it
 only adds clean merges of the base to (`carried`) (#158); for a change labeled `qa:skip`, the one review's names. Setting
-`approved` by hand cannot merge a HEAD that has no such verdicts. The merge itself is pinned to the commit that was checked:
+`approved` by hand cannot merge a HEAD that has no such verdicts, nor a change to protected files without the owner's own
+approval of that commit (protected.py). The merge itself is pinned to the commit that was checked:
 if the HEAD moves midway, nothing merges.
 
 Each look at a change (`Ship._look`) reads everything again and leads to one step. All the next run needs is on the forge, so a run
@@ -31,7 +32,7 @@ from factory.ports import (ITEM_MARK, Change, CheckState, Comment, Forge, MergeR
 	Verdict, branch_item, verdicts_in)
 from factory.script_station import STOP_ENV
 
-from . import combination, gate
+from . import combination, gate, protected
 from .next_pr import in_queue_order
 from .verdict import STAGED, WITH_NAVIGATOR
 
@@ -271,6 +272,9 @@ class Ship:
 		approved = approved_sha(ctx, forge, change, seen.comments)
 		if approved != sha and not carried(ctx, forge, change, approved, sha):
 			return self._back_to_review(change, approved)
+		held = self._waits_for_owner(seen, approved)
+		if held:
+			return held
 		if host.git(ctx.repo_root, "cat-file", "-e", f"{sha}^{{commit}}").returncode:
 			host.git(ctx.repo_root, "fetch", "-q", "origin", forge.fetch_ref(id))
 		if not combination.holds(ctx, sha, seen.main):
@@ -312,6 +316,25 @@ class Ship:
 				link=own_link, title=own_title)
 			return f"PR={id} BLOCKED merge would close another issue"
 		return ""
+
+	def _waits_for_owner(self, seen: Seen, approved: str) -> str | Wait:
+		"""The change's line of output when only the owner can approve it and has not approved this commit; "" when it may go on."""
+		change = seen.change
+		why = protected.why_held(self.ctx, self.forge, change)
+		if not why:
+			return ""
+		try:
+			if protected.owner_approved(change, approved):
+				return ""
+		except Unverified as e:  # the owner may have approved it: asking again would be wrong, and so would merging
+			self.troubles.append(f"PR #{change.id} needs the owner's approval, which could not be read: {e}")
+			return self._waiting(change.id, f"the owner's approval could not be read: {e}")
+		if self.forge.get(change.id).head_sha != change.head_sha:  # GitHub may show the old HEAD for a while after ship's own push
+			return Wait(seen, "got a new HEAD while its files were read")
+		self.forge.set_stage(change.id, "needs-human")
+		runlog.append(self.ctx, "shipper", f"pr#{change.id}", "blocked:protected", "0", why)
+		protected.ask_owner(self.ctx, self.forge, change, approved, why)
+		return f"PR={change.id} BLOCKED only the owner can approve it"
 
 	def _back_to_review(self, change: Change, approved: str) -> str:
 		"""Not counted as a `changes` round: the change just goes back to review to approve this HEAD."""

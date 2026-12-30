@@ -421,6 +421,18 @@ class GitHubForge(_Repo):
 			raise ApiError(f"could not read the issues #{id} closes: unexpected answer") from e
 
 	@reads
+	def files(self, id, sha: str) -> list[str]:
+		"""GitHub lists at most 3000 files and says nothing when there are more, so the list has to be as long as the pull request says.
+		That is read after the list: a HEAD that is still `sha` then was `sha` for the list too."""
+		rows = self.c.all(f"{self.base}/pulls/{id}/files?per_page=100")
+		p = self.c.json("GET", f"{self.base}/pulls/{id}")
+		if p["head"]["sha"] != sha:
+			raise ApiError(f"the HEAD of #{id} moved while its files were read")
+		if len(rows) != p["changed_files"]:
+			raise ApiError(f"GitHub listed {len(rows)} of the {p['changed_files']} files #{id} changes")
+		return [name for r in rows for name in (r.get("previous_filename"), r["filename"]) if name]
+
+	@reads
 	def merged_since(self, since: str) -> list[Change]:
 		"""Merged after `since` (ISO 8601 UTC). Closed changes come newest-updated first, so the walk stops at the first older page."""
 		out = []
