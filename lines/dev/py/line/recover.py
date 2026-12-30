@@ -110,11 +110,11 @@ def _on_branch(ws: Path, id: str) -> bool:
 def _last_move(ctx: Context, claim: dict, ws: Path | None) -> datetime | None:
 	"""The newest sign of life: the claim, a run-log line of the workspace, its HEAD commit, a changed file in it. None
 	when the claim's time cannot be read."""
-	last = _when(claim.get("time"))
+	last = _when(claim.get("time") or "")
 	if last is None or ws is None:
 		return last
 	times = [last]
-	times += [t for r in runlog.read(ctx) if r.get("ws") == ws.name and (t := _when(r.get("time")))]
+	times += [t for r in runlog.read(ctx) if r.get("ws") == ws.name and (t := _when(r.get("time") or ""))]
 	commit = host.git(ws, "log", "-1", "--format=%ct").stdout.strip()
 	if commit.isdigit():
 		times.append(datetime.fromtimestamp(int(commit), timezone.utc))
@@ -164,7 +164,8 @@ def _drop_workspace(ctx: Context, orca: Orca, ws: Path, id: str) -> None:
 	"""Remove the dead workspace through `factory cleanup`, best effort: the issue has already moved. One kept for its
 	unsaved work lets go of the issue's branch."""
 	try:
-		cleanup.run(ctx, [ws.as_posix()], main=ctx.repo_root, out=io.StringIO(), err=io.StringIO(), orca=orca)
+		cleanup.run(ctx, [ws.as_posix()], main=ctx.repo_root, out=io.StringIO(), err=io.StringIO(), orca=orca,
+			patient=False)
 	except Exception as e:  # noqa: BLE001 best effort, logged
 		ctx.log_error(f"factory has-work: could not clean up {ws.as_posix()}: {type(e).__name__}: {e}")
 	if ws.exists():

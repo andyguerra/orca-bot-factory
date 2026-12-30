@@ -27,7 +27,7 @@ sha="$(git -C "$repo" rev-parse HEAD)"
 # K0: no release command in config.sh → skip before any git work.
 cp "$repo/factory/config.sh" "$tmp/config.keep"; echo 'FACTORY_RELEASE=""' >>"$repo/factory/config.sh"
 out="$("$repo/factory/bin/release.sh" 2>&1)"; check "K0 exits 0" 0 "$?"
-check "K0 skips and says why" "RELEASE=skip (FACTORY_RELEASE is empty in factory/config.sh)" "$out"
+check "K0 skips and says why" "RELEASE=skip (FACTORY_RELEASE is empty: the project sets it in .factory/config.sh)" "$out"
 cp "$tmp/config.keep" "$repo/factory/config.sh"
 
 # K1: this commit was already released → skip, change nothing.

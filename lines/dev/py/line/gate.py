@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import contextlib
 import io
-import itertools
 import json
 import os
 import re
@@ -25,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import BinaryIO, Iterable, Iterator
 
-from factory import config, host, runlog
+from factory import cleanup, config, host, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import CheckState, Forge, Refused, Tracker, Unverified
@@ -347,13 +346,14 @@ def _scan(binary: str, gitdir: Path, commits: tuple[str, ...], keys: tuple[str, 
 
 def _new_log(ctx: Context, sha: str) -> Path:
 	"""An empty log no other run writes to: gate-<sha12>.log, then gate-<sha12>-2.log and so on for more runs on the commit."""
-	for n in itertools.count(1):
+	n = 1
+	while True:
 		log = ctx.logs / (f"gate-{sha[:12]}.log" if n == 1 else f"gate-{sha[:12]}-{n}.log")
 		try:
 			log.touch(exist_ok=False)
 			return log
 		except FileExistsError:
-			pass
+			n += 1
 
 
 def keep_fail_log(ctx: Context, log: Path) -> Path:
@@ -471,7 +471,7 @@ def scan_and_push(ctx: Context, repo: Path, base: str, branch: str, sha: str, lo
 @contextlib.contextmanager
 def alone_in(ctx: Context, repo: Path) -> Iterator[None]:
 	"""Hold the workspace `repo` for the block, as a gate does while it runs. Refuses while another process holds it."""
-	running = ctx.state_dir / f"gate-{repo.name}.lock"
+	running = cleanup.gate_lock(ctx, repo)
 	with host.lock(running) as held:
 		if not held:
 			since = datetime.fromtimestamp(running.stat().st_mtime, timezone.utc)

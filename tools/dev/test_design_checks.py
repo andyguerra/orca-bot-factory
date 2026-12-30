@@ -1,8 +1,9 @@
-"""The design checks (design_checks.py) and the command that installs their Ruff (setup_ruff.py), over throwaway repos.
-Needs the pinned Ruff, as verify.sh itself does. Run by verify.sh."""
+"""The design checks (design_checks.py, type_checks.py) and the commands that install their Ruff and mypy (setup_ruff.py,
+setup_mypy.py), over throwaway repos. Needs the pinned Ruff and mypy, as verify.sh itself does. Run by verify.sh."""
 import contextlib
 import hashlib
 import io
+import os
 import subprocess
 import sys
 import tarfile
@@ -14,11 +15,14 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import design_checks
+import setup_mypy
 import setup_ruff
+import type_checks
 
 ROOT = Path(__file__).resolve().parents[2]
 RUFF = setup_ruff.path(ROOT)
-SETTINGS = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+MYPY = setup_mypy.path(ROOT)
+SETTINGS = (ROOT / "pyproject.toml").read_text(encoding="utf-8").partition("[[tool.mypy.overrides]]")[0]  # its modules aren't here
 MODULE = "engine/py/factory/a.py"
 
 
@@ -205,6 +209,190 @@ class ExceptionsOnlyShrink(Repo):
 		self.assertFails("cannot compare the exceptions with origin/main", base="origin/main")
 
 
+class Types(Repo):
+	WRONG = 'x: int = ""  # type: ignore[assignment]  # a reason\n'
+
+	def check(self, base: str = "main") -> tuple[int, str]:
+		out = io.StringIO()
+		with contextlib.redirect_stdout(out):
+			rc = design_checks.check_types(self.repo, base, MYPY)
+		return rc, out.getvalue()
+
+	def test_a_pull_request_s_number_where_an_issue_s_is_expected_fails_with_the_line(self):
+		self.write("engine/py/factory/ports.py", (ROOT / "engine/py/factory/ports.py").read_text(encoding="utf-8"))
+		self.on_main("")
+		self.write("lines/dev/py/line/b.py", "from factory.ports import ChangeId, Tracker\n\n\n"
+			"def f(tracker: Tracker, pr: ChangeId) -> None:\n\ttracker.close(pr)\n")
+		self.assertFails("b.py:5", '"ChangeId"; expected "ItemId"')
+
+	def test_the_code_for_each_platform_is_checked_on_every_machine(self):
+		self.on_main("")
+		self.write(MODULE, 'import os\nWINDOWS = os.name == "nt"\nif WINDOWS:\n\timport msvcrt\n\tmsvcrt.locking("", msvcrt.LK_NBLCK, 1)\n'
+			'else:\n\timport fcntl\n\tfcntl.flock("", fcntl.LOCK_UN)\n')
+		rc, out = self.check()
+		self.assertEqual(1, rc)
+		windows, linux = sorted(out.splitlines())
+		self.assertRegex(windows, r"a\.py:5: .*\(on Windows only\)$")
+		self.assertRegex(linux, r"a\.py:8: .*\(on Linux only\)$")
+
+	def test_an_error_that_quotes_text_outside_the_windows_code_page_names_its_line(self):
+		self.on_main("")
+		self.write(MODULE, "from typing import Literal\nx: Literal['→'] = 'ế'\n")
+		self.assertFails("a.py:2", "→")
+
+	def test_a_note_without_an_error_passes(self):
+		self.on_main("")
+		self.write(MODULE, "def f():\n\tx: int = 1\n")
+		self.assertPasses()
+
+	def test_a_settings_file_excepts_nothing(self):
+		self.on_main("")
+		self.write(MODULE, 'x: int = ""\n')
+		self.write("mypy.ini", "[mypy]\nignore_errors = True\n")
+		self.assertFails("a.py:1")
+
+	def test_an_ignore_no_longer_needed_fails(self):
+		self.on_main(self.WRONG)
+		self.assertPasses()
+		self.write(MODULE, self.WRONG.replace('""', "1"))
+		self.assertFails("a.py:1", "[unused-ignore]")
+
+	def test_one_more_ignore_than_main_fails(self):
+		self.on_main(self.WRONG)
+		self.write("lines/dev/py/line/b.py", self.WRONG)
+		self.assertFails("assignment: 2 exceptions", "main has 1")
+
+	def test_the_first_ignore_fails_when_main_has_none(self):
+		self.on_main("")
+		self.write(MODULE, self.WRONG)
+		self.assertFails("assignment: 1 exception,", "main has 0")
+
+	def test_an_ignore_without_a_reason_or_for_a_whole_file_fails(self):
+		self.on_main(self.WRONG)
+		for form, code in {
+			"no reason": 'x: int = ""  # type: ignore[assignment]\n',
+			"after another comment": 'x: int = ""  # a reason # type: ignore[assignment]\n',
+			"a whole file": '# mypy: disable-error-code="assignment"\nx: int = ""\n',
+		}.items():
+			with self.subTest(form):
+				self.write(MODULE, code)
+				self.assertFails("a.py:1", "# type: ignore[<error code>]  # <reason>")
+
+	def test_the_whole_check_fails_on_a_type_error_or_without_mypy_when_ruff_finds_nothing(self):
+		self.on_main("")
+		for case, code, mypy, rc, said in (("clean", "", MYPY, 0, ""), ("a type error", 'x: int = ""\n', MYPY, 1, "a.py:1"),
+				("no mypy", "", self.tmp / "none", 1, setup_mypy.SETUP)):
+			out = io.StringIO()
+			self.write(MODULE, code)
+			with self.subTest(case), mock.patch.object(setup_ruff, "path", return_value=RUFF), \
+					mock.patch.object(setup_mypy, "path", return_value=mypy), contextlib.redirect_stdout(out):
+				self.assertEqual(rc, design_checks.main(self.repo, "main"))
+				self.assertIn(said, out.getvalue())
+
+
+class StrictList(Repo):
+	check = Types.check
+	UNTYPED = "def f(x):\n\treturn x\n"
+
+	def list(self, *modules: str, more: str = "") -> str:
+		flags = "".join(f"{k} = {str(v).lower()}\n" for k, v in type_checks.STRICT.items())
+		return f"[[tool.mypy.overrides]]\nmodule = {list(modules)}\n{flags}{more}"
+
+	def test_a_function_without_type_hints_fails_only_in_a_module_on_the_list(self):
+		self.write("lines/dev/py/line/b.py", self.UNTYPED)
+		self.on_main("", self.list("factory.a"))
+		self.assertPasses()
+		self.write(MODULE, "\n" + self.UNTYPED)
+		self.assertFails("a.py:2", "[no-untyped-def]")
+
+	def test_the_settings_are_all_that_the_pinned_mypy_s_strict_mode_turns_on(self):
+		said = subprocess.run([sys.executable, "-P", "-m", "mypy", "--help"], env={**os.environ, "PYTHONPATH": str(MYPY), "COLUMNS": "1000"},
+			capture_output=True, text=True, encoding="utf-8", check=True).stdout
+		flags = said.partition("enables the following flags:")[2].partition("\n")[0].replace(" ", "").split(",")
+		ours = {("--" if on else "--no-") + name.replace("_", "-") for name, on in type_checks.STRICT.items()}
+		self.assertEqual(set(flags), ours | (set(flags) & set(type_checks.SETTINGS)))
+
+	def test_a_module_taken_off_the_list_fails_unless_its_file_is_gone(self):
+		self.write("engine/py/factory/stays.py", "")
+		self.on_main("", self.list("factory.a", "line.b"))
+		self.write("pyproject.toml", self.list("line.b"))
+		self.assertFails("factory.a", "only grows")
+		(self.repo / MODULE).unlink()
+		self.assertPasses()
+		self.write("pyproject.toml", "")
+		self.assertFails("line.b", "only grows")
+
+	def test_a_new_or_renamed_module_has_to_be_on_the_list(self):
+		self.on_main("", self.list("factory.a"))
+		(self.repo / MODULE).rename(self.repo / "engine/py/factory/new.py")
+		self.write("pyproject.toml", self.list())
+		self.assertFails("factory.new", "add it to the list of strict modules")
+		self.write("pyproject.toml", self.list("factory.new"))
+		self.assertPasses()
+
+	def test_a_name_on_the_list_without_a_module_fails(self):
+		self.on_main("", self.list("factory.a"))
+		for name in ("factory.typo", "factory.*"):
+			with self.subTest(name):
+				self.write("pyproject.toml", self.list("factory.a", name))
+				self.assertFails(name, "no such module")
+
+	def test_the_settings_hold_nothing_but_the_list(self):
+		self.on_main("", self.list("factory.a"))
+		for settings in (self.list("factory.a", more="ignore_errors = true\n"),
+				self.list("factory.a", more='[[tool.mypy.overrides]]\nmodule = "line.b"\nignore_errors = true\n'),
+				self.list("factory.a").replace("disallow_untyped_defs = true\n", ""),
+				"[tool.mypy]\nignore_errors = true\n" + self.list("factory.a"),
+				self.list("factory.a").replace("['factory.a']", '"factory.a"'), "[tool.mypy]\n"):
+			with self.subTest(settings):
+				self.write("pyproject.toml", settings)
+				self.assertFails("[tool.mypy]", "nothing but")
+
+	def test_settings_that_are_not_toml_fail_with_the_file(self):
+		self.on_main("", self.list("factory.a"))
+		self.write("pyproject.toml", "[tool.mypy")
+		self.assertFails("pyproject.toml: ")
+
+	def test_a_list_of_main_that_cannot_be_read_fails(self):
+		self.on_main("", "[tool.mypy]\n")
+		self.write("pyproject.toml", self.list("factory.a"))
+		self.assertFails("cannot compare", "main")
+		self.assertFails("cannot compare", "no-such-ref", base="no-such-ref")
+
+
+class SetupMypy(Repo):
+	def test_only_a_file_with_the_pinned_checksum_is_installed(self):
+		self.on_main("")
+		wheel = self.tmp / "x-1-py3-none-any.whl"
+		with zipfile.ZipFile(wheel, "w") as z:
+			z.writestr("x.py", "")
+			z.writestr("x-1.dist-info/METADATA", "Metadata-Version: 2.1\nName: x\nVersion: 1\n")
+			z.writestr("x-1.dist-info/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+			z.writestr("x-1.dist-info/RECORD", "")
+		pinned = self.tmp / "requirements.txt"
+		with mock.patch.object(setup_mypy, "REQUIREMENTS", pinned):
+			pinned.write_text(f"x @ {wheel.as_uri()} --hash=sha256:{'0' * 64}\n", encoding="utf-8")
+			tools = setup_mypy.path(self.repo).parent
+			with self.assertRaises(SystemExit):
+				setup_mypy.install(self.repo)
+			self.assertEqual([], list(tools.glob("mypy-*")))
+			pinned.write_text(f"x @ {wheel.as_uri()} --hash=sha256:{hashlib.sha256(wheel.read_bytes()).hexdigest()}\n", encoding="utf-8")
+			with mock.patch.object(os, "rename", side_effect=OSError("held")), self.assertRaises(SystemExit):
+				setup_mypy.install(self.repo)
+			self.assertEqual([], list(tools.glob("mypy-*")))
+			target = setup_mypy.install(self.repo)
+			self.assertTrue((target / "x.py").is_file())
+			self.assertEqual([target], list(tools.glob("mypy-*")))
+
+	def test_another_pinned_set_is_not_found_where_the_old_one_is(self):
+		self.on_main("")
+		other = self.tmp / "requirements.txt"
+		other.write_text("mypy==0.0.1\n", encoding="utf-8")
+		old = setup_mypy.path(self.repo)
+		with mock.patch.object(setup_mypy, "REQUIREMENTS", other):
+			self.assertNotEqual(old, setup_mypy.path(self.repo))
+
+
 class Layers(Repo):
 	def setUp(self):
 		super().setUp()
@@ -348,7 +536,7 @@ class SetupRuff(Repo):
 				self.assertIn(f"{name} {setup_ruff.VERSION}: no {setup_ruff.EXE} in it; nothing installed", str(e.exception))
 				self.assertFalse(setup_ruff.path(self.repo).parent.exists())
 
-	def test_no_ruff_or_another_version_fails_with_the_install_command(self):
+	def test_no_ruff_or_another_version_and_no_mypy_fail_with_the_install_commands(self):
 		wanted = setup_ruff.path(self.repo)
 		other = wanted.parent.with_name("ruff-0.0.1") / wanted.name
 		other.parent.mkdir(parents=True)
@@ -358,9 +546,12 @@ class SetupRuff(Repo):
 			rc = design_checks.main(self.repo, "main")
 		self.assertEqual(1, rc)
 		self.assertIn("python tools/dev/setup_ruff.py", out.getvalue())
+		self.assertIn(setup_mypy.SETUP, out.getvalue())
 
 
 if __name__ == "__main__":
 	if not RUFF.is_file():
 		sys.exit(f"needs the pinned Ruff: run `{setup_ruff.SETUP}`")
+	if not MYPY.is_dir():
+		sys.exit(f"needs the pinned mypy: run `{setup_mypy.SETUP}`")
 	unittest.main()

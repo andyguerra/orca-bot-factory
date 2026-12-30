@@ -12,7 +12,7 @@ from unittest import mock
 import windows_exe
 from factory import context, host
 from factory.cli import FACTORY_DIR
-from factory.config import Catalog, Config
+from factory.config import Catalog, Config, Settings
 
 
 def config(**values: str) -> Config:
@@ -78,6 +78,9 @@ class TempRepo:
 		if stations is not None:
 			(entry / "stations.tsv").write_text(stations, encoding="utf-8", newline="\n")
 		return entry
+
+	def settings(self) -> Settings:
+		return context.read_settings(context.place(self.factory))
 
 	def ctx(self) -> context.Context:
 		return context.load(self.factory)

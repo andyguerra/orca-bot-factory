@@ -1,13 +1,13 @@
 # Install
 
-`install.sh` copies the engine and one line into a repo's `factory/`, filling `config.sh` from the repo. A project gets the factory this way, and every test starts from an install.
+`install.sh` copies the engine and one line into a repo's `factory/`, starts the project's settings in `.factory/`, and writes the owner's on the PC with the addresses filled in from the repo. A project gets the factory this way, and every test starts from an install.
 
 ## Sub-features
 
 - `install-fresh` installs the dev line into an empty repo.
 - `install-launchers` ships `factory/bin/factory` and `factory.cmd`; the launcher prints its usage and exits 2 with no command.
-- `install-config` lets `factory config-set` change `config.sh`.
-- `install-stations` ships a `stations.tsv` that passes `factory stations check`.
+- `install-config` writes the owner's settings with `factory settings init`; `factory settings` shows no unknown, ignored or left-over name.
+- `install-stations` writes a `stations.tsv` on the PC that passes `factory stations check`.
 
 ## How to get to it (user POV)
 
@@ -18,9 +18,9 @@
 Preconditions: none; `install` empties `$FACTORY_VERIFY_HOME/scratch` first.
 
 - **Install.** Run `bash .claude/skills/verify/verify.sh install`. `ok install (N files under factory/)`; `runs/<id>/install.log` holds each command and its output.
-- **Read back.** `grep FACTORY_MAIN_CHECKOUT "$FACTORY_VERIFY_HOME/scratch/factory/config.sh"` shows the scratch path.
+- **Read back.** `cat "$FACTORY_VERIFY_HOME/owner/projects/scratch/path"` shows the scratch path, and `runs/<id>/settings` where each value comes from.
 
 ## Gotchas
 
-- The install's `FACTORY_REPO` is overwritten with `factory-verify/no-such-repo` on purpose. Never set it to a real repo here.
+- The scratch remote is named `factory-verify/no-such-repo` on purpose. Never give it a real repo's name here.
 - Git warns about LF and CRLF on Windows; the step commits with `core.autocrlf=false`, as an owner's repo would keep the files.

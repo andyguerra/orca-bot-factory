@@ -114,6 +114,13 @@ class GateTest(RulesCase):
 		self.assertIn(f".factory/config.sh:2: {ROUNDS} must be a number", out)
 		self.assertIn(".factory/config.sh:3: FACTORY_OOPS is not a setting", out)
 
+	def test_a_branch_with_a_role_note_that_cannot_be_read_is_refused(self):
+		self.branch(".factory/roles/qa.md", "fine\n")
+		(self.rig.root / ".factory" / "roles" / "medic.md").write_bytes(b"caf\xe9\n")
+		self.rig.git("add", "-A")
+		self.rig.git("commit", "-qm", "a note in Latin-1")
+		self.assertIn(".factory/roles/medic.md: cannot be read", self.refused())
+
 	def test_a_branch_whose_old_file_is_broken_is_refused_too(self):
 		self.branch("factory/config.sh", self.file("factory/config.sh") + "oops\nFACTORY_RETIRED=1\n")
 		out = self.refused()
