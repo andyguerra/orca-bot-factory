@@ -1,5 +1,5 @@
 """The Orca command line as the scheduler and setup-bots (`orca automations ...`), `factory start` (`orca worktree
-create`), `factory cleanup` (`orca worktree show` and `rm`, `orca agent list`) and the needs-human moves (`orca bot item
+create`), `factory cleanup` (`orca worktree list` and `rm`) and the needs-human moves (`orca bot item
 ...`, the Needs you flag on a bot's card) use it, and so does a run that labels its own workspace (`orca worktree set`, `orca
 reference add`).
 
@@ -135,18 +135,6 @@ class Orca:
 		src/cli/references/reference.ts). "" when Orca took them, else why not."""
 		return self._result_of("reference", "add", *urls, "--worktree", f"path:{path}")[1]
 
-	def worktree(self, selector: str) -> dict | None:
-		"""`orca worktree show --worktree <selector> --json`: Orca's record of a workspace, with its `path` and the ids of
-		its worker workspaces in `childWorktreeIds` (src/cli/workspaces/workspace-format.ts in github.com/stablyai/orca);
-		None when Orca does not know it, refuses, or answers what cannot be read. Past CALL_TIMEOUT it raises
-		subprocess.TimeoutExpired: a caller that deletes on None must not take a hung Orca for that."""
-		try:
-			p = self.run("worktree", "show", "--worktree", selector, "--json")
-			d = self._json(p)
-			return d["result"]["worktree"] if p.returncode == 0 and isinstance(d["result"]["worktree"], dict) else None
-		except (OSError, KeyError, TypeError):
-			return None
-
 	def list_worktrees(self, repo: str) -> list[dict] | None:
 		"""`orca worktree list --repo path:<repo> --json`: Orca's record of each workspace of the project at `repo`; None when
 		Orca does not answer. A workspace whose delete failed stays listed after git forgot it
@@ -155,16 +143,6 @@ class Orca:
 		try:
 			p = self._call("worktree", "list", "--repo", f"path:{repo}", "--json")
 			return list(self._json(p)["result"]["worktrees"]) if p.returncode == 0 else None
-		except (OSError, KeyError, TypeError):
-			return None
-
-	def agents(self, path: str) -> list[dict] | None:
-		"""`orca agent list --worktree path:<path> --json`: the chat and terminal agents of the workspace at `path`, each
-		with its `state`: working, blocked, waiting, or done (finished its turn) (docs/site/content/docs/cli/reference.mdx
-		in github.com/stablyai/orca); None when Orca does not answer."""
-		try:
-			p = self._call("agent", "list", "--worktree", f"path:{path}", "--json")
-			return list(self._json(p)["result"]["agents"]) if p.returncode == 0 else None
 		except (OSError, KeyError, TypeError):
 			return None
 
@@ -227,9 +205,9 @@ class Orca:
 	def remove_worktree(self, selector: str) -> str:
 		"""`orca worktree rm --worktree <selector> --force --json` (docs/site/content/docs/cli/reference.mdx): "" when Orca
 		removed it, else why not. --force as `git worktree remove --force` before it: the caller has already checked the
-		workspace is clean and pushed, and, for a worker's workspace, that its agent no longer works there. Without --force
-		Orca would not spare a live agent either: it closes the workspace's agent sessions and refuses only when it cannot
-		confirm they stopped (src/main/runtime/workspaces/removal/worktree-teardown.ts in github.com/stablyai/orca)."""
+		workspace is clean and pushed. Without --force Orca would not spare a live agent either: it closes the workspace's
+		agent sessions and refuses only when it cannot confirm they stopped
+		(src/main/runtime/workspaces/removal/worktree-teardown.ts in github.com/stablyai/orca)."""
 		try:
 			p = self._call("worktree", "rm", "--worktree", selector, "--force", "--json")
 		except OSError as e:

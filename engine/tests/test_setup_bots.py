@@ -310,7 +310,6 @@ class OrcaWrapperTest(unittest.TestCase):
 		self.assertEqual(("", ""), o.last_run("a1"))
 		self.assertFalse(o.remove("a1"))
 		self.assertEqual((False, None, f"orca automations edit timed out after {CALL_TIMEOUT}s"), tuple(o.disable("a1")))
-		self.assertIsNone(o.agents("C:/w"))
 		self.assertEqual(f"orca worktree rm timed out after {CALL_TIMEOUT}s", o.remove_worktree("path:C:/w"))
 		self.assertNotEqual("", o.set_worktree("C:/w", name="n", status="in-progress"))
 		self.assertNotEqual("", o.add_references("C:/w", ["https://github.com/o/r/issues/1"]))
