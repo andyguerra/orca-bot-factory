@@ -120,7 +120,7 @@ def run(factory_dir: Path, args: list[str]) -> int:
 		return 0
 	d = as_json(s, factory_dir)
 	print(json.dumps(d, ensure_ascii=False) if flags else text(d), end="\n" if flags else "")
-	problems = _problems(s)
-	for p in problems:
+	found = _problems(s)
+	for p in found:
 		print(f"factory: {p}", file=sys.stderr)
-	return 1 if problems else 0
+	return 1 if found else 0
