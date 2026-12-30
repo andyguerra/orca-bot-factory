@@ -424,10 +424,9 @@ class CannotJoinTest(JoinsCase):
 		self.assertEqual([("pr#1", "stuck:navigator")], self.results())
 
 	def recovered(self) -> int:
-		return recover.recover_rework(self.ctx, self.rig.tracker, self.rig.forge, "opus", now=datetime.now(timezone.utc) + 2 * HOUR, orca=FakeOrca())
+		return recover.recover_rework(self.ctx, self.rig.tracker, self.rig.forge, "opus", now=self.now + 2 * HOUR, orca=FakeOrca())
 
 	def test_recovery_leaves_a_pr_that_could_not_be_moved_until_it_is_claimed_again(self):
-		"""#369: GitHub refused the move, so the PR is still at `building`; its builder is done all the same."""
 		for told, result in (("", "stuck:navigator"), ("Orca is closed", "stuck")):
 			with self.subTest(result):
 				self.setUp()

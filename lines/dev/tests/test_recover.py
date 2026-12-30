@@ -405,7 +405,6 @@ class RecoverTest(unittest.TestCase):
 		return self.files()
 
 	def files(self) -> dict[str, bytes]:
-		"""Every file in bot-builder-opus-1, and what git says of them: a conflict must stay open."""
 		ws = self.rig.repo.tmp / "bot-builder-opus-1"
 		status = subprocess.run(["git", "-C", str(ws), "status", "--porcelain"], capture_output=True, check=True).stdout
 		return {"git status": status} | {f.relative_to(ws).as_posix(): f.read_bytes() for f in ws.rglob("*") if f.is_file() and f.name != ".git"}
@@ -415,7 +414,6 @@ class RecoverTest(unittest.TestCase):
 		return log.read_text(encoding="utf-8") if log.exists() else ""
 
 	def test_a_workspace_in_the_middle_of_a_merge_or_a_rebase_keeps_its_files_and_lets_go_of_the_branch(self):
-		"""#369: git counts the branch as in use there, and `git switch --detach` refuses (merge) or changes nothing (rebase)."""
 		states = {
 			"merge": ([("merge", "main")], False),
 			"merge, solved": ([("merge", "main")], True),

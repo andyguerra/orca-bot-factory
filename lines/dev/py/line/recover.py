@@ -17,8 +17,8 @@ Recovery, under the lane's claim lock: an issue whose branch already has an open
 owns it). When the issue's branch is on origin, its HEAD passed the gate (run log) and `open-pr`'s own checks pass, it
 opens the PR as the builder would have; otherwise the issue goes back to `ready` (its `builder:` and `routed:` flags stay).
 Either way the issue gets its comment first, then the run-log line; the branch on origin is kept; last, the dead workspace
-goes through `factory cleanup`, which keeps one with uncommitted or unpushed work; a kept one lets go of the branch. A PR left half-made (opened, but never
-moved to a stage) is finished on the next pass.
+goes through `factory cleanup`, which keeps one with uncommitted or unpushed work; a kept one lets go of the branch. A PR
+left half-made (opened, but never moved to a stage) is finished on the next pass.
 
 A sent-back PR is judged by the same rules, from its `claimed-rework` line. It keeps its branch, flags and reviews, and its
 issue stays at `building`, as after a send-back. It is left alone while its issue is at another stage: a builder that gives
