@@ -119,8 +119,7 @@ def _tick(args: list[str]) -> int:
 	try:
 		at = context.place(FACTORY_DIR)
 		try:
-			ctx = context.with_settings(at)
-			ctx.cfg.require_addresses()
+			ctx = tick.load(at)
 		except ConfigError as e:
 			print(f"factory: nothing starts: {e}", file=sys.stderr)
 			return tick.settings_broken(at, str(e))

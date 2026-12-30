@@ -1887,6 +1887,7 @@ class BaseScriptTest(unittest.TestCase):
 	def test_the_note_names_the_project_s_own_base_branch(self):
 		rig = self.behind("exit 0", "tools/dev/verify.sh", self.CALLS_A_NEW_FILE)
 		rig.git("push", "-q", "origin", "main:refs/heads/trunk")
+		rig.git("update-ref", "refs/remotes/origin/trunk", "main")  # as after a fetch: the rules are read from there (#265)
 		rig.repo.append_config('FACTORY_BASE="trunk"\n')
 		rig.ctx = rig.repo.ctx()
 		rig.commit("more-work.txt")

@@ -9,7 +9,7 @@ other than 1) also becomes an alarm. Any exception during a tick is written to e
   factory tick --seed   writes .slot = the latest slot for each station that has none (setup-bots calls it when switching
                         to Nhịp, so a job the old schedule just ran is not dispatched again).
 State in <state>/nhip/ (not committed): <key>.slot, <key>.lease, <key>.wait, chats.jsonl (lease.py), last, begin, awake (awake.py), alarm-last, error.log, error.log.lock,
-paused, settings-told, stations-told, tick.lock, and a script station's <key>.log and <key>.run.lock. Tests: engine/tests/test_tick.py runs a Tick in-process with the clock, the table, Orca, the prechecks, the machine
+paused, settings-told, stations-told, fetch-failed (since when), fetch-told, tick.lock, and a script station's <key>.log and <key>.run.lock. Tests: engine/tests/test_tick.py runs a Tick in-process with the clock, the table, Orca, the prechecks, the machine
 slot and the limit checks replaced by fakes. In a real run the environment can replace some too: TICK_NOW=<epoch>,
 FACTORY_STATIONS=<table>, ORCA=<orca command>, SLOT=<slot.sh>, TICK_BUDGET=<seconds>.
 """
@@ -25,12 +25,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Mapping
 
-from . import awake, host, lease, limits, owed, runlog, script_station, stations
+from . import awake, context, host, lease, limits, owed, runlog, script_station, stations
+from .config import CannotFetch, ConfigError
 from .context import Context, Place
 from .orca import Orca, last_run_at
 
 _NO_WAIT = 9999999999  # sorts after any real wait: a station that never waited goes after the ones that did
 _UNREAD = object()
+FETCH_LIMIT = 20  # seconds
+OFFLINE_ALARM = 30 * 60  # seconds the main branch could not be fetched before the owner hears of it
 CHAT_QUIET = 45 * 60  # seconds; longer than the 30 minutes Orca itself waits for a run's background work (bot-run-results.ts)
 
 
@@ -48,6 +51,7 @@ class Deps:
 	machine_slot: Callable[[], bool]           # True when the machine may start another run
 	fable_limited: Callable[[], bool]
 	codex_limited: Callable[[], bool]
+	refresh: Callable[[], Context]             # fetch the main branch and read the settings again; ConfigError when either fails
 	start_script: Callable[[lease.Token, int, list[str]], object]  # a script station's lease, time limit in minutes and command
 	budget: float = 90                         # seconds; stations not reached wait for the next tick (the precheck has 120)
 	monotonic: Callable[[], float] = time.monotonic
@@ -79,9 +83,38 @@ def real_deps(ctx: Context, factory: Callable[[list[str]], int], env: Mapping[st
 		machine_slot=lambda: not slot.is_file() or host.run_bash(slot).returncode == 0,
 		fable_limited=lambda: limits.fable_limited(probe)[0],
 		codex_limited=lambda: limits.codex_limited(probe)[0],
+		refresh=lambda: _with_addresses(ctx, fetch=True),
 		start_script=lambda tok, minutes, words: script_station.start(ctx, tok, minutes, words),
 		budget=float(env.get("TICK_BUDGET") or 90),
 	)
+
+
+def _with_addresses(at: Place, fetch: bool = False) -> Context:
+	ctx = context.with_settings(at, fetch, FETCH_LIMIT)
+	ctx.cfg.require_addresses()
+	return ctx
+
+
+def load(at: Place) -> Context:
+	"""The settings as the last fetch left them. When they are broken the tick fetches at once, due or not: it stops at them, so
+	a repair merged on GitHub would otherwise never reach this PC."""
+	try:
+		return _with_addresses(at)
+	except ConfigError as broken:
+		try:
+			return _with_addresses(at, fetch=True)
+		except CannotFetch:
+			raise broken from None
+
+
+def _tell_once(at: Place, reason: str) -> int:
+	N, reason = at.state_dir / "nhip", " ".join(reason.split())
+	told = N / "settings-told"
+	if told.is_file() and reason in told.read_text(encoding="utf-8").splitlines():
+		return 1
+	host.append_line(N / "error.log", f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} alarm: {reason}\n")
+	host.append_line(told, reason + "\n")
+	return 0
 
 
 def settings_broken(at: Place, reason: str) -> int:
@@ -89,17 +122,11 @@ def settings_broken(at: Place, reason: str) -> int:
 	settings can be read again: each line there also wakes the Medic."""
 	N = at.state_dir / "nhip"
 	N.mkdir(parents=True, exist_ok=True)
-	reason = " ".join(reason.split())
 	with host.lock(N / "tick.lock", 0) as held:
 		if not held:
 			return 1
 		awake.beat(at.state_dir, int(os.environ.get("TICK_NOW") or time.time()), at.log_error)  # the computer is on (#228)
-		told = N / "settings-told"
-		if told.is_file() and reason in told.read_text(encoding="utf-8").splitlines():
-			return 1
-		host.append_line(N / "error.log", f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} alarm: {reason}\n")
-		host.append_line(told, reason + "\n")
-		return 0
+		return _tell_once(at, reason)
 
 
 def settings_read(at: Place) -> None:
@@ -192,6 +219,9 @@ class Tick:
 				return self._tick()
 			except TickError as e:
 				self.alarm(str(e))
+			except ConfigError as e:  # the main branch just fetched has broken settings
+				self.put("last", self.now)
+				return min(_tell_once(self.ctx, str(e)), self.verdict())
 			except Exception as e:  # noqa: BLE001 logged, and the tick becomes an alarm
 				where = traceback.extract_tb(e.__traceback__)[-1]
 				self.err(f"error: {type(e).__name__}: {e} at {Path(where.filename).name}:{where.lineno}")
@@ -247,7 +277,7 @@ class Tick:
 			lim["codex"] = self._limited("codex", self.d.codex_limited)
 		self._release_leases(lim)
 
-		noslot = False
+		noslot, fresh = False, None
 		for _, _, st, s in due:
 			if (N / f"{st.key}.lease").is_file():  # the previous run is still going: no duplicate dispatch, .slot unchanged
 				continue
@@ -261,6 +291,9 @@ class Tick:
 				continue
 			if self.d.monotonic() - self.start >= self.d.budget:
 				break
+			fresh = self._refresh() if fresh is None else fresh
+			if not fresh:  # the slot stays: the next tick tries again, within the station's grace
+				continue
 			try:
 				if self._dispatch(st, s, lim) == "no-slot":
 					noslot = True
@@ -272,6 +305,31 @@ class Tick:
 		self._alarm_owed_flags()
 		self.put("last", self.now)
 		return self.verdict()
+
+	def _refresh(self) -> bool:
+		"""Fetch the main branch, so that what starts now goes by its rules as they are. False when it can't be fetched: nothing
+		starts. That is told once, when the first failure in a row is OFFLINE_ALARM old, and until then nothing goes to
+		error.log, where each line wakes the Medic. Time the computer was off does not count."""
+		failed, told = self.N / "fetch-failed", self.N / "fetch-told"
+		try:
+			self.ctx = self.d.refresh()
+		except CannotFetch as e:
+			if not failed.is_file():
+				self.put(failed.name, self.now)
+			since = max(_read_int(failed, self.now), self.back)
+			if self.now - since >= OFFLINE_ALARM and not told.is_file() and self._may_alarm():
+				told.touch()
+				self.alarm(f"nothing starts since {self.fmt(since)}: {' '.join(str(e).split())}")
+			return False
+		except ConfigError:  # fetched, but broken
+			self._online()
+			raise
+		self._online()
+		return True
+
+	def _online(self) -> None:
+		for name in ("fetch-failed", "fetch-told"):
+			(self.N / name).unlink(missing_ok=True)
 
 	def _alarm_dropped(self) -> None:
 		"""Report each station that does not start once, until its row or the program's table changes: every line in error.log
