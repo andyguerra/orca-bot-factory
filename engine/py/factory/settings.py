@@ -68,7 +68,7 @@ def as_json(s: config.Settings, factory_dir: Path) -> dict:
 	def where(names: str) -> list[dict]:
 		return [{"name": name, "file": layer.file.as_posix(), "line": n} for layer in s.layers for name, n in getattr(layer, names).items()]
 	listed = [{"name": name, "value": v.text, "source": v.source, "file": v.file.as_posix(), "line": v.line,
-		"home": s.catalog.find(name).home, "kind": s.catalog.find(name).kind} for name, v in s.values().items()]
+		"home": setting.home, "kind": setting.kind} for name, v in s.values().items() if (setting := s.catalog.find(name))]
 	return {"schema": SCHEMA, "checkout": s.checkout.as_posix(), "entry": s.entry.as_posix() if s.entry else None, "commit": s.commit or None,
 		"files": {"program": s.program.as_posix(), "project": [x.file.as_posix() for x in s.layers if x.source != "pc"],
 			"pc": (s.entry / "config.sh").as_posix() if s.entry else None, "stations": s.stations.as_posix(),
@@ -127,7 +127,7 @@ def run(factory_dir: Path, args: list[str]) -> int:
 		return 0
 	d = as_json(s, factory_dir)
 	print(json.dumps(d, ensure_ascii=False) if flags else text(d), end="\n" if flags else "")
-	problems = _problems(s)
-	for p in problems:
+	found = _problems(s)
+	for p in found:
 		print(f"factory: {p}", file=sys.stderr)
-	return 1 if problems else 0
+	return 1 if found else 0
