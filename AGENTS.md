@@ -32,7 +32,7 @@ Each rule exists because an agent got it wrong. When the owner corrects a mistak
 
 To check a change the way a bot uses the factory (a fresh install, real Orca workspaces, a station's commands over a fake GitHub), run `bash .claude/skills/verify/verify.sh` from the checkout under test, in Git Bash with Orca running. `--help` lists its steps; `.claude/skills/verify/SKILL.md` says how to read a failure.
 
-To check a change to the Bot Factory panel (`plugin/`), run `orca plugin test .` (the panel's tests) and `orca plugin check .`, which renders the panel once with the sample data of `plugin/panel.check.ts` and prints its outline, without opening it in the owner's Orca. The samples show only part of the panel: they have no Orca row, their soul states are ready-made, and the output leaves out the Go live command. For a change they don't show, draw that part of the panel with a throwaway test in the style of `plugin/panel.test.tsx`, and don't commit it.
+To check a change to the Bot Factory panel (`plugin/`), run `orca plugin test .` (the panel's tests) and `orca plugin check .`, which renders the panel once with the sample data of `plugin/panel.check.ts` and prints its outline, without opening it in the owner's Orca. The samples show only part of the panel: they have no Orca row, their soul states are ready-made, and the output leaves out the Go live command. For a change they don't show, draw that part of the panel with a throwaway test in the style of `plugin/panel.test.tsx`, and delete it before the run ends (`factory cleanup` keeps a workspace with a leftover file).
 
 ### Model of the locks
 
