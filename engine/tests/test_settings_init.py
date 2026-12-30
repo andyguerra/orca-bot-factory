@@ -146,7 +146,8 @@ class InitTest(unittest.TestCase):
 		before = self.state()
 		printed = self.init()
 		self.assertEqual(before, self.state())
-		self.assertIn('FACTORY_WIP_HAIKU="2"\nFACTORY_TZ="Europe/Madrid"\n', printed)
+		self.assertRegex(printed, r'stopped counting(?s:.*)\nFACTORY_TZ="Europe/Madrid"\n')
+		self.assertIn('\nFACTORY_WIP_HAIKU="2"\n', printed)
 		self.assertNotIn("=====", printed)
 
 	def test_old_files_that_were_never_committed_are_moved_too(self):
