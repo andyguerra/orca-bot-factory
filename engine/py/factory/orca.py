@@ -148,6 +148,17 @@ class Orca:
 		except (OSError, KeyError, TypeError):
 			return None
 
+	def list_worktrees(self, repo: str) -> list[dict] | None:
+		"""`orca worktree list --repo path:<repo> --json`: Orca's record of each workspace of the project at `repo`; None when
+		Orca does not answer. A workspace whose delete failed stays listed after git forgot it
+		(withUnregisteredRemovalCheckouts in src/main/workspaces/removal/worktree-removal-listing.ts in
+		github.com/stablyai/orca); one with `removing` is being deleted now (src/shared/worktree/types.ts)."""
+		try:
+			p = self._call("worktree", "list", "--repo", f"path:{repo}", "--json")
+			return list(self._json(p)["result"]["worktrees"]) if p.returncode == 0 else None
+		except (OSError, KeyError, TypeError):
+			return None
+
 	def agents(self, path: str) -> list[dict] | None:
 		"""`orca agent list --worktree path:<path> --json`: the chat and terminal agents of the workspace at `path`, each
 		with its `state`: working, blocked, waiting, or done (finished its turn) (docs/site/content/docs/cli/reference.mdx
@@ -289,13 +300,15 @@ class Orca:
 
 	def _item_call(self, *args: str, input: str | None = None) -> dict | None:
 		d, why = self._answer(*args, input=input)
-		return d if d is not None else _say(why)
+		if d is None:
+			_say(why)
+		return d
 
 	def bots(self) -> list[str] | None:
 		"""The names of the bots on this computer (`orca bot list --json`)."""
 		d = self._item_call("bot", "list")
 		try:
-			return [str(b["name"]) for b in d["result"]["bots"]]
+			return [str(b["name"]) for b in (d or {})["result"]["bots"]]
 		except (KeyError, TypeError):
 			return None
 
@@ -304,7 +317,7 @@ class Orca:
 		all its open items."""
 		d = self._item_call("bot", "item", "list", *(["--all"] if closed else []), *(["--link", link] if link else []), "--limit", "100", *(["--bot", bot] if bot else []))
 		try:
-			return [i for i in d["result"]["items"] if isinstance(i, dict)]
+			return [i for i in (d or {})["result"]["items"] if isinstance(i, dict)]
 		except (KeyError, TypeError):
 			return None
 
@@ -314,7 +327,7 @@ class Orca:
 		src/cli/bots/bot-items.ts)."""
 		d = self._item_call("bot", "item", "add", "--title", title, "--description-file", "-", "--link", link, input=description)
 		try:
-			return str(d["result"]["item"]["number"])
+			return str((d or {})["result"]["item"]["number"])
 		except (KeyError, TypeError):
 			return None
 
@@ -395,6 +408,7 @@ def raise_needs_you(orca: Orca, link: str, title: str, reason: str, ask: str = "
 	if found is None:
 		return False
 	mine = [str(i["number"]) for i in found if MARK in str(i.get("description") or "") and "number" in i]
+	number: str | None
 	if mine:
 		number = mine[0]
 	else:

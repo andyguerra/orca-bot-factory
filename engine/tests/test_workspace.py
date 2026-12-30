@@ -436,6 +436,83 @@ class OrcaRefusesRemovalTest(ScenarioTest):
 		self.assertIn(f"could not remove {self.done.as_posix()}: cannot remove a locked working tree", log)
 
 
+@mock.patch.object(cleanup, "IN_USE_PAUSE_SECONDS", 0)
+class InUseTest(ScenarioTest):
+	"""#138: a process works in the workspace's folder, so Orca's delete fails after it removed the files and git's record."""
+
+	def setUp(self):
+		self.build()
+		self.ws = add_worktree(self.r, "inuse")
+		self.orca = FakeOrca()
+
+	def clean(self, *paths: Path, **kw) -> int:
+		return cleanup.run(self.r.ctx(), [str(p) for p in paths], here=self.r.tmp, out=io.StringIO(), err=io.StringIO(), orca=self.orca, **kw)
+
+	def errors(self) -> str:
+		log = self.r.ctx().logs / "errors.log"
+		return log.read_text(encoding="utf-8") if log.exists() else ""
+
+	def test_a_delete_that_works_the_second_or_third_time_is_no_error(self):
+		for times in (1, 2):
+			with self.subTest(times=times):
+				ws = add_worktree(self.r, f"inuse{times}")
+				self.orca.in_use = times
+				self.assertEqual((0, "gone", ""), (self.clean(ws), self.swept(ws), self.errors()))
+				self.assertEqual([], self.orca.forgotten)
+
+	def test_a_folder_that_stays_in_use_is_logged_and_the_next_sweep_removes_it(self):
+		self.orca.in_use = 1 + cleanup.IN_USE_RETRIES
+		self.assertEqual((1, "kept"), (self.clean(self.ws), self.swept(self.ws)))
+		self.assertEqual(1, self.errors().count("another process may still be writing to it"))
+		self.assertEqual((0, "gone"), (self.clean(), self.swept(self.ws)))
+
+	def test_an_impatient_caller_and_a_sweep_get_one_try(self):
+		self.orca.in_use = 2
+		self.assertEqual((1, "kept"), (self.clean(self.ws, patient=False), self.swept(self.ws)))
+		self.assertEqual((1, "kept"), (self.clean(), self.swept(self.ws)))
+
+
+class ForgottenWorkspaceTest(ScenarioTest):
+	"""#138: the sweep also looks at the workspaces Orca lists and git does not."""
+
+	@classmethod
+	def setUpClass(cls):
+		r = cls.build()
+		cls.tracked = add_worktree(r, "tracked")
+		cls.empty, cls.gone, cls.full, cls.held, cls.other = (r.wt / n for n in ("bot-empty", "bot-gone", "bot-full", "bot-held", "other"))
+		for d in (cls.empty, cls.held, cls.other):
+			d.mkdir()
+		fill(cls.full)
+		lease.write(r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
+		lease.start(r.ctx().state_dir, lease.Token("qa", 1000), ws=cls.held.name)
+		cls.orca = FakeOrca()
+		cls.orca.forgotten = [cls.empty, cls.gone, cls.full, cls.held, cls.other]
+		cls.rc = cleanup.run(r.ctx(), [], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=cls.orca)
+
+	def test_only_the_empty_and_the_gone_bot_workspaces_are_removed(self):
+		self.assertEqual((0, [self.empty.as_posix(), self.gone.as_posix()]), (self.rc, self.orca.removed_worktrees))
+
+	def test_the_one_with_a_file_is_kept_and_logged(self):
+		self.assertTrue((self.full / "big").is_file())
+		log = (self.r.ctx().logs / "errors.log").read_text(encoding="utf-8")
+		self.assertEqual(1, log.count("factory cleanup: kept"))
+		self.assertIn(f"kept {self.full.as_posix()}: git no longer lists it", log)
+
+
+class GateRunningTest(ScenarioTest):
+	"""#138: a workspace stays, with its build folder, while a gate runs in it."""
+
+	def test_neither_a_sweep_nor_a_wait_that_runs_out_removes_it(self):
+		r = self.build()
+		d = add_worktree(r, "gate")
+		build = fill(d / "target")
+		age(d)
+		with host.lock(cleanup.gate_lock(r.ctx(), d)), mock.patch.object(cleanup, "GATE_WAIT", 0.1):
+			for paths in ([], [str(d)]):
+				rc = cleanup.run(r.ctx(), paths, here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
+				self.assertEqual((0, True), (rc, build.is_file()))
+
+
 class LockedWorktreeTest(ScenarioTest):
 	"""A worktree git refuses to remove (locked): it is logged for the Medic and the run's exit code says so."""
 
