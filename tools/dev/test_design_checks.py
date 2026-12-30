@@ -17,11 +17,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import design_checks
 import setup_mypy
 import setup_ruff
+import type_checks
 
 ROOT = Path(__file__).resolve().parents[2]
 RUFF = setup_ruff.path(ROOT)
 MYPY = setup_mypy.path(ROOT)
-SETTINGS = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+SETTINGS = (ROOT / "pyproject.toml").read_text(encoding="utf-8").partition("[[tool.mypy.overrides]]")[0]  # its modules aren't here
 MODULE = "engine/py/factory/a.py"
 
 
@@ -287,6 +288,76 @@ class Types(Repo):
 					mock.patch.object(setup_mypy, "path", return_value=mypy), contextlib.redirect_stdout(out):
 				self.assertEqual(rc, design_checks.main(self.repo, "main"))
 				self.assertIn(said, out.getvalue())
+
+
+class StrictList(Repo):
+	check = Types.check
+	UNTYPED = "def f(x):\n\treturn x\n"
+
+	def list(self, *modules: str, more: str = "") -> str:
+		flags = "".join(f"{k} = {str(v).lower()}\n" for k, v in type_checks.STRICT.items())
+		return f"[[tool.mypy.overrides]]\nmodule = {list(modules)}\n{flags}{more}"
+
+	def test_a_function_without_type_hints_fails_only_in_a_module_on_the_list(self):
+		self.write("lines/dev/py/line/b.py", self.UNTYPED)
+		self.on_main("", self.list("factory.a"))
+		self.assertPasses()
+		self.write(MODULE, "\n" + self.UNTYPED)
+		self.assertFails("a.py:2", "[no-untyped-def]")
+
+	def test_the_settings_are_all_that_the_pinned_mypy_s_strict_mode_turns_on(self):
+		said = subprocess.run([sys.executable, "-P", "-m", "mypy", "--help"], env={**os.environ, "PYTHONPATH": str(MYPY), "COLUMNS": "1000"},
+			capture_output=True, text=True, encoding="utf-8", check=True).stdout
+		flags = said.partition("enables the following flags:")[2].partition("\n")[0].replace(" ", "").split(",")
+		ours = {("--" if on else "--no-") + name.replace("_", "-") for name, on in type_checks.STRICT.items()}
+		self.assertEqual(set(flags), ours | (set(flags) & set(type_checks.SETTINGS)))
+
+	def test_a_module_taken_off_the_list_fails_unless_its_file_is_gone(self):
+		self.write("engine/py/factory/stays.py", "")
+		self.on_main("", self.list("factory.a", "line.b"))
+		self.write("pyproject.toml", self.list("line.b"))
+		self.assertFails("factory.a", "only grows")
+		(self.repo / MODULE).unlink()
+		self.assertPasses()
+		self.write("pyproject.toml", "")
+		self.assertFails("line.b", "only grows")
+
+	def test_a_new_or_renamed_module_has_to_be_on_the_list(self):
+		self.on_main("", self.list("factory.a"))
+		(self.repo / MODULE).rename(self.repo / "engine/py/factory/new.py")
+		self.write("pyproject.toml", self.list())
+		self.assertFails("factory.new", "add it to the list of strict modules")
+		self.write("pyproject.toml", self.list("factory.new"))
+		self.assertPasses()
+
+	def test_a_name_on_the_list_without_a_module_fails(self):
+		self.on_main("", self.list("factory.a"))
+		for name in ("factory.typo", "factory.*"):
+			with self.subTest(name):
+				self.write("pyproject.toml", self.list("factory.a", name))
+				self.assertFails(name, "no such module")
+
+	def test_the_settings_hold_nothing_but_the_list(self):
+		self.on_main("", self.list("factory.a"))
+		for settings in (self.list("factory.a", more="ignore_errors = true\n"),
+				self.list("factory.a", more='[[tool.mypy.overrides]]\nmodule = "line.b"\nignore_errors = true\n'),
+				self.list("factory.a").replace("disallow_untyped_defs = true\n", ""),
+				"[tool.mypy]\nignore_errors = true\n" + self.list("factory.a"),
+				self.list("factory.a").replace("['factory.a']", '"factory.a"'), "[tool.mypy]\n"):
+			with self.subTest(settings):
+				self.write("pyproject.toml", settings)
+				self.assertFails("[tool.mypy]", "nothing but")
+
+	def test_settings_that_are_not_toml_fail_with_the_file(self):
+		self.on_main("", self.list("factory.a"))
+		self.write("pyproject.toml", "[tool.mypy")
+		self.assertFails("pyproject.toml: ")
+
+	def test_a_list_of_main_that_cannot_be_read_fails(self):
+		self.on_main("", "[tool.mypy]\n")
+		self.write("pyproject.toml", self.list("factory.a"))
+		self.assertFails("cannot compare", "main")
+		self.assertFails("cannot compare", "no-such-ref", base="no-such-ref")
 
 
 class SetupMypy(Repo):
