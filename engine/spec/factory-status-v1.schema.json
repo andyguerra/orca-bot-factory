@@ -21,7 +21,7 @@
     "last_tick": { "type": ["integer", "null"], "description": "Epoch seconds of the last Nhịp tick, or null." },
     "stations": {
       "type": "array",
-      "description": "The rows of stations.tsv, in file order.",
+      "description": "The stations of the station table in use, in file order, without those that cannot start because the program dropped their key.",
       "items": {
         "type": "object",
         "required": ["key", "bot"],
