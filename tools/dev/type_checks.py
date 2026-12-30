@@ -1,5 +1,6 @@
 """The type check of the factory's own Python code, one of the design checks (design_checks.py): mypy with its normal
-settings, for Windows and for Linux whatever machine it runs on, and the ignores that except a line from it.
+settings, and in strict mode for the modules on the list in pyproject.toml, for Windows and for Linux whatever machine it
+runs on, and the ignores that except a line from it.
 """
 from __future__ import annotations
 
@@ -8,17 +9,40 @@ import re
 import subprocess
 import sys
 import tokenize
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Iterator
 
 PLATFORMS = {"win32": "Windows", "linux": "Linux"}
-# All of mypy's settings: no settings file is read, so none can except a file. docs/INSTALL.md promises Python 3.9;
-# 3.10 is the oldest this mypy checks for.
-SETTINGS = ("--config-file=", "--cache-dir", os.devnull, "--no-site-packages", "--explicit-package-bases", "--no-error-summary",
-	"--python-version", "3.10", "--warn-unused-ignores", "--enable-error-code", "ignore-without-code")
+LIST = "pyproject.toml"
+# All of mypy's settings but the strict list: strict_modules() lets the file hold nothing else, so it can't except a file.
+# docs/INSTALL.md promises Python 3.9; 3.10 is the oldest this mypy checks for.
+SETTINGS = ("--config-file", LIST, "--cache-dir", os.devnull, "--no-site-packages", "--explicit-package-bases", "--no-error-summary",
+	"--python-version", "3.10", "--warn-unused-ignores", "--warn-redundant-casts", "--enable-error-code", "ignore-without-code")
+# What `mypy --strict` adds to SETTINGS, one by one: `strict = true` for one module turns strict mode on for all of them.
+STRICT = {"check_untyped_defs": True, "disallow_any_generics": True, "disallow_incomplete_defs": True,
+	"disallow_subclassing_any": True, "disallow_untyped_calls": True, "disallow_untyped_decorators": True,
+	"disallow_untyped_defs": True, "extra_checks": True, "implicit_reexport": False, "strict_equality": True,
+	"warn_return_any": True}
 IGNORE = re.compile(r"# type: ignore\[([\w-]+(?:, ?[\w-]+)*)\]  # \S.*")
 EXCEPTS = re.compile(r"#\s*(?:type:\s*ignore|mypy:)")
+
+
+def strict_modules(tree: Path) -> set[str]:
+	"""The modules on the strict list. ValueError when the settings can't be read or hold more than the list."""
+	settings = tree / LIST
+	mypy = tomllib.loads(settings.read_text(encoding="utf-8")).get("tool", {}).get("mypy") if settings.is_file() else None
+	if mypy is None:
+		return set()
+	try:
+		modules = mypy["overrides"][0]["module"]
+	except (KeyError, IndexError, TypeError):
+		modules = None
+	if not isinstance(modules, list) or mypy != {"overrides": [{"module": modules, **STRICT}]}:
+		raise ValueError(f"{LIST}: [tool.mypy] may hold nothing but the strict list: one [[tool.mypy.overrides]] with `module`, "
+			"a list, and the settings of STRICT in tools/dev/type_checks.py")
+	return set(modules)
 
 
 def _run(mypy: Path, tree: Path, platform: str, code: list[str]) -> list[str]:
