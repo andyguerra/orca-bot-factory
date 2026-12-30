@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests how setup-github.sh finds the digest issue (#126), with a fake gh, on a copy of factory/ in a temp repo. (`factory digest`
+# Tests how setup-github.sh finds the digest issue (#126) and that a second run makes no second board (#268), with a fake gh, on a copy of factory/ in a temp repo. (`factory digest`
 # is tested in test_digest.py; the digest_issue helper in lib.sh goes when setup-github.sh is ported.)
 # Run when digest_issue or the digest part of setup-github.sh changes: bash factory/tests/digest-test.sh
 set -uo pipefail
@@ -7,7 +7,7 @@ src="$(cd "$(dirname "$0")/.." && pwd -P)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git init -q "$tmp/repo" && cp -R "$src" "$tmp/repo/factory" && rm -f "$tmp/repo/factory/project.env"
 bin="$tmp/repo/factory/bin"; env="$tmp/repo/factory/project.env"
-export ISSUES="$tmp/issues" CREATED="$tmp/created"   # ISSUES: one line per issue "<number> <open|closed> [digest]"
+export ISSUES="$tmp/issues" CREATED="$tmp/created" BOARDS="$tmp/boards"   # ISSUES: one line per issue "<number> <open|closed> [digest]"
 # A main branch without the factory, as before an install is committed: the settings are the checkout's own.
 git -C "$tmp/repo" update-ref refs/remotes/origin/main "$(git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit-tree -m base "$(git -C "$tmp/repo" mktree </dev/null)")"
 export FACTORY_HOME="$tmp/home"
@@ -29,6 +29,7 @@ gh() { [ -z "${GH_FAIL_API:-}" ] || [ "$1" != api ] || { echo "HTTP 401: Bad cre
 		local n=$(( $(wc -l <"$ISSUES") + 100 )); echo "$n open digest" >>"$ISSUES"; echo "$n" >>"$CREATED"
 		echo "https://github.com/acme/app/issues/$n" ;;
 	"project field-list") echo '{"fields":[]}' ;;
+	"project create") echo x >>"$BOARDS"; echo '{"number":7,"id":"P7"}' ;;
 	*) : ;;   # label create, issue pin
 	esac; }
 export -f gh
@@ -57,6 +58,22 @@ check "closed issue: setup creates nothing" 0 "$(lines "$CREATED")"
 reset; echo "FACTORY_DIGEST_ISSUE=151" >"$env"
 GH_FAIL_API=1 "$bin/setup-github.sh" >/dev/null 2>&1; rc=$?; check "gh fails: setup exits non-zero" yes "$([ "$rc" -ne 0 ] && echo yes || echo no)"
 check "gh fails: setup creates nothing" 0 "$(lines "$CREATED")"
+
+# A new project (#268): the board's ids go to .factory/project.env in the checkout, and a second run before the merge finds them
+# there, also with the CRs of core.autocrlf.
+reset; : >"$BOARDS"; mkdir -p "$tmp/repo/.factory" "$FACTORY_HOME/projects/app"; rm "$tmp/repo/factory/config.sh"
+{ cygpath -m "$tmp/repo" 2>/dev/null || echo "$tmp/repo"; } >"$FACTORY_HOME/projects/app/path"
+printf '%s\n' FACTORY_REPO=acme/app FACTORY_OWNER=acme FACTORY_BASE=main >"$FACTORY_HOME/projects/app/config.sh"
+new="$tmp/repo/.factory/project.env"
+# The program is on the main branch, the pull request with .factory/ is not merged: the settings do not know the board yet.
+git -C "$tmp/repo" add factory/defaults
+git -C "$tmp/repo" update-ref refs/remotes/origin/main "$(git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit-tree -m program "$(git -C "$tmp/repo" write-tree)")"
+"$bin/setup-github.sh" >/dev/null 2>&1; check "new project: run 1 exits 0" 0 "$?"
+sed -i.bak 's/$/\r/' "$new"; rm "$new.bak"
+"$bin/setup-github.sh" >/dev/null 2>&1; check "new project: run 2 exits 0" 0 "$?"
+check "new project: one board" 1 "$(lines "$BOARDS")"; check "new project: one digest issue" 1 "$(lines "$CREATED")"
+check "new project: the ids are in .factory/" "FACTORY_PROJECT_ID=P7" "$(grep '^FACTORY_PROJECT_ID=' "$new")"
+check "new project: nothing in factory/" no "$([ -e "$env" ] && echo yes || echo no)"
 
 [ "$fails" -eq 0 ] || { echo "digest-test: $fails failed"; exit 1; }
 echo "digest-test: all passed"

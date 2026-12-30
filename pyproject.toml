@@ -19,6 +19,7 @@ module = [
 	"factory.has_orca_news",
 	"factory.improver_mark",
 	"factory.label",
+	"factory.settings_init",
 	"factory.setup_bots",
 	"factory.stage",
 	"factory.workspace",

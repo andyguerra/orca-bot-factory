@@ -8,7 +8,7 @@ from check_instructions import problems  # noqa: E402
 
 ROLE = "lines/dev/roles/qa.md"
 FILES = {"lines/dev/roles/qa.md", "lines/dev/bin/run-app.sh", "tools/dev/verify.sh", "docs/agents/logs.md",
-	"factory/bin/factory", "factory/roles/qa.md", "factory/bin/run-app.sh", "factory/config.sh"}
+	"factory/bin/factory", "factory/defaults/roles/qa.md", "factory/bin/run-app.sh", "factory/defaults/config.sh"}
 
 
 def found(text, once=(), exceptions=None, files=FILES):
@@ -27,16 +27,16 @@ class CheckInstructionsTest(unittest.TestCase):
 		self.assertEqual([], found("the factory nosuch `factory gate` `factory <command>` `git clone the factory nosuch`"))
 
 	def test_a_missing_file_is_named_with_its_file_and_line(self):
-		for path in ("docs/agents/gone.md", "factory/roles/gone.md", "roles/gone.md", "docs/gone/", "factory/gone/<n>.md", "tools/dev/*.py"):
+		for path in ("docs/agents/gone.md", "factory/defaults/roles/gone.md", "roles/gone.md", "docs/gone/", "factory/gone/<n>.md", "tools/dev/*.py"):
 			with self.subTest(path):
 				name = path.replace("<n>", "*")
 				self.assertEqual([f"{ROLE}:2: no file `{name}`"], found(f"Read\n`{path}`."))
 
 	def test_what_exists_passes_from_the_root_an_install_or_its_sources(self):
-		self.assertEqual([], found("`docs/agents/logs.md:12` `docs/agents/` `docs/agents` `factory/config.sh` `roles/qa.md` `run-app.sh` `./tools/dev/verify.sh`"))
+		self.assertEqual([], found("`docs/agents/logs.md:12` `docs/agents/` `docs/agents` `factory/defaults/config.sh` `roles/qa.md` `run-app.sh` `./tools/dev/verify.sh`"))
 
 	def test_a_placeholder_or_glob_passes_while_something_fits(self):
-		self.assertEqual([], found("`factory/roles/<station>.md` `factory/roles/*.md` `factory/bin/<this run's script>` `factory/bin/run-app.sh qa-$n`"))
+		self.assertEqual([], found("`factory/defaults/roles/<station>.md` `factory/defaults/roles/*.md` `factory/bin/<this run's script>` `factory/bin/run-app.sh qa-$n`"))
 
 	def test_a_renamed_file_fails_under_its_old_name_bare_or_with_its_folder(self):
 		once = {"lines/dev/settings.sh", "old/tool.py"}

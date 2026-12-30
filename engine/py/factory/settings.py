@@ -1,8 +1,9 @@
 """factory settings: every setting and every cell of the station table with the layer it comes from, the files of role notes,
-the settings as shell lines, and a check of one file.
+the settings as shell lines, a check of one file, and a project's entry on this PC (settings_init.py).
 
   settings [<project>] [--json|--shell]   <project> is a folder in <home>/projects/; without it, the project of this factory/
   settings check <file>
+  settings init
 Broken settings: the plain form and --json show what could be read, name the file and the line, and exit 1; --shell prints
 nothing on stdout and exits 1, so that a script never goes on with half of them.
 """
@@ -13,11 +14,11 @@ import shlex
 import sys
 from pathlib import Path
 
-from . import config, context, stations
+from . import config, context, settings_init, stations
 from .errors import Die, Usage
 
 SCHEMA = 1
-USAGE = "settings [<project>] [--json|--shell] | settings check <file>"
+USAGE = "settings [<project>] [--json|--shell] | settings check <file> | settings init"
 
 
 def _project(name: str) -> Path:
@@ -117,6 +118,8 @@ def run(factory_dir: Path, args: list[str]) -> int:
 		problems = check(Path(args[1]), factory_dir)
 		print("".join(p + "\n" for p in problems), end="")
 		return 1 if problems else 0
+	if args == ["init"]:
+		return settings_init.run(factory_dir)
 	names, flags = [a for a in args if not a.startswith("-")], [a for a in args if a.startswith("-")]
 	if len(names) > 1 or flags not in ([], ["--json"], ["--shell"]):
 		raise Usage(USAGE)
