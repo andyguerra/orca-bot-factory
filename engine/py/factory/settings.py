@@ -71,17 +71,10 @@ def as_json(s: config.Settings, notes: list[config.RoleNote], old_notes: list[st
 		"home": setting.home, "kind": setting.kind} for name, v in s.values().items() if (setting := s.catalog.find(name))]
 	return {"schema": SCHEMA, "checkout": s.checkout.as_posix(), "entry": s.entry.as_posix() if s.entry else None, "commit": s.commit or None,
 		"files": {"program": s.program.as_posix(), "project": [x.file.as_posix() for x in s.layers if x.source != "pc"],
-<<<<<<< HEAD
-			"pc": (s.entry / "config.sh").as_posix() if s.entry else None, "stations": s.stations.as_posix(),
-			"roles": (factory_dir / "roles").as_posix()},
-		"settings": listed, **_table(s), "unknown": where("unknown"), "ignored": where("ignored"), "left_over": s.left_over,
-		"problems": [{"file": p.file.as_posix() if p.file else None, "line": p.line, "problem": p.text, "on": p.on or None} for p in _problems(s)]}
-=======
 			"pc": (s.entry / "config.sh").as_posix() if s.entry else None, "stations": s.stations.as_posix()},
 		"settings": listed, **_table(s), "roles": [{"station": n.station, "source": n.source, "file": n.file.as_posix()} for n in notes],
 		"unknown": where("unknown"), "ignored": where("ignored"), "left_over": s.left_over + old_notes,
-		"problems": [{"file": p.file.as_posix() if p.file else None, "line": p.line, "problem": p.text} for p in _problems(s)]}
->>>>>>> origin/main
+		"problems": [{"file": p.file.as_posix() if p.file else None, "line": p.line, "problem": p.text, "on": p.on or None} for p in _problems(s)]}
 
 
 def _problems(s: config.Settings) -> list[config.Problem]:
