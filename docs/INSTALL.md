@@ -44,50 +44,82 @@ git clone https://github.com/andyguerra/orca-bot-factory ~/orca-bot-factory
 cd /path/to/your-repo
 ```
 
-This creates `factory/`: the engine and dev line scripts in `factory/bin`, the Python program behind `factory <command>`
+This puts three things in three places:
+
+| | Where | Who changes it |
+|---|---|---|
+| The program | `factory/` in your repository. `factory/defaults` holds its own settings | an update; never edit it |
+| The project's settings and role notes | `.factory/` in your repository | a pull request |
+| Your settings and the station table | `~/.orca-bot-factory/projects/<name>/` on this PC | you |
+
+`factory/` holds the engine and dev line scripts in `factory/bin`, the Python program behind `factory <command>`
 in `factory/py` (the engine's and the line's commands), their tests in `factory/tests`, and the
-line's playbook, stations, role notes and a new `config.sh`. To update later, run the same command: scripts and
-tests are replaced, your edited files are kept. `factory/defaults` holds the program's own settings: an update always
-replaces it, so never edit it.
+line's playbook. To update later, run the same command: scripts, tests and `factory/defaults` are replaced, the playbook is kept
+(`--force` replaces it too), and your settings and the project's are left alone.
+
+The installer needs the remote `origin` to be your GitHub repository. Without it, it installs the program and stops there: set the
+remote, then run `factory/bin/factory settings init`, which writes your folder. On another PC with the same repository, run that
+command alone.
 
 ## 2. Point it at your repository
 
-`install.sh` fills `FACTORY_REPO`, `FACTORY_OWNER`, `FACTORY_BASE` and `FACTORY_MAIN_CHECKOUT` from your
-repository. Check them, and edit the rest of `factory/config.sh`:
+`install.sh` prints your folder on this PC. In its `config.sh` it filled in the first three settings below from your repository, and
+the file `path` holds this checkout's folder: write the new one there when you move the checkout. Check them, then add what you want
+to change, one `NAME="value"` line each. `factory/defaults/config.sh` lists every setting with its default.
+
+In `config.sh` in your folder. An edit counts at once:
 
 | Setting | What to put |
 |---|---|
 | `FACTORY_REPO` | `owner/repo` on GitHub |
 | `FACTORY_OWNER` | your GitHub user or organisation (it owns the Project board) |
 | `FACTORY_BASE` | the branch PRs merge into, usually `main` |
-| `FACTORY_MAIN_CHECKOUT` | the absolute path of this checkout |
+| `FACTORY_TZ` | the time zone of the schedule in `stations.tsv` (default `UTC`) |
+| `FACTORY_CHAT_LANGUAGE` | the language of the bots' chat summaries; everything in the repo stays English |
+| `FACTORY_NAVIGATOR_BOT` | the Orca bot that is told about a PR sent back too often and checks the other bots' proposals (default `Monica`); you are asked only when it can't be told |
+| `FACTORY_REVIEW_QUEUE_MAX` | off by default (`0`); a number switches it on: builders take no new issue while that many PRs wait for review, but still take PRs sent back to them |
+
+In `.factory/config.sh` in the repository. An edit counts once it is on your base branch, so that a pull request can't loosen the
+rules it is judged by (before the first commit of `factory/`, the files in this checkout count):
+
+| Setting | What to put |
+|---|---|
 | `FACTORY_PROJECT_TITLE` | the name of the GitHub Project board to create |
 | `FACTORY_APP` | the app window QA records (an app name, or `pid:N`); empty for none |
 | `FACTORY_RUN_APP` | the command that starts your app for QA and review, run at the worktree's top folder with `FACTORY_QA_DIR` and `TMPDIR` set |
 | `FACTORY_RELEASE` | the command that builds and installs `origin/<base>` after `verify.sh` passes; empty for no releases |
 | `FACTORY_MAX_ROUNDS` | how many times a PR may go back to its builder; the next return stops it and hands it to the Navigator (default 1) |
 | `FACTORY_PROTECTED_PATHS` | files that decide whether a PR is good enough, written as git shows them (`test.sh`, not `./test.sh`; no wildcards), separated by spaces, a folder with a `/` at the end. Keep the settings files on it: they hold this list. A PR that changes one is built and checked as usual, then waits for you: press **Approve** on its item in Orca (a label on GitHub does not count, since the bots use your account there). Default: the gate's script, the GitHub workflows and the factory's settings files, `factory/defaults/config.sh` included, so an update that changes that file waits for you too. Add your own test script if `tools/dev/verify.sh` calls one; empty turns it off |
-| `FACTORY_NAVIGATOR_BOT` | the Orca bot that is told about such a PR and checks the other bots' proposals (default `Monica`); you are asked only when it can't be told |
-| `FACTORY_REVIEW_QUEUE_MAX` | off by default (`0`); a number switches it on: builders take no new issue while that many PRs wait for review, but still take PRs sent back to them. An install whose `config.sh` already says `4` keeps that limit until its owner sets `0` |
 | `FACTORY_LIAISON_ISSUE` | the issue Jared uses to talk with a marketing team; ignore it if you have none |
-| `FACTORY_TZ` | the time zone of the schedule in `stations.tsv` (default `UTC`) |
-| `FACTORY_CHAT_LANGUAGE` | the language of the bots' chat summaries; everything in the repo stays English |
 | `FACTORY_SHARED_TARGET` | a build folder every worktree shares (`target` for Rust); empty for none |
 | `FACTORY_LEASE_TTL` | minutes before a stuck station run is freed, per station glob |
 
-Once `factory/config.sh` is on your base branch, every setting but the first four is read from there, as the last fetch left
-it, so that a pull request can't loosen the rules it is judged by: an edit counts once it is merged.
+`factory/bin/factory settings` shows every setting, its value and the file it comes from. Your folder wins over `.factory/`, so you
+may also replace a project's value there, for this PC only. The addresses, `FACTORY_TZ` and `FACTORY_SCHEDULER` count only in your
+folder. Environment variables set nothing.
 
-`factory/bin/factory settings` shows every setting, its value and the file it comes from. Values that are yours and not the
-project's (your time zone, how many runs at once) can live outside the repository: make the folder
-`~/.orca-bot-factory/projects/<any name>/` with a file `path` that holds this checkout's folder, and a `config.sh` with only
-the lines you want to change. It wins over `factory/config.sh`. Environment variables set nothing.
+`stations.tsv` in your folder is the team: only the stations it lists run. In the columns name, grace, precheck, section and task a
+cell may be `=`, which takes the program's value (`factory/defaults/stations.tsv`), also after an update. Bot, models, effort and
+hours are always written out, so an update never changes them. If an update drops a station your table takes a `=` value for, that
+station stops and you get one alarm. Check a table with `factory/bin/factory stations check <file>`: a broken one stops every station.
 
-The same folder may hold your own `stations.tsv`. It then replaces `factory/stations.tsv` as a whole: only the stations it
-lists run. In the columns name, grace, precheck, section and task you can write `=`, which takes the program's value
-(`factory/defaults/stations.tsv`), also after an update. Bot, models, effort and hours are always written out, so an update
-never changes them. If an update drops a station your table takes a `=` value for, that station stops and you get one alarm.
-Check a table with `factory/bin/factory stations check <file>`: a broken one stops every station.
+### Move an existing project
+
+A project from before this layout has its settings in `factory/`: `config.sh`, `stations.tsv`, `project.env` and `roles/`. They go
+on counting, and an update leaves them alone, until you move them:
+
+1. Update the program: `install.sh --force <your repo>` (note your edits to the playbook first). Commit and push `factory/`.
+2. In the main checkout, on the base branch and up to date, run `factory/bin/factory settings init`. It writes your folder on this PC and prints
+   the files for `.factory/`. First it compares: unless every value and every station stays the same, it names what differs and
+   writes nothing. A role note equal to the program's is left out. To print the files again, move your folder away and run it again.
+3. In one pull request, add the printed files and delete `factory/config.sh`, `factory/stations.tsv`, `factory/project.env` and
+   `factory/roles/`. From a role note, keep only what is your project's own: the program's note is now printed before it. A note you
+   never edited is also printed when the program's has changed since: leave that one out.
+4. After the merge, `factory/bin/factory settings` shows where each value comes from, and nothing left over.
+
+**The way back:** revert that pull request. The old files are the project's settings again, and your folder still wins, with the same
+values or your newer ones. To go back completely, also move your folder out of `~/.orca-bot-factory/projects/`, carry over by hand
+what you changed there since, and pull the main checkout.
 
 ## 3. Set up GitHub
 
@@ -98,8 +130,8 @@ factory/bin/factory setup-gitleaks  # dev line: the pinned secret scanner the ga
 ```
 
 This creates the labels (`factory:ready`, `factory:review`, `size:S`, `risk:*`…), a GitHub Project
-with a **Stage** field, and a pinned digest issue. It writes the IDs to `factory/project.env`. It is
-safe to run again.
+with a **Stage** field, and a pinned digest issue. It writes the IDs to `.factory/project.env`:
+commit that file. It is safe to run again, also before that.
 
 ## 4. Create the bots
 
@@ -130,14 +162,14 @@ so you create them once.
    The bot names and Monica's folder (`monicai`) must match what `orca bot list` shows. Other
    factory scripts and the station table refer to bots by name.
 
-   The souls name no skills. Each station's role file (`factory/roles/<station>.md`) says in its
+   The souls name no skills. Each station's role notes (`factory/defaults/roles/<station>.md`) say in its
    steps, in plain words, what each step needs, and the agent picks the matching skill from its
    own skill list, or does the step itself when none matches (`factory/RUN.md` step 3). To change which
    skills your bots use, install or remove skills on their agents; the souls stay as they are.
 
 ## 5. Choose the models
 
-Every scheduled job is one row of `factory/stations.tsv` (or of your own table on this PC, section 2): which bot runs it, on which schedule, with
+Every scheduled job is one row of `stations.tsv` in your folder on this PC (section 2): which bot runs it, on which schedule, with
 which models, and which script decides whether there is work at all. The `chain` column lists models
 in order of preference: `fable:claude-fable-5-2,codex:gpt-6.2-astra,opus:opus` means Fable, then GPT
 through Codex when Fable is out of limit, then Opus. **Without Codex, remove the `codex:` entries.**
@@ -153,11 +185,12 @@ These parts are specific to each project. Fill them in for your repo:
   gate always runs the base branch's copy, on the PR's files, and fails without one. The script must find the repo
   from `$0` or the folder it starts in (the repo's root); the gate refuses one that names `BASH_SOURCE`. Every file the
   script starts, `$0` itself included, is the PR's.
-- **`FACTORY_RUN_APP`** and **`FACTORY_RELEASE`** in `factory/config.sh`: the commands that start your app for QA
+- **`FACTORY_RUN_APP`** and **`FACTORY_RELEASE`** in `.factory/config.sh`: the commands that start your app for QA
   and install a release. Leave `FACTORY_RELEASE` empty, or remove the `release` row from `stations.tsv`, if you do
   not install releases on the factory's machine.
-- **The comments in `factory/config.sh`**: each setting says what it is for; set the ones that apply.
-- **`factory/roles/`**: each role's project notes. Some are empty slots for your project to fill in.
+- **The other settings**: `factory/defaults/config.sh` says what each one is for; set the ones that apply.
+- **`.factory/roles/<station>.md`**: what a role must know about your project. It is printed after the program's own note for that
+  role (`factory/defaults/roles/`), so write only what is yours. Your folder on this PC may have a `roles/` too, printed last.
 - **Files the playbook expects in your repo:** an `AGENTS.md` at the root (bots read it first) and
   your product goals in `docs/product/GOALS.md`. `install.sh` creates the issue template,
   `.github/ISSUE_TEMPLATE/factory.md`, when it is missing; edit it to suit your project.
@@ -170,7 +203,7 @@ for t in factory/tests/*-test.sh; do bash "$t" >/dev/null || echo "FAILED: $t"; 
 factory/bin/factory test   # on Windows, from cmd.exe or PowerShell: factory\bin\factory.cmd test
 ```
 
-Commit `factory/` and the files above to your default branch. Station runs work in fresh worktrees
+Commit `factory/`, `.factory/` and the files above to your default branch. Station runs work in fresh worktrees
 of that branch.
 
 ## 7. Start the schedule

@@ -35,7 +35,8 @@ layer that names a value wins, for that value only. The format stays `KEY="value
 - **The station table has no project layer** (#266). The PC's table lists the stations that run. In name, grace, precheck,
   section and task a cell may be `=`, which takes the program's value. Bot, models, effort and hours are always written out,
   because an update must not change them. A `=` row whose key the program no longer has starts nothing and is alarmed once;
-  the other stations go on. Without a table on the PC, `factory/stations.tsv` in the checkout is used.
+  the other stations go on. Without a table on the PC, `factory/stations.tsv` in the checkout is used, which only a project
+  with the old files has.
 - **Scripts read `factory settings --shell`** instead of sourcing the file. It prints nothing when anything is broken.
   `lib.sh` keeps the output in a variable before `eval`, because bash goes on after a failed `eval "$(...)"`.
 - **Only on the PC:** the addresses, `FACTORY_TZ` and `FACTORY_SCHEDULER`. In `.factory/` they are ignored and reported,
@@ -45,13 +46,18 @@ layer that names a value wins, for that value only. The format stays `KEY="value
   the rules it is judged by. Only a setting main's list lacks comes from the checkout. `gate`, `open-pr`, `verdict` and `ship`
   fetch first and stop when they can't. The tick fetches just before the first start of a tick, and also when the settings
   are broken, or a repair merged on GitHub would never reach the PC. Everything else reads what the last fetch brought.
-- **Before an install is committed,** when main has neither `.factory/` nor the old files, the old files of the main checkout
-  count, so that a new project can be set up. A git error is not that case: the command stops.
+- **Before an install is committed,** when main has nothing of the factory, `.factory/` in the main checkout counts (or the old
+  files there), so that a new project can be set up. A git error is not that case: the command stops.
 - **The gate refuses a branch whose own list or project files are broken,** because after the merge no command would run, a
   repair's gate included.
 - **Role notes are printed one after the other** (#267), in the order of the layers, each under a heading that says where it
   comes from. The program's and the project's are read from `origin/<base>`. Until `.factory/` is there, `factory/roles/` takes
-  the place of both, and the PC's notes still count. `factory start` prints the combined settings instead of `config.sh`.
+  the place of both, and the PC's notes still count. A project with neither has no notes of its own. `factory start` prints the combined settings instead of `config.sh`.
+
+- **`factory settings init` writes the PC's entry** (#268): always every address, and the whole station table, with `=` where a cell is
+  the program's. It never changes an entry that is there. For a project with the old files it writes only what the loader reads
+  back as the same values and stations, both before and after the project's pull request. It writes `path` last: no command sees an entry without it.
+- **`install.sh` writes no settings into `factory/`.** It never touches the old files either, so a project moves when its owner decides.
 
 ## Rejected
 

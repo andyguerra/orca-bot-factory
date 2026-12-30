@@ -10,6 +10,11 @@ import type { Env } from './core'
 export const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const git = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, stdio: 'pipe' }).toString().trim()
 
+/** Gives an installed project the old settings files, which the panel reads until #269. */
+export const addOldFiles = (repo: string) => {
+  for (const name of ['config.sh', 'stations.tsv']) fs.copyFileSync(path.join(SRC, 'lines', 'dev', name), path.join(repo, 'factory', name))
+}
+
 export function makeMachine(): { env: Env; repo: string; root: string } {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bf-')))
   const repo = path.join(root, 'app')

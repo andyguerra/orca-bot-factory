@@ -112,7 +112,7 @@ def _effort(key: str, cell: str) -> tuple[str, tuple[tuple[str, str], ...]]:
 	return first, tuple((w, e) for w, e in pairs)
 
 
-def _cells(line: str) -> list[str]:
+def cells(line: str) -> list[str]:
 	f = line.split("\t")
 	if len(f) < 6:
 		raise ValueError(f"a station row needs at least 6 TAB-separated columns: {line!r}")
@@ -121,7 +121,7 @@ def _cells(line: str) -> list[str]:
 
 def _program_rows(path: Path) -> dict[str, tuple[int, list[str]]]:
 	try:
-		return {(f := _cells(line))[0]: (n, f) for n, line in _rows(path)}
+		return {(f := cells(line))[0]: (n, f) for n, line in _rows(path)}
 	except (OSError, ValueError) as e:
 		raise ValueError(f"a cell is `=`, but the program's table cannot be read ({e}): refresh factory/ with install.sh") from None
 
@@ -161,7 +161,7 @@ def read(path: Path, program: Path) -> Table:
 	table = Table([], [], [])
 	for n, line in _rows(path):
 		try:
-			f = _cells(line)
+			f = cells(line)
 			followed = _follow(f, program)
 			if followed is None:
 				table.dropped.append(Dropped(n, f[0]))
