@@ -323,6 +323,13 @@ class OrcaWrapperTest(unittest.TestCase):
 		self.assertEqual(1, e.exception.timeout)
 		self.assertLess(time.monotonic() - began, 15)
 
+	def test_the_workspaces_of_a_project(self):
+		o = CannedOrca('{"result":{"worktrees":[{"path":"C:/w"}],"truncated":false}}')
+		self.assertEqual([{"path": "C:/w"}], o.list_worktrees("C:/repo"))
+		self.assertEqual([("worktree", "list", "--repo", "path:C:/repo", "--json")], o.calls)
+		self.assertIsNone(CannedOrca("not json").list_worktrees("C:/repo"))
+		self.assertIsNone(HungOrca().list_worktrees("C:/repo"))
+
 	def test_the_latest_run(self):
 		o = CannedOrca('{"result":{"runs":[{"status":"skipped_unavailable","errorCode":"botPaused"}]}}')
 		self.assertEqual(("skipped_unavailable", "botPaused"), o.last_run("a1"))
