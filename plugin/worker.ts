@@ -14,6 +14,7 @@ const bad = (message: string) => Object.assign(new Error(message), { code: 'inva
 
 export function activateWith(orca: OrcaWorkerApi, env: Env): void {
   const jobs = new Map<string, Job>()
+  const opened = new Map<string, string>() // repo and name -> the file the panel last got, which `factory settings init` may move
   const running = (repo: string) => [...jobs.values()].find((j) => j.repo === repo && !j.done)
   const repoArg = async (repo: unknown) => {
     if (typeof repo !== 'string' || !repo) throw bad('choose a repository')
@@ -56,13 +57,15 @@ export function activateWith(orca: OrcaWorkerApi, env: Env): void {
 
   orca.panels.handle('file.get', async ({ repo, name }) => {
     await repoArg(repo)
-    return { text: readFactoryFile(repo, fileArg(name)) }
+    const f = await readFactoryFile(env, repo, fileArg(name))
+    if (f.file) opened.set(`${repo}\n${name}`, f.file)
+    return f
   })
 
   orca.panels.handle('file.save', async ({ repo, name, text }) => {
     await repoArg(repo)
     if (typeof text !== 'string' || text.length > 200_000) throw bad('text is too long')
-    return writeFactoryFile(env, repo, fileArg(name), text)
+    return writeFactoryFile(env, repo, fileArg(name), text, opened.get(`${repo}\n${name}`))
   })
 
   orca.panels.handle('job.start', async ({ repo, kind, line }) => {
@@ -72,7 +75,7 @@ export function activateWith(orca: OrcaWorkerApi, env: Env): void {
     if (kind !== 'install' && !info.installed) throw bad('install the factory first')
     if (kind === 'install' && line && !lines(env).includes(line)) throw bad('unknown line')
     if (kind === 'install' && info.installed && !info.installed.managed) throw bad('this factory/ was not installed by Bot Factory; update it by hand')
-    if (kind === 'golive' && (info.uncommitted || info.notPushed)) throw bad('commit and push factory/ first')
+    if (kind === 'golive' && info.hold) throw bad(info.hold)
     const job = startJob(env, kind, repo, (j) => {
       jobs.set(j.id, j)
       orca.panels.post('job.changed', j)

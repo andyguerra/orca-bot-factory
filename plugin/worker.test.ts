@@ -22,10 +22,11 @@ test('lists repos, installs, refuses a second step at once, and holds Go live un
     const done = worker.posts.map((p) => p.payload as Job).find((j) => j.id === job.id && j.done)!
     assert.equal(done.code, 0)
 
-    await assert.rejects(worker.request('job.start', { repo, kind: 'golive' }), /commit and push/)
+    await assert.rejects(worker.request('job.start', { repo, kind: 'golive' }), /origin\/main does not have factory, .*tools\/dev\/verify\.sh/)
     fs.rmSync(`${repo}/factory/.factory-version`)
     await assert.rejects(worker.request('job.start', { repo, kind: 'install' }), /not installed by Bot Factory/)
     await assert.rejects(worker.request('file.get', { repo, name: '../.ssh/id_rsa' as 'config.sh' }), /not an editable file/)
+    await assert.rejects(worker.request('file.save', { repo, name: `${repo}/factory/config.sh` as 'config.sh', text: '' }), /not an editable file/)
     const f = (await worker.request('file.get', { repo, name: 'config.sh' })) as { text: string }
     assert.ok(f.text.includes('FACTORY_REPO="acme/app"'))
     const after = (await worker.request('overview.get', { repo })) as { live: { automations: { id: string }[] }; bots: { name: string; stations: string[] }[] }
@@ -36,6 +37,8 @@ test('lists repos, installs, refuses a second step at once, and holds Go live un
     fs.writeFileSync(cli, fs.readFileSync(cli, 'utf8').replace('"status": _status, ', ''))
     const old = (await worker.request('overview.get', { repo })) as { live: { ok: boolean; problem: string } }
     assert.deepEqual(old.live, { ok: false, problem: 'factory/ is older than this panel: update factory/ by hand.' })
+    fs.writeFileSync(cli, fs.readFileSync(cli, 'utf8').replace('"settings": _settings, ', ''))
+    assert.deepEqual(await worker.request('file.get', { repo, name: 'config.sh' }), { text: null, file: null, pc: false, problems: [old.live.problem] })
     assert.deepEqual(worker.refusals, [])
   } finally {
     await worker.deactivate()

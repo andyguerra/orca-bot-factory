@@ -4,7 +4,7 @@ import {
   atom, Badge, Button, Callout, Card, CodeView, Heading, KeyValue, plugin, read, Row, Select, set, Stack, Tab, Table, Tabs,
   Text, Textarea, type PanelContext
 } from 'orca'
-import type { BotState, Check, Editable, Job, JobKind } from './core'
+import type { BotState, Check, Editable, Job, JobKind, OpenFile } from './core'
 import type { Overview } from './protocol'
 
 const repo = atom('repo', '', { persist: 'plugin' })
@@ -14,6 +14,7 @@ const view = atom<Overview | null>(null)
 const machine = atom<Check[] | null>(null)
 const tab = atom<Editable>('config.sh')
 const text = atom<string | null>(null)
+const open = atom<OpenFile | null>(null)
 const dirty = atom(false)
 const problems = atom<string[]>([])
 const saved = atom('')
@@ -43,11 +44,15 @@ async function loadFile(name: Editable): Promise<void> {
   set(tab, name)
   set(problems, [])
   set(saved, '')
-  const r = read(repo)
-  if (!r || !read(view)?.repo?.installed) return set(text, null)
-  const f = await call(() => plugin.request('file.get', { repo: r, name }))
-  set(text, f?.text ?? null)
+  set(text, null) // the last tab's text must not stand under this one while the engine looks the file up
+  set(open, null)
   set(dirty, false)
+  const r = read(repo)
+  if (!r || !read(view)?.repo?.installed) return
+  const f = await call(() => plugin.request('file.get', { repo: r, name }))
+  if (read(repo) !== r || read(tab) !== name) return
+  set(open, f)
+  set(text, f?.text ?? null)
 }
 
 async function choose(path: string): Promise<void> {
@@ -67,11 +72,17 @@ async function start(kind: JobKind): Promise<void> {
 
 async function save(): Promise<void> {
   set(saving, true)
-  const r = await call(() => plugin.request('file.save', { repo: read(repo), name: read(tab), text: read(text) ?? '' }))
+  const [at, name, t] = [read(repo), read(tab), read(text) ?? '']
+  const here = () => read(repo) === at && read(tab) === name
+  const r = await call(() => plugin.request('file.save', { repo: at, name, text: t }))
   set(saving, false)
-  if (!r) return
+  if (!r || !here()) return
   set(problems, r.problems)
-  if (r.ok) (set(dirty, false), set(saved, `Saved ${read(tab)}.`))
+  if (!r.ok) return
+  set(dirty, read(text) !== t)
+  set(saved, `Saved ${name}.`)
+  const f = await call(() => plugin.request('file.get', { repo: at, name })) // what is broken may be repaired now
+  if (f && here()) set(open, f)
 }
 
 export function setup(ctx: PanelContext): void {
@@ -174,6 +185,7 @@ function Configure() {
   const v = read(view)
   const installed = Boolean(v?.repo?.installed)
   const t = read(text)
+  const f = read(open)
   const tests = lastJob('tests')
   return (
     <Step n={3} title="Configure and test" state={!installed ? 'blocked' : tests?.done && tests.code === 0 ? 'done' : 'todo'}>
@@ -183,7 +195,10 @@ function Configure() {
             <Tab value="config.sh" label="config.sh" />
             <Tab value="stations.tsv" label="stations.tsv" />
           </Tabs>
-          <Textarea label={`${read(tab)} contents`} labelHidden rows={14} value={t ?? ''} onChange={(x) => (set(text, x), set(dirty, true), set(saved, ''))} />
+          {f?.file ? <Text muted size="xs">{f.file}{f.pc ? ' (on this PC, not in git: it counts from the next run on)' : ''}</Text> : null}
+          {f?.pc ? <Text muted size="xs">The project's own rules are in .factory/ on the main branch and change through a pull request. They can't be edited here.</Text> : null}
+          {f?.problems.length ? <Callout tone="warning" title={f.text === null ? 'Cannot open the file' : 'The settings are broken'}>{f.problems.join('\n')}</Callout> : null}
+          {t !== null ? <Textarea label={`${read(tab)} contents`} labelHidden rows={14} value={t} onChange={(x) => (set(text, x), set(dirty, true), set(saved, ''))} /> : null}
           {read(problems).length ? <Callout tone="danger" title="Not saved">{read(problems).join('\n')}</Callout> : null}
           <Row gap="sm">
             <Button size="sm" icon="check" disabled={!read(dirty) || read(saving)} onPress={save}>Save</Button>
@@ -271,16 +286,16 @@ function GoLive() {
   const st = lv?.ok ? lv : null
   const autos = st?.automations ?? null
   const installed = Boolean(info?.installed)
-  const needPush = Boolean(info?.uncommitted || info?.notPushed)
+  const hold = info?.hold
   const on = Boolean(autos?.length && autos.every((a) => a.enabled))
   const pausable = Boolean(st && st.scheduler !== 'stations')
   const paused = pausable && st!.paused
   return (
-    <Step n={6} title="Go live" state={!installed ? 'blocked' : on && !paused ? 'done' : needPush || (lv && !lv.ok) ? 'warn' : 'todo'}>
-      {installed && needPush ? (
+    <Step n={6} title="Go live" state={!installed ? 'blocked' : on && !paused ? 'done' : hold || (lv && !lv.ok) ? 'warn' : 'todo'}>
+      {installed && hold ? (
         <Stack gap="xs">
-          <Text size="sm">Station runs work from origin/{info?.base ?? 'main'}, so commit and push factory/ first:</Text>
-          <CodeView code={`git -C ${info?.path} add ${info?.toCommit.join(' ')}\ngit -C ${info?.path} commit -m "Add the bot factory"\ngit -C ${info?.path} push`} language="shell" label="Commit and push" />
+          <Text size="sm">Station runs work from the main branch on GitHub. {hold}</Text>
+          {info?.commitCommand ? <CodeView code={info.commitCommand} language="shell" label="Commit and push" /> : null}
         </Stack>
       ) : null}
       {lv && !lv.ok ? <Callout tone="warning" title="Cannot read the scheduler">{lv.problem}</Callout> : null}
@@ -292,7 +307,7 @@ function GoLive() {
         ]} />
       ) : null}
       <Row gap="sm">
-        <Button icon="rocket" disabled={!installed || needPush || read(busy)} onPress={() => start('golive')}>{autos?.length ? 'Set up again' : 'Go live'}</Button>
+        <Button icon="rocket" disabled={!installed || Boolean(hold) || read(busy)} onPress={() => start('golive')}>{autos?.length ? 'Set up again' : 'Go live'}</Button>
         {st && pausable && autos?.length ? (
           <Button variant="outline" icon={st.paused ? 'play' : 'pause'} onPress={async () => {
             const r = await call(() => plugin.request('live.pause', { repo: read(repo), paused: !st.paused }))

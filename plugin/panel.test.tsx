@@ -13,13 +13,15 @@ test('walks the steps for an installed, unpushed repo', async () => {
       'repos.list': () => ({ repos: [{ name: 'app', path: '/r/app' }] }),
       'checks.get': () => ({ checks: [{ id: 'gh', label: 'GitHub CLI', ok: true, detail: 'gh 2.63' }, { id: 'jq', label: 'jq', ok: false, detail: 'not found', fix: 'brew install jq' }] }),
       'overview.get': ({ repo }) => ({
-        repo: repo ? { path: repo, ok: true, name: 'app', slug: 'acme/app', base: 'main', installed: { engine: 'abc', line: 'dev', managed: true }, missing: ['AGENTS.md'], toCommit: ['factory', '.github/ISSUE_TEMPLATE/factory.md'], uncommitted: true, notPushed: true } : null,
+        repo: repo ? { path: repo, ok: true, name: 'app', slug: 'acme/app', base: 'main', installed: { engine: 'abc', line: 'dev', managed: true }, missing: ['AGENTS.md'], hold: 'origin/main does not have factory. Commit and push factory.', commitCommand: 'git -C "/r/app" add factory' } : null,
         lines: ['dev'],
         bots,
         live: repo ? { ok: true as const, scheduler: 'default', automations: [], paused: false, lastTick: null, stations: [] } : null,
         jobs: []
       }),
-      'file.get': () => ({ text: 'FACTORY_TZ="UTC"\n' }),
+      'file.get': ({ name }) => name === 'config.sh'
+        ? { text: 'FACTORY_TZ="UTC"\n', file: '/h/projects/app/config.sh', pc: true, problems: ['/h/projects/app/config.sh:1: is wrong'] }
+        : { text: 'build-opus\n', file: '/r/app/factory/stations.tsv', pc: false, problems: [] },
       'bots.prompt': () => ({ prompt: 'orca bot create --offer --name "Monica"' })
     }
   })
@@ -31,8 +33,9 @@ test('walks the steps for an installed, unpushed repo', async () => {
   assert.equal(view.valueOf({ label: 'config.sh contents' }), 'FACTORY_TZ="UTC"\n')
   await view.press({ text: 'Show the prompt' })
   assert.ok(view.find({ text: /bot create --offer/ }))
-  assert.ok(view.find({ text: /commit and push factory\// }))
-  assert.ok(view.find({ text: /add factory \.github\/ISSUE_TEMPLATE\/factory\.md/ }))
+  assert.ok(view.find({ text: /origin\/main does not have factory\./ }))
+  assert.ok(view.find({ text: /git -C "\/r\/app" add factory/ }))
+  for (const t of [/^\/h\/projects\/app\/config\.sh \(on this PC/, /rules are in \.factory\//, /config\.sh:1: is wrong/]) assert.ok(view.find({ text: t }), String(t))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()
