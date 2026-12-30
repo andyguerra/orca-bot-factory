@@ -386,7 +386,7 @@ class RecoverTest(unittest.TestCase):
 
 	def unfinished(self, *steps: tuple[str, ...], solved: bool = False) -> dict[str, bytes]:
 		"""bot-builder-opus-1 on the branch, with an unpushed commit, a new file and git stopped halfway through the last of
-		`steps`; `solved`: its conflict is resolved, not committed. Returns every file in it."""
+		`steps`; `solved`: its conflict is resolved, not committed. Returns `files`."""
 		ws, main = self.rig.repo.tmp / "bot-builder-opus-1", self.rig.git("rev-parse", "main").strip()
 		self.addCleanup(self.rig.git, "reset", "-q", "--hard", main)
 		self.rig.git("worktree", "add", "-q", ws.as_posix(), BRANCH)
@@ -405,8 +405,10 @@ class RecoverTest(unittest.TestCase):
 		return self.files()
 
 	def files(self) -> dict[str, bytes]:
+		"""Every file in bot-builder-opus-1, and what git says of them: a conflict must stay open."""
 		ws = self.rig.repo.tmp / "bot-builder-opus-1"
-		return {f.relative_to(ws).as_posix(): f.read_bytes() for f in ws.rglob("*") if f.is_file() and f.name != ".git"}
+		status = subprocess.run(["git", "-C", str(ws), "status", "--porcelain"], capture_output=True, check=True).stdout
+		return {"git status": status} | {f.relative_to(ws).as_posix(): f.read_bytes() for f in ws.rglob("*") if f.is_file() and f.name != ".git"}
 
 	def errors(self) -> str:
 		log = self.ctx.logs / "errors.log"
@@ -436,6 +438,17 @@ class RecoverTest(unittest.TestCase):
 					self.rig.git("worktree", "add", "-q", other.as_posix(), BRANCH)
 					self.assertEqual(pushed, self.rig.git("rev-parse", BRANCH).strip())
 					self.assertEqual(logged, self.errors())
+
+	def test_a_workspace_that_an_earlier_builder_left_in_a_merge_lets_go_too(self):
+		"""It died after `cannot-join`; the builder that is gone now could not check the branch out and left no workspace."""
+		pushed = self.sent_back()
+		before = self.unfinished(("merge", "main"))
+		self.log("builder-opus", "pr#8", "stuck:navigator", self.claimed, ws="bot-builder-opus-1")
+		self.log("builder-opus", "pr#8", "claimed-rework", self.claimed, ws="bot-builder-opus-2")
+		self.assertEqual(1, self.recover_rework(timedelta(days=1)))
+		self.assertEqual(before, self.files())
+		self.rig.git("checkout", "-q", BRANCH)
+		self.assertEqual(pushed, self.rig.git("rev-parse", "HEAD").strip())
 
 	def test_a_branch_that_cannot_be_freed_is_logged_and_the_work_still_goes_back(self):
 		self.sent_back()
