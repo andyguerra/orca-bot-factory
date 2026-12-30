@@ -354,7 +354,8 @@ class Settings:
 def read_addresses(checkout: Path, entry: Path | None) -> tuple[dict[str, Value], list[Problem]]:
 	"""Where the project is, which has to be known before any of its files on the main branch can be read: from the PC's entry,
 	and what that lacks from factory/config.sh in the main checkout, never in the workspace a command runs in."""
-	addresses, below, layers = Catalog([Setting(name, "", "address", "text", False) for name in ADDRESSES]), {}, []
+	below: dict[str, str] = {}
+	addresses, layers = Catalog([Setting(name, "", "address", "text", False) for name in ADDRESSES]), []
 	layers.append(read_layer("main checkout", checkout / "factory" / "config.sh", addresses, below))
 	if entry:
 		layers.append(read_layer("pc", entry / "config.sh", addresses, below))
@@ -402,7 +403,8 @@ def read(factory_dir: Path, common: Path, fetch: bool = False, limit: float | No
 	addresses, problems = read_addresses(checkout, entry)
 	if len(entries) > 1:
 		problems.append(Problem(None, None, f"two entries for {checkout.as_posix()}: {' and '.join(e.as_posix() for e in entries)}"))
-	commit, files, on = "", {}, ""
+	files: dict[str, bytes] = {}
+	commit, on = "", ""
 	if base := addresses.get("FACTORY_BASE"):
 		on = f"origin/{base.text}"
 		commit, files, wrong = _main_branch(repo, base.text, fetch, limit)
