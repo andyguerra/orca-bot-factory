@@ -13,7 +13,7 @@ Rules                 on main?    issue
  same-commit          yes         #158  a verdict counts only for the commit that was read
  stale-run-stops      no          #167  a run whose lease is not the station's current one ends at the start
  return-resets-ages   yes         #228  after the PC was off, ages count again from the return
- question-is-alive    no          #151  a chat that waits on a question is alive
+ question-is-alive    yes         #151  a chat that waits on a question is alive
  loser-writes-nothing no          #229  a run whose station another run holds writes nothing
  recover-sent-back    no          #239  recovery also covers a sent-back PR, and looks each time
  recovery-asks-orca   no          #150  recovery leaves the claim of a chat that Orca calls live
@@ -101,7 +101,7 @@ Takeable ==
 
 ClaimLockFree == \A r \in Runs : run[r].pc /= "claiming"
 
-(* What Orca says of a run's chat: orca.chat_idle_since. A chat that waits on a question has no state, read as over. *)
+(* What Orca says of a run's chat: orca.chat_idle_since. Without the rule, a chat that waits on a question is read as over. *)
 Over(r) ==
 	\/ At(r, "over")
 	\/ At(r, "background") /\ run[r].idle >= Quiet
