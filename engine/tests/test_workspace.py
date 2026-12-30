@@ -596,13 +596,16 @@ class LayersInTheBriefTest(unittest.TestCase):
 		self.push({"factory/defaults/roles/qa.md": "program\n", ".factory/roles/medic.md": "not for qa\n"})
 		self.assertEqual(["factory/defaults/roles/qa.md (the program's notes)\nprogram\n"], self.notes(self.start()))
 
-	def test_with_the_old_files_their_note_takes_the_place_of_the_programs_and_the_PCs_still_counts(self):
-		old = "factory/roles/qa.md (the project's notes, from the main branch)\nqa role notes\n"
-		self.assertEqual([old], self.notes(self.start()))
+	OLD = "factory/roles/qa.md (the project's notes, from the main branch)\nqa role notes\n"
+
+	def test_with_the_old_files_their_note_is_read_alone(self):
+		self.assertEqual([self.OLD], self.notes(self.start()))
+
+	def test_with_the_old_files_the_PCs_note_still_counts(self):
 		mine = self.r.home / "projects" / "repo" / "roles" / "qa.md"
 		mine.parent.mkdir()
 		mine.write_text("owner\n", encoding="utf-8")
-		self.assertEqual([old, f"{mine.as_posix()} (the owner's notes on this PC)\nowner\n"], self.notes(self.start()))
+		self.assertEqual([self.OLD, f"{mine.as_posix()} (the owner's notes on this PC)\nowner\n"], self.notes(self.start()))
 
 	def test_a_note_that_cannot_be_read_stops_no_other_station(self):
 		folder = self.r.home / "projects" / "repo" / "roles"
