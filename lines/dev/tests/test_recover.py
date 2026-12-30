@@ -440,9 +440,13 @@ class RecoverTest(unittest.TestCase):
 					self.assertEqual(logged, self.errors())
 
 	def test_a_workspace_that_an_earlier_builder_left_in_a_merge_lets_go_too(self):
-		"""It died after `cannot-join`; the builder that is gone now could not check the branch out and left no workspace."""
+		"""It died after `cannot-join`; the builder that is gone now could not check the branch out."""
 		pushed = self.sent_back()
 		before = self.unfinished(("merge", "main"))
+		later = self.rig.repo.tmp / "bot-builder-opus-2"
+		self.rig.git("worktree", "add", "-q", "--detach", later.as_posix(), "main")
+		self.addCleanup(self.rig.quietly, "worktree", "remove", "--force", later.as_posix())
+		(later / "notes.txt").write_text("kept\n", encoding="utf-8")
 		self.log("builder-opus", "pr#8", "stuck:navigator", self.claimed, ws="bot-builder-opus-1")
 		self.log("builder-opus", "pr#8", "claimed-rework", self.claimed, ws="bot-builder-opus-2")
 		self.assertEqual(1, self.recover_rework(timedelta(days=1)))

@@ -156,20 +156,17 @@ def _gate_passed(ctx: Context, sha: str) -> bool:
 	return any(r.get("station") == "gate" and r.get("ref") == sha and r.get("result") == "pass" for r in runlog.read(ctx))
 
 
-def _drop_workspace(ctx: Context, orca: Orca, ws: Path | None, id: str) -> None:
-	"""Remove the dead workspace, if there is one, through `factory cleanup`, best effort: the issue has already moved. One kept
-	for its unsaved work lets go of the issue's branch, and so does one an earlier builder left on it: that one died after
-	`factory cannot-join` and before its `git merge --abort`, so its own claim was over and recovery never came for it."""
-	if ws:
-		try:
-			cleanup.run(ctx, [ws.as_posix()], main=ctx.repo_root, out=io.StringIO(), err=io.StringIO(), orca=orca)
-		except Exception as e:  # noqa: BLE001 best effort, logged
-			ctx.log_error(f"factory has-work: could not clean up {ws.as_posix()}: {type(e).__name__}: {e}")
-	kept = [d for d in cleanup.bot_worktrees(ctx.repo_root) if d == ws or (d.name.startswith("bot-builder-") and _on_branch(d, id))]
-	branches = host.git(ctx.repo_root, "for-each-ref", "--format=%(refname:short)", f"refs/heads/factory/{id}-*").stdout.split()
-	for d in kept:
-		for branch in branches:
-			_free_branch(ctx, d, branch)
+def _drop_workspace(ctx: Context, orca: Orca, ws: Path, id: str) -> None:
+	"""Remove the dead workspace through `factory cleanup`, best effort: the issue has already moved. One kept for its
+	unsaved work lets go of the issue's branch."""
+	try:
+		cleanup.run(ctx, [ws.as_posix()], main=ctx.repo_root, out=io.StringIO(), err=io.StringIO(), orca=orca)
+	except Exception as e:  # noqa: BLE001 best effort, logged
+		ctx.log_error(f"factory has-work: could not clean up {ws.as_posix()}: {type(e).__name__}: {e}")
+	if ws.exists():
+		branches = host.git(ctx.repo_root, "for-each-ref", "--format=%(refname:short)", f"refs/heads/factory/{id}-*")
+		for branch in branches.stdout.split():
+			_free_branch(ctx, ws, branch)
 
 
 def _free_branch(ctx: Context, ws: Path, branch: str) -> None:
@@ -222,7 +219,8 @@ def _recover(ctx: Context, tracker: Tracker, forge: Forge, orca: Orca, lane: str
 		tracker.set_stage(item.id, "ready")
 	runlog.append(ctx, f"builder-{lane}", f"issue#{item.id}", "recovered-pr" if pr else "recovered", "0",
 		f"PR #{pr}; {why}" if pr else why)
-	_drop_workspace(ctx, orca, ws, item.id)
+	if ws:
+		_drop_workspace(ctx, orca, ws, item.id)
 	return True
 
 
@@ -270,7 +268,8 @@ def _send_back(ctx: Context, forge: Forge, orca: Orca, lane: str, change: Change
 		f"Back to **rework**, not counted as a return. The next build continues from the commits pushed to `{change.branch}`.{place}")
 	forge.set_stage(change.id, "rework")
 	runlog.append(ctx, f"builder-{lane}", f"pr#{change.id}", "recovered", "0", why)
-	_drop_workspace(ctx, orca, ws, _item(change))
+	if ws:
+		_drop_workspace(ctx, orca, ws, _item(change))
 
 
 def recover_rework(ctx: Context, tracker: Tracker, forge: Forge, lane: str, *,
