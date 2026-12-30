@@ -10,7 +10,7 @@ import unittest
 from datetime import datetime
 from unittest import mock
 
-from factory import workspace
+from factory import stations
 from fakes import FakeOrca
 from line import claim, next_pr, open_pr, worktree, ws
 from linerig import BuilderRig
@@ -40,7 +40,7 @@ class WorkspaceLabelTest(unittest.TestCase):
 
 	def run_of(self, station: str):
 		"""The context of a command run inside `station`'s workspace."""
-		folder = workspace.run_name(station, datetime(2026, 12, 15, 12, 0, 0))
+		folder = stations.run_name(station, datetime(2026, 12, 15, 12, 0, 0))
 		return dataclasses.replace(self.rig.ctx, repo_root=self.rig.repo.tmp / folder)
 
 	def claim(self, ctx=None) -> str:
@@ -68,7 +68,7 @@ class WorkspaceLabelTest(unittest.TestCase):
 		sha = self.rig.commit()
 		self.gh.add_issue(number=7, title="Add the thing", labels=["factory:building", "builder:opus", "size:S"])
 		self.gh.add_status(sha, "success")
-		(self.rig.ctx.state_dir / "summary-7.md").write_text("Adds it.\n\nNeeds: tests → by hand\n", encoding="utf-8")
+		(self.rig.ctx.state_dir / "summary-7.md").write_text("Adds it.\n\nNeeds: tests → by hand\nChecked: nothing found\n", encoding="utf-8")
 		out = io.StringIO()
 		with mock.patch.object(worktree, "top", return_value=self.rig.root), contextlib.redirect_stdout(out):
 			self.assertEqual(0, open_pr.run(self.ctx, self.rig.tracker, self.rig.forge, ["7"]))

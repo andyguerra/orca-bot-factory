@@ -1,5 +1,5 @@
-"""verdict (a station's verdict on a PR: the comment with the approved SHA, the stage moves, the round limit, the Sonnet
-escalation, the mouse release) over the GitHub fake. Ported from the checks of the old ship-test.sh that read verdict.sh's
+"""verdict (a station's verdict on a PR: the comment with the approved SHA, the stage moves, the round limit, the
+message to the Navigator, the mouse release) over the GitHub fake. Ported from the checks of the old ship-test.sh that read verdict.sh's
 mark back (K1) and from test_still_mine.py's stage guard (K3); the rest is new."""
 from __future__ import annotations
 
@@ -9,13 +9,13 @@ import io
 import unittest
 from unittest import mock
 
-from factory import host, notify
-from factory.config import Config
+from factory import host, lease, notify
 from factory.errors import Die, Usage
 from factory.ports import ChangeId, Unverified, verdicts_in
+from factorytest import config
 from fakegithub import Rig
 from line import mouse, verdict
-from linerig import as_run
+from linerig import as_run, in_chat
 
 
 HEAD = object()  # give()'s default: the commit the run checked is the PR's HEAD at the verdict
@@ -331,7 +331,7 @@ class StageMovesTest(VerdictCase):
 
 
 class RoundsTest(VerdictCase):
-	def test_the_first_send_back_is_round_1_and_Sonnet_fixes_it_itself(self):
+	def test_the_first_send_back_is_round_1_and_its_builder_fixes_it(self):
 		self.pr("factory:review", "builder:sonnet")
 		self.assertEqual((0, "PR=7 STATION=review VERDICT=changes ROUNDS=1\n"), self.give("review", "changes"))
 		self.assertEqual("builder:sonnet,factory:rework", self.labels(7))
@@ -343,46 +343,135 @@ class RoundsTest(VerdictCase):
 		self.give("review", "changes")
 		self.assertEqual([0], [r["rounds"] for r in self.results("changes")])
 
-	def test_the_second_send_back_moves_Sonnets_work_to_Opus(self):
-		self.pr("factory:qa", "builder:sonnet")
-		self.earlier_changes(1)
-		self.assertEqual((0, "PR=7 STATION=qa VERDICT=changes ROUNDS=2\n"), self.give("qa", "changes"))
-		self.assertEqual("builder:opus,factory:rework,routed:escalated", self.labels(7))
-		self.assertEqual("builder:opus,factory:building,routed:escalated", self.labels(12))
-		self.assertEqual(["⬆️ Escalated from Builder Sonnet to Builder Opus: sent back by qa, round 2"], self.gh.comments(12))
-		self.assertEqual(["issue#12"], [r["ref"] for r in self.results("escalated")])
+	def config(self, **values: str) -> None:
+		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, **values))
 
-	def test_Opus_work_is_sent_back_without_a_move(self):
-		self.pr("factory:qa", "builder:opus")
-		self.gh.items[12]["labels"] = ["factory:building", "builder:opus"]
-		self.earlier_changes(1)
-		self.give("qa", "changes")
-		self.assertEqual("builder:opus,factory:rework", self.labels(7))
-		self.assertEqual([], self.results("escalated"))
-
-	def test_an_escalation_that_fails_does_not_fail_the_verdict(self):
-		"""The item already says opus though the PR still says sonnet: escalate refuses, the verdict stands."""
-		self.pr("factory:qa", "builder:sonnet")
-		self.gh.items[12]["labels"] = ["factory:building", "builder:opus"]
-		self.earlier_changes(1)
-		self.assertEqual(0, self.give("qa", "changes")[0])
-		self.assertEqual("builder:sonnet,factory:rework", self.labels(7))
-
-	def test_past_the_round_limit_the_PR_is_stuck(self):
+	def test_the_second_send_back_stops_the_PR_and_tells_the_Navigator_not_the_owner(self):
 		self.pr("factory:review", "builder:opus")
-		self.earlier_changes(2)
-		self.assertEqual((0, "PR=7 STATION=review VERDICT=stuck ROUNDS=3\n"), self.give("review", "changes"))
+		self.earlier_changes(1)
+		self.assertEqual((0, "PR=7 STATION=review VERDICT=stuck ROUNDS=2\n"), self.give("review", "changes"))
 		self.assertEqual("builder:opus,factory:needs-human", self.labels(7))
 		self.assertEqual("builder:sonnet,factory:needs-human", self.labels(12))
-		(line,) = self.results("stuck")
-		self.assertEqual(("needs-human", 2), (line["outcome"], line["rounds"]))
-		self.assertEqual([("12", "review sent PR #7 back 3 times, past the round limit")], self.rig.alerts)
+		((bot, subject, body),) = self.rig.handed
+		self.assertEqual(("Monica", "PR 7 came back 2 times"), (bot, subject))
+		repo = f"https://github.com/{self.rig.settings.repo}"
+		for part in (self.rig.settings.repo, f"{repo}/pull/7", f"{repo}/issues/12", self.rig.forge.comments("7")[-1].url):
+			self.assertIn(part, body)
+		self.assertEqual(([], []), (self.rig.alerts, self.rig.flags))
+		(line,) = self.results("stuck:navigator")
+		self.assertEqual(("needs-human", 1, "told Monica"), (line["outcome"], line["rounds"], line["note"]))
 
-	def test_the_limit_is_FACTORY_MAX_ROUNDS(self):
-		head = self.pr("factory:review", "builder:opus")
-		self.earlier_changes(2)
-		three = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_MAX_ROUNDS": "3"}, {}))
-		self.assertEqual(("changes", 3), verdict.verdict(three, self.rig.tracker, self.rig.forge, "7", "review", "changes", str(self.report), head))
+	def test_one_return_from_review_and_one_from_QA_count_as_two(self):
+		self.pr("factory:qa", "builder:opus")
+		self.earlier_changes(1)
+		self.assertIn("VERDICT=stuck ROUNDS=2", self.give("qa", "changes")[1])
+		self.assertEqual(1, len(self.rig.handed))
+
+	def test_Sonnets_work_is_not_moved_to_Opus_the_Navigator_picks_the_builder(self):
+		self.pr("factory:qa", "builder:sonnet")
+		self.earlier_changes(1)
+		self.give("qa", "changes")
+		self.assertEqual("builder:sonnet,factory:needs-human", self.labels(7))
+		self.assertEqual([], self.results("escalated"))
+
+	def test_a_PR_the_Navigator_sent_to_rework_reaches_the_Navigator_again_on_its_next_return(self):
+		self.pr("factory:review", "builder:opus")
+		self.earlier_changes(1)
+		self.give("review", "changes")
+		self.rig.forge.set_stage("7", "review")
+		self.assertIn("VERDICT=stuck ROUNDS=3", self.give("review", "changes")[1])
+		self.assertEqual(["PR 7 came back 2 times", "PR 7 came back 3 times"], [subject for _, subject, _ in self.rig.handed])
+
+	def test_the_same_verdict_again_is_stale_and_sends_no_second_message(self):
+		self.pr("factory:review", "builder:opus")
+		self.earlier_changes(1)
+		self.give("review", "changes")
+		self.assertEqual(1, self.give("review", "changes")[0])
+		self.assertEqual((1, 2), (len(self.rig.handed), len(self.gh.comments(7))))
+
+	def test_when_the_message_cannot_be_sent_the_owner_gets_the_alert_and_the_flag_and_the_log_says_why(self):
+		self.pr("factory:review", "builder:opus")
+		self.earlier_changes(1)
+		self.rig.hand_over_fails = "orca orchestration send: There is no bot named Monica"
+		self.assertEqual((0, "PR=7 STATION=review VERDICT=stuck ROUNDS=2\n"), self.give("review", "changes"))
+		self.assertEqual(2, len(self.gh.comments(7)))  # the earlier return and this verdict, once
+		((number, reason),) = self.rig.alerts
+		self.assertEqual("12", number)
+		self.assertIn("review sent PR #7 back 2 times, past the round limit", reason)
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/12"], [link for link, _ in self.rig.flags])
+		(line,) = self.results("stuck")
+		self.assertIn("could not tell Monica: orca orchestration send: There is no bot named Monica", line["note"])
+
+	def test_a_report_link_that_cannot_be_read_becomes_the_PRs_link(self):
+		self.pr("factory:review", "builder:opus")
+		self.earlier_changes(1)
+		real, reads = self.rig.forge.comments, []
+
+		def comments(id):
+			reads.append(id)
+			if len(reads) > 1:
+				raise Unverified("offline")
+			return real(id)
+		with mock.patch.object(self.rig.forge, "comments", comments):
+			self.assertEqual(0, self.give("review", "changes")[0])
+		self.assertIn(f"Last report: https://github.com/{self.rig.settings.repo}/pull/7\n", self.rig.handed[0][2])
+
+	def not_told(self, why: str) -> None:
+		"""The second `changes` from review stopped the PR, the message was never sent, and the owner was alerted instead."""
+		self.assertEqual((0, "PR=7 STATION=review VERDICT=stuck ROUNDS=2\n"), self.give("review", "changes"))
+		self.assertEqual("builder:opus,factory:needs-human", self.labels(7))
+		self.assertEqual((2, []), (len(self.gh.comments(7)), self.rig.handed))
+		(line,) = self.results("stuck")
+		self.assertEqual(f"could not tell Monica: {why}", line["note"])
+		((number, reason),) = self.rig.alerts
+		self.assertEqual("12", number)
+		self.assertIn(why, reason)
+		self.assertEqual(1, len(self.rig.flags))
+
+	def test_reports_that_fail_to_read_in_any_way_leave_the_owner_alerted(self):
+		self.pr("factory:review", "builder:opus")
+		self.earlier_changes(1)
+		answers = [self.rig.forge.comments("7")]
+		with mock.patch.object(self.rig.forge, "comments", side_effect=lambda id: answers.pop() if answers else int("x")):
+			self.not_told("ValueError: invalid literal for int() with base 10: 'x'")
+
+	def test_an_issue_that_fails_to_read_in_any_way_leaves_the_owner_alerted_with_the_PRs_link(self):
+		self.pr("factory:review", "builder:opus")
+		self.earlier_changes(1)
+		with mock.patch.object(self.rig.tracker, "get", side_effect=ValueError("bad JSON")):
+			self.not_told("ValueError: bad JSON")
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/pull/7"], [link for link, _ in self.rig.flags])
+		self.assertIn("the alert for PR #7 links the PR, its issue could not be read: ValueError: bad JSON",
+			(self.rig.ctx.logs / "errors.log").read_text(encoding="utf-8"))
+
+	def test_the_bot_is_FACTORY_NAVIGATOR_BOT(self):
+		self.pr("factory:review", "builder:opus")
+		self.earlier_changes(1)
+		self.config(FACTORY_NAVIGATOR_BOT="Ada")
+		self.give("review", "changes")
+		self.assertEqual(["Ada"], [bot for bot, _, _ in self.rig.handed])
+
+	def test_a_limit_of_2_stops_on_the_third_return(self):
+		self.pr("factory:review", "builder:sonnet")
+		self.earlier_changes(1)
+		self.config(FACTORY_MAX_ROUNDS="2")
+		self.assertIn("VERDICT=changes ROUNDS=2", self.give("review", "changes")[1])
+		self.assertEqual("builder:sonnet,factory:rework", self.labels(7))
+		self.assertEqual([], self.rig.handed)
+		self.rig.forge.set_stage("7", "review")
+		self.assertIn("VERDICT=stuck ROUNDS=3", self.give("review", "changes")[1])
+		self.assertEqual(1, len(self.rig.handed))
+
+	def test_a_stop_by_the_run_that_borrowed_the_mouse_takes_the_owners_flag_down(self):
+		"""The PR waited at needs-human for the owner's mouse; now it waits there for the Navigator."""
+		self.pr("factory:needs-human", "qa:needs-mouse", "qa:mouse-ok")
+		self.earlier_changes(1)
+		mouse.claim(self.ctx, self.rig.forge, "7")
+		self.give("qa", "changes")
+		self.assertIn("factory:needs-human", self.gh.labels(7))
+		self.assertNotIn("qa:needs-mouse", self.gh.labels(7))
+		self.assertEqual([(f"https://github.com/{self.rig.settings.repo}/issues/12", "the Navigator")], self.rig.lowered)
+		self.assertEqual(([], 1), (self.rig.alerts, len(self.rig.handed)))
 
 	def test_a_pass_reports_the_rounds_so_far(self):
 		self.pr("factory:qa")
@@ -414,8 +503,9 @@ class WhoseVerdictTest(VerdictCase):
 		self.gh.add_comment(7, mark("review", "changes"), author="acme")
 		for _ in range(3):
 			self.gh.add_comment(7, mark("review", "changes"), author="visitor")
-		self.assertEqual((0, "PR=7 STATION=review VERDICT=changes ROUNDS=2\n"), self.give("review", "changes"))
-		self.assertEqual("builder:opus,factory:rework", self.labels(7))
+		self.assertEqual((0, "PR=7 STATION=review VERDICT=stuck ROUNDS=2\n"), self.give("review", "changes"))
+		self.assertEqual("builder:opus,factory:needs-human", self.labels(7))
+		self.assertEqual(["PR 7 came back 2 times"], [subject for _, subject, _ in self.rig.handed])
 
 	def test_a_review_pass_skips_QA_only_after_the_factorys_own_QA_pass(self):
 		self.gh.add_comment(7, mark("qa", "pass", self.head), author="visitor")
@@ -650,6 +740,64 @@ class StaleShaMouseTest(VerdictCase):
 		self.hold()
 		self.assertEqual(1, self.give("qa", "pass", sha=None)[0])
 		self.assertTrue(mouse.lock_dir(self.rig.ctx).is_dir())
+
+
+class LostLeaseTest(VerdictCase):
+	"""#229: a run whose station's lease another run holds now cannot write its verdict."""
+
+	def setUp(self):
+		super().setUp()
+		self.addCleanup(host.remove_tree, self.rig.ctx.state_dir / "nhip")
+		self.pr("factory:qa", "builder:sonnet")
+		self.state = self.ctx.state_dir
+		lease.record_chat(self.state, "old", "qa:1000")
+		lease.record_chat(self.state, "new", "qa:2000")
+		lease.write(self.state, "qa", 2000, 2000, "auto-2", "codex")
+
+	def give_in(self, chat: str, result: str = "pass") -> int:
+		with in_chat(chat):
+			return self.give("qa", result)[0]
+
+	def test_of_two_runs_only_the_holders_verdict_is_written(self):
+		for first, second in (("old", "new"), ("new", "old")):
+			with self.subTest(first=first):
+				self.rig.reset()
+				self.gh = self.rig.gh
+				self.pr("factory:qa", "builder:sonnet")
+				self.assertEqual({"old": 1, "new": 0}, {chat: self.give_in(chat, "changes") for chat in (first, second)})
+				self.assertEqual(1, len(self.gh.comments(7)))
+				(line,) = self.results("lease-lost")
+				self.assertEqual(("qa", "pr#7", "skipped"), (line["station"], line["ref"], line["outcome"]))
+
+	def test_a_refusal_says_why_and_writes_nothing(self):
+		self.assertEqual(1, self.give_in("old"))
+		self.assertIn("another run", self.why)
+		self.assertIn("NO_REPLY", self.why)
+		self.assertEqual([], self.gh.comments(7))
+		self.assertEqual("builder:sonnet,factory:qa", self.labels(7))
+		self.assertEqual("builder:sonnet,factory:building", self.labels(12))
+
+	def test_a_released_lease_nobody_took_since_does_not_stop_the_verdict(self):
+		lease.done(self.state, lease.Token("qa", 2000))
+		self.assertEqual(0, self.give_in("old"))
+
+	def test_a_run_without_a_lease_gives_its_verdict(self):
+		for chat in ("", "by-hand"):  # a terminal, and a chat that never started with a lease
+			with self.subTest(chat=chat):
+				self.gh.items[7]["labels"] = ["factory:qa"]
+				self.assertEqual(0, self.give_in(chat))
+
+	def test_a_lease_that_cannot_be_read_does_not_stop_the_verdict(self):
+		lease.path(self.state, "qa").write_text("not a lease", encoding="utf-8")
+		self.assertEqual(0, self.give_in("old"))
+
+	def test_a_refused_run_gives_back_the_mouse_it_holds_and_no_other(self):
+		for run, held_after in (("bot-qa-20260101T000000", False), ("bot-qa-20260101T090000", True)):
+			with self.subTest(run=run):
+				self.gh.items[7]["labels"] = ["factory:qa", "qa:mouse-ok"]
+				mouse.claim(as_run(self.rig.ctx, run), self.rig.forge, "7")
+				self.assertEqual(1, self.give_in("old"))
+				self.assertEqual(held_after, mouse.lock_dir(self.rig.ctx).is_dir())
 
 
 class QaAlreadyPassedTest(VerdictCase):

@@ -12,9 +12,10 @@ import unittest
 from unittest import mock
 
 from factory import host
-from factory.config import Config
 from factory.errors import Die, Usage
-from fakegithub import Rig
+from factory.ports import Refused
+from factorytest import config
+from fakegithub import Rig, cut_off, no_user, not_json
 from line import claim, has_work
 
 
@@ -46,6 +47,10 @@ class ClaimCase(unittest.TestCase):
 
 	def building(self) -> int:
 		return sum("factory:building" in it["labels"] for it in self.gh.items.values())
+
+	def queued(self, n: int) -> None:
+		for _ in range(n):
+			self.gh.add_pr(labels=["factory:review", "builder:opus"])
 
 	def claim_cmd(self, lane: str = "sonnet"):
 		"""(exit code, stdout) of `factory claim`; a Die is the exit 1 with its message on stderr"""
@@ -124,6 +129,20 @@ class ClaimTest(ClaimCase):
 		self.gh.add_pr(number=9, labels=["factory:rework", "builder:sonnet"], branch="factory/3-new")
 		self.assertEqual(["MODE=rework", "PR=9", "ISSUE=3", "BRANCH=factory/3-new"], self.claim_cmd()[1].splitlines())
 
+	def test_sent_back_work_is_claimed_oldest_first_when_the_issues_cannot_be_understood(self):
+		for how in (not_json, no_user, cut_off):
+			with self.subTest(how=how.__name__):
+				self.rig.reset()
+				self.gh = self.rig.gh
+				self.gh.add_issue(number=2)
+				self.gh.add_issue(number=3, labels=["priority:high"])
+				self.gh.add_pr(number=8, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old")
+				self.gh.add_pr(number=9, labels=["factory:rework", "builder:sonnet"], branch="factory/3-new")
+				self.gh.spoil("GET", "issues", how)
+				self.assertEqual(["MODE=rework", "PR=8", "ISSUE=2", "BRANCH=factory/2-old"], self.claim_cmd()[1].splitlines())
+				self.assertEqual([("builder-sonnet", "priority-error"), ("builder-sonnet", "claimed-rework")],
+					[(r["station"], r["result"]) for r in self.rig.runs()])
+
 	def test_a_rework_whose_body_has_no_mark_takes_its_item_from_the_branch(self):
 		"""#89: ship sends such a PR to rework so open-pr writes the description again; the builder needs the item for that."""
 		self.gh.add_pr(number=8, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old", body="hand-edited, no mark")
@@ -181,51 +200,14 @@ class ClaimTest(ClaimCase):
 		self.ready(5)
 		self.assertEqual(0, self.claim_cmd()[0])
 
-	def queued(self, n: int) -> None:
-		for i in range(n):
-			self.gh.add_pr(labels=["factory:review", "builder:opus"])
-
-	def test_review_full_takes_nothing_and_logs(self):
-		"""a full review queue: claim takes nothing, has-work says no"""
-		self.queued(4)
-		self.ready(5)
-		with self.assertRaises(Die):
-			self.claim_cmd()
-		self.assertEqual("builder:sonnet,factory:ready", self.labels(5))
-		(line,) = self.results("review-full")
-		self.assertEqual("review=4", line["note"])
-		self.assertEqual(1, self.has_work()[0])
-
-	def test_review_full_still_claims_rework(self):
-		self.queued(4)
-		self.gh.add_pr(number=20, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old", body="Closes #2")
+	def test_the_review_queue_limit_is_off_in_a_fresh_install(self):
+		self.queued(20)
+		self.ready(21)
 		self.assertEqual(0, self.has_work()[0])
-		self.assertEqual("rework", self.claim_cmd()[1].splitlines()[0].split("=")[1])
-
-	def test_review_below_the_limit_claims(self):
-		self.queued(3)
-		self.ready(5)
-		self.assertEqual(0, self.has_work()[0])
-		self.assertEqual("5", self.issue_printed(self.claim_cmd()[1]))
-
-	def test_review_queue_max_zero_turns_it_off(self):
-		self.queued(5)
-		self.ready(6)
-		off = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_REVIEW_QUEUE_MAX": "0"}, {}))
-		self.assertEqual("6", claim.claim(off, self.rig.tracker, self.rig.forge, "sonnet").issue)
-
-	def test_review_queue_max_defaults_to_four(self):
-		"""an install whose config.sh predates the setting"""
-		self.queued(4)
-		self.ready(5)
-		unset = dataclasses.replace(self.rig.ctx, cfg=Config({}, {}))
-		self.assertEqual(1, has_work.run(unset, self.rig.tracker, self.rig.forge, ["sonnet"]))
-		with self.assertRaises(Die):
-			claim.claim(unset, self.rig.tracker, self.rig.forge, "sonnet")
-		self.assertEqual("builder:sonnet,factory:ready", self.labels(5))
+		self.assertEqual("21", self.issue_printed(self.claim_cmd()[1]))
 
 	def test_a_wip_limit_of_two_lets_a_second_run_in(self):
-		two = dataclasses.replace(self.rig.ctx, cfg=Config({"FACTORY_WIP_SONNET": "2"}, {}))
+		two = dataclasses.replace(self.rig.ctx, cfg=config(FACTORY_WIP_SONNET="2"))
 		self.running(1)
 		self.ready(5)
 		self.assertEqual("5", claim.claim(two, self.rig.tracker, self.rig.forge, "sonnet").issue)
@@ -234,6 +216,37 @@ class ClaimTest(ClaimCase):
 		for lane in ("", "Opus", "a b"):
 			with self.assertRaises(Usage):
 				claim.run(self.rig.ctx, self.rig.tracker, self.rig.forge, [lane])
+
+
+class ReviewQueueLimitTest(ClaimCase):
+	"""An owner switched the review-queue limit on, at 2."""
+
+	@classmethod
+	def setUpClass(cls):
+		cls.rig = Rig("FACTORY_REVIEW_QUEUE_MAX=2\n")
+
+	def test_review_full_takes_nothing_and_logs(self):
+		"""a full review queue: claim takes nothing, has-work says no"""
+		self.queued(2)
+		self.ready(5)
+		with self.assertRaises(Die):
+			self.claim_cmd()
+		self.assertEqual("builder:sonnet,factory:ready", self.labels(5))
+		(line,) = self.results("review-full")
+		self.assertEqual("review=2", line["note"])
+		self.assertEqual(1, self.has_work()[0])
+
+	def test_review_full_still_claims_rework(self):
+		self.queued(2)
+		self.gh.add_pr(number=20, labels=["factory:rework", "builder:sonnet"], branch="factory/2-old", body="Closes #2")
+		self.assertEqual(0, self.has_work()[0])
+		self.assertEqual("rework", self.claim_cmd()[1].splitlines()[0].split("=")[1])
+
+	def test_review_below_the_limit_claims(self):
+		self.queued(1)
+		self.ready(5)
+		self.assertEqual(0, self.has_work()[0])
+		self.assertEqual("5", self.issue_printed(self.claim_cmd()[1]))
 
 
 class PriorityClaimTest(ClaimCase):
@@ -293,6 +306,62 @@ class PriorityClaimTest(ClaimCase):
 		self.gh.add_issue(number=3, labels=["factory:ready", "builder:sonnet", "priority:high"], author="stranger")
 		self.ready_with(4)
 		self.assertEqual("4", self.issue_printed(self.claim_cmd()[1]))
+
+
+class LaneTest(ClaimCase):
+	"""#139: every ready issue belongs to exactly one lane, whatever builder label it has or lacks."""
+
+	def remove_sonnet_station(self) -> None:
+		table = self.rig.ctx.factory_dir / "stations.tsv"
+		shipped = table.read_bytes()
+		self.addCleanup(table.write_bytes, shipped)
+		rows = shipped.splitlines(keepends=True)
+		kept = [row for row in rows if not row.startswith(b"build-sonnet\t")]
+		self.assertEqual(len(rows) - 1, len(kept))
+		table.write_bytes(b"".join(kept))
+
+	def assert_taken_by(self, lane: str, *labels: str) -> None:
+		"""Only `lane` has work in an issue with these labels, and its claim leaves its own builder label as the only one."""
+		self.rig.reset()
+		self.gh = self.rig.gh
+		self.gh.add_issue(number=3, labels=["factory:ready", *labels])
+		other = {"opus": "sonnet", "sonnet": "opus"}[lane]
+		self.assertEqual(1, self.has_work(other)[0])
+		with self.assertRaises(Die):
+			self.claim_cmd(other)
+		self.assertEqual({"factory:ready", *labels}, self.gh.labels(3))
+		self.assertEqual(0, self.has_work(lane)[0])
+		self.assertEqual("3", self.issue_printed(self.claim_cmd(lane)[1]))
+		rest = {x for x in labels if not x.startswith("builder:")}
+		self.assertEqual({"factory:building", f"builder:{lane}", *rest}, self.gh.labels(3))
+
+	def test_without_a_builder_label_the_size_and_ui_pick_the_lane(self):
+		for lane, labels in (("sonnet", ["size:S"]), ("opus", ["size:M"]), ("opus", ["size:S", "ui"]), ("opus", []),
+				("opus", ["size:S", "size:M"])):
+			with self.subTest(labels=labels):
+				self.assert_taken_by(lane, *labels)
+
+	def test_a_builder_label_overrides_the_rule(self):
+		self.assert_taken_by("sonnet", "size:M", "builder:sonnet")
+		self.assert_taken_by("opus", "size:S", "builder:opus")
+
+	def test_an_issue_with_both_builder_labels_has_one_lane(self):
+		self.assert_taken_by("opus", "size:S", "builder:opus", "builder:sonnet")
+
+	def test_a_builder_label_no_station_builds_for_falls_back_to_the_rule(self):
+		self.assert_taken_by("sonnet", "size:S", "builder:haiku")
+
+	def test_without_a_sonnet_station_everything_is_opus(self):
+		self.remove_sonnet_station()
+		self.assert_taken_by("opus", "size:S")
+		self.assert_taken_by("opus", "size:S", "builder:sonnet")
+
+	def test_a_builder_label_that_cannot_be_written_leaves_the_issue_ready(self):
+		"""an issue in building without its builder label would escape the WIP limit and recovery"""
+		self.gh.add_issue(number=3, labels=["factory:ready", "size:S"])
+		with mock.patch.object(self.rig.tracker, "set_flags", side_effect=Refused("no")), self.assertRaises(Refused):
+			self.claim_cmd()
+		self.assertEqual({"factory:ready", "size:S"}, self.gh.labels(3))
 
 
 class ParallelClaimTest(ClaimCase):

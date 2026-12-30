@@ -12,7 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 from factory import orca as orca_mod
-from factory import setup_bots, stations
+from factory import awake, setup_bots, stations
+from factory.config import ConfigError
 from factory.orca import CALL_TIMEOUT, Orca
 from factorytest import TempRepo
 from fakes import FakeOrca, HungOrca
@@ -70,7 +71,7 @@ class NhipModeTest(SetupCase):
 		self.assertIn("in Vietnamese: what happened, since when, what to do", p)
 		self.assertIn("/nhip/error.log", p)
 		self.assertIn(f"`git -C {self.M} branch --show-current`", p)
-		self.assertIn(self.launcher, p)
+		self.assertIn(f"First run `{self.launcher} raise-owed`", p)
 		for syntax in ("$(", "${", "&&", "|"):
 			self.assertNotIn(syntax, p)
 
@@ -105,7 +106,7 @@ class NhipModeTest(SetupCase):
 			self.run_setup(self.ctx())
 
 	def test_scheduler_must_be_nhip_or_stations(self):
-		with self.assertRaisesRegex(setup_bots.SetupError, "FACTORY_SCHEDULER must be nhip or stations"):
+		with self.assertRaisesRegex(ConfigError, "FACTORY_SCHEDULER must be nhip or stations"):
 			self.run_setup(self.ctx('FACTORY_SCHEDULER="cron"\n'))
 
 
@@ -140,6 +141,14 @@ class StationsModeTest(SetupCase):
 		self.assertEqual(["removed acme-app · Nhịp", "removed pending run p1", "created acme-app · QA",
 			"created acme-app · QA (Opus fallback)", "updated acme-app · Digest"], self.said)
 
+	def test_the_heartbeat_goes_with_nhip_so_recovery_counts_as_before(self):
+		"""No tick writes it in this mode: left behind, it would read as a computer that is always just back (#228)."""
+		ctx, now = self.ctx('FACTORY_SCHEDULER="stations"\n'), 1_800_000_000
+		(ctx.state_dir / "nhip").mkdir(parents=True, exist_ok=True)
+		awake.beat(ctx.state_dir, now, self.fail)
+		self.run_setup(ctx)
+		self.assertEqual(0, awake.back(ctx.state_dir, now + 86400))
+
 	def test_a_factory_command_precheck_runs_through_the_launcher_not_bash(self):
 		table = self.repo.factory / "stations.tsv"
 		table.write_text(TABLE.splitlines(True)[0] + "ship\tLaurie\tShip\tsonnet:sonnet\tlow\t25,55 * * * *\t10\tfactory next-pr approved\tshipper\t-\n",
@@ -149,6 +158,17 @@ class StationsModeTest(SetupCase):
 		finally:
 			table.write_text(TABLE, encoding="utf-8", newline="\n")
 		self.assertEqual(f'"{self.launcher}" next-pr approved', self.orca.created[0]["precheck"])
+
+	def test_a_script_station_gets_no_automation_and_loses_an_old_one(self):
+		table = self.repo.factory / "stations.tsv"
+		self.addCleanup(table.write_text, TABLE, encoding="utf-8", newline="\n")
+		table.write_text(TABLE.replace("sonnet:sonnet\tlow", "script:-\t-").replace("only run factory digest", "digest"), encoding="utf-8", newline="\n")
+		self.orca.listing = {"result": {"automations": [{"id": "o3", "name": "acme-app · Digest"}]}}
+		self.run_setup(self.ctx('FACTORY_SCHEDULER="stations"\n'))
+		self.assertEqual(["acme-app · QA", "acme-app · QA (Opus fallback)"], [c["name"] for c in self.orca.created])
+		self.assertEqual(["o3"], self.orca.removed)
+		self.assertIn("no automation for acme-app · Digest: a script station runs only under the Nhịp scheduler "
+			"(FACTORY_SCHEDULER=nhip); until then run `factory digest` yourself", self.said)
 
 	def test_an_effort_cell_with_a_rework_value_uses_its_first_value(self):
 		"""#155: no job is known when the automation is made"""
