@@ -305,20 +305,12 @@ class StrictList(Repo):
 		self.write(MODULE, "\n" + self.UNTYPED)
 		self.assertFails("a.py:2", "[no-untyped-def]")
 
-	def test_a_module_on_the_list_gets_all_that_strict_mode_checks(self):
-		self.write("lines/dev/py/line/b.py", self.UNTYPED)
-		self.on_main("", self.list("factory.a"))
-		for code, error in {
-			"def f(x: list) -> None: ...\n": "type-arg",
-			"from line.b import f\nf(1)\n": "no-untyped-call",
-			"import json\ndef f() -> int:\n\treturn json.loads('1')\n": "no-any-return",
-			"from typing import cast\nx = cast(int, 1)\n": "redundant-cast",
-			"x = 1 == ''\n": "comparison-overlap",
-			"x: int = ''  # type: ignore\n": "ignore-without-code",
-		}.items():
-			with self.subTest(error):
-				self.write(MODULE, code)
-				self.assertFails("a.py:", f"[{error}]")
+	def test_the_settings_are_all_that_the_pinned_mypy_s_strict_mode_turns_on(self):
+		said = subprocess.run([sys.executable, "-P", "-m", "mypy", "--help"], env={**os.environ, "PYTHONPATH": str(MYPY), "COLUMNS": "1000"},
+			capture_output=True, text=True, encoding="utf-8", check=True).stdout
+		flags = said.partition("enables the following flags:")[2].partition("\n")[0].replace(" ", "").split(",")
+		ours = {("--" if on else "--no-") + name.replace("_", "-") for name, on in type_checks.STRICT.items()}
+		self.assertEqual(set(flags), ours | (set(flags) & set(type_checks.SETTINGS)))
 
 	def test_a_module_taken_off_the_list_fails_unless_its_file_is_gone(self):
 		self.write("engine/py/factory/stays.py", "")
@@ -355,6 +347,11 @@ class StrictList(Repo):
 			with self.subTest(settings):
 				self.write("pyproject.toml", settings)
 				self.assertFails("[tool.mypy]", "nothing but")
+
+	def test_settings_that_are_not_toml_fail_with_the_file(self):
+		self.on_main("", self.list("factory.a"))
+		self.write("pyproject.toml", "[tool.mypy")
+		self.assertFails("pyproject.toml: ")
 
 	def test_a_list_of_main_that_cannot_be_read_fails(self):
 		self.on_main("", "[tool.mypy]\n")

@@ -32,7 +32,10 @@ EXCEPTS = re.compile(r"#\s*(?:type:\s*ignore|mypy:)")
 def strict_modules(tree: Path) -> set[str]:
 	"""The modules on the strict list. ValueError when the settings can't be read or hold more than the list."""
 	settings = tree / LIST
-	mypy = tomllib.loads(settings.read_text(encoding="utf-8")).get("tool", {}).get("mypy") if settings.is_file() else None
+	try:
+		mypy = tomllib.loads(settings.read_text(encoding="utf-8")).get("tool", {}).get("mypy") if settings.is_file() else None
+	except ValueError as e:
+		raise ValueError(f"{LIST}: {e}") from e
 	if mypy is None:
 		return set()
 	try:
