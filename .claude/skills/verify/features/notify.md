@@ -1,6 +1,6 @@
 # Owner alerts
 
-`factory notify "<title>" "<text>"` shows a desktop toast with sound; `stage`, `verdict` and `ship` raise one on a move to `needs-human`.
+`factory notify "<title>" "<text>"` shows a desktop toast with sound; `stage`, `verdict` and `ship` raise one on a move to `needs-human`, except a PR sent back past the round limit and an approved PR whose merge stays blocked, which `verdict` and `ship` hand to the Navigator's bot.
 
 ## Sub-features
 

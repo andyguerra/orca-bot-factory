@@ -15,13 +15,16 @@ A factory has two parts, installed into a repository as `factory/`:
 - **A line**: the process for one kind of work. `dev` is issue → PR → review → QA → ship. A line is its
   `PLAYBOOK.md`, `stations.tsv`, `config.sh`, `roles/`, `brief.tsv`, `RUN-line.md` and its own scripts.
 
-Source: https://github.com/ngoclinh93qt/orca-bot-factory (`engine/`, `lines/<name>/`, `bots/`, `install.sh`).
-The `orca` command ships inside the app: `/Applications/Orca.app/Contents/Resources/bin/orca` if it is not on `PATH`.
+Source: https://github.com/andyguerra/orca-bot-factory (`engine/`, `lines/<name>/`, `bots/`, `install.sh`).
+The `orca` command ships inside the app: if it is not on `PATH`, it is `/Applications/Orca.app/Contents/Resources/bin/orca`
+on macOS and `%LOCALAPPDATA%\Programs\orca\resources\bin\orca.exe` on Windows.
+The factory needs Python 3. On Windows, read "Windows" in the source's `docs/INSTALL.md` before installing.
 
 ## Install into a repository
 
-1. Get the source: `git clone https://github.com/ngoclinh93qt/orca-bot-factory ~/orca-bot-factory`, or
-   `git -C ~/orca-bot-factory pull` if it is already there.
+1. Get the source: `git clone https://github.com/andyguerra/orca-bot-factory ~/orca-bot-factory`. If the folder is
+   already there, check that `git -C ~/orca-bot-factory remote get-url origin` names that repository, then run
+   `git -C ~/orca-bot-factory pull`.
 2. `~/orca-bot-factory/install.sh --line dev <repo>`. It fills `FACTORY_REPO`, `FACTORY_OWNER`, `FACTORY_BASE` and
    `FACTORY_MAIN_CHECKOUT` in a new `factory/config.sh`.
 3. Go through `factory/config.sh` with the owner. Ask about `FACTORY_TZ` (the time zone of the schedule),
@@ -29,7 +32,7 @@ The `orca` command ships inside the app: `/Applications/Orca.app/Contents/Resour
 4. Go through `factory/stations.tsv` with the owner: which bot runs each station, which models (the `chain`
    column, `label:model` in order of preference), and the hours. Remove the `codex:` entries if Codex is not
    signed in. Remove the stations they do not want.
-5. Dev line only: the repo needs `tools/dev/verify.sh` (build and test, non-zero on failure; `factory gate` runs it
+5. Dev line only: the repo's base branch needs `tools/dev/verify.sh` (build and test, non-zero on failure; `factory gate` runs it
    instead of CI) and an `AGENTS.md` at the root. `install.sh` creates `.github/ISSUE_TEMPLATE/factory.md` when missing;
    commit it with `factory/`.
 6. Run the tests: `factory/bin/factory test`, then `for t in factory/tests/*-test.sh; do bash "$t" >/dev/null || echo "FAILED $t"; done`.

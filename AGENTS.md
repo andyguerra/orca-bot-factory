@@ -14,6 +14,8 @@ Each rule exists because an agent got it wrong. When the owner corrects a mistak
 |---|---|
 | A test run's failures can be read from its last line alone. | `factory test` ends with `factory test: N failed: <ids>` (`run` in `engine/py/factory/testrun.py`, tested in `engine/tests/test_testrun.py`); `run.py` can't crash after it; `test.sh`, which the gate logs, prints that line on failure. #16, #55 |
 | A test leaves `sys.stdout` as it found it (a redirect in a thread leaks process-wide). | `run_file` in `engine/py/factory/testrun.py` fails the run with `<file>: a test left sys.stdout replaced` (`engine/tests/test_testrun.py`). #55 |
+| No Python function in `engine/py` or `lines/*/py` goes above the complexity limit in `pyproject.toml`. Exceptions to a Ruff rule only get fewer: one that is no longer needed goes, and no rule gets more than `main` has. | `tools/dev/design_checks.py`, run by `verify.sh` (tested in `tools/dev/test_design_checks.py`). It needs the pinned Ruff: `python tools/dev/setup_ruff.py`, once per clone. #177 |
+| The layers stay apart. The engine imports no line, and no line another line. No import cycle, also through an import inside a function. Only `engine/py/factory/github.py` runs `gh` or calls GitHub's API, and only `cli.py` and `trackers.py` import it: the rest uses `ports.py`. Only `engine/py/factory/orca.py` runs `orca`. | `apart` in `tools/dev/design_checks.py`, run by `verify.sh` (tested in `tools/dev/test_design_checks.py`). It reads import statements and commands written out as such, not `importlib` or a command put together in another way. #178 |
 | Every PR to `main`, the owner's included, is judged by `tools/dev/verify.sh`'s exit code, not by a line read in its output. | The `verify` job (`.github/workflows/verify.yml`), a required check on `main`. #58 |
 | Tests never read the install's own `factory/config.sh`, `stations.tsv` or `project.env`. | `install.sh` ships the line's copies as `factory/tests/shipped-*`, and `TempRepo` (`engine/tests/factorytest.py`) starts from them and leaves `project.env` out; `engine/tests/test_factorytest.py` fails if a temp repo sees an owner's edit. #9, #146 |
 | The plugin reads and writes engine state only through `factory` commands (`status --json`, `pause`, `resume`, `stations check`). | A test in `plugin/core.test.ts` fails if a shipped `plugin/*.ts(x)` names `nhip`, `Nhịp` or `git-common-dir`. ADR 0001, #29 |
@@ -28,13 +30,17 @@ Each rule exists because an agent got it wrong. When the owner corrects a mistak
 
 To check a change the way a bot uses the factory (a fresh install, real Orca workspaces, a station's commands over a fake GitHub), run `bash .claude/skills/verify/verify.sh` from the checkout under test, in Git Bash with Orca running. `--help` lists its steps; `.claude/skills/verify/SKILL.md` says how to read a failure.
 
+### Model of the locks
+
+Before you change who holds a job or when a run counts as dead (leases, dispatch, claims, recovery, the checks before a result), use the `job-model` skill. The rules are in `docs/design/who-holds-a-job.md`.
+
 ### Issue tracker
 
-GitHub issues in the fork `andyguerra/orca-bot-factory`; always pass `-R`, since `gh` defaults to upstream. See `docs/agents/issue-tracker.md`.
+GitHub issues in the fork `andyguerra/orca-bot-factory`; always pass `-R`, since `gh` defaults to upstream. A bot session files through `factory propose` or `factory post new`, never `gh issue create`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-The triage roles map onto the factory's labels (`factory:idea`, `factory:needs-human`, `factory:ready`, `wontfix`). See `docs/agents/triage-labels.md`.
+The triage roles map onto the factory's labels (`factory:idea`, `factory:needs-human`, `factory:ready`, `wontfix`); a bot that triages stops at `factory:idea` or `factory:needs-human` and never applies `factory:ready` or `wontfix`. See `docs/agents/triage-labels.md`.
 
 ### Logs
 
