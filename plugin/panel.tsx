@@ -44,7 +44,7 @@ async function loadFile(name: Editable): Promise<void> {
   set(tab, name)
   set(problems, [])
   set(saved, '')
-  set(text, null) // the last tab's text must not stand under this one while the engine looks the file up
+  set(text, null)
   set(open, null)
   set(dirty, false)
   const r = read(repo)
@@ -82,7 +82,7 @@ async function save(): Promise<void> {
   if (!r.ok) return
   set(dirty, read(text) !== t)
   set(saved, `Saved ${name}.`)
-  const f = await call(() => plugin.request('file.get', { repo: at, name })) // what is broken may be repaired now
+  const f = await call(() => plugin.request('file.get', { repo: at, name }))
   if (f && here()) set(open, f)
 }
 

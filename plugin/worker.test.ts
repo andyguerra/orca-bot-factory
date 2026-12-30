@@ -30,7 +30,6 @@ test('lists repos, installs, refuses a second step at once, and holds Go live un
     await assert.rejects(worker.request('file.save', { repo, name: `${repo}/factory/config.sh` as 'config.sh', text: '' }), /not an editable file/)
     const f = (await worker.request('file.get', { repo, name: 'config.sh' })) as { text: string }
     assert.ok(f.text.includes('FACTORY_REPO="acme/app"'))
-    // The PC gets its entry while the panel still holds the old file's text: that text is not saved over it.
     const entry = path.join(process.env.FACTORY_HOME!, 'projects', 'app')
     fs.mkdirSync(entry, { recursive: true })
     fs.writeFileSync(path.join(entry, 'path'), repo)

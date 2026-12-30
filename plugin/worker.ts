@@ -14,7 +14,7 @@ const bad = (message: string) => Object.assign(new Error(message), { code: 'inva
 
 export function activateWith(orca: OrcaWorkerApi, env: Env): void {
   const jobs = new Map<string, Job>()
-  const opened = new Map<string, string>() // repo and name -> the file the panel last got, which `factory settings init` may move
+  const opened = new Map<string, string>()
   const running = (repo: string) => [...jobs.values()].find((j) => j.repo === repo && !j.done)
   const repoArg = async (repo: unknown) => {
     if (typeof repo !== 'string' || !repo) throw bad('choose a repository')

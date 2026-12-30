@@ -121,7 +121,6 @@ const TEMPLATE = '.github/ISSUE_TEMPLATE/factory.md'
 async function goLiveHold(repo: string, base: string | null, installed: { line: string; managed: boolean }): Promise<Pick<RepoInfo, 'hold' | 'commitCommand'>> {
   const inFolder = (f: string) => fs.existsSync(path.join(repo, f))
   const dev = installed.line === 'dev'
-  // The factory runs without the template, so one that is not in the folder holds nothing.
   const compared = ['factory', ...(dev && inFolder(TEMPLATE) ? [TEMPLATE] : [])]
   const needed = [...compared, ...(dev ? [VERIFY] : [])]
   const probe = (f: string) => (f !== 'factory' ? f : installed.managed ? 'factory/.factory-version' : 'factory/bin/lib.sh')
@@ -249,10 +248,8 @@ export function lines(env: Env): string[] {
 export const EDITABLE = ['config.sh', 'stations.tsv'] as const
 export type Editable = (typeof EDITABLE)[number]
 
-/** Where a tab's file is. `pc`: in the owner's folder, not in the repository. `problems`: what is broken in the settings. */
 type Place = { file: string; pc: boolean; problems: string[] }
 export type OpenFile = {
-  /** Null when there is nothing to edit; `problems` says why. */
   text: string | null
   file: string | null
   pc: boolean
@@ -289,7 +286,7 @@ async function placeOf(env: Env, repo: string, name: Editable): Promise<Place | 
 export async function readFactoryFile(env: Env, repo: string, name: Editable): Promise<OpenFile> {
   const at = await placeOf(env, repo, name)
   if ('problem' in at) return { text: null, file: null, pc: false, problems: [at.problem] }
-  if (at.pc && !fs.existsSync(at.file)) return { ...at, text: '' } // the PC's folder may hold only some of its files
+  if (at.pc && !fs.existsSync(at.file)) return { ...at, text: '' }
   const text = read(at.file)
   return { ...at, text, problems: text === null ? [`${at.file} cannot be read`, ...at.problems] : at.problems }
 }

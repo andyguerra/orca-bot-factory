@@ -120,18 +120,16 @@ test('opens and saves the files on the PC once there is an entry, also broken on
     const entry = path.join(process.env.FACTORY_HOME!, 'projects', 'app')
     fs.mkdirSync(entry, { recursive: true })
     fs.writeFileSync(path.join(entry, 'path'), repo + '\n')
-    // An entry may hold only some of the files: config.sh is then made by the first save, the table is still the checkout's.
     let config = await readFactoryFile(env, repo, 'config.sh')
     assert.deepEqual([config.text, config.pc, path.resolve(config.file!)], ['', true, path.join(entry, 'config.sh')])
     assert.equal((await readFactoryFile(env, repo, 'stations.tsv')).pc, false)
-    // The text of the old file, opened before the entry was there, does not land in the PC's file.
     assert.match((await writeFactoryFile(env, repo, 'config.sh', old.text!, old.file!)).problems[0], /open the tab again/)
 
     assert.deepEqual(await writeFactoryFile(env, repo, 'config.sh', 'FACTORY_TZ="Asia/Tokyo"', config.file!), { ok: true, problems: [] })
     assert.equal(fs.readFileSync(path.join(entry, 'config.sh'), 'utf8'), 'FACTORY_TZ="Asia/Tokyo"\n')
     const wrong = await writeFactoryFile(env, repo, 'config.sh', 'FACTORY_TZ="Asia/Tokyo"\nFACTORY_WIP_OPUS=two\n')
     assert.deepEqual(wrong, { ok: false, problems: ["line 2: FACTORY_WIP_OPUS must be a number, not 'two'"] })
-    assert.match((await writeFactoryFile(env, repo, 'stations.tsv', '# none\n')).problems.join(), /lists no station/) // it would stop the factory
+    assert.match((await writeFactoryFile(env, repo, 'stations.tsv', '# none\n')).problems.join(), /lists no station/)
     assert.deepEqual(fs.readdirSync(entry).sort(), ['config.sh', 'path'])
     assert.equal(fs.readFileSync(path.join(entry, 'config.sh'), 'utf8'), 'FACTORY_TZ="Asia/Tokyo"\n')
 
@@ -179,19 +177,16 @@ test('Go live waits for what origin/main lacks, and the shown command brings it 
     assert.deepEqual([await hold(), (await repoInfo(repo)).commitCommand], [null, null])
     assert.ok(git(origin, 'ls-tree', '-r', '--name-only', 'main').split('\n').includes(template))
 
-    // On origin/main, but with a newer version committed and not pushed.
     write(template, 'new\n')
     commit(template)
     assert.equal(await hold(), `Changes in ${template} are not on origin/main. Commit and push ${template}.`)
     git(repo, 'push', '-q')
-    // A file an update added to factory/, which this repo's own git status does not show.
     write('factory/new.md', 'x\n')
     assert.equal(await hold(), 'Changes in factory are not on origin/main. Commit and push factory.')
     if (process.platform === 'win32') await paste('powershell', '-NoProfile', '-Command')
     else await paste('sh', '-c')
     assert.equal(await hold(), null)
 
-    // Committed, not pushed, and never on origin/main.
     git(repo, 'rm', '-q', 'tools/dev/verify.sh')
     git(repo, 'commit', '-qm', 'x')
     git(repo, 'push', '-q')
@@ -199,12 +194,10 @@ test('Go live waits for what origin/main lacks, and the shown command brings it 
     commit('tools/dev/verify.sh')
     assert.equal(await hold(), 'origin/main does not have tools/dev/verify.sh. Commit and push tools/dev/verify.sh.')
     git(repo, 'push', '-q')
-    // An edit of the script goes through a pull request like any other, and the factory runs without a template.
     write('tools/dev/verify.sh', 'exit 1\n')
     fs.rmSync(path.join(repo, template))
     const info = await repoInfo(repo)
     assert.deepEqual([info.hold, info.missing], [null, ['AGENTS.md', template]])
-    // A factory/ of its own has no .factory-version.
     git(repo, 'rm', '-q', 'factory/.factory-version')
     git(repo, 'commit', '-qm', 'x')
     git(repo, 'push', '-q')
@@ -350,7 +343,6 @@ test('reads a schema 1 status answer pinned in this file', () => {
   assert.match((parseStatus('Traceback') as { problem: string }).problem, /^factory status printed no JSON: Traceback/)
 })
 
-// Pinned like STATUS_V1: what a committed factory/ of schema 1 prints, cut to the fields the panel reads.
 test('reads a schema 1 settings answer pinned in this file', () => {
   const v1 = { schema: 1, files: { pc: null, project: ['factory/config.sh'], stations: 'C:/r/factory/stations.tsv' },
     problems: [{ file: 'factory/config.sh', line: 3, problem: 'is wrong', on: 'origin/main' }, { file: null, line: null, problem: 'two entries' }] }

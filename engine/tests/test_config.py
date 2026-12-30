@@ -237,10 +237,10 @@ class MainBranchTest(unittest.TestCase):
 	def read(root: Path) -> config.Settings:
 		return context.read_settings(context.place(root / "factory"))
 
-	def show(self, root: Path) -> tuple[int, str]:
+	def show(self, root: Path, *args: str) -> tuple[int, str]:
 		out = io.StringIO()
 		with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-			rc = settings.run(root / "factory", [])
+			rc = settings.run(root / "factory", list(args))
 		return rc, out.getvalue()
 
 	def test_a_setting_main_does_not_have_yet_gets_its_own_default(self):
@@ -300,6 +300,8 @@ class MainBranchTest(unittest.TestCase):
 		self.on_main({".factory/config.sh": "FACTORY_APP=x\nFACTORY_MAX_ROUNDS=two\n"})
 		with self.assertRaisesRegex(ConfigError, r"used: origin/main \.factory/config\.sh:2: FACTORY_MAX_ROUNDS must be a number"):
 			self.r.ctx()
+		(problem,) = json.loads(self.show(self.r.root, "--json")[1].splitlines()[0])["problems"]
+		self.assertEqual(("origin/main", ".factory/config.sh", 2), (problem["on"], problem["file"], problem["line"]))
 
 
 class CommandTest(unittest.TestCase):
