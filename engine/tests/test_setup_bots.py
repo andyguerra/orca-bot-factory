@@ -13,6 +13,7 @@ from unittest import mock
 
 from factory import orca as orca_mod
 from factory import awake, setup_bots, stations
+from factory.config import ConfigError
 from factory.orca import CALL_TIMEOUT, Orca
 from factorytest import TempRepo
 from fakes import FakeOrca, HungOrca
@@ -64,6 +65,14 @@ class NhipModeTest(SetupCase):
 		self.assertEqual(setup_bots.precheck_command(self.B), c["precheck"])
 		self.assertEqual(["created acme-app · Nhịp"], self.said)
 
+	def test_the_PCs_table_picks_the_bots_and_a_dropped_station_is_said(self):
+		row = "\tMonica\t=\topus:opus\thigh\t5 * * * *\t=\t=\t=\t=\n"
+		entry = self.repo.add_entry(stations=f"digest{row}gone{row}")
+		self.addCleanup(shutil.rmtree, entry)
+		self.run_setup(self.ctx('FACTORY_SCHEDULER="stations"\n'))
+		self.assertEqual([("Monica", "5 * * * *")], [(c["bot"], c["trigger"]) for c in self.orca.created])
+		self.assertTrue(any(x.startswith("station gone does not start") for x in self.said), self.said)
+
 	def test_alarm_prompt_names_no_shell_syntax(self):
 		self.run_setup(self.ctx('FACTORY_CHAT_LANGUAGE="Vietnamese"\n'))
 		p = self.orca.created[0]["prompt"]
@@ -105,7 +114,7 @@ class NhipModeTest(SetupCase):
 			self.run_setup(self.ctx())
 
 	def test_scheduler_must_be_nhip_or_stations(self):
-		with self.assertRaisesRegex(setup_bots.SetupError, "FACTORY_SCHEDULER must be nhip or stations"):
+		with self.assertRaisesRegex(ConfigError, "FACTORY_SCHEDULER must be nhip or stations"):
 			self.run_setup(self.ctx('FACTORY_SCHEDULER="cron"\n'))
 
 

@@ -144,6 +144,13 @@ class StatusTest(StatusCase):
 		(self.repo.ctx().state_dir / "nhip" / "last").write_text("1700000000\n")
 		self.assertEqual(1700000000, status.status(self.ctx(), FakeOrca())["last_tick"])
 
+	def test_the_PCs_table_is_the_one_reported(self):
+		from factory import status
+		from fakes import FakeOrca
+		(self.repo.factory / "stations.tsv").write_text(TABLE, encoding="utf-8", newline="\n")
+		self.repo.add_entry(path=self.repo.root, stations="mine\tMonica\tMine\topus:opus\thigh\t5 * * * *\t10\t-\tqa\t-\n")
+		self.assertEqual([{"key": "mine", "bot": "Monica"}], status.status(self.ctx(), FakeOrca())["stations"])
+
 	def test_the_command_prints_one_json_object_and_exits_0(self):
 		import json
 		self.ctx()
@@ -169,13 +176,22 @@ class PauseTest(StatusCase):
 		self.assertFalse(status.status(ctx, FakeOrca())["paused"])
 		status.resume(ctx)
 
-	def test_pause_refuses_in_stations_mode(self):
-		self.ctx('FACTORY_SCHEDULER="stations"\n')
-		for cmd in ("pause", "resume"):
-			p = self.repo.run_factory(cmd)
-			self.assertEqual(1, p.returncode)
-			self.assertIn(b"pause applies to the Nh", p.stderr)
-		self.assertFalse((self.repo.ctx().state_dir / "nhip" / "paused").exists())
+	def test_a_run_can_finish_and_the_owner_can_pause_while_the_settings_are_broken(self):
+		from factory import lease
+		state = self.ctx().state_dir
+		lease.write(state, "qa", 1000, 900, "auto-1", "codex")
+		self.repo.append_config("not a setting line\n")
+		for args in (("lease", "start", "qa:1000"), ("log-run", "qa", "pr#1", "pass"), ("log-error", "boom"), ("pause",)):
+			p = self.repo.run_factory(*args)
+			self.assertEqual((0, b""), (p.returncode, p.stderr), args)
+		self.assertTrue((state / "nhip" / "paused").is_file())
+		self.assertIn("boom", (state / "logs" / "errors.log").read_text(encoding="utf-8"))
+		self.assertIn('"ref":"pr#1"', (state / "runs.jsonl").read_text(encoding="utf-8"))
+		for args in (("resume",), ("lease", "done", "qa:1000")):
+			self.assertEqual(0, self.repo.run_factory(*args).returncode, args)
+		self.assertFalse((state / "nhip" / "paused").exists())
+		self.assertIsNone(lease.read(state, "qa"))
+		self.assertEqual(1, self.repo.run_factory("status", "--json").returncode)
 
 
 class StationsCheckTest(unittest.TestCase):
@@ -191,6 +207,13 @@ class StationsCheckTest(unittest.TestCase):
 	def test_accepts_the_shipped_table(self):
 		self.assertEqual([], self.check((cli.FACTORY_DIR / "tests" / "shipped-stations.tsv").read_text(encoding="utf-8")))
 		self.assertEqual([], self.check(TABLE))
+
+	def test_equals_takes_the_programs_value_and_is_refused_where_it_may_not_be(self):
+		row = "ship\tLaurie\t=\tscript:-\t-\t0 21 * * *\t=\t= \t=\t="
+		self.assertEqual([], self.check(row + "\n"))
+		self.assertEqual(["line 1: station ship bot may not be `=`: write its value",
+			"line 2: station gone does not start: it has a `=` cell, and the program's table has no station gone"],
+			self.check(row.replace("Laurie", "=") + "\n" + row.replace("ship", "gone") + "\n"))
 
 	def test_names_each_bad_line(self):
 		rows = TABLE.splitlines()
@@ -246,7 +269,7 @@ class InstalledLineTest(unittest.TestCase):
 		line = cli._line()
 		if line is None:
 			self.skipTest("no line installed")
-		self.assertTrue({"claim", "digest", "has-liaison", "has-medic", "has-qa-batch", "has-work", "liaison-feed", "liaison-post",
+		self.assertTrue({"claim", "digest", "has-liaison", "has-medic", "has-qa-batch", "has-review", "has-work", "liaison-feed", "liaison-post",
 			"next-pr", "ship", "still-mine"} <= set(line.COMMANDS))
 		for name in line.COMMANDS:
 			self.assertIsNotNone(cli._find(name))

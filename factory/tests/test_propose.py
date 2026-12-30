@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ from pathlib import Path
 
 from factory import orca as orcas
 from factory.errors import Die, Usage
+from factorytest import config
 from fakegithub import Rig
 from line import propose
 from test_needs_you import FakeItems, quietly
@@ -30,12 +32,13 @@ class ProposeTest(unittest.TestCase):
 	def setUp(self):
 		self.rig.reset()
 		self.gh = self.rig.gh
-		self.cards = FakeItems(me="Laurie", bots=("Laurie",))
+		self.ctx = self.rig.ctx
+		self.cards = FakeItems(me="Laurie", bots=("Laurie", "Monica"))
 
 	def propose(self, *args: str) -> str:
 		out = io.StringIO()
 		with contextlib.redirect_stdout(out):
-			self.assertEqual(0, propose.run(self.rig.ctx, self.rig.tracker, self.rig.forge, list(args), orca=self.cards.orca()))
+			self.assertEqual(0, propose.run(self.ctx, self.rig.tracker, self.rig.forge, list(args), orca=self.cards.orca()))
 		return out.getvalue()
 
 	def body_file(self, text: str) -> str:
@@ -56,19 +59,54 @@ class ProposeTest(unittest.TestCase):
 		n = next(iter(self.gh.items))
 		self.assertEqual([(f"issue#{n}", "proposed", "opened")], [(r["ref"], r["result"], r["outcome"]) for r in self.rig.runs()])
 
-	def test_the_filing_bots_card_asks_the_owner_to_approve_it(self):
-		self.propose("Check the lease first", self.body_file(BODY))
-		n = next(iter(self.gh.items))
+	def navigator(self, name: str) -> None:
+		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, FACTORY_NAVIGATOR_BOT=name))
+
+	def card(self) -> tuple:
+		"""(bot, title, status) of the one item there is, which links the filed issue."""
 		(it,) = self.cards.items
-		self.assertEqual(("Laurie", "Approve: Check the lease first", [f"https://github.com/{self.rig.settings.repo}/issues/{n}"], "needs-you"),
-			(it["bot"], it["title"], it["links"], it["status"]))
+		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/issues/{next(iter(self.gh.items))}"], it["links"])
+		return it["bot"], it["title"], it["status"]
+
+	def test_the_Navigators_card_gets_a_planned_item_and_nothing_asks_the_owner(self):
+		"""#291"""
+		self.propose("Check the lease first", self.body_file(BODY))
+		self.assertEqual(("Monica", "Proposal: Check the lease first", "planned"), self.card())
+		self.assertEqual((["Monica"], []), (self.cards.woken, self.cards.sent))
+		self.assertEqual([""], [r["note"] for r in self.rig.runs()])
+
+	def test_the_Navigator_is_FACTORY_NAVIGATOR_BOT(self):
+		self.navigator("Ada")
+		self.cards.names.append("Ada")
+		self.propose("Check the lease first", self.body_file(BODY))
+		self.assertEqual("Ada", self.card()[0])
+
+	def test_the_Navigators_own_proposal_is_a_planned_item_on_its_own_card(self):
+		self.cards.me = "Monica"
+		self.propose("Check the lease first", self.body_file(BODY))
+		self.assertEqual(("Monica", "Proposal: Check the lease first", "planned"), self.card())
+
+	def test_without_a_Navigator_bot_the_filing_bots_card_asks_the_owner_and_the_run_log_says_why(self):
+		self.navigator("Nobody")
+		quietly(self.propose, "Check the lease first", self.body_file(BODY))
+		self.assertEqual(("Laurie", "Approve: Check the lease first", "needs-you"), self.card())
+		(line,) = self.rig.runs()
+		self.assertIn("could not give it to Nobody: orca bot item add: There is no bot named Nobody", line["note"])
 
 	def test_the_sweep_finds_the_issue_in_the_item_propose_writes(self):
 		self.propose("Check the lease first", self.body_file(BODY))
 		(it,) = self.cards.items
 		asked = []
-		orcas.sweep_approvals(self.cards.orca(), lambda link: asked.append(link) or "Decided: the issue was closed.")
-		self.assertEqual((it["links"], "done"), (asked, it["status"]))
+		quietly(orcas.sweep_approvals, self.cards.orca(), lambda link: asked.append(link) or "Decided: the issue was closed.")
+		self.assertEqual((it["links"], [("bot:Monica", "1")]), (asked, [(m["to"], m["item"]) for m in self.cards.sent]))
+
+	def test_a_move_by_the_Navigator_closes_the_item_that_now_asks_the_owner(self):
+		self.propose("Check the lease first", self.body_file(BODY))
+		(it,) = self.cards.items
+		it["status"] = "needs-you"
+		self.cards.me = "Monica"
+		orcas.close_approvals(self.cards.orca(), it["links"][0], "Decided: the issue moved to ready.")
+		self.assertEqual("done", it["status"])
 
 	def test_the_issue_is_filed_when_orca_refuses_the_item(self):
 		self.cards.fail = {"add"}
@@ -77,6 +115,26 @@ class ProposeTest(unittest.TestCase):
 		self.assertEqual([f"ISSUE={next(iter(self.gh.items))}\n"], out)
 		self.assertEqual([], self.cards.items)
 		self.assertIn("orca bot item add: refused", err)
+		(line,) = self.rig.runs()
+		self.assertEqual("proposed", line["result"])
+		self.assertIn("no item on the filing bot's card either", line["note"])
+
+	def test_the_run_log_says_when_the_filed_issue_could_not_be_read(self):
+		self.gh.fail("GET", "/issues/")
+		self.propose("Check the lease first", self.body_file(BODY))
+		self.assertEqual([], self.cards.items)
+		(line,) = self.rig.runs()
+		self.assertIn("no item made: could not read the issue", line["note"])
+
+	def test_a_propose_stopped_after_filing_still_leaves_its_run_log_line(self):
+		def stop(*args, **kwargs):
+			raise KeyboardInterrupt
+		orca = self.cards.orca()
+		orca.run = stop
+		with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+			propose.run(self.ctx, self.rig.tracker, self.rig.forge, ["Check the lease first", self.body_file(BODY)], orca=orca)
+		self.assertEqual([(f"issue#{next(iter(self.gh.items))}", "proposed", "propose stopped before Orca answered")],
+			[(r["ref"], r["result"], r["note"]) for r in self.rig.runs()])
 
 	def test_a_body_without_a_needs_line_is_refused_and_files_nothing(self):
 		with self.assertRaises(Die) as e:

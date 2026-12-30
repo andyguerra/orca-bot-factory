@@ -8,7 +8,11 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git init -q "$tmp/repo" && cp -R "$src" "$tmp/repo/factory" && rm -f "$tmp/repo/factory/project.env"
 bin="$tmp/repo/factory/bin"; env="$tmp/repo/factory/project.env"
 export ISSUES="$tmp/issues" CREATED="$tmp/created"   # ISSUES: one line per issue "<number> <open|closed> [digest]"
-export FACTORY_PROJECT_ID=P FACTORY_PROJECT_NUMBER=1   # skip creating the GitHub Project
+# A main branch without the factory, as before an install is committed: the settings are the checkout's own.
+git -C "$tmp/repo" update-ref refs/remotes/origin/main "$(git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit-tree -m base "$(git -C "$tmp/repo" mktree </dev/null)")"
+export FACTORY_HOME="$tmp/home"
+printf '%s\n' FACTORY_REPO=acme/app FACTORY_OWNER=acme FACTORY_BASE=main FACTORY_MAIN_CHECKOUT="$tmp/repo" \
+	FACTORY_PROJECT_ID=P FACTORY_PROJECT_NUMBER=1 >>"$tmp/repo/factory/config.sh"
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; fails=$((fails+1)); fi; }
 # Fake gh. LAG=1: a label lookup sees no issue yet (index lag right after creation). GH_FAIL_API=1: `gh api` fails.
