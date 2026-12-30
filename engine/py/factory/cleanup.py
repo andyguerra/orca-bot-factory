@@ -168,7 +168,7 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 		held = lease.workspaces(ctx.state_dir)
 		if held is None:
 			print("factory cleanup: a lease cannot be read, so nothing is swept", file=err)
-			bots = []
+			bots, held = [], set()
 		for d in sorted(bots):
 			try:
 				if d.name in held or not d.is_dir() or here == d or d in here.parents or d.stat().st_mtime > cutoff:
