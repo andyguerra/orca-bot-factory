@@ -55,7 +55,7 @@ def row_for(brief_tsv: str, station: str) -> tuple[str, bool]:
 
 def build(factory_dir: Path, station: str, settings: str, notes: list[RoleNote]) -> str:
 	"""The text `factory start` prints after the WORKTREE line, read from the run's own worktree (factory_dir is its factory/),
-	but for `settings` (NAME=value lines) and `notes` (every station's, lowest layer first), which have layers."""
+	but for `settings` (NAME=value lines) and `notes` (the station's, lowest layer first), which have layers."""
 	root = factory_dir.parent
 	tsv = _optional(factory_dir / "brief.tsv")
 	headings, agents = row_for(tsv, station) if tsv is not None else (DEFAULT_HEADINGS, True)
@@ -64,8 +64,7 @@ def build(factory_dir: Path, station: str, settings: str, notes: list[RoleNote])
 		out += "\n===== factory/RUN-line.md\n" + run_line
 	out += "\n===== The settings, all layers combined (factory/defaults/config.sh says what each one does)\n" + settings
 	for note in notes:
-		if note.station == station:
-			out += f"\n===== {note.file.as_posix()} ({WHOSE[note.source]})\n" + note.text
+		out += f"\n===== {note.file.as_posix()} ({WHOSE[note.source]})\n" + note.text
 	out += f"\n===== factory/PLAYBOOK.md (only the sections of station {station})\n" + sections(_read(factory_dir / "PLAYBOOK.md"), headings)
 	agents_md = _optional(root / "AGENTS.md")
 	if agents and agents_md is not None:

@@ -74,7 +74,7 @@ def make_repo(shared_target: str = "target") -> TempRepo:
 
 def brief_of(r: TempRepo, worktree: Path, station: str) -> str:
 	s = r.settings()
-	return brief.build(worktree / "factory", station, settings.shell(s), config.role_notes(s)[0])
+	return brief.build(worktree / "factory", station, settings.shell(s), config.role_notes(s, station)[0])
 
 
 def add_worktree(r: TempRepo, name: str) -> Path:
@@ -124,7 +124,7 @@ class BriefTest(unittest.TestCase):
 	def build(self, station: str) -> str:
 		notes = [config.RoleNote("qa", "program", Path("factory/defaults/roles/qa.md"), "qa role notes\n"),
 			config.RoleNote("qa", "pc", Path("/home/roles/qa.md"), "mine\n")]
-		return brief.build(self.factory, station, SETTINGS, notes)
+		return brief.build(self.factory, station, SETTINGS, notes if station == "qa" else [])
 
 	def test_a_code_station_gets_its_sections_and_agents_md(self):
 		want = ("===== factory/RUN.md\n" + RUN_MD + "\n===== factory/RUN-line.md\n" + RUN_LINE_MD + SETTINGS_HEADING + SETTINGS
@@ -596,8 +596,19 @@ class LayersInTheBriefTest(unittest.TestCase):
 		self.push({"factory/defaults/roles/qa.md": "program\n", ".factory/roles/medic.md": "not for qa\n"})
 		self.assertEqual(["factory/defaults/roles/qa.md (the program's notes)\nprogram\n"], self.notes(self.start()))
 
-	def test_with_the_old_files_their_note_is_read_alone(self):
-		self.assertEqual(["factory/roles/qa.md (the project's notes, from the main branch)\nqa role notes\n"], self.notes(self.start()))
+	def test_with_the_old_files_their_note_takes_the_place_of_the_programs_and_the_PCs_still_counts(self):
+		old = "factory/roles/qa.md (the project's notes, from the main branch)\nqa role notes\n"
+		self.assertEqual([old], self.notes(self.start()))
+		mine = self.r.home / "projects" / "repo" / "roles" / "qa.md"
+		mine.parent.mkdir()
+		mine.write_text("owner\n", encoding="utf-8")
+		self.assertEqual([old, f"{mine.as_posix()} (the owner's notes on this PC)\nowner\n"], self.notes(self.start()))
+
+	def test_a_note_that_cannot_be_read_stops_no_other_station(self):
+		folder = self.r.home / "projects" / "repo" / "roles"
+		folder.mkdir()
+		(folder / "medic.md").write_bytes(b"\xff\xfe")
+		self.start()
 
 	def test_a_branch_that_changes_the_note_or_a_setting_is_judged_by_those_on_main_as_just_fetched(self):
 		self.push({".factory/roles/qa.md": "strict\n", ".factory/config.sh": "FACTORY_MAX_ROUNDS=2\n"})
