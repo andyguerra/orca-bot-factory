@@ -11,7 +11,7 @@ Character and craft principles are in the bot's SOUL.md (`~/.orca/bots/`), share
 - Report template (`factory verdict` refuses a report without its `Needs:` line, one entry per need above, joined by ` · `):
 ```
 Verdict: SHIP | FIX THEN SHIP | NO SHIP
-Real use: now | batch | not needed — <reason>
+Real use: now | batch | not needed — <reason>   (or: not possible here — <what a user would see that nobody has seen>)
 Persona: …
 Scenarios
 PASS/FAIL  K1 …

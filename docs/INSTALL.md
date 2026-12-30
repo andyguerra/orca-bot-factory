@@ -155,6 +155,8 @@ These parts are specific to each project. Fill them in for your repo:
 - **`FACTORY_RUN_APP`** and **`FACTORY_RELEASE`** in `factory/config.sh`: the commands that start your app for QA
   and install a release. Leave `FACTORY_RELEASE` empty, or remove the `release` row from `stations.tsv`, if you do
   not install releases on the factory's machine.
+  With `FACTORY_RUN_APP` empty, or no `qa-batch` row in `stations.tsv`, small visible changes get no batch run: QA
+  checks them without the app, and its report says what nobody has seen.
 - **The comments in `factory/config.sh`**: each setting says what it is for; set the ones that apply.
 - **`factory/roles/`**: each role's project notes. Some are empty slots for your project to fill in.
 - **Files the playbook expects in your repo:** an `AGENTS.md` at the root (bots read it first) and
