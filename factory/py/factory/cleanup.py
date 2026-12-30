@@ -3,6 +3,8 @@ together with the worker workspaces Orca lists under them (and theirs). Two ways
   factory cleanup <worktree>...   at the end of each run (RUN.md step 5): remove the finished run's worktree now.
   factory cleanup                 at the start of each run (`factory start`): sweep every bot-* older than
                                   FACTORY_WT_MAX_AGE_HOURS hours, a safety net for runs that died midway or skipped step 5.
+                                  It skips a workspace whose run holds a lease (lease.py `ws`), however old: a builder may run
+                                  longer than that, or the computer was off (#228). A lease it cannot read: it removes nothing.
 Only a clean worktree (no uncommitted changes) whose HEAD is already on a remote branch is removed, each workspace judged
 on its own, and a sweep never removes the worktree it runs in. A worktree that must stay (dirty or unpushed) still loses
 its build folder (FACTORY_SHARED_TARGET, default `target/`) so the disk does not fill. With FACTORY_SHARED_TARGET set, `factory start` makes
@@ -15,24 +17,21 @@ until then it and every workspace above it stay. A worker that stays keeps its b
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import TextIO
 
-from . import host
+from . import host, lease
 from .context import Context
-from .errors import Die
 from .orca import Orca
 
 
 def main_checkout(ctx: Context) -> Path:
 	"""The checkout whose worktrees to clean: FACTORY_CLEANUP_MAIN (for tests), else FACTORY_MAIN_CHECKOUT."""
-	main = ctx.cfg.get("FACTORY_CLEANUP_MAIN") or ctx.cfg.get("FACTORY_MAIN_CHECKOUT")
-	if not main:
-		raise Die("FACTORY_MAIN_CHECKOUT is not set in factory/config.sh")
-	return Path(host.native_path(main))
+	return Path(host.native_path(os.environ.get("FACTORY_CLEANUP_MAIN") or ctx.cfg.get("FACTORY_MAIN_CHECKOUT")))
 
 
 def worktrees_dir(main: Path) -> Path:
@@ -55,6 +54,12 @@ def bot_worktrees(main: Path) -> list[Path]:
 	return found
 
 
+def on_a_remote(d: Path) -> bool:
+	"""Whether the checked-out commit of `d` is already on a remote branch."""
+	r = host.git(d, "branch", "-r", "--contains", "HEAD")
+	return r.returncode == 0 and bool(r.stdout.strip())
+
+
 def _keep_reason(d: Path) -> str:
 	"""Why this worktree must stay; empty when it can go."""
 	status = host.git(d, "status", "--porcelain")
@@ -62,8 +67,7 @@ def _keep_reason(d: Path) -> str:
 		return "not a git worktree"
 	if status.stdout.strip():
 		return "uncommitted changes"
-	pushed = host.git(d, "branch", "-r", "--contains", "HEAD")
-	return "" if pushed.returncode == 0 and pushed.stdout.strip() else "HEAD not pushed to a remote"
+	return "" if on_a_remote(d) else "HEAD not pushed to a remote"
 
 
 def _working(orca: Orca, d: Path) -> str:
@@ -99,7 +103,7 @@ def _children(orca: Orca, d: Path) -> list[Path]:
 	return paths
 
 
-def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: Path | None = None,
+def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: Path | None = None,  # noqa: C901 older than the limit (#177)
 		hours: int | None = None, out: TextIO | None = None, err: TextIO | None = None, orca: Orca | None = None) -> int:
 	"""Clean the given worktrees, or sweep when none are given. Returns the exit code: 1 when a worktree that should
 	have gone could not be removed (logged to errors.log for the Medic, and the rest still go), else 0."""
@@ -107,8 +111,8 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 	orca = orca or Orca()
 	main = main or main_checkout(ctx)
 	here = (here or Path.cwd()).resolve()
-	hours = ctx.cfg.int("FACTORY_WT_MAX_AGE_HOURS", 3) if hours is None else hours
-	build = ctx.cfg.get("FACTORY_SHARED_TARGET") or "target"
+	hours = ctx.cfg.int("FACTORY_WT_MAX_AGE_HOURS") if hours is None else hours
+	build = ctx.cfg.get("FACTORY_SHARED_TARGET") or "target"  # empty = not shared, but a run may still have made its own
 	bots = bot_worktrees(main)
 	failed = False
 
@@ -161,9 +165,13 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 				print(f"skipping {d.as_posix()}: not a bot-* worktree", file=err)
 	else:
 		cutoff = time.time() - hours * 3600
+		held = lease.workspaces(ctx.state_dir)
+		if held is None:
+			print("factory cleanup: a lease cannot be read, so nothing is swept", file=err)
+			bots = []
 		for d in sorted(bots):
 			try:
-				if not d.is_dir() or here == d or d in here.parents or d.stat().st_mtime > cutoff:
+				if d.name in held or not d.is_dir() or here == d or d in here.parents or d.stat().st_mtime > cutoff:
 					continue
 			except OSError:  # another run just removed it
 				continue

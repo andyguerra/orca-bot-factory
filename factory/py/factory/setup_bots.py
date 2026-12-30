@@ -1,10 +1,11 @@
 """Attaches this project's stations to the Orca Bots team (bots are shared by every project; see PLAYBOOK §The bot team).
 
-Stations, schedules, models and prechecks live in factory/stations.tsv. Safe to rerun. Two modes (FACTORY_SCHEDULER, config.sh):
+Stations, schedules, models and prechecks live in factory/stations.tsv. Safe to rerun. Two modes (the setting FACTORY_SCHEDULER):
   nhip (default): one automation "<project> · Nhịp" on Laurie whose precheck `factory tick` dispatches each station run (#118);
                   removes old station automations named in the table.
-  stations (the way back, `FACTORY_SCHEDULER=stations factory setup-bots`): disables and removes Nhịp, removes one-off runs not
-                  yet run, clears leases, then recreates one automation per station (with model fallbacks through `factory lane`).
+  stations (the way back: change the setting, then run setup-bots): disables and removes Nhịp, removes one-off runs not
+                  yet run, clears leases and the heartbeat, then recreates one automation per station (with model fallbacks
+                  through `factory lane`).
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import shlex
 from pathlib import Path
 from typing import Callable
 
-from . import host, stations
+from . import awake, host, stations
 from .context import Context
 from .orca import Orca, find_id, walk
 
@@ -42,10 +43,11 @@ def precheck_command(bin_dir: str, windows: bool = host.WINDOWS) -> str:
 
 def alarm_prompt(project: str, main: str, state: str, launcher: str, language: str) -> str:
 	"""What the Nhịp run does when its precheck exits 0. It names no shell syntax, so Codex's PowerShell and Git bash both work."""
-	return (f"Nhịp alarm run ({project}). Read the last 20 lines of {state}/nhip/error.log if it exists "
+	return (f"Nhịp alarm run ({project}). First run `{launcher} raise-owed`: it raises the Needs you "
+		f"flags a scheduled command could not. Then read the last 20 lines of {state}/nhip/error.log if it exists "
 		f"(PowerShell: Get-Content -Tail 20; elsewhere: tail -n 20); if not, report \"the Nhịp precheck could not run\", "
 		f"with the output of `git -C {main} branch --show-current` and the path to {launcher}. "
-		f"Send the owner 3 lines in {language or 'English'}: what happened, since when, what to do. Change nothing.")
+		f"Send the owner 3 lines in {language}: what happened, since when, what to do. Change nothing else.")
 
 
 def _suffix(label: str) -> str:
@@ -59,14 +61,6 @@ def _script(path: str, *args: str) -> str:
 	return " ".join([shlex.quote(path), *args])
 
 
-def scheduler(cfg) -> str:
-	"""FACTORY_SCHEDULER: nhip (the default) or stations."""
-	mode = cfg.get("FACTORY_SCHEDULER") or "nhip"
-	if mode not in ("nhip", "stations"):
-		raise SetupError("FACTORY_SCHEDULER must be nhip or stations")
-	return mode
-
-
 def nhip_name(project: str) -> str:
 	return f"{project} · Nhịp"
 
@@ -78,7 +72,7 @@ def station_names(project: str, st: stations.Station) -> list[str]:
 
 def owned_names(mode: str, project: str, table: list[stations.Station]) -> list[str]:
 	"""The automations setup-bots keeps in place in this scheduler mode (the ones `factory status` reports)."""
-	return [nhip_name(project)] if mode == "nhip" else [n for st in table for n in station_names(project, st)]
+	return [nhip_name(project)] if mode == "nhip" else [n for st in table if not st.script for n in station_names(project, st)]
 
 
 def pstack_hook_off(bots: Path, names: set[str], say: Callable[[str], None]) -> None:
@@ -113,16 +107,16 @@ def pstack_hook_off(bots: Path, names: set[str], say: Callable[[str], None]) -> 
 		say(f"pstack hook off for {name}")
 
 
-def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str], None] = print,
+def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str], None] = print,  # noqa: C901 older than the limit (#177)
 		slot: Path | None = None, bots: Path | None = None) -> None:
 	"""Set up the Nhịp automation, or the older one-automation-per-station schedule. `seed` is Tick.seed. Either way,
 	turn pstack's session hook off for the station table's bots (homes under `bots`, default ~/.orca/bots)."""
 	cfg = ctx.cfg
-	mode = scheduler(cfg)
+	mode = cfg.get("FACTORY_SCHEDULER")
 	M = stations.native_main(cfg.get("FACTORY_MAIN_CHECKOUT"))
 	B = f"{M}/factory/bin"
 	P = stations.project_name(M)
-	tz = cfg.get("FACTORY_TZ") or "UTC"
+	tz = cfg.get("FACTORY_TZ")
 	repo = cfg.get("FACTORY_REPO")
 	table = stations.load(ctx.factory_dir / "stations.tsv")
 	existing = orca.automations() or {}
@@ -175,7 +169,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 		say(f"{verb} {name}")
 		return
 
-	# stations: disable and remove Nhịp -> remove one-off runs "<project> · <station> · dd/mm HH:MM" not yet run -> clear leases -> recreate each station.
+	# stations: disable and remove Nhịp -> remove one-off runs "<project> · <station> · dd/mm HH:MM" not yet run -> clear leases and the heartbeat -> recreate each station.
 	id_ = find_id(existing, nhip_name(P))
 	if id_:
 		if not orca.disable(id_).ok:
@@ -189,8 +183,15 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 			say(f"removed pending run {o.get('id')}")
 	for f in (ctx.state_dir / "nhip").glob("*.lease"):
 		f.unlink(missing_ok=True)
+	awake.clear(ctx.state_dir)
 	launcher = f"{B}/{stations.LAUNCHER}"
 	for st in table:
+		if st.script:  # an automation always starts a model; one left from when the station had one would still do so
+			for name in station_names(P, st):
+				rm_auto(name)
+			say(f"no automation for {P} · {st.name}: a script station runs only under the Nhịp scheduler (FACTORY_SCHEDULER=nhip); "
+				f"until then run `factory {st.task}` yourself")
+			continue
 		labels = ",".join(c.label for c in st.chain)
 		direct = bool(st.precheck) and st.precheck[0] == "factory"  # `factory <command>` runs through the launcher, not Git's bash
 		if direct:

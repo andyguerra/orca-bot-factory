@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -27,6 +28,7 @@ from .errors import Die, Usage
 _DETACHED = {"creationflags": subprocess.CREATE_NO_WINDOW} if host.WINDOWS else {"start_new_session": True}
 
 KILL_WAIT = 60  # seconds a killed command has to end
+STOP_ENV = "FACTORY_STOP_AT"  # tells the command when its time is up: epoch seconds
 
 
 def _factory(ctx: Context, *words: str) -> list[str]:
@@ -69,11 +71,11 @@ def _supervise(ctx: Context, key: str, minutes: int, words: list[str]) -> str:
 		out.flush()
 		begin = os.fstat(out.fileno()).st_size
 		p = subprocess.Popen(_factory(ctx, *words), stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-			start_new_session=not host.WINDOWS)
+			start_new_session=not host.WINDOWS, env={**os.environ, STOP_ENV: str(int(time.time()) + minutes * 60)})
 		try:
 			code = p.wait(minutes * 60)
 		except subprocess.TimeoutExpired:
-			host.kill_tree(p)
+			host.kill_tree(p.pid)
 			try:
 				p.wait(KILL_WAIT)
 				end = "was stopped"
@@ -100,7 +102,7 @@ def run(ctx: Context, find_command: Callable[[str], object], args: list[str]) ->
 				why = f"could not start: {words[0]} is not a factory command"
 			else:
 				why = _supervise(ctx, tok.key, minutes, words)
-		except Exception as e:  # the last process that can tell: whatever stopped it goes in the run log
+		except Exception as e:  # noqa: BLE001 the last process that can tell: whatever stopped it goes in the run log
 			why = f"factory {' '.join(words)} could not be run: {type(e).__name__}: {e}"
 		try:
 			if why:

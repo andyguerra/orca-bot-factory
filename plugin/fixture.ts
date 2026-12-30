@@ -20,6 +20,7 @@ export function makeMachine(): { env: Env; repo: string; root: string } {
   git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
   git(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
   const home = path.join(root, 'home')
+  process.env.FACTORY_HOME = path.join(root, 'factory-home') // no test reads the owner's settings
   const bot = (folder: string, name: string, soul: string) => {
     fs.mkdirSync(path.join(home, '.orca', 'bots', folder), { recursive: true })
     fs.writeFileSync(path.join(home, '.orca', 'bots', folder, 'bot.json'), JSON.stringify({ id: folder, name, agent: 'claude' }))

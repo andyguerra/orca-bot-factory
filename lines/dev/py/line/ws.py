@@ -9,7 +9,7 @@ from __future__ import annotations
 import contextlib
 import sys
 
-from factory import runlog, stations, workspace
+from factory import runlog, stations
 from factory.context import Context
 from factory.orca import Orca
 from factory.ports import ChangeId, Forge, ItemId, Tracker
@@ -27,9 +27,9 @@ _TITLE_MAX = 40
 
 
 def _bot(ctx: Context, station: str) -> str:
-	"""The bot that runs `station` (stations.tsv's first row with that section), or the station itself."""
+	"""The bot that runs `station` (the station table's first row with that section), or the station itself."""
 	try:
-		return next((s.bot for s in stations.load(ctx.factory_dir / "stations.tsv") if s.section == station), station)
+		return next((s.bot for s in ctx.stations().stations if s.section == station), station)
 	except (OSError, ValueError):
 		return station
 
@@ -56,13 +56,13 @@ def _label(ctx: Context, tracker: Tracker, forge: Forge, station: str, stage: st
 
 def show(ctx: Context, tracker: Tracker, forge: Forge, stage: str, item: str, pr: str) -> None:
 	"""Label this run's workspace with its work at `stage` (`item`, `pr` or both); nothing outside a run's workspace."""
-	station = workspace.station_of(ctx.repo_root.name)
+	station = stations.station_of(ctx.repo_root.name)
 	if not station:
 		return
 	ref = f"#{item}" if item else f"PR #{pr}"
 	try:
 		warnings = _label(ctx, tracker, forge, station, stage, item, pr, ref)
-	except Exception as e:  # a label must never fail the run
+	except Exception as e:  # noqa: BLE001 a label must never fail the run
 		warnings = [f"{type(e).__name__}: {e}"]
 	with contextlib.suppress(OSError):
 		for why in warnings:

@@ -9,8 +9,8 @@ import io
 import unittest
 from datetime import datetime, timezone
 
-from factory.config import Config
 from factory.errors import Usage
+from factorytest import config
 from fakegithub import Rig
 from line import has_qa_batch
 
@@ -40,7 +40,7 @@ class HasQaBatchTest(unittest.TestCase):
 			self.gh.items[n]["created_at"] = waited
 
 	def check(self, cfg: dict | None = None) -> tuple[int, str]:
-		ctx = dataclasses.replace(self.rig.ctx, cfg=Config(cfg, {})) if cfg is not None else self.rig.ctx
+		ctx = dataclasses.replace(self.rig.ctx, cfg=config(**cfg)) if cfg is not None else self.rig.ctx
 		out = io.StringIO()
 		with contextlib.redirect_stdout(out):
 			rc = has_qa_batch.run(ctx, self.rig.tracker, self.rig.forge, [], NOW)

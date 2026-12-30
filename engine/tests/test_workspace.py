@@ -19,7 +19,6 @@ from unittest import mock
 
 from factory import brief, cleanup, host, lease, runlog, workspace
 from factory import orca as orca_mod
-from factory.config import Config
 from factory.errors import Die
 from factory.orca import Orca
 from factorytest import TempRepo
@@ -67,7 +66,7 @@ def make_repo(shared_target: str = "target") -> TempRepo:
 	for code in ("bin", "py", "spec", "tests"):  # the engine's code stays in the repo copy but out of the commit: worktrees stay small and fast
 		r.exclude(f"/factory/{code}/")
 	r.publish()
-	r.append_config(f'FACTORY_SHARED_TARGET="{shared_target}"\n')
+	r.append_pc(f'FACTORY_SHARED_TARGET="{shared_target}"\n')
 	return r
 
 
@@ -216,10 +215,10 @@ class SweepTest(ScenarioTest):
 		r = self.r
 		d = add_worktree(r, "sixhours")
 		age(d, 6)
-		r.append_config('FACTORY_WT_MAX_AGE_HOURS="12"\n')
+		r.append_pc('FACTORY_WT_MAX_AGE_HOURS="12"\n')
 		cleanup.run(r.ctx(), [], here=self.dirs["current"], out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
 		self.assertEqual("kept", self.swept(d))
-		r.append_config('FACTORY_WT_MAX_AGE_HOURS="5"\n')
+		r.append_pc('FACTORY_WT_MAX_AGE_HOURS="5"\n')
 		cleanup.run(r.ctx(), [], here=self.dirs["current"], out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
 		self.assertEqual("gone", self.swept(d))
 
@@ -565,7 +564,7 @@ class StartTest(ScenarioTest):
 		# With the lock gone and over the cap, a new run wipes the shared build (no cargo holds its lock).
 		r.git("worktree", "unlock", str(cls.locked))
 		fill(cls.shared)
-		r.append_config("FACTORY_TARGET_MAX_GB=0\n")
+		r.append_pc("FACTORY_TARGET_MAX_GB=0\n")
 		cls.second = workspace.start(r.ctx(), "test", None, out=io.StringIO(), err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 1),
 			orca=cls.orca)
 
@@ -630,9 +629,15 @@ class LeaseStartTest(ScenarioTest):
 		r = cls.build(shared_target="")
 		lease.write(r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
 		cls.err = io.StringIO()
-		workspace.start(r.ctx(), "qa", "qa:123", out=io.StringIO(), err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
-			orca=FakeOrca())
+		with mock.patch.dict(os.environ, {lease.SESSION_ENV: "chat-1"}):
+			workspace.start(r.ctx(), "qa", "qa:123", out=io.StringIO(), err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
+				orca=FakeOrca())
+		cls.lost_after_foreign = lease.lost(r.ctx().state_dir, "chat-1")
 		cls.after_foreign = lease.read(r.ctx().state_dir, "qa")
+		with mock.patch.dict(os.environ, {lease.SESSION_ENV: "chat-1"}):
+			workspace.start(r.ctx(), "qa", None, out=io.StringIO(), err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 2),
+				orca=FakeOrca())
+		cls.lost_after_none = lease.lost(r.ctx().state_dir, "chat-1")
 		cls.bad_err = io.StringIO()
 		cls.bad_worktree = workspace.start(r.ctx(), "qa", "qa", out=io.StringIO(), err=cls.bad_err, now=datetime(2026, 12, 9, 10, 0, 1),
 			orca=FakeOrca())
@@ -640,6 +645,12 @@ class LeaseStartTest(ScenarioTest):
 	def test_a_foreign_at_leaves_the_lease_untouched(self):
 		self.assertNotIn("started", self.after_foreign)
 		self.assertEqual("", self.err.getvalue().strip())
+
+	def test_the_chat_is_recorded_with_the_lease_it_started_with(self):
+		self.assertEqual(lease.Token("qa", 123), self.lost_after_foreign)
+
+	def test_a_later_start_without_a_lease_in_the_same_chat_clears_it(self):
+		self.assertIsNone(self.lost_after_none)
 
 	def test_a_malformed_token_warns_and_the_run_goes_on(self):
 		self.assertIn("could not mark lease qa started", self.bad_err.getvalue())
@@ -718,7 +729,7 @@ class SharedBuildLockTest(ScenarioTest):
 	@classmethod
 	def setUpClass(cls):
 		r = cls.build()
-		r.append_config("FACTORY_TARGET_MAX_GB=0\n")
+		r.append_pc("FACTORY_TARGET_MAX_GB=0\n")
 		cls.shared = r.wt / ".targets" / "qa"
 		cargo_lock = cls.shared / "debug" / ".cargo-lock"
 		cargo_lock.parent.mkdir(parents=True)
@@ -843,8 +854,8 @@ class CleanupMainTest(unittest.TestCase):
 			r.append_config('FACTORY_MAIN_CHECKOUT="/somewhere/else"\n')
 			ctx = r.ctx()
 			self.assertEqual(Path(host.native_path("/somewhere/else")), cleanup.main_checkout(ctx))
-			override = Config.load(r.factory, {"FACTORY_CLEANUP_MAIN": str(r.root)})
-			self.assertEqual(r.root, cleanup.main_checkout(replace(ctx, cfg=override)))
+			with mock.patch.dict(os.environ, {"FACTORY_CLEANUP_MAIN": str(r.root)}):
+				self.assertEqual(r.root, cleanup.main_checkout(ctx))
 
 
 class CommandLineTest(unittest.TestCase):

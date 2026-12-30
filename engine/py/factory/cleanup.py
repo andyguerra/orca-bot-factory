@@ -23,6 +23,7 @@ until then it and every workspace above it stay. A worker that stays keeps its b
 from __future__ import annotations
 
 import contextlib
+import os
 import subprocess
 import sys
 import time
@@ -31,7 +32,6 @@ from typing import Iterator, TextIO
 
 from . import host, lease
 from .context import Context
-from .errors import Die
 from .orca import Orca
 
 GATE_WAIT = 30 * 60  # seconds the end of a run waits for a gate in its workspace: a background command's limit (RUN.md)
@@ -45,10 +45,7 @@ IN_USE_PAUSE_SECONDS = 5
 
 def main_checkout(ctx: Context) -> Path:
 	"""The checkout whose worktrees to clean: FACTORY_CLEANUP_MAIN (for tests), else FACTORY_MAIN_CHECKOUT."""
-	main = ctx.cfg.get("FACTORY_CLEANUP_MAIN") or ctx.cfg.get("FACTORY_MAIN_CHECKOUT")
-	if not main:
-		raise Die("FACTORY_MAIN_CHECKOUT is not set in factory/config.sh")
-	return Path(host.native_path(main))
+	return Path(host.native_path(os.environ.get("FACTORY_CLEANUP_MAIN") or ctx.cfg.get("FACTORY_MAIN_CHECKOUT")))
 
 
 def worktrees_dir(main: Path) -> Path:
@@ -116,6 +113,12 @@ def _empty_or_gone(d: Path) -> bool:
 		return False
 
 
+def on_a_remote(d: Path) -> bool:
+	"""Whether the checked-out commit of `d` is already on a remote branch."""
+	r = host.git(d, "branch", "-r", "--contains", "HEAD")
+	return r.returncode == 0 and bool(r.stdout.strip())
+
+
 def _keep_reason(d: Path) -> str:
 	"""Why this worktree must stay; empty when it can go."""
 	status = host.git(d, "status", "--porcelain")
@@ -123,8 +126,7 @@ def _keep_reason(d: Path) -> str:
 		return "not a git worktree"
 	if status.stdout.strip():
 		return "uncommitted changes"
-	pushed = host.git(d, "branch", "-r", "--contains", "HEAD")
-	return "" if pushed.returncode == 0 and pushed.stdout.strip() else "HEAD not pushed to a remote"
+	return "" if on_a_remote(d) else "HEAD not pushed to a remote"
 
 
 def _working(orca: Orca, d: Path) -> str:
@@ -165,7 +167,7 @@ def _children(orca: Orca, d: Path) -> list[Path]:
 	return paths
 
 
-def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: Path | None = None,
+def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: Path | None = None,  # noqa: C901 older than the limit (#177)
 		hours: int | None = None, out: TextIO | None = None, err: TextIO | None = None, orca: Orca | None = None,
 		patient: bool = True) -> int:
 	"""Clean the given worktrees, or sweep when none are given. Returns the exit code: 1 when a worktree that should
@@ -175,8 +177,8 @@ def run(ctx: Context, worktrees: list[str], *, main: Path | None = None, here: P
 	orca = orca or Orca()
 	main = main or main_checkout(ctx)
 	here = (here or Path.cwd()).resolve()
-	hours = ctx.cfg.int("FACTORY_WT_MAX_AGE_HOURS", 3) if hours is None else hours
-	build = ctx.cfg.get("FACTORY_SHARED_TARGET") or "target"
+	hours = ctx.cfg.int("FACTORY_WT_MAX_AGE_HOURS") if hours is None else hours
+	build = ctx.cfg.get("FACTORY_SHARED_TARGET") or "target"  # empty = not shared, but a run may still have made its own
 	bots = bot_worktrees(main)
 	gate_wait, retries = (GATE_WAIT, IN_USE_RETRIES) if worktrees and patient else (0, 0)
 	failed = False
