@@ -116,19 +116,21 @@ export type RepoInfo = {
 
 const VERIFY = 'tools/dev/verify.sh'
 const TEMPLATE = '.github/ISSUE_TEMPLATE/factory.md'
+const RULES = '.factory'
 
 /** Asks git what origin/<base> has: `git status` alone says nothing about a file an ignore rule covers. */
 async function goLiveHold(repo: string, base: string | null, installed: { line: string; managed: boolean }): Promise<Pick<RepoInfo, 'hold' | 'commitCommand'>> {
   const inFolder = (f: string) => fs.existsSync(path.join(repo, f))
   const dev = installed.line === 'dev'
-  const compared = ['factory', ...(dev && inFolder(TEMPLATE) ? [TEMPLATE] : [])]
+  const compared = ['factory', ...[RULES, ...(dev ? [TEMPLATE] : [])].filter(inFolder)]
   const needed = [...compared, ...(dev ? [VERIFY] : [])]
   const probe = (f: string) => (f !== 'factory' ? f : installed.managed ? 'factory/.factory-version' : 'factory/bin/lib.sh')
   const onBase = base ? (await run('git', ['-C', repo, 'ls-tree', '-z', '--name-only', `origin/${base}`, ...needed.map(probe)])).stdout.split('\0') : []
   const absent = needed.filter((f) => !onBase.includes(probe(f)))
   const differs = await Promise.all(compared.map(async (f) => {
     const [status, diff] = await Promise.all([
-      run('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=normal', '--', f]),
+      // --ignored: a rule such as *.env hides .factory/project.env, and the project would run without it.
+      run('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=normal', ...(f === RULES ? ['--ignored'] : []), '--', f]),
       run('git', ['-C', repo, 'diff', '--quiet', `origin/${base}`, 'HEAD', '--', f])
     ])
     return Boolean(status.out) || diff.code !== 0

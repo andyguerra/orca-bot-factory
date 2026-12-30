@@ -2,7 +2,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { addOldFiles, makeMachine } from './fixture'
+import { makeMachine } from './fixture'
 import type { Job } from './core'
 import { activateWith } from './worker'
 
@@ -22,23 +22,21 @@ test('lists repos, installs, refuses a second step at once, and holds Go live un
     for (let i = 0; i < 3000 && !worker.posts.some((p) => (p.payload as Job).id === job.id && (p.payload as Job).done); i++) await new Promise((r) => setTimeout(r, 100))
     const done = worker.posts.map((p) => p.payload as Job).find((j) => j.id === job.id && j.done)!
     assert.equal(done.code, 0)
-    addOldFiles(repo)
 
-    await assert.rejects(worker.request('job.start', { repo, kind: 'golive' }), /origin\/main does not have factory, .*tools\/dev\/verify\.sh/)
+    await assert.rejects(worker.request('job.start', { repo, kind: 'golive' }), /origin\/main does not have factory, \.factory, .*tools\/dev\/verify\.sh/)
     fs.rmSync(`${repo}/factory/.factory-version`)
     await assert.rejects(worker.request('job.start', { repo, kind: 'install' }), /not installed by Bot Factory/)
     await assert.rejects(worker.request('file.get', { repo, name: '../.ssh/id_rsa' as 'config.sh' }), /not an editable file/)
     await assert.rejects(worker.request('file.save', { repo, name: `${repo}/factory/config.sh` as 'config.sh', text: '' }), /not an editable file/)
     const f = (await worker.request('file.get', { repo, name: 'config.sh' })) as { text: string }
     assert.ok(f.text.includes('FACTORY_REPO="acme/app"'))
-    const entry = path.join(process.env.FACTORY_HOME!, 'projects', 'app')
-    fs.mkdirSync(entry, { recursive: true })
-    fs.writeFileSync(path.join(entry, 'path'), repo)
+    const [first, entry] = ['app', 'app-2'].map((name) => path.join(process.env.FACTORY_HOME!, 'projects', name))
+    fs.renameSync(first, entry)
     const save = (text: string) => worker.request('file.save', { repo, name: 'config.sh', text }) as Promise<{ ok: boolean; problems: string[] }>
     assert.match((await save(f.text)).problems.join(), /open the tab again/)
     await worker.request('file.get', { repo, name: 'config.sh' })
-    assert.equal((await save('FACTORY_WIP_OPUS=2\n')).ok, true)
-    assert.equal(fs.readFileSync(path.join(entry, 'config.sh'), 'utf8'), 'FACTORY_WIP_OPUS=2\n')
+    assert.equal((await save(`${f.text}FACTORY_WIP_OPUS=2\n`)).ok, true)
+    assert.equal(fs.readFileSync(path.join(entry, 'config.sh'), 'utf8'), `${f.text}FACTORY_WIP_OPUS=2\n`)
     const after = (await worker.request('overview.get', { repo })) as { live: { automations: { id: string }[] }; bots: { name: string; stations: string[] }[] }
     assert.equal(after.live.automations[0].id, 'a1')
     assert.ok(after.bots.find((b) => b.name === 'Dinesh')!.stations.includes('build-opus'))

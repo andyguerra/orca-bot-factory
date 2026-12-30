@@ -25,13 +25,14 @@ test('looks at a repository before and after installing the dev line', async () 
     let info = await repoInfo(repo)
     assert.deepEqual([info.ok, info.slug, info.base, info.installed], [true, 'acme/app', 'main', null])
 
+    addOldFiles(repo)
     const job = await until(env, 'install', repo, 'dev')
     assert.equal(job.code, 0, job.out)
-    addOldFiles(repo)
     info = await repoInfo(repo)
     assert.equal(info.installed?.line, 'dev')
     assert.deepEqual(info.missing, ['tools/dev/verify.sh', 'AGENTS.md'])
     assert.match(info.hold ?? '', /^origin\/main does not have factory, /)
+    assert.doesNotMatch(`${info.hold} ${info.commitCommand}`, /\.factory\b/) // the old files only: nothing to commit there
     assert.ok(fs.existsSync(path.join(repo, 'factory', 'spec', 'bot-run-log-v1.schema.json')))
     assert.equal(info.installed?.managed, true)
     // Tests and Go live run `factory <command>` from the installed factory (factory.cmd on Windows).
@@ -73,22 +74,23 @@ test('looks at a repository before and after installing the dev line', async () 
   }
 })
 
-test('checks and saves the station table through the engine', async () => {
+for (const pc of [true, false]) test(`checks and saves the station table through the engine, ${pc ? 'on the PC' : 'in a project with the old files'}`, async () => {
   const { env, repo, root } = makeMachine()
   try {
+    if (!pc) addOldFiles(repo)
     await until(env, 'install', repo, 'dev')
-    addOldFiles(repo)
-    const now = () => fs.readFileSync(path.join(repo, 'factory', 'stations.tsv'), 'utf8')
+    const folder = pc ? path.join(process.env.FACTORY_HOME!, 'projects', 'app') : path.join(repo, 'factory')
+    const now = () => fs.readFileSync(path.join(folder, 'stations.tsv'), 'utf8')
     const table = now()
     const opened = await readFactoryFile(env, repo, 'stations.tsv')
-    assert.deepEqual([opened.text, opened.pc], [table, false])
+    assert.deepEqual([opened.text, opened.pc], [table, pc])
     const lines = table.split('\n').length
     const broken = table + 'oops\tDinesh\tBuild\n'
     const r = await writeFactoryFile(env, repo, 'stations.tsv', broken)
     assert.equal(r.ok, false)
     assert.match(r.problems.join('\n'), new RegExp(`^line ${lines}: a station row needs at least 6 TAB-separated columns`))
     assert.equal(now(), table)
-    assert.equal(fs.existsSync(path.join(repo, 'factory', 'stations.tsv.tmp')), false)
+    assert.equal(fs.existsSync(path.join(folder, 'stations.tsv.tmp')), false)
     const edited = table.replace(/^(build-opus\t[^\t]*\t[^\t]*\t[^\t]*\t[^\t]*\t)[^\t]*/m, '$10 9 * * *')
     assert.deepEqual(await writeFactoryFile(env, repo, 'stations.tsv', edited), { ok: true, problems: [] })
     assert.ok(now().includes('0 9 * * *'))
@@ -100,7 +102,27 @@ test('checks and saves the station table through the engine', async () => {
     assert.deepEqual([good.ok, bad.ok], [true, false])
     assert.match(bad.problems.join('\n'), /a station row needs at least 6 TAB-separated columns/)
     assert.equal(now(), edited)
-    assert.deepEqual(fs.readdirSync(path.join(repo, 'factory')).filter((f) => f.startsWith('stations.tsv.tmp')), [])
+    assert.deepEqual(fs.readdirSync(folder).filter((f) => f.startsWith('stations.tsv.tmp')), [])
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a project the installer has just set up opens and saves the files on the PC from the start', async () => {
+  const { env, repo, root } = makeMachine()
+  try {
+    await until(env, 'install', repo, 'dev')
+    git(repo, 'add', '.')
+    git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'factory')
+    const entry = path.join(process.env.FACTORY_HOME!, 'projects', 'app')
+    for (const [name, has] of [['config.sh', /^FACTORY_REPO="acme\/app"$/m], ['stations.tsv', /^build-opus\t/m]] as const) {
+      const f = await readFactoryFile(env, repo, name)
+      assert.deepEqual([path.resolve(f.file!), f.pc, f.problems], [path.join(entry, name), true, []])
+      assert.match(f.text ?? '', has)
+      assert.deepEqual(await writeFactoryFile(env, repo, name, f.text + '# mine\n', f.file!), { ok: true, problems: [] })
+      assert.equal(fs.readFileSync(path.join(entry, name), 'utf8'), f.text + '# mine\n')
+    }
+    assert.equal(git(repo, 'status', '--porcelain'), '')
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
@@ -109,6 +131,7 @@ test('checks and saves the station table through the engine', async () => {
 test('opens and saves the files on the PC once there is an entry, also broken ones, and leaves the checkout alone', async () => {
   const { env, repo, root } = makeMachine()
   try {
+    addOldFiles(repo)
     await until(env, 'install', repo, 'dev')
     git(repo, 'add', '.')
     git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'factory')
@@ -169,15 +192,29 @@ test('Go live waits for what origin/main lacks, and the shown command brings it 
     const write = (f: string, text: string) => (fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }), fs.writeFileSync(path.join(repo, f), text))
 
     await until(env, 'install', repo, 'dev')
-    write('.gitignore', '.github/\n')
+    write('.gitignore', '.github/\n*.env\n')
     commit('factory', '.gitignore')
     git(repo, 'push', '-q')
     git(repo, 'config', 'status.showUntrackedFiles', 'no')
-    assert.equal(await hold(), `origin/main does not have ${template}, tools/dev/verify.sh. Write tools/dev/verify.sh first: it is not in the folder either. Commit and push ${template}.`)
+    assert.equal(await hold(), `origin/main does not have .factory, ${template}, tools/dev/verify.sh. Write tools/dev/verify.sh first: it is not in the folder either. Commit and push .factory, ${template}.`)
     write('tools/dev/verify.sh', 'exit 0\n')
     await paste(findBash(), '-c')
     assert.deepEqual([await hold(), (await repoInfo(repo)).commitCommand], [null, null])
-    assert.ok(git(origin, 'ls-tree', '-r', '--name-only', 'main').split('\n').includes(template))
+    const onOrigin = () => git(origin, 'ls-tree', '-r', '--name-only', 'main').split('\n')
+    for (const f of [template, '.factory/config.sh']) assert.ok(onOrigin().includes(f), f)
+
+    const rules = 'Changes in .factory are not on origin/main. Commit and push .factory.'
+    write('.factory/project.env', 'FACTORY_PROJECT_NUMBER=1\n') // ignored by *.env
+    assert.equal(await hold(), rules)
+    await paste(findBash(), '-c')
+    assert.ok(onOrigin().includes('.factory/project.env'))
+    assert.equal(await hold(), null)
+    write('.factory/config.sh', 'FACTORY_RELEASE=""\n')
+    assert.equal(await hold(), rules)
+    commit('.factory')
+    assert.equal(await hold(), rules)
+    git(repo, 'push', '-q')
+    assert.equal(await hold(), null)
 
     write(template, 'new\n')
     commit(template)
