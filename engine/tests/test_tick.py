@@ -18,6 +18,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 from factory import awake, cli, github, host, lease, limits, script_station, setup_bots, stations, tick
+from factory.config import CannotFetch, ConfigError
 from factory.orca import Orca
 from factorytest import TempRepo
 from fakes import FakeOrca
@@ -79,6 +80,7 @@ class Rig:
 	def deps(self, when: str, **over) -> tick.Deps:
 		d = tick.Deps(orca=self.orca, now=at(when), table=self.table_path, precheck=self._precheck,
 			machine_slot=self._machine_slot, fable_limited=lambda: self.fable, codex_limited=lambda: self.codex,
+			refresh=lambda: self.ctx,
 			start_script=lambda tok, minutes, words: script_station.start(self.ctx, tok, minutes, words), monotonic=lambda: 0.0)
 		return dataclasses.replace(d, **over)
 
@@ -800,7 +802,9 @@ class AlarmTest(TickCase):
 		self.assertEqual("", out.getvalue())
 
 	def test_factory_tick_runs_its_factory_prechecks_in_this_process_with_one_github_token(self):
-		r, ran, asked, real = self.r, [], [], subprocess.run
+		r, ran, asked, real = Rig(), [], [], subprocess.run
+		self.addCleanup(r.close)
+		r.repo.publish()  # the tick fetches the main branch before it starts anything
 		r.table(*(f"{key}|Big Head|QA|opus:opus|high|*/15 * * * *|10|factory probe {key}|qa|-" for key in ("one", "two")))
 
 		def probe(args):
@@ -1060,6 +1064,81 @@ class BrokenSettingsTest(unittest.TestCase):
 		(self.r.factory / "config.sh").write_text("", encoding="utf-8")
 		self.assertEqual([0, 1], self.ticks("2026-11-30 10:00", "2026-11-30 10:05"))
 		self.assertIn("not set up on this PC: no value for FACTORY_REPO, FACTORY_OWNER, FACTORY_BASE", self.errors()[0])
+
+
+	def test_a_repair_merged_on_main_reaches_a_tick_that_stopped_at_the_broken_file(self):
+		main = self.r.root / ".factory" / "config.sh"
+		main.parent.mkdir()
+		main.write_text("FACTORY_MAX_ROUNDS=two\n", encoding="utf-8")
+		self.r.publish()
+		self.assertEqual([0, 1], self.ticks("2026-11-30 10:00", "2026-11-30 10:05"))
+		(line,) = self.errors()
+		self.assertIn("origin/main .factory/config.sh:1: FACTORY_MAX_ROUNDS must be a number", line)
+		main.write_text("FACTORY_MAX_ROUNDS=2\n", encoding="utf-8")
+		self.r.git("add", ".factory")
+		self.r.git("commit", "-qm", "repair")
+		self.r.git("push", "-q", "origin", "main")
+		self.r.git("update-ref", "refs/remotes/origin/main", "main~1")  # merged on GitHub: only a fetch brings it
+		self.assertEqual([1], self.ticks("2026-11-30 10:10"))
+		self.assertEqual((1, True), (len(self.errors()), (self.N / "last").exists()))
+
+
+class OfflineTest(TickCase):
+	"""The main branch cannot be fetched: nothing starts, the slot stays, one alarm after 30 minutes (#265)."""
+	EVERY_HOUR = "a|Dinesh|A|opus:opus|high|0 * * * *|55|pre-yes.sh|builder-opus|-"
+
+	def setUp(self):
+		super().setUp()
+		self.r.table(self.EVERY_HOUR)
+		self.r.setslot("a", "2026-11-30 09:00")
+		self.fetches = 0
+
+	def offline(self):
+		self.fetches += 1
+		raise CannotFetch("could not fetch origin/main")
+
+	def ticks(self, *times: str, refresh=None) -> list[int]:
+		return [self.r.tick(f"2026-11-30 {t}", refresh=refresh or self.offline) for t in times]
+
+	def test_the_slot_waits_and_the_owner_hears_once_after_30_minutes(self):
+		r = self.r
+		self.assertEqual([1] * 6, self.ticks("10:00", "10:05", "10:10", "10:15", "10:20", "10:25"))
+		self.assertEqual("", r.error_log())
+		self.assertEqual([0, 1, 1], self.ticks("10:30", "10:35", "10:40"))
+		(line,) = r.error_log().splitlines()
+		self.assertIn("alarm: nothing starts since 30/11 10:00: could not fetch origin/main", line)
+		self.assertEqual((0, at("2026-11-30 09:00"), []), (r.creates(), r.slot("a"), r.prechecks))
+		self.assertEqual([1], self.ticks("10:45", refresh=lambda: r.ctx))
+		self.assertEqual((1, at("2026-11-30 10:00")), (r.creates(), r.slot("a")))
+
+	def test_a_fetch_that_works_ends_the_row_of_failures(self):
+		self.ticks("10:00")
+		self.ticks("10:05", refresh=lambda: self.r.ctx)
+		(self.r.N / "a.lease").unlink()
+		self.assertEqual([1], self.ticks("11:00"))
+		self.assertEqual("", self.r.error_log())
+
+	def test_nothing_due_fetches_nothing(self):
+		self.r.setslot("a", "2026-11-30 10:00")
+		self.ticks("10:05")
+		self.assertEqual(0, self.fetches)
+
+	def test_one_fetch_serves_every_station_of_a_tick(self):
+		self.r.table(self.EVERY_HOUR, self.EVERY_HOUR.replace("a|", "b|", 1))
+		self.r.setslot("b", "2026-11-30 09:00")
+		self.ticks("10:00")
+		self.assertEqual(1, self.fetches)
+
+	def test_broken_settings_just_fetched_start_nothing_and_are_told_once(self):
+		def broken():
+			raise ConfigError("the settings cannot be used: origin/main .factory/config.sh:1: bad")
+		self.r.setslot("a", "2026-11-30 08:00")
+		self.ticks("09:50")
+		self.assertTrue((self.r.N / "fetch-failed").exists())
+		self.r.setslot("a", "2026-11-30 09:00")
+		self.assertEqual([0, 1], self.ticks("10:00", "10:05", refresh=broken))
+		self.assertFalse((self.r.N / "fetch-failed").exists())
+		self.assertEqual((0, at("2026-11-30 09:00"), 1), (self.r.creates(), self.r.slot("a"), len(self.r.error_log().splitlines())))
 
 
 class EffortTest(TickCase):

@@ -42,6 +42,9 @@ label liaison 'ededed' 'Dev ↔ Marketing liaison issue'
 echo "labels ok"
 
 env="$FACTORY_DIR/project.env"
+# The settings hold this file only once it is on the main branch: without this a second run before that makes a second board.
+# shellcheck source=/dev/null
+[ ! -f "$env" ] || . "$env"
 if [ -z "${FACTORY_PROJECT_ID:-}" ]; then
 	p="$(gh project create --owner "$FACTORY_OWNER" --title "$FACTORY_PROJECT_TITLE" --format json)"
 	FACTORY_PROJECT_NUMBER="$(echo "$p" | jq -r .number)"; FACTORY_PROJECT_ID="$(echo "$p" | jq -r .id)"

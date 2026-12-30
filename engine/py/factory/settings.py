@@ -69,11 +69,11 @@ def as_json(s: config.Settings, factory_dir: Path) -> dict:
 		return [{"name": name, "file": layer.file.as_posix(), "line": n} for layer in s.layers for name, n in getattr(layer, names).items()]
 	listed = [{"name": name, "value": v.text, "source": v.source, "file": v.file.as_posix(), "line": v.line,
 		"home": setting.home, "kind": setting.kind} for name, v in s.values().items() if (setting := s.catalog.find(name))]
-	return {"schema": SCHEMA, "checkout": s.checkout.as_posix(), "entry": s.entry.as_posix() if s.entry else None,
-		"files": {"program": s.program.as_posix(), "project": [x.file.as_posix() for x in s.layers if x.source == "project"],
+	return {"schema": SCHEMA, "checkout": s.checkout.as_posix(), "entry": s.entry.as_posix() if s.entry else None, "commit": s.commit or None,
+		"files": {"program": s.program.as_posix(), "project": [x.file.as_posix() for x in s.layers if x.source != "pc"],
 			"pc": (s.entry / "config.sh").as_posix() if s.entry else None, "stations": s.stations.as_posix(),
 			"roles": (factory_dir / "roles").as_posix()},
-		"settings": listed, **_table(s), "unknown": where("unknown"), "ignored": where("ignored"),
+		"settings": listed, **_table(s), "unknown": where("unknown"), "ignored": where("ignored"), "left_over": s.left_over,
 		"problems": [{"file": p.file.as_posix() if p.file else None, "line": p.line, "problem": p.text} for p in _problems(s)]}
 
 
@@ -88,8 +88,13 @@ def text(d: dict) -> str:
 	def source(x: dict) -> str:
 		if x["home"] == "address" and not x["value"]:
 			return "not set up on this PC"
-		return "program" if x["source"] == "program" else f"{x['source']} {x['file']}" + (f":{x['line']}" if x["line"] else "")
-	out = [f"Settings of {d['checkout']}", f"PC folder: {d['entry'] or 'none'}", ""]
+		if x["source"] == "program":
+			return "program"
+		commit = f" {d['commit'][:7]}" if x["source"] == "project" else ""
+		return f"{x['source']}{commit} {x['file']}" + (f":{x['line']}" if x["line"] else "")
+	base = next(x["value"] for x in d["settings"] if x["name"] == "FACTORY_BASE")
+	rules = f"origin/{base} at {d['commit']}" if d["commit"] else "not read"
+	out = [f"Settings of {d['checkout']}", f"Project's rules: {rules}", f"PC folder: {d['entry'] or 'none'}", ""]
 	out += [f"{x['name']:<{width}}  {x['value'] or '(empty)'}  [{source(x)}]" for x in d["settings"]]
 	out += ["", f"Role notes: {d['files']['roles']}", "", f"Stations: {d['files']['stations']}"]
 	for row in d["stations"]:
@@ -99,6 +104,8 @@ def text(d: dict) -> str:
 	for key, title in (("unknown", "Unknown, nothing uses them:"), ("ignored", "Ignored, they may not be set there:")):
 		if d[key]:
 			out += ["", title, *(f"  {x['name']}  {x['file']}:{x['line']}" for x in d[key])]
+	if d["left_over"]:
+		out += ["", "Left over on the main branch, .factory/ has taken their place:", *(f"  {path}" for path in d["left_over"])]
 	return "\n".join(out) + "\n"
 
 
