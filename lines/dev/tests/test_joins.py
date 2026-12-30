@@ -13,7 +13,8 @@ import test_ship
 from factory import awake, host, runlog
 from factory.errors import Die, Usage
 from factory.ports import Refused, Unverified, verdicts_in
-from line import cannot_join, claim, comments, digest, has_review, joins, next_pr, ws
+from line import cannot_join, claim, comments, digest, has_review, joins, next_pr, recover, ws
+from fakes import FakeOrca
 from linerig import as_run
 from test_ship import History
 
@@ -421,6 +422,28 @@ class CannotJoinTest(JoinsCase):
 		self.assertEqual(["needs-human"], self.stages(1))
 		self.assertIn("move it by hand", self.rig.handed[0][2])
 		self.assertEqual([("pr#1", "stuck:navigator")], self.results())
+
+	def recovered(self) -> int:
+		return recover.recover_rework(self.ctx, self.rig.tracker, self.rig.forge, "opus", now=datetime.now(timezone.utc) + 2 * HOUR, orca=FakeOrca())
+
+	def test_recovery_leaves_a_pr_that_could_not_be_moved_until_it_is_claimed_again(self):
+		"""#369: GitHub refused the move, so the PR is still at `building`; its builder is done all the same."""
+		for told, result in (("", "stuck:navigator"), ("Orca is closed", "stuck")):
+			with self.subTest(result):
+				self.setUp()
+				self.pr(1, stage="building")
+				self.log("builder-opus", "pr#1", "claimed-rework")
+				self.rig.hand_over_fails = told
+				self.gh.fail("POST", "/issues/1/labels", 422, times=1)
+				self.give()
+				self.assertEqual(("pr#1", result), self.results()[-1])
+				comments = len(self.gh.comments(1))
+				self.assertEqual(0, self.recovered())
+				self.assertEqual((["building", "building"], comments), (self.stages(1, 101), len(self.gh.comments(1))))
+				self.log("stage", "pr#1", "rework")
+				self.log("builder-opus", "pr#1", "claimed-rework")
+				self.assertEqual(1, self.recovered())
+				self.assertEqual(["rework", "building"], self.stages(1, 101))
 
 	def test_nothing_is_written_without_a_report_or_for_a_pr_that_moved_on(self):
 		self.pr(1, stage="building")

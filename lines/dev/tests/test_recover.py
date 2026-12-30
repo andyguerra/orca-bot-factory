@@ -384,6 +384,69 @@ class RecoverTest(unittest.TestCase):
 		git(other, "merge", "-q", "--ff-only", f"origin/{BRANCH}")
 		self.assertEqual(pushed, git(other, "rev-parse", "HEAD"))
 
+	def unfinished(self, *steps: tuple[str, ...], solved: bool = False) -> dict[str, bytes]:
+		"""bot-builder-opus-1 on the branch, with an unpushed commit, a new file and git stopped halfway through the last of
+		`steps`; `solved`: its conflict is resolved, not committed. Returns every file in it."""
+		ws, main = self.rig.repo.tmp / "bot-builder-opus-1", self.rig.git("rev-parse", "main").strip()
+		self.addCleanup(self.rig.git, "reset", "-q", "--hard", main)
+		self.rig.git("worktree", "add", "-q", ws.as_posix(), BRANCH)
+		for where, text in ((self.rig.repo.root, "main's\n"), (ws, "the builder's\n")):
+			(where / "both.txt").write_text(text, encoding="utf-8", newline="\n")
+			for args in (("add", "both.txt"), ("commit", "-q", "-m", text.strip())):
+				subprocess.run(["git", "-C", str(where), *args], check=True)
+		for step in steps:
+			subprocess.run(["git", "-C", str(ws), *step], capture_output=True)
+		(ws / "new.txt").write_text("not added\n", encoding="utf-8")
+		if solved:
+			(ws / "both.txt").write_text("both\n", encoding="utf-8", newline="\n")
+			subprocess.run(["git", "-C", str(ws), "add", "both.txt"], check=True)
+		elif steps[-1][0] != "bisect":
+			self.assertIn(b"<<<<<<<", (ws / "both.txt").read_bytes())
+		return self.files()
+
+	def files(self) -> dict[str, bytes]:
+		ws = self.rig.repo.tmp / "bot-builder-opus-1"
+		return {f.relative_to(ws).as_posix(): f.read_bytes() for f in ws.rglob("*") if f.is_file() and f.name != ".git"}
+
+	def errors(self) -> str:
+		log = self.ctx.logs / "errors.log"
+		return log.read_text(encoding="utf-8") if log.exists() else ""
+
+	def test_a_workspace_in_the_middle_of_a_merge_or_a_rebase_keeps_its_files_and_lets_go_of_the_branch(self):
+		"""#369: git counts the branch as in use there, and `git switch --detach` refuses (merge) or changes nothing (rebase)."""
+		states = {
+			"merge": ([("merge", "main")], False),
+			"merge, solved": ([("merge", "main")], True),
+			"rebase": ([("rebase", "main")], False),
+			"cherry-pick": ([("cherry-pick", "main")], False),
+		}
+		other = self.rig.repo.tmp / "next-claim"
+		for work, number, stage in (("PR", 8, "rework"), ("issue", 7, "ready")):
+			for state, (steps, solved) in states.items():
+				with self.subTest(work=work, state=state):
+					self.doCleanups()
+					self.setUp()
+					self.addCleanup(self.rig.quietly, "worktree", "remove", "--force", other.as_posix())
+					pushed = self.sent_back() if work == "PR" else self.push_work()
+					before, logged = self.unfinished(*steps, solved=solved), self.errors()
+					after = timedelta(days=1)
+					self.assertEqual(1, self.recover_rework(after) if work == "PR" else self.recover(after))
+					self.assertIn(f"factory:{stage}", self.gh.labels(number))
+					self.assertEqual(before, self.files())
+					self.rig.git("worktree", "add", "-q", other.as_posix(), BRANCH)
+					self.assertEqual(pushed, self.rig.git("rev-parse", BRANCH).strip())
+					self.assertEqual(logged, self.errors())
+
+	def test_a_branch_that_cannot_be_freed_is_logged_and_the_work_still_goes_back(self):
+		self.sent_back()
+		before, logged = self.unfinished(("bisect", "start", "HEAD", "HEAD~1")), self.errors()
+		self.assertEqual(1, self.recover_rework(timedelta(days=1)))
+		self.assertIn("factory:rework", self.gh.labels(8))
+		self.assertEqual(before, self.files())
+		line = self.errors()[len(logged):]
+		for part in ("could not free", BRANCH, "bot-builder-opus-1", "used by worktree"):
+			self.assertIn(part, line)
+
 
 if __name__ == "__main__":
 	unittest.main()

@@ -17,7 +17,7 @@ Recovery, under the lane's claim lock: an issue whose branch already has an open
 owns it). When the issue's branch is on origin, its HEAD passed the gate (run log) and `open-pr`'s own checks pass, it
 opens the PR as the builder would have; otherwise the issue goes back to `ready` (its `builder:` and `routed:` flags stay).
 Either way the issue gets its comment first, then the run-log line; the branch on origin is kept; last, the dead workspace
-goes through `factory cleanup`, which keeps one with uncommitted or unpushed work. A PR left half-made (opened, but never
+goes through `factory cleanup`, which keeps one with uncommitted or unpushed work; a kept one lets go of the branch. A PR left half-made (opened, but never
 moved to a stage) is finished on the next pass.
 
 A sent-back PR is judged by the same rules, from its `claimed-rework` line. It keeps its branch, flags and reviews, and its
@@ -37,6 +37,7 @@ from factory.orca import Orca
 from factory.ports import Change, Forge, Item, ItemId, Refused, Tracker, branch_item
 
 from . import open_pr
+from .verdict import WITH_NAVIGATOR
 
 QUIET = timedelta(minutes=45)
 _TIME = "%Y-%m-%dT%H:%M:%SZ"
@@ -65,14 +66,15 @@ def _claim(ctx: Context, lane: str, id: str) -> dict | None:
 
 def _rework_claim(ctx: Context, lane: str, pr: str) -> dict | None:
 	"""The run log's newest `claimed-rework` line for the PR; None when there is none, it is another lane's, or that claim is
-	over: the PR was opened again, recovered or moved by hand (`factory stage`) since."""
+	over: since then the PR was opened again, recovered, moved by hand (`factory stage`) or given up by `factory cannot-join`,
+	which leaves it at `building` when GitHub refuses the move (#369)."""
 	found = None
 	for r in runlog.read(ctx):
 		if r.get("ref") != f"pr#{pr}":
 			continue
 		if r.get("result") == "claimed-rework":
 			found = r
-		elif r.get("result") in ("opened", "recovered") or r.get("station") == "stage":
+		elif r.get("result") in ("opened", "recovered", "stuck", WITH_NAVIGATOR) or r.get("station") == "stage":
 			found = None
 	return found if found and found.get("station") == f"builder-{lane}" else None
 
@@ -156,16 +158,29 @@ def _gate_passed(ctx: Context, sha: str) -> bool:
 
 def _drop_workspace(ctx: Context, orca: Orca, ws: Path, id: str) -> None:
 	"""Remove the dead workspace through `factory cleanup`, best effort: the issue has already moved. One kept for its
-	unsaved work lets go of the issue's branch, pushed or not (detached HEAD, the files stay), so the next claim can check it out,
-	and the branch goes back to what was pushed: `gh pr checkout` would hand the next builder the commits that were not."""
+	unsaved work lets go of the issue's branch."""
 	try:
 		cleanup.run(ctx, [ws.as_posix()], main=ctx.repo_root, out=io.StringIO(), err=io.StringIO(), orca=orca)
-		if ws.exists() and _on_branch(ws, id):
-			branch = host.git(ws, "branch", "--show-current").stdout.strip()
-			host.git(ws, "switch", "-q", "--detach", check=True)
-			host.git(ws, "branch", "-f", branch, f"origin/{branch}")  # fails when it was never pushed: it stays
 	except Exception as e:  # noqa: BLE001 best effort, logged
 		ctx.log_error(f"factory has-work: could not clean up {ws.as_posix()}: {type(e).__name__}: {e}")
+	if ws.exists():
+		for branch in host.git(ws, "for-each-ref", "--format=%(refname:short)", f"refs/heads/factory/{id}-*").stdout.split():
+			_free_branch(ctx, ws, branch)
+
+
+def _free_branch(ctx: Context, ws: Path, branch: str) -> None:
+	"""Make the kept workspace let go of the branch, pushed or not, so the next claim can check it out. Its files and open
+	conflicts stay, also in the middle of a merge or a rebase (#369). The branch goes back to what was pushed: `gh pr checkout`
+	would hand the next builder the commits that were not."""
+	if host.git(ws, "branch", "-f", branch, branch).returncode == 0:  # git refuses this for a branch in use
+		return
+	host.git(ws, "rebase", "--quit")  # fails when there is no rebase
+	try:
+		host.git(ws, "update-ref", "--no-deref", "HEAD", "HEAD", check=True)  # `git switch --detach` refuses in a merge
+		pushed = host.git(ws, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch}").returncode == 0
+		host.git(ws, "branch", "-f", branch, f"origin/{branch}" if pushed else branch, check=True)
+	except host.GitError as e:
+		ctx.log_error(f"factory has-work: could not free the branch {branch} from {ws.as_posix()}: {e}")
 
 
 def _recover(ctx: Context, tracker: Tracker, forge: Forge, orca: Orca, lane: str, item: Item, why: str) -> bool:
