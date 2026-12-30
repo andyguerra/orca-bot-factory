@@ -78,6 +78,7 @@ stopped() { # case, what the output must say
 	out="$("$repo/factory/bin/release.sh" 2>&1)"; check "$1 exits 1" 1 "$?"
 	case "$out" in *"$2"*) ok=yes ;; *) ok=no ;; esac; check "$1 says why" yes "$ok"
 	check "$1 last-release unchanged" none "$(cat "$state/last-release")"
+	check "$1 logs fail, which wakes the Medic" "fail no folder to run in" "$(tail -n1 "$runs" | jq -r '.result+" "+.note')"
 	check "$1 the release command did not run" no "$(there "$tmp/installed")"
 }
 mkdir "$place"; echo mine >"$place/x"

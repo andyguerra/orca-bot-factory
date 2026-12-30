@@ -9,7 +9,7 @@ sha="$(git -C "$REPO_ROOT" rev-parse "origin/$FACTORY_BASE")"
 last="$(cat "$STATE_DIR/last-release" 2>/dev/null || true)"
 [ "$sha" != "$last" ] || { echo "RELEASE=skip (nothing new)"; exit 0; }
 log="$STATE_DIR/logs/release-${sha:0:12}.log"
-wt="$("$FACTORY_DIR/bin/factory" release-folder add "$sha")"
+wt="$("$FACTORY_DIR/bin/factory" release-folder add "$sha")" || { log_run release "$sha" fail 0 "no folder to run in"; echo "RELEASE=fail"; exit 1; }
 if ! (cd "$wt" && ./tools/dev/verify.sh && FACTORY_RELEASE_SHA="$sha" bash -c "$FACTORY_RELEASE") >"$log" 2>&1; then
 	log_run release "$sha" fail; echo "RELEASE=fail LOG=$log"; tail -30 "$log"; exit 1
 fi
