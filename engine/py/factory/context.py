@@ -54,7 +54,7 @@ def place(factory_dir: Path) -> Place:
 	factory_dir = factory_dir.resolve()
 	repo_root = factory_dir.parent
 	common = subprocess.run(["git", "-C", str(repo_root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-		capture_output=True, text=True, check=True).stdout.strip()
+		capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
 	state_dir = Path(common) / "factory"
 	(state_dir / "logs").mkdir(parents=True, exist_ok=True)
 	return Place(factory_dir, repo_root, state_dir)

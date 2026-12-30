@@ -55,14 +55,20 @@ def _delete(ctx: Context, folder: Path) -> None:
 	remove` alone forgets the worktree also when it could not delete all of it."""
 	try:
 		if folder.is_dir():
-			for entry in list(folder.iterdir()):
+			for entry in list(_any_length(folder).iterdir()):
 				if entry.name != ".git":
 					host.remove_tree(entry)
 		# Twice --force: a run killed during `worktree add` leaves the worktree locked.
 		host.git(ctx.repo_root, "worktree", "remove", "--force", "--force", str(folder))
 		host.remove_tree(folder)
+		host.git(ctx.repo_root, "worktree", "prune")
 	except OSError as e:
 		raise Die(f"could not remove {folder.as_posix()}: {e}") from e
+
+
+def _any_length(folder: Path) -> Path:
+	"""Windows refuses paths over 260 characters without this prefix, and a node_modules has them."""
+	return Path(f"\\\\?\\{folder}") if host.WINDOWS and folder.drive.endswith(":") else folder
 
 
 def run(ctx: Context, args: list[str]) -> int:
