@@ -25,7 +25,7 @@ runs="$state/runs.jsonl"
 sha="$(git -C "$repo" rev-parse HEAD)"
 wts="$(cd "$tmp" && pwd -P)/repo-wt"; place="$wts/factory-release"
 there() { if [ -e "$1" ]; then echo yes; else echo no; fi; }
-again() { echo none >"$state/last-release"; rm -f "$tmp/installed"; } # the same commit is to be released once more
+forget_release() { echo none >"$state/last-release"; rm -f "$tmp/installed"; }
 
 # K0: no release command in config.sh → skip before any git work.
 cp "$repo/factory/config.sh" "$tmp/config.keep"; echo 'FACTORY_RELEASE=""' >>"$repo/factory/config.sh"
@@ -62,19 +62,19 @@ check "K3 removes the worktree" no "$(there "$place")"
 check "K3 leaves everything else beside the checkout" "mine mine" "$(cat "$wts/.targets/release/x" "$wts/bot-builder-opus-1/x" | xargs)"
 
 # K4: a failed release left its folder, in the place used now and in the one used before #364 → the next run removes both.
-again
+forget_release
 git -C "$repo" worktree add -q --detach "$place" "$sha"; echo left >"$place/left"
 git -C "$repo" worktree add -q --detach "$state/release-wt" "$sha"
 out="$("$repo/factory/bin/release.sh" 2>&1)"; check "K4 exits 0" 0 "$?"
 check "K4 releases" "RELEASE=installed SHA=$sha" "$(tail -n1 <<<"$out")"
 check "K4 removes both leftovers" "no no" "$(there "$place") $(there "$state/release-wt")"
-again
+forget_release
 git -C "$repo" worktree add -q --detach "$place" "$sha"; git -C "$repo" worktree lock "$place" # as a run killed in `worktree add` leaves it
 out="$("$repo/factory/bin/release.sh" 2>&1)"; check "K4 a locked leftover does not stop it" 0 "$?"
 
 # K5: the place holds something that is not a worktree of this repo → it stays, the run says why, nothing is released.
 stopped() { # case, what the output must say
-	again
+	forget_release
 	out="$("$repo/factory/bin/release.sh" 2>&1)"; check "$1 exits 1" 1 "$?"
 	case "$out" in *"$2"*) ok=yes ;; *) ok=no ;; esac; check "$1 says why" yes "$ok"
 	check "$1 last-release unchanged" none "$(cat "$state/last-release")"
@@ -95,13 +95,13 @@ stopped "K6" "could not make "
 rm "$wts"; mv "$tmp/wts.keep" "$wts"
 
 # K7: started from a worktree of the repo → the same place.
-again
+forget_release
 git -C "$repo" worktree add -q --detach "$tmp/linked" "$sha"; cp -R "$repo/factory" "$tmp/linked/factory"
 "$tmp/linked/factory/bin/release.sh" >/dev/null 2>&1; check "K7 exits 0" 0 "$?"
 check "K7 the command ran in the same place" "$place $sha" "$(cat "$tmp/installed")"
 
 # K8: a second clone whose config names the first as FACTORY_MAIN_CHECKOUT → its own place (made with its parent), the first's is untouched.
-again
+forget_release
 git clone -q "$tmp/origin.git" "$tmp/second"; cp -R "$repo/factory" "$tmp/second/factory"
 git -C "$repo" worktree add -q --detach "$place" "$sha"; echo first >"$place/x"
 "$tmp/second/factory/bin/release.sh" >/dev/null 2>&1; check "K8 exits 0" 0 "$?"

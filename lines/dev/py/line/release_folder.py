@@ -32,13 +32,12 @@ def add(ctx: Context, commit: str) -> Path:
 
 
 def remove(ctx: Context, folder: Path) -> None:
-	if os.path.lexists(folder) and not _ours(ctx, folder):
+	if os.path.lexists(folder) and not _free_to_delete(ctx, folder):
 		raise Die(f"{folder.as_posix()} is not a worktree of this repository, so it stays: move it away, a release needs that place")
 	_delete(ctx, folder)
 
 
-def _ours(ctx: Context, folder: Path) -> bool:
-	"""Whether it is a worktree of this repository, or an empty folder: what `_delete` leaves when a process still sits in it."""
+def _free_to_delete(ctx: Context, folder: Path) -> bool:
 	if host.is_link(folder) or not folder.is_dir():
 		return False
 	if not any(folder.iterdir()):
