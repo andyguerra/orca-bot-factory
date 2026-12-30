@@ -17,8 +17,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import TextIO
 
-from . import brief, cleanup, host, lease, stations
-from .context import Context
+from . import brief, cleanup, config, host, lease, settings, stations
+from .context import Context, read_settings
 from .errors import Die
 from .orca import Orca
 
@@ -119,6 +119,8 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 		ctx.log_error(f"factory start: cleanup failed ({why})")
 
 	host.git(main, "fetch", "-q", "origin", check=True)
+	after_fetch = read_settings(ctx)
+	values, (notes, _) = settings.shell(after_fetch), config.role_notes(after_fetch, station)
 	try:
 		path, why = orca.create_worktree(repo=main.as_posix(), base=f"origin/{base}",
 			name=name, comment=_comment(station))
@@ -135,6 +137,6 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 
 	out.write(f"WORKTREE={worktree.as_posix()}\n")
 	out.flush()
-	out.write(brief.build(worktree / "factory", station))
+	out.write(brief.build(worktree / "factory", station, values, notes))
 	out.flush()
 	return worktree

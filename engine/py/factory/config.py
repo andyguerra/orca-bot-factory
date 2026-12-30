@@ -15,6 +15,8 @@ $NAME, ${NAME} and ${NAME:-default} expanded from the lines above and the layers
 bare word, optionally followed by a # comment. Anything else bash would run or expand ($(...), `...`, other ${...} forms),
 and a $NAME nothing sets, is an error, not a different value.
 
+The role notes have the same three layers in roles/<station>.md, and a run reads all of them (role_notes).
+
 The station table has no project layer: the PC's entry may hold a `stations.tsv`, which then lists the stations that run
 (stations.py). Without one, factory/stations.tsv does.
 """
@@ -38,6 +40,7 @@ ONLY_ON_THE_PC = ("FACTORY_TZ", "FACTORY_SCHEDULER")  # with the addresses: need
 LIST = "factory/defaults/config.sh"
 MOVED = ".factory/"
 PROJECT_FILES = ("config.sh", "project.env")
+PROGRAM_ROLES, MOVED_ROLES, OLD_ROLES = "factory/defaults/roles/", f"{MOVED}roles/", "factory/roles/"
 _MARK = re.compile(r"^#\s*\[(address|project|pc|program) (text|number|durations|one-of:[^\s,\]]+)(, may be empty)?\]")
 
 
@@ -434,12 +437,53 @@ def read(factory_dir: Path, common: Path, fetch: bool = False, limit: float | No
 	return Settings(catalog, program, checkout, entry, addresses, commit, layers, left_over, list(dict.fromkeys(problems)), table, program_table)
 
 
+@dataclass(frozen=True)
+class RoleNote:
+	station: str
+	source: str
+	file: Path
+	text: str
+
+
+def role_notes(s: Settings, station: str = "") -> tuple[list[RoleNote], list[str]]:
+	"""(the notes in the order of the layers, the old ones that .factory/ has replaced), of one station or of all. The program's
+	and the project's come from the commit the settings do. Until .factory/ is there, factory/roles/ takes the place of both.
+	Only the notes asked for are decoded, so that a broken one stops no other station."""
+	def wanted(p: Path) -> bool:
+		return p.suffix == ".md" and station in ("", p.stem)
+	try:
+		files = host.read_files(s.checkout, s.commit, PROGRAM_ROLES, MOVED, OLD_ROLES) if s.commit else {}
+	except host.GitError as e:
+		raise ConfigError(f"could not read the role notes on the main branch: {e}") from e
+	moved = any(path.startswith(MOVED) for path in files)
+	folders = [("program", PROGRAM_ROLES), ("project", MOVED_ROLES)] if moved else [("project", OLD_ROLES)]
+	found = [(source, Path(path), data) for source, folder in folders for path, data in files.items() if path.startswith(folder) and wanted(Path(path))]
+	if s.entry:
+		try:
+			found += [("pc", p, p.read_bytes()) for p in sorted((s.entry / "roles").iterdir()) if wanted(p)]
+		except FileNotFoundError:
+			pass
+		except OSError as e:
+			raise ConfigError(f"cannot read the role notes of this PC: {e}") from None
+	return [RoleNote(file.stem, source, file, _note(file, data)) for source, file, data in found], [path for path in files if moved and path.startswith(OLD_ROLES)]
+
+
+def _note(file: Path, data: bytes) -> str:
+	try:
+		return data.decode("utf-8-sig").replace("\r\n", "\n")
+	except UnicodeDecodeError as e:
+		raise ConfigError(f"{file.as_posix()}: cannot be read ({e})") from None
+
+
 def check_commit(repo: Path, commit: str, catalog: Catalog) -> list[str]:
-	"""What would be broken once `commit` is on the main branch: its list (`catalog` when it has none) and its project files. In
-	.factory/ a name that is not in the list is refused too; the old files may still hold names that an update retired."""
+	"""What would be broken once `commit` is on the main branch: its list (`catalog` when it has none), its project files and
+	the notes in .factory/roles/. In .factory/ a name that is not in the list is refused too; the old files may still hold names that an update retired."""
 	files = files_in(repo, commit)
 	try:
 		catalog = Catalog.parse(files[LIST], LIST) if LIST in files else catalog
+		for path in files:
+			if path.startswith(MOVED_ROLES) and path.endswith(".md"):
+				_note(Path(path), files[path])
 	except ConfigError as e:
 		return [str(e)]
 	layers = project_layers(files, "", catalog, {name: s.default for name, s in catalog.named.items()})
