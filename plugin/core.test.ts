@@ -5,7 +5,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import {
-  applySouls, botPrompt, botStates, defaultEnv, findBash, jobCommand, launch, live, orcaProblem, parseStatus, readFactoryFile, repoInfo, run, setPaused,
+  applySouls, botPrompt, botStates, defaultEnv, findBash, jobCommand, launch, live, orcaProblem, parsePlace, parseStatus, readFactoryFile, repoInfo, run, setPaused,
   startJob, writeFactoryFile,
   type Env, type Job
 } from './core'
@@ -115,6 +115,8 @@ test('opens and saves the files on the PC once there is an entry, also broken on
     assert.deepEqual([old.file, old.pc, old.problems], [path.join(repo, 'factory', 'config.sh'), false, []])
     assert.match(old.text ?? '', /FACTORY_REPO="acme\/app"/)
 
+    assert.deepEqual(await writeFactoryFile(env, repo, 'config.sh', old.text!, old.file!), { ok: true, problems: [] })
+
     const entry = path.join(process.env.FACTORY_HOME!, 'projects', 'app')
     fs.mkdirSync(entry, { recursive: true })
     fs.writeFileSync(path.join(entry, 'path'), repo + '\n')
@@ -129,6 +131,7 @@ test('opens and saves the files on the PC once there is an entry, also broken on
     assert.equal(fs.readFileSync(path.join(entry, 'config.sh'), 'utf8'), 'FACTORY_TZ="Asia/Tokyo"\n')
     const wrong = await writeFactoryFile(env, repo, 'config.sh', 'FACTORY_TZ="Asia/Tokyo"\nFACTORY_WIP_OPUS=two\n')
     assert.deepEqual(wrong, { ok: false, problems: ["line 2: FACTORY_WIP_OPUS must be a number, not 'two'"] })
+    assert.match((await writeFactoryFile(env, repo, 'stations.tsv', '# none\n')).problems.join(), /lists no station/) // it would stop the factory
     assert.deepEqual(fs.readdirSync(entry).sort(), ['config.sh', 'path'])
     assert.equal(fs.readFileSync(path.join(entry, 'config.sh'), 'utf8'), 'FACTORY_TZ="Asia/Tokyo"\n')
 
@@ -345,6 +348,21 @@ test('reads a schema 1 status answer pinned in this file', () => {
     JSON.stringify({ ...v1, stations: [{ key: 'qa' }] }), JSON.stringify({ ...v1, automations: [{ name: 'x' }] }), JSON.stringify({ ...v1, paused: 'no' })])
     assert.match((parseStatus(wrong) as { problem: string }).problem, /^factory status printed an answer this panel cannot read: /, wrong)
   assert.match((parseStatus('Traceback') as { problem: string }).problem, /^factory status printed no JSON: Traceback/)
+})
+
+// Pinned like STATUS_V1: what a committed factory/ of schema 1 prints, cut to the fields the panel reads.
+test('reads a schema 1 settings answer pinned in this file', () => {
+  const v1 = { schema: 1, files: { pc: null, project: ['factory/config.sh'], stations: 'C:/r/factory/stations.tsv' },
+    problems: [{ file: 'factory/config.sh', line: 3, problem: 'is wrong', on: 'origin/main' }, { file: null, line: null, problem: 'two entries' }] }
+  const place = (change: object, name: 'config.sh' | 'stations.tsv' = 'config.sh') => parsePlace(JSON.stringify({ ...v1, ...change }), '/r', name)
+  const problems = ['origin/main factory/config.sh:3: is wrong', 'two entries']
+  assert.deepEqual(place({}), { file: path.join('/r', 'factory', 'config.sh'), pc: false, problems })
+  assert.deepEqual(place({}, 'stations.tsv'), { file: 'C:/r/factory/stations.tsv', pc: false, problems })
+  const why = (p: ReturnType<typeof place>) => ('problem' in p ? p.problem : '')
+  assert.match(why(place({ files: { ...v1.files, project: ['.factory/config.sh'] } })), /^This PC has no settings of its own/)
+  assert.equal(why(place({ schema: 2 })), 'factory/ is newer than this panel: update the plugin.')
+  for (const wrong of [{ files: null }, { files: { ...v1.files, pc: 1 } }, { problems: null }]) assert.match(why(place(wrong)), /^factory settings printed an answer this panel cannot read/)
+  assert.match(why(parsePlace('Traceback', '/r', 'config.sh')), /^factory settings printed no JSON: Traceback/)
 })
 
 test('the plugin reaches engine state only through factory commands (ADR 0001)', () => {

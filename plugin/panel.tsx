@@ -76,7 +76,8 @@ async function save(): Promise<void> {
   const here = () => read(repo) === at && read(tab) === name
   const r = await call(() => plugin.request('file.save', { repo: at, name, text: t }))
   set(saving, false)
-  if (!r || !here()) return
+  if (!r) return
+  if (!here()) return r.ok ? undefined : set(error, `${name} was not saved: ${r.problems.join('\n')}`)
   set(problems, r.problems)
   if (!r.ok) return
   set(dirty, read(text) !== t)
@@ -196,7 +197,7 @@ function Configure() {
             <Tab value="stations.tsv" label="stations.tsv" />
           </Tabs>
           {f?.file ? <Text muted size="xs">{f.file}{f.pc ? ' (on this PC, not in git: it counts from the next run on)' : ''}</Text> : null}
-          {f?.pc ? <Text muted size="xs">The project's own rules are in .factory/ on the main branch and change through a pull request. They can't be edited here.</Text> : null}
+          {f?.pc ? <Text muted size="xs">The project's own rules are in .factory/ on the main branch (in factory/ until they have moved there) and change through a pull request. They can't be edited here.</Text> : null}
           {f?.problems.length ? <Callout tone="warning" title={f.text === null ? 'Cannot open the file' : 'The settings are broken'}>{f.problems.join('\n')}</Callout> : null}
           {t !== null ? <Textarea label={`${read(tab)} contents`} labelHidden rows={14} value={t} onChange={(x) => (set(text, x), set(dirty, true), set(saved, ''))} /> : null}
           {read(problems).length ? <Callout tone="danger" title="Not saved">{read(problems).join('\n')}</Callout> : null}

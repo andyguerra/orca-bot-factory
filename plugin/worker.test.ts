@@ -1,5 +1,6 @@
 // The worker over a mock Orca host, on the made-up machine of fixture.ts.
 import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { makeMachine } from './fixture'
 import type { Job } from './core'
@@ -29,6 +30,15 @@ test('lists repos, installs, refuses a second step at once, and holds Go live un
     await assert.rejects(worker.request('file.save', { repo, name: `${repo}/factory/config.sh` as 'config.sh', text: '' }), /not an editable file/)
     const f = (await worker.request('file.get', { repo, name: 'config.sh' })) as { text: string }
     assert.ok(f.text.includes('FACTORY_REPO="acme/app"'))
+    // The PC gets its entry while the panel still holds the old file's text: that text is not saved over it.
+    const entry = path.join(process.env.FACTORY_HOME!, 'projects', 'app')
+    fs.mkdirSync(entry, { recursive: true })
+    fs.writeFileSync(path.join(entry, 'path'), repo)
+    const save = (text: string) => worker.request('file.save', { repo, name: 'config.sh', text }) as Promise<{ ok: boolean; problems: string[] }>
+    assert.match((await save(f.text)).problems.join(), /open the tab again/)
+    await worker.request('file.get', { repo, name: 'config.sh' })
+    assert.equal((await save('FACTORY_WIP_OPUS=2\n')).ok, true)
+    assert.equal(fs.readFileSync(path.join(entry, 'config.sh'), 'utf8'), 'FACTORY_WIP_OPUS=2\n')
     const after = (await worker.request('overview.get', { repo })) as { live: { automations: { id: string }[] }; bots: { name: string; stations: string[] }[] }
     assert.equal(after.live.automations[0].id, 'a1')
     assert.ok(after.bots.find((b) => b.name === 'Dinesh')!.stations.includes('build-opus'))

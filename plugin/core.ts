@@ -272,7 +272,10 @@ export function parsePlace(text: string, repo: string, name: Editable): Place | 
   const { pc, stations } = files
   if (!isObj(s) || typeof stations !== 'string' || (pc !== null && typeof pc !== 'string') || !Array.isArray(s.problems))
     return { problem: `factory settings printed an answer this panel cannot read: ${text.slice(0, 300)}` }
-  const problems = s.problems.filter(isObj).map((p) => `${p.file ? `${p.file}${p.line ? `:${p.line}` : ''}: ` : ''}${p.problem}`)
+  const problems = s.problems.filter(isObj).map((p) => `${p.on ? `${p.on} ` : ''}${p.file ? `${p.file}${p.line ? `:${p.line}` : ''}: ` : ''}${p.problem}`)
+  const moved = Array.isArray(files.project) && files.project.some((f) => String(f).startsWith('.factory/'))
+  if (name === 'config.sh' && pc === null && moved)
+    return { problem: ["This PC has no settings of its own for this project. The project's rules are in .factory/ on the main branch and change through a pull request.", ...problems].join('\n') }
   if (name === 'config.sh') return { file: pc ?? path.join(repo, 'factory', name), pc: pc !== null, problems }
   return { file: stations, pc: pc !== null && path.dirname(stations) === path.dirname(pc), problems }
 }

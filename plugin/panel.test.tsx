@@ -22,6 +22,7 @@ test('walks the steps for an installed, unpushed repo', async () => {
       'file.get': ({ name }) => name === 'config.sh'
         ? { text: 'FACTORY_TZ="UTC"\n', file: '/h/projects/app/config.sh', pc: true, problems: ['/h/projects/app/config.sh:1: is wrong'] }
         : { text: 'build-opus\n', file: '/r/app/factory/stations.tsv', pc: false, problems: [] },
+      'file.save': () => ({ ok: false, problems: ['line 1: a row is too short'] }),
       'bots.prompt': () => ({ prompt: 'orca bot create --offer --name "Monica"' })
     }
   })
@@ -36,6 +37,12 @@ test('walks the steps for an installed, unpushed repo', async () => {
   assert.ok(view.find({ text: /origin\/main does not have factory\./ }))
   assert.ok(view.find({ text: /git -C "\/r\/app" add factory/ }))
   for (const t of [/^\/h\/projects\/app\/config\.sh \(on this PC/, /rules are in \.factory\//, /config\.sh:1: is wrong/]) assert.ok(view.find({ text: t }), String(t))
+  await view.select({ label: 'File' }, 'stations.tsv')
+  assert.ok(view.find({ text: '/r/app/factory/stations.tsv' }))
+  assert.equal(view.find({ text: /on this PC|rules are in|is wrong/ }), null)
+  await view.type({ label: 'stations.tsv contents' }, 'short\n')
+  await view.press({ text: 'Save' })
+  assert.ok(view.find({ text: /line 1: a row is too short/ }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()
