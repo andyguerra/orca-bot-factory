@@ -32,6 +32,10 @@ layer that names a value wins, for that value only. The format stays `KEY="value
   Another project's broken entry has no effect. A submodule or a bare repository is refused, because nobody has checked it.
 - **The environment is no layer.** What a caller passes to one process (`FACTORY_HOME`, `FACTORY_STATIONS`, `TICK_NOW` and
   the like) is read straight from the environment and never through the settings.
+- **The station table has no project layer** (#266). The PC's table lists the stations that run. In name, grace, precheck,
+  section and task a cell may be `=`, which takes the program's value. Bot, models, effort and hours are always written out,
+  because an update must not change them. A `=` row whose key the program no longer has starts nothing and is alarmed once;
+  the other stations go on. Without a table on the PC, `factory/stations.tsv` in the checkout is used.
 - **Scripts read `factory settings --shell`** instead of sourcing the file. It prints nothing when anything is broken.
   `lib.sh` keeps the output in a variable before `eval`, because bash goes on after a failed `eval "$(...)"`.
 
@@ -42,9 +46,6 @@ Decided here and built in later parts:
 - **The project's rules come from `origin/<base>`** (#265), and so does the program's `config.sh`, so that a pull request can't
   loosen the rules it is judged by. What judges a pull request fetches first and stops when it can't. The gate refuses a
   branch whose own settings are broken (`factory settings check`).
-- **The station table has no project layer** (#266). The PC's table lists the stations that run. In name, grace, precheck,
-  section and task a cell may be `=`, which takes the program's value. Bot, models, effort and hours are always written out,
-  because an update must not change them.
 - **Role notes are printed one after the other** (#267), in the order of the layers, each under a heading that says where it
   comes from. `factory start` prints the combined settings instead of `config.sh`.
 

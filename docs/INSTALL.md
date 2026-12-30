@@ -79,6 +79,12 @@ project's (your time zone, how many runs at once) can live outside the repositor
 `~/.orca-bot-factory/projects/<any name>/` with a file `path` that holds this checkout's folder, and a `config.sh` with only
 the lines you want to change. It wins over `factory/config.sh`. Environment variables set nothing.
 
+The same folder may hold your own `stations.tsv`. It then replaces `factory/stations.tsv` as a whole: only the stations it
+lists run. In the columns name, grace, precheck, section and task you can write `=`, which takes the program's value
+(`factory/defaults/stations.tsv`), also after an update. Bot, models, effort and hours are always written out, so an update
+never changes them. If an update drops a station your table takes a `=` value for, that station stops and you get one alarm.
+Check a table with `factory/bin/factory stations check <file>`: a broken one stops every station.
+
 ## 3. Set up GitHub
 
 ```sh
@@ -127,7 +133,7 @@ so you create them once.
 
 ## 5. Choose the models
 
-Every scheduled job is one row of `factory/stations.tsv`: which bot runs it, on which schedule, with
+Every scheduled job is one row of `factory/stations.tsv` (or of your own table on this PC, section 2): which bot runs it, on which schedule, with
 which models, and which script decides whether there is work at all. The `chain` column lists models
 in order of preference: `fable:claude-fable-5-2,codex:gpt-6.2-astra,opus:opus` means Fable, then GPT
 through Codex when Fable is out of limit, then Opus. **Without Codex, remove the `codex:` entries.**

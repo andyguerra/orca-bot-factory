@@ -1,6 +1,6 @@
 """Nhịp (#118), the scheduler: the only precheck of the automation "<project> · Nhịp" (every 5 minutes), replacing one automation per station.
 
-For each station in factory/stations.tsv: a new cron slot -> the station's precheck -> a machine slot (~/.orca/bin/slot.sh)
+For each station of the station table (stations.py): a new cron slot -> the station's precheck -> a machine slot (~/.orca/bin/slot.sh)
 -> a one-off run for the station's bot on the right model of its fallback chain (`orca automations create --once`) -> lease.
 A script station (chain `script:-`) has no model: after its precheck its `factory` command starts in the background (script_station.py).
 Exit 1: normal, Nhịp spends no model run. Exit 0: alarm (the Nhịp run reads nhip/error.log and tells the owner),
@@ -9,7 +9,7 @@ other than 1) also becomes an alarm. Any exception during a tick is written to e
   factory tick --seed   writes .slot = the latest slot for each station that has none (setup-bots calls it when switching
                         to Nhịp, so a job the old schedule just ran is not dispatched again).
 State in <state>/nhip/ (not committed): <key>.slot, <key>.lease, <key>.wait, chats.jsonl (lease.py), last, begin, awake (awake.py), alarm-last, error.log, error.log.lock,
-paused, settings-told, tick.lock, and a script station's <key>.log and <key>.run.lock. Tests: engine/tests/test_tick.py runs a Tick in-process with the clock, the table, Orca, the prechecks, the machine
+paused, settings-told, stations-told, tick.lock, and a script station's <key>.log and <key>.run.lock. Tests: engine/tests/test_tick.py runs a Tick in-process with the clock, the table, Orca, the prechecks, the machine
 slot and the limit checks replaced by fakes. In a real run the environment can replace some too: TICK_NOW=<epoch>,
 FACTORY_STATIONS=<table>, ORCA=<orca command>, SLOT=<slot.sh>, TICK_BUDGET=<seconds>.
 """
@@ -74,7 +74,7 @@ def real_deps(ctx: Context, factory: Callable[[list[str]], int], env: Mapping[st
 	return Deps(
 		orca=Orca(env.get("ORCA") or None),
 		now=int(env["TICK_NOW"]) if env.get("TICK_NOW") else int(time.time()),
-		table=Path(env.get("FACTORY_STATIONS") or ctx.factory_dir / "stations.tsv"),
+		table=Path(env.get("FACTORY_STATIONS") or ctx.table_file),
 		precheck=lambda words: run_precheck(bin_dir, words, factory),
 		machine_slot=lambda: not slot.is_file() or host.run_bash(slot).returncode == 0,
 		fable_limited=lambda: limits.fable_limited(probe)[0],
@@ -128,6 +128,7 @@ class Tick:
 		self.back = 0
 		self._tz = None
 		self.table: dict[str, stations.Station] = {}  # every station of the table by key, set by slots()
+		self.dropped: list[stations.Dropped] = []
 
 	# --- the files of the state folder ---
 	def put(self, name: str, value: object) -> None:
@@ -166,9 +167,16 @@ class Tick:
 		return datetime.fromtimestamp(epoch, self.tz()).strftime("%d/%m %H:%M")
 
 	def slots(self) -> list[tuple[stations.Station, int]]:
-		table = stations.load(self.d.table)
-		self.table = {st.key: st for st in table}
-		return stations.slots(table, self.now, self.tz())
+		table = stations.load(self.d.table, self.ctx.program_table)
+		self.table = {st.key: st for st in table.stations}
+		self.dropped = table.dropped
+		return stations.slots(table.stations, self.now, self.tz())
+
+	def lease_minutes(self, key: str) -> int:
+		"""A dropped station's section may be unknown: its run, started before the update, keeps the longest limit."""
+		if any(d.key == key for d in self.dropped):
+			return max([60, *(int(p.partition("=")[2]) for p in self.ctx.cfg.get("FACTORY_LEASE_TTL").split())])
+		return lease.ttl_minutes(self.ctx.cfg, self.table[key].section if key in self.table else "")
 
 	# --- entry points ---
 	def run(self, seed: bool = False) -> int:
@@ -260,9 +268,26 @@ class Tick:
 				where = traceback.extract_tb(e.__traceback__)[-1]
 				self.err(f"station {st.key}: error {type(e).__name__}: {e} at {Path(where.filename).name}:{where.lineno}")
 				self.alarm(f"station {st.key} failed (code 2)")
+		self._alarm_dropped()
 		self._alarm_owed_flags()
 		self.put("last", self.now)
 		return self.verdict()
+
+	def _alarm_dropped(self) -> None:
+		"""Report each station that does not start once, until its row or the program's table changes: every line in error.log
+		also wakes the Medic."""
+		told = self.N / "stations-told"
+		before = told.read_text(encoding="utf-8").splitlines() if told.is_file() else []
+		now = [d.why for d in self.dropped]
+		new = [why for why in now if why not in before]
+		if new and not (self.alarmed or self._may_alarm()):
+			return
+		for why in new:
+			self.alarm(why)
+		if now:
+			host.write_atomic(told, "".join(f"{why}\n" for why in now))
+		else:
+			told.unlink(missing_ok=True)
 
 	def _alarm_owed_flags(self) -> None:
 		"""A Needs you flag the Medic has not raised in time: the alarm run, a chat of Laurie's, does it (owed.py)."""
@@ -321,7 +346,7 @@ class Tick:
 					self.log(key, "failed", "the run stopped before it finished (killed, or the computer restarted)")
 				continue
 			st = self.table.get(key)
-			ttl = lease.ttl_minutes(self.ctx.cfg, st.section if st else "")
+			ttl = self.lease_minutes(key)
 			ran = self.now - max(at, self.back)
 			why, note = "", ""
 			if ran > ttl * 60:
