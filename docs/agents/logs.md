@@ -11,6 +11,7 @@ the PR's HEAD), `review pr#<n> picked` (a review run took it), `reviewer - joins
 The empty `runs.jsonl.lock`, `errors.log.lock` and `error.log.lock` beside three of these logs are what writers lock while they append (#19).
 The empty `<state>/gate-<workspace>.lock` is what a gate, or `factory escalate`, holds while it runs there; its modified time is when the last one started (#196, #323).
 `<state>/ship.lock` is what `factory ship` holds while it runs, and `<repo>-wt/factory-ship/<pr>-<time>/`, beside the main checkout, the folder its gate runs in, removed after the gate or by the next ship (#243).
+`<repo>-wt/factory-release/`, beside it, is the folder `release.sh` runs in: removed after a release, left after a failed one until the next run (#364).
 
 Ship's results in the run log (station `shipper`): `merged`, `carried`, `waiting` (the PR stays at `approved`, the note says why) and
 `blocked:<why>`. Those of the test with the newest `main`: `blocked:merge` (a conflict, or GitHub refused for 10 minutes), `blocked:gate-not-green`,
