@@ -164,7 +164,8 @@ def _drop_workspace(ctx: Context, orca: Orca, ws: Path, id: str) -> None:
 	"""Remove the dead workspace through `factory cleanup`, best effort: the issue has already moved. One kept for its
 	unsaved work lets go of the issue's branch."""
 	try:
-		cleanup.run(ctx, [ws.as_posix()], main=ctx.repo_root, out=io.StringIO(), err=io.StringIO(), orca=orca)
+		cleanup.run(ctx, [ws.as_posix()], main=ctx.repo_root, out=io.StringIO(), err=io.StringIO(), orca=orca,
+			patient=False)
 	except Exception as e:  # noqa: BLE001 best effort, logged
 		ctx.log_error(f"factory has-work: could not clean up {ws.as_posix()}: {type(e).__name__}: {e}")
 	if ws.exists():
