@@ -55,7 +55,7 @@ def orca_news(client: Client, mark: str, now: datetime) -> bool:
 
 
 def upstream_news(ctx: Context, mark: str) -> bool:
-	root, base = ctx.repo_root, ctx.cfg.get("FACTORY_BASE") or "main"
+	root, base = ctx.repo_root, ctx.cfg.get("FACTORY_BASE")
 	if "upstream" not in host.git(root, "remote").stdout.split():
 		return False
 	# No pipes: on Windows a timed-out run() waits for git-remote-https to let go of them, past the timeout (#88).

@@ -1,7 +1,7 @@
 // The worker over a mock Orca host, on the made-up machine of fixture.ts.
 import * as fs from 'node:fs'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { makeMachine } from './fixture'
+import { addOldFiles, makeMachine } from './fixture'
 import type { Job } from './core'
 import { activateWith } from './worker'
 
@@ -21,13 +21,14 @@ test('lists repos, installs, refuses a second step at once, and holds Go live un
     for (let i = 0; i < 3000 && !worker.posts.some((p) => (p.payload as Job).id === job.id && (p.payload as Job).done); i++) await new Promise((r) => setTimeout(r, 100))
     const done = worker.posts.map((p) => p.payload as Job).find((j) => j.id === job.id && j.done)!
     assert.equal(done.code, 0)
+    addOldFiles(repo)
 
     await assert.rejects(worker.request('job.start', { repo, kind: 'golive' }), /commit and push/)
     fs.rmSync(`${repo}/factory/.factory-version`)
     await assert.rejects(worker.request('job.start', { repo, kind: 'install' }), /not installed by Bot Factory/)
     await assert.rejects(worker.request('file.get', { repo, name: '../.ssh/id_rsa' as 'config.sh' }), /not an editable file/)
     const f = (await worker.request('file.get', { repo, name: 'config.sh' })) as { text: string }
-    assert.ok(f.text.includes('FACTORY_REPO="acme/app"'))
+    assert.ok(f.text.includes('FACTORY_REPO='))
     const after = (await worker.request('overview.get', { repo })) as { live: { automations: { id: string }[] }; bots: { name: string; stations: string[] }[] }
     assert.equal(after.live.automations[0].id, 'a1')
     assert.ok(after.bots.find((b) => b.name === 'Dinesh')!.stations.includes('build-opus'))

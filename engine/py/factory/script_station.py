@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -24,9 +25,12 @@ from .errors import Die, Usage
 # holds its output pipes any more, and on a timeout kills its process group: so the run gets no handle of the tick's and, on
 # POSIX, a session of its own. CREATE_NO_WINDOW gives it a hidden console, which git, gh and powershell inherit; with no
 # console at all (DETACHED_PROCESS) each of them would open a window.
-_DETACHED = {"creationflags": subprocess.CREATE_NO_WINDOW} if host.WINDOWS else {"start_new_session": True}
+_NO_WINDOW = 0
+if host.WINDOWS:
+	_NO_WINDOW = subprocess.CREATE_NO_WINDOW
 
 KILL_WAIT = 60  # seconds a killed command has to end
+STOP_ENV = "FACTORY_STOP_AT"  # tells the command when its time is up: epoch seconds
 
 
 def _factory(ctx: Context, *words: str) -> list[str]:
@@ -45,7 +49,7 @@ def start(ctx: Context, tok: lease.Token, minutes: int, words: list[str]) -> sub
 	"""Start `factory <words>` in the background for the lease `tok`, stopped after `minutes`. OSError when it cannot start."""
 	with open(_log(ctx, tok.key), "ab") as out:
 		return subprocess.Popen(_factory(ctx, "run-script", str(tok), str(minutes), *words), stdin=subprocess.DEVNULL,
-			stdout=out, stderr=out, cwd=Path.home(), **_DETACHED)
+			stdout=out, stderr=out, cwd=Path.home(), creationflags=_NO_WINDOW, start_new_session=not host.WINDOWS)
 
 
 def died(state_dir: Path, tok: lease.Token) -> bool:
@@ -69,7 +73,7 @@ def _supervise(ctx: Context, key: str, minutes: int, words: list[str]) -> str:
 		out.flush()
 		begin = os.fstat(out.fileno()).st_size
 		p = subprocess.Popen(_factory(ctx, *words), stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-			start_new_session=not host.WINDOWS)
+			start_new_session=not host.WINDOWS, env={**os.environ, STOP_ENV: str(int(time.time()) + minutes * 60)})
 		try:
 			code = p.wait(minutes * 60)
 		except subprocess.TimeoutExpired:
@@ -100,7 +104,7 @@ def run(ctx: Context, find_command: Callable[[str], object], args: list[str]) ->
 				why = f"could not start: {words[0]} is not a factory command"
 			else:
 				why = _supervise(ctx, tok.key, minutes, words)
-		except Exception as e:  # the last process that can tell: whatever stopped it goes in the run log
+		except Exception as e:  # noqa: BLE001 the last process that can tell: whatever stopped it goes in the run log
 			why = f"factory {' '.join(words)} could not be run: {type(e).__name__}: {e}"
 		try:
 			if why:
