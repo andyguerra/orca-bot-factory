@@ -11,7 +11,8 @@ The verdict is a comment that opens with `<!-- factory:<station>:<verdict> sha=<
 verdict covers, so the Shipper merges only the approved commit. Everything that can fail is read before the first write: a
 verdict is never written without its SHA, for a PR that left the station's stage (a PR that waits at `needs-human` for the
 mouse counts as at `qa` for the run holding the mouse for it), for a commit the station did not check, or for a verdict that
-does not exist. A run whose station's lease another run holds now is refused too (still_mine.require_lease, #229). A QA
+does not exist. One for a PR that does not go into the base branch is refused in the same way (#387).
+A run whose station's lease another run holds now is refused too (still_mine.require_lease, #229). A QA
 verdict, or its refusal as stale or for its lease, ends that run's hold on the mouse; another run's lock stays.
 
 A `changes` past FACTORY_MAX_ROUNDS stops the PR at `needs-human` and hands it to the Navigator's bot, not to the owner
@@ -54,6 +55,14 @@ def stage_both(tracker: Tracker, forge: Forge, pr: str, item: str | None, pr_sta
 	forge.set_stage(ChangeId(pr), pr_stage)
 	if item:
 		tracker.set_stage(ItemId(item), item_stage)
+
+
+def _require_base(ctx: Context, change: Change) -> None:
+	"""A verdict is on what the change brings to the base branch; refuse one for a change that goes into another branch."""
+	base = ctx.cfg.get("FACTORY_BASE")
+	if change.base != base:
+		raise Die(f"PR #{change.id} goes into '{change.base}', not '{base}'. No verdict written. Put it right with "
+			f"`gh pr edit {change.id} -R {ctx.cfg.get('FACTORY_REPO')} --base {base}`, check what the PR changes in '{base}', then give the verdict again.")
 
 
 def _refuse_stale_sha(ctx: Context, forge: Forge, pr: str, station: str, checked: str, head: str) -> NoReturn:
@@ -129,6 +138,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		runlog.append(ctx, station, f"pr#{pr}", "stale", "", f"PR is at '{have}', no longer {station}")
 		raise Die(f"PR #{pr} is at '{have or 'no stage'}', no longer {station}: another run already finished it. "
 			"No verdict written; stopping this run.")
+	_require_base(ctx, change)
 	if not FULL_SHA.fullmatch(change.head_sha):
 		raise Die(f"could not read the HEAD of PR #{pr} ('{change.head_sha}'): no verdict written, run again later.")
 	if station in CHECKED and reviewed != change.head_sha:

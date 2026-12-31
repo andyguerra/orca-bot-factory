@@ -344,7 +344,7 @@ class RoundsTest(VerdictCase):
 		self.assertEqual([0], [r["rounds"] for r in self.results("changes")])
 
 	def config(self, **values: str) -> None:
-		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, **values))
+		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, FACTORY_BASE="main", **values))
 
 	def test_the_second_send_back_stops_the_PR_and_tells_the_Navigator_not_the_owner(self):
 		self.pr("factory:review", "builder:opus")
@@ -657,6 +657,27 @@ class MouseReleaseTest(VerdictCase):
 		self.assertEqual([], self.results("released"))
 
 
+class OtherBaseTest(VerdictCase):
+	"""#387: a verdict is on what the PR brings to the main branch, so a PR into another branch gets none."""
+
+	def test_it_is_refused_with_both_names_and_the_way_out_and_nothing_is_written(self):
+		self.pr("factory:review", "builder:sonnet")
+		self.gh.items[7]["base"] = "release"
+		for result in ("pass", "changes"):
+			with self.subTest(result):
+				self.assertEqual(1, self.give("review", result)[0])
+				self.assertIn("'release', not 'main'", self.why)
+				self.assertIn(f"gh pr edit 7 -R {self.rig.settings.repo} --base main", self.why)
+		self.assertEqual([], self.gh.called("POST") + self.gh.called("DELETE"))
+		self.assertEqual([], self.rig.runs())
+		self.assertEqual("builder:sonnet,factory:review", self.labels(7))
+
+	def test_a_verdict_reads_the_PR_once(self):
+		self.pr("factory:qa")
+		self.assertEqual(0, self.give("qa", "changes")[0], self.why)
+		self.assertEqual(1, sum(path.endswith("/pulls/7") for method, path in self.gh.calls if method == "GET"))
+
+
 class ReviewedShaTest(VerdictCase):
 	"""#158: review and QA pass the commit they read when the run started; a verdict covers only that commit."""
 
@@ -830,7 +851,7 @@ class ProtectedTest(VerdictCase):
 
 	def last_pass(self, *files, paths: str = PATHS, station: str = "qa") -> str:
 		"""QA's pass on a PR with these files; returns the commit."""
-		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, FACTORY_PROTECTED_PATHS=paths))
+		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, FACTORY_BASE="main", FACTORY_PROTECTED_PATHS=paths))
 		head = self.pr(f"factory:{station}")
 		self.gh.items[7]["files"] = [f if isinstance(f, dict) else {"filename": f} for f in files]
 		self.assertEqual(0, self.give(station, "pass")[0], self.why)
