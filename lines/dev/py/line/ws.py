@@ -1,5 +1,5 @@
 """What a run's Orca workspace shows (#68): `<Bot> · #<n> <short title>`, links to the issue and the PR, and the board status
-of the stage the work is at. `factory start` already wrote the station and the chat's session id into its comment.
+of the stage the work is at. `factory start` already wrote the station into its comment.
 
 Only a run's own workspace (the folder `factory start` made) is labelled: the same command run as a precheck or by a person
 in the main checkout changes nothing. Whatever fails here is a warning in the run log, never a failed command.
@@ -12,7 +12,7 @@ import sys
 from factory import runlog, stations
 from factory.context import Context
 from factory.orca import Orca
-from factory.ports import ChangeId, Forge, ItemId, Tracker
+from factory.ports import Change, ChangeId, Forge, Item, ItemId, Tracker
 
 # Board status (DEFAULT_WORKSPACE_STATUSES in src/shared/workspace/status/workspace-status-defaults.ts in
 # github.com/stablyai/orca) for each stage a run labels its work at: claim (building), open-pr and a reviewer's pick
@@ -44,7 +44,7 @@ def _name(bot: str, ref: str, title: str) -> str:
 def _label(ctx: Context, tracker: Tracker, forge: Forge, station: str, stage: str, item: str, pr: str,
 		ref: str) -> list[str]:
 	"""Set the name, status and links of the run's workspace; returns what Orca refused."""
-	work = [tracker.get(ItemId(item))] if item else []
+	work: list[Item | Change] = [tracker.get(ItemId(item))] if item else []
 	work += [forge.get(ChangeId(pr))] if pr else []
 	orca, path = Orca(), ctx.repo_root.as_posix()
 	refused = {

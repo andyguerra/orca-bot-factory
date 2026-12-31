@@ -4,7 +4,7 @@
 #   .claude/skills/verify/verify.sh [--dry-run] [step...]
 # Steps, in order (default: install start cleanup station item): install start cleanup station item notify
 # Every step but item needs this checkout's install, so install runs first whenever one of them is named.
-#   install  fresh install.sh into the scratch repo, config-set, stations check, commit and push to its own bare origin
+#   install  fresh install.sh into the scratch repo, the owner's settings it wrote, stations check, commit and push to its own bare origin
 #   start    factory start verify: a real Orca workspace of the scratch repo (registered once in Orca, hidden)
 #   cleanup  factory cleanup <that workspace>: gone from disk and from Orca
 #   station  has-work, claim, next-pr, still-mine and stage over a fake GitHub, in-process (station.py)
@@ -71,6 +71,10 @@ step_install() {
 			git -C "$scratch" remote add origin "$scratch.git"; } ||
 			{ fail "could not make the scratch repo $scratch" "check that $home is writable, or set FACTORY_VERIFY_HOME"; return; }
 	fi
+	# install.sh reads the repository's name from the remote; git itself goes to the bare origin beside the scratch repo.
+	git -C "$scratch" remote set-url origin https://github.com/factory-verify/no-such-repo.git
+	git -C "$scratch" config "url.$scratch.git.insteadOf" https://github.com/factory-verify/no-such-repo.git
+	rm -rf "$FACTORY_HOME"   # the last run's: this folder is the tool's own, under $home
 	# A workspace a failed run left behind would hold factory/ files open on Windows; remove it before wiping.
 	local wt
 	while read -r wt; do  # git lists the main worktree first: tail skips it
@@ -86,19 +90,19 @@ step_install() {
 		{ fail "the install has no factory/bin/factory, factory.cmd or RUN.md" "check install.sh's copy list against engine/"; return; }
 	factory >/dev/null; { [ $? = 2 ] && grep -q '^  start <station>' "$out/install.err"; } ||
 		{ fail "factory with no command did not print its usage and exit 2 (see $out/install.log)" "run $scratch/factory/bin/factory and read the error"; return; }
-	local k v kv
-	for kv in FACTORY_REPO=factory-verify/no-such-repo FACTORY_OWNER=factory-verify FACTORY_BASE=main \
-		"FACTORY_MAIN_CHECKOUT=$scratch" FACTORY_SHARED_TARGET=; do
-		k="${kv%%=*}"; v="${kv#*=}"
-		factory config-set "$k" "$v" >/dev/null || { fail "factory config-set $k failed (see $out/install.log)" "read engine/py/factory/cli.py _config_set"; return; }
-	done
-	grep -q "^FACTORY_MAIN_CHECKOUT=\"$scratch\"" "$scratch/factory/config.sh" ||
-		{ fail "config-set did not write FACTORY_MAIN_CHECKOUT to config.sh" "read engine/py/factory/cli.py _config_set"; return; }
-	factory stations check "$scratch/factory/stations.tsv" >/dev/null ||
-		{ fail "the shipped stations.tsv does not pass stations check (see $out/install.log)" "fix lines/dev/stations.tsv"; return; }
+	local entry="$FACTORY_HOME/projects/scratch"
+	if [ "$(cat "$entry/path")" != "$scratch" ] || ! grep -q '^FACTORY_REPO="factory-verify/no-such-repo"' "$entry/config.sh"; then
+		fail "install.sh did not write the owner's settings with the scratch repo's addresses to $entry" "read engine/py/factory/settings_init.py"; return
+	fi
+	factory stations check "$entry/stations.tsv" >/dev/null ||
+		{ fail "the station table install.sh wrote does not pass stations check (see $out/install.log)" "fix lines/dev/stations.tsv or settings_init.py _table"; return; }
+	echo 'FACTORY_SHARED_TARGET=""' >>"$scratch/.factory/config.sh"
 	{ git -C "$scratch" -c core.autocrlf=false add -A && git -C "$scratch" -c user.name=verify -c user.email=verify@localhost commit -q --allow-empty -m "verify $out" &&
 		git -C "$scratch" push -q origin main; } ||
 		{ fail "could not commit and push the install to the scratch origin" "run git -C $scratch status and fix it, or delete $home"; return; }
+	if ! factory settings >"$out/settings" || grep -qE '^(Unknown|Ignored|Left over)' "$out/settings" || ! grep -qE '^FACTORY_SHARED_TARGET .*\[project ' "$out/settings"; then
+		fail "factory settings does not read the new install's settings cleanly (see $out/settings and install.log)" "read engine/py/factory/config.py"; return
+	fi
 	echo "ok   install ($(git -C "$scratch" ls-files factory | wc -l) files under factory/)"
 }
 
@@ -120,8 +124,7 @@ step_start() {
 	echo "$wt" >"$out/worktree"
 	[ -d "$wt/factory" ] || { fail "factory start printed WORKTREE=$wt but no workspace with factory/ is there" "read engine/py/factory/workspace.py start()"; return; }
 	# Orca shows any git worktree of a registered project, so knowing it is no proof Orca made it. Only orca worktree create
-	# records the comment workspace.py start() passes ("<station> run", then the chat's session id when an Orca chat runs it);
-	# a plain git worktree has an empty one.
+	# records the comment workspace.py start() passes ("<station> run"); a plain git worktree has an empty one.
 	"$orca" worktree show --worktree "path:$wt" --json >"$out/start.show" 2>&1; cat "$out/start.show" >>"$out/start.log"
 	grep -q '"comment": *"verify run[" ]' "$out/start.show" ||
 		{ fail "Orca's record of $wt has no comment starting with \"verify run\", which factory start gives orca worktree create (see $out/start.show)" "the workspace must come from orca worktree create; read engine/py/factory/workspace.py start()"; return; }

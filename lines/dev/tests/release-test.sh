@@ -15,7 +15,7 @@ git clone -q "$tmp/origin.git" "$tmp/repo" 2>/dev/null; repo="$tmp/repo"
 mkdir -p "$repo/tools/dev"
 printf '#!/usr/bin/env bash\necho "verify: failed on purpose"; exit 1\n' >"$repo/tools/dev/verify.sh"; chmod +x "$repo/tools/dev/verify.sh"
 git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t commit -qm one && git -C "$repo" push -q origin HEAD:main
-cp -R "$src" "$repo/factory"
+cp -R "$src" "$repo/factory" && rm -f "$repo/factory/project.env"
 printf 'FACTORY_REPO="acme/app"\nFACTORY_OWNER="acme"\nFACTORY_BASE="main"\nFACTORY_MAIN_CHECKOUT="%s"\n' "$repo" >>"$repo/factory/config.sh"
 # The project's release command records where it ran and which commit it got.
 # shellcheck disable=SC2016 # the release command expands $(pwd -P) and $FACTORY_RELEASE_SHA when it runs, not here
@@ -30,7 +30,7 @@ forget_release() { echo none >"$state/last-release"; rm -f "$tmp/installed"; }
 # K0: no release command in config.sh → skip before any git work.
 cp "$repo/factory/config.sh" "$tmp/config.keep"; echo 'FACTORY_RELEASE=""' >>"$repo/factory/config.sh"
 out="$("$repo/factory/bin/release.sh" 2>&1)"; check "K0 exits 0" 0 "$?"
-check "K0 skips and says why" "RELEASE=skip (FACTORY_RELEASE is empty in factory/config.sh)" "$out"
+check "K0 skips and says why" "RELEASE=skip (FACTORY_RELEASE is empty: the project sets it in .factory/config.sh)" "$out"
 cp "$tmp/config.keep" "$repo/factory/config.sh"
 
 # K1: this commit was already released → skip, change nothing.

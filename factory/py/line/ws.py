@@ -12,7 +12,7 @@ import sys
 from factory import runlog, stations
 from factory.context import Context
 from factory.orca import Orca
-from factory.ports import ChangeId, Forge, ItemId, Tracker
+from factory.ports import Change, ChangeId, Forge, Item, ItemId, Tracker
 
 # Board status (DEFAULT_WORKSPACE_STATUSES in src/shared/workspace/status/workspace-status-defaults.ts in
 # github.com/stablyai/orca) for each stage a run labels its work at: claim (building), open-pr and a reviewer's pick
@@ -27,9 +27,9 @@ _TITLE_MAX = 40
 
 
 def _bot(ctx: Context, station: str) -> str:
-	"""The bot that runs `station` (stations.tsv's first row with that section), or the station itself."""
+	"""The bot that runs `station` (the station table's first row with that section), or the station itself."""
 	try:
-		return next((s.bot for s in stations.load(ctx.factory_dir / "stations.tsv") if s.section == station), station)
+		return next((s.bot for s in ctx.stations().stations if s.section == station), station)
 	except (OSError, ValueError):
 		return station
 
@@ -44,7 +44,7 @@ def _name(bot: str, ref: str, title: str) -> str:
 def _label(ctx: Context, tracker: Tracker, forge: Forge, station: str, stage: str, item: str, pr: str,
 		ref: str) -> list[str]:
 	"""Set the name, status and links of the run's workspace; returns what Orca refused."""
-	work = [tracker.get(ItemId(item))] if item else []
+	work: list[Item | Change] = [tracker.get(ItemId(item))] if item else []
 	work += [forge.get(ChangeId(pr))] if pr else []
 	orca, path = Orca(), ctx.repo_root.as_posix()
 	refused = {

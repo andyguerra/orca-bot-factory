@@ -11,7 +11,7 @@ import sys
 from factory import host, runlog, stations
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import Change, Forge, Priority, Tracker, Unverified, branch_item, change_queue_key
+from factory.ports import Change, Forge, ItemId, Priority, Tracker, Unverified, branch_item, change_queue_key
 
 from . import joins, mouse, ws
 
@@ -33,6 +33,7 @@ def in_queue_order(ctx: Context, station: str, tracker: Tracker, changes: list[C
 	all do, and `station` logs why."""
 	if len(changes) < 2:
 		return changes
+	priority: dict[ItemId | None, Priority]
 	try:
 		priority = {i.id: i.priority for i in tracker.query(trusted_only=False)}
 	except Unverified as e:

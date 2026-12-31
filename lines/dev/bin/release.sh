@@ -3,7 +3,7 @@
 # release command (FACTORY_RELEASE in config.sh) runs there to build and install the app. When either fails, nothing
 # is recorded as released and the next run tries the same commit again. The command gets the commit as FACTORY_RELEASE_SHA.
 . "$(dirname "$0")/lib.sh"
-[ -n "${FACTORY_RELEASE:-}" ] || { echo "RELEASE=skip (FACTORY_RELEASE is empty in factory/config.sh)"; exit 0; }
+[ -n "${FACTORY_RELEASE:-}" ] || { echo "RELEASE=skip (FACTORY_RELEASE is empty: the project sets it in .factory/config.sh)"; exit 0; }
 git -C "$REPO_ROOT" fetch -q origin
 sha="$(git -C "$REPO_ROOT" rev-parse "origin/$FACTORY_BASE")"
 last="$(cat "$STATE_DIR/last-release" 2>/dev/null || true)"

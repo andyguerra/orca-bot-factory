@@ -22,10 +22,15 @@ layer that names a value wins, for that value only. The format stays `KEY="value
 - **The program's `config.sh` is the list of all settings,** each with its default, its home (address, project, pc or
   program) and its kind. The code holds no second default. A name that is not in the list is unknown: `factory settings`
   shows it and nothing uses it. The home is where a setting is normally set: a project may name a PC setting as its
-  standard, and the PC may replace any project setting.
+  standard, and the PC may replace any project setting that is not marked `[not on the pc]`.
+- **`[not on the pc]` marks a rule about how a pull request is judged** (#386): the round limit and the protected files. It
+  belongs to the project, in one place that everybody can see. In the PC's file it is ignored and reported. A new setting gets
+  the mark when a looser value would let a pull request go on without the owner's or the Navigator's decision. The mark is a
+  second bracket, because a loader from before it stops on a first bracket it doesn't know.
 - **An address has no default.** Without one the project is "not set up on this PC" and nothing starts.
 - **A broken file stops everything:** a line that can't be read, a value of the wrong kind, a `$NAME` that nothing sets, or
-  two entries for one checkout. No command then uses any layer. The tick starts nothing and alarms once per reason, until
+  two entries for one checkout. A time zone this PC can't load counts too. It is checked by the setting's name, not as a kind
+  in the list, because an engine from before that kind would refuse the main branch's whole list. No command then uses any layer. The tick starts nothing and alarms once per reason, until
   the settings can be read again.
 - **`lease`, `log-run`, `log-error`, `pause` and `resume` read no setting,** so a run that is going can finish.
 - **`path` names the project,** not the folder's name: a command compares it with the main checkout that all worktrees share.
@@ -35,19 +40,30 @@ layer that names a value wins, for that value only. The format stays `KEY="value
 - **The station table has no project layer** (#266). The PC's table lists the stations that run. In name, grace, precheck,
   section and task a cell may be `=`, which takes the program's value. Bot, models, effort and hours are always written out,
   because an update must not change them. A `=` row whose key the program no longer has starts nothing and is alarmed once;
-  the other stations go on. Without a table on the PC, `factory/stations.tsv` in the checkout is used.
+  the other stations go on. Without a table on the PC, `factory/stations.tsv` in the checkout is used, which only a project
+  with the old files has.
 - **Scripts read `factory settings --shell`** instead of sourcing the file. It prints nothing when anything is broken.
   `lib.sh` keeps the output in a variable before `eval`, because bash goes on after a failed `eval "$(...)"`.
-
-Decided here and built in later parts:
-
-- **Only on the PC** (#265): the addresses, `FACTORY_TZ` and `FACTORY_SCHEDULER`. In `.factory/` they are ignored and
-  reported, because they are needed before the project's file may be read.
-- **The project's rules come from `origin/<base>`** (#265), and so does the program's `config.sh`, so that a pull request can't
-  loosen the rules it is judged by. What judges a pull request fetches first and stops when it can't. The gate refuses a
-  branch whose own settings are broken (`factory settings check`).
+- **Only on the PC:** the addresses, `FACTORY_TZ` and `FACTORY_SCHEDULER`. In `.factory/` they are ignored and reported,
+  because they are needed before the project's file may be read. An address the PC's entry lacks is read from
+  `factory/config.sh` in the main checkout, never from the workspace's copy.
+- **The project's rules come from `origin/<base>`,** and so does the program's `config.sh`, so that a pull request can't loosen
+  the rules it is judged by. Only a setting main's list lacks comes from the checkout. `gate`, `open-pr`, `verdict` and `ship`
+  fetch first and stop when they can't. The tick fetches just before the first start of a tick, and also when the settings
+  are broken, or a repair merged on GitHub would never reach the PC. Everything else reads what the last fetch brought.
+- **Before an install is committed,** when main has nothing of the factory, `.factory/` in the main checkout counts (or the old
+  files there), so that a new project can be set up. A git error is not that case: the command stops.
+- **The gate refuses a branch whose own list or project files are broken,** because after the merge no command would run, a
+  repair's gate included. In `.factory/` it also refuses a name that is not a setting and one that may not be set there (#397),
+  because nobody is told when such a line is merged; the other commands skip it and go on.
 - **Role notes are printed one after the other** (#267), in the order of the layers, each under a heading that says where it
-  comes from. `factory start` prints the combined settings instead of `config.sh`.
+  comes from. The program's and the project's are read from `origin/<base>`. Until `.factory/` is there, `factory/roles/` takes
+  the place of both, and the PC's notes still count. A project with neither has no notes of its own. `factory start` prints the combined settings instead of `config.sh`.
+
+- **`factory settings init` writes the PC's entry** (#268): always every address, and the whole station table, with `=` where a cell is
+  the program's. It never changes an entry that is there. For a project with the old files it writes only what the loader reads
+  back as the same values and stations, both before and after the project's pull request. It writes `path` last: no command sees an entry without it.
+- **`install.sh` writes no settings into `factory/`.** It never touches the old files either, so a project moves when its owner decides.
 
 ## Rejected
 
@@ -65,4 +81,6 @@ Decided here and built in later parts:
 - Every test sets `FACTORY_HOME`, so that none reads the owner's files (`factory test`, `TempRepo`, and each shell test).
 - `FACTORY_SCHEDULER=stations factory setup-bots` no longer works: change the setting, then run `setup-bots`.
 - `pause` and `resume` no longer refuse in `stations` mode (0001), because they would have to read the scheduler setting.
-- Until #265 the project layer still comes from the checkout, so a pull request can still change its own rules.
+- An edit of the project's files counts once it is on the main branch, not before. What should count at once goes in the PC's file,
+  unless it is marked `[not on the pc]`.
+- A pull request that changes the program's code is still judged by its own code (step 2 of #245).

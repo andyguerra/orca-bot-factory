@@ -35,12 +35,12 @@ class OwedCase(unittest.TestCase):
 		self.link = self.rig.forge.get("7").url
 		self.alerts: list = []
 
-	def needs_human(self, orca: FakeItems, reason: str = REASON) -> None:
+	def needs_human(self, orca: FakeItems, reason: str = REASON, ask: str = "") -> None:
 		def toast(cmd, **_):
 			self.alerts.append(cmd)
 			return subprocess.CompletedProcess(cmd, 0, "", "")
 		with contextlib.redirect_stderr(io.StringIO()):
-			NEEDS_HUMAN(self.ctx, "pr#7", "7", reason, toast, link=self.link, title="PR #7: t", orca=orca.orca())
+			NEEDS_HUMAN(self.ctx, "pr#7", "7", reason, toast, link=self.link, title="PR #7: t", ask=ask, orca=orca.orca())
 
 	def pay(self, orca: FakeItems) -> str:
 		out = io.StringIO()
@@ -60,6 +60,13 @@ class PayTest(OwedCase):
 		self.assertEqual("", self.pay(laurie))
 		(it,) = laurie.items
 		self.assertEqual(("PR #7: t", "needs-you", [self.link], [REASON]), (it["title"], it["status"], it["links"], it["comments"]))
+
+	def test_the_question_of_an_owed_flag_is_asked_when_it_is_raised(self):
+		self.needs_human(FakeItems(me=None), ask="May PR #7 be merged?")
+		orca = FakeItems()
+		self.pay(orca)
+		(event,) = orca.items[0]["events"]
+		self.assertEqual("May PR #7 be merged?", event["data"]["ask"]["questions"][0]["prompt"])
 
 	def test_a_flag_whose_work_left_needs_human_on_GitHub_is_not_raised(self):
 		for change in ({"labels": ["factory:rework"]}, {"labels": ["factory:needs-human"], "state": "closed"}):
