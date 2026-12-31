@@ -20,7 +20,7 @@ A team that moves to Jira usually keeps pull requests on GitHub, GitLab, or Bitb
 Measured on commit `e83a181`:
 
 - 24 scripts call `gh`. The calls are `gh pr list` (12), `gh issue list` (10), `gh issue view` (8), `gh pr view` (7), `gh api` (11), and 16 others.
-- Agents also call `gh` directly, where their texts tell them to. This lists those lines as they are today: `git grep -nE '\bgh (api|issue|pr|release|repo) ' -- lines/dev/PLAYBOOK.md lines/dev/RUN-line.md lines/dev/roles engine/RUN.md`.
+- Agents also call `gh` directly, where their texts tell them to. This lists the lines that name a `gh` command, as they are today: `git grep -nE '\bgh (api|issue|pr|release|repo) ' -- lines/dev/PLAYBOOK.md lines/dev/RUN-line.md lines/dev/roles engine/RUN.md`.
 - Stage lives in `factory:<stage>` labels on both the issue and its pull request. `set_stage` in `engine/bin/lib.sh` writes both, and `project_sync` mirrors the issue stage to a GitHub Project column.
 - An item id is a number everywhere: `#N` in "Depends on" lines, `Closes #N` in PR bodies, `issue#N` in the run log, `factory/<N>-<slug>` in branch names.
 - Two rules in the tracker are security rules, not plumbing. The builders' list of ready issues takes only issues authored by `FACTORY_OWNER`, so a stranger's issue never reaches a builder. `factory mouse` treats removing the `qa:mouse-ok` label as a one-time permission.
