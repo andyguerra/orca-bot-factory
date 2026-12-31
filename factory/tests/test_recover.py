@@ -7,12 +7,14 @@ import dataclasses
 import io
 import json
 import os
+import shutil
 import subprocess
 import unittest
 from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 from factory import awake, lease
+from factory.errors import Die
 from factory.host import GitError
 from factory.ports import Unverified, verdicts_in
 from factorytest import config
@@ -106,6 +108,42 @@ class RecoverTest(unittest.TestCase):
 		self.push_work()
 		self.beat(timedelta(minutes=5))
 		self.assertEqual(0, self.recover(after=timedelta(days=1)))
+
+	def use_table(self, text: str) -> None:
+		entry = self.rig.repo.add_entry(stations=text)
+		self.addCleanup(shutil.rmtree, entry)
+		self.ctx = self.rig.repo.ctx()
+
+	def test_the_PCs_table_names_the_leases_of_the_lane(self):
+		row = "mine\tDinesh\tB\topus:opus\thigh\t0 8 * * *\t10\t-\tbuilder-opus\t-\n"
+		self.use_table(row)
+		self.push_work()
+		lease.write(self.ctx.state_dir, "mine", 1, 1, "auto-1", "opus")
+		self.assertEqual(0, self.recover())
+		(self.ctx.state_dir / "nhip" / "mine.lease").unlink()
+		lease.write(self.ctx.state_dir, "build-opus", 1, 1, "auto-1", "opus")
+		self.assertEqual(1, self.recover())
+
+	def test_a_lease_of_a_station_the_program_dropped_may_be_the_lanes(self):
+		self.use_table("old-build\tDinesh\t=\topus:opus\thigh\t0 8 * * *\t=\t=\t=\t=\n")
+		self.push_work()
+		lease.write(self.ctx.state_dir, "old-build", 1, 1, "auto-1", "opus")
+		self.assertEqual(0, self.recover())
+
+	def test_a_table_that_cannot_be_read_is_reported_and_recovers_nothing(self):
+		self.push_work()
+		log = self.ctx.logs / "errors.log"
+		for name, text in (("no-such.tsv", None), ("bad.tsv", "short\trow\n")):
+			with self.subTest(name=name):
+				log.unlink(missing_ok=True)
+				table = self.rig.repo.tmp / name
+				if text:
+					table.write_text(text, encoding="utf-8")
+				self.ctx = dataclasses.replace(self.ctx, table_file=table)
+				with self.assertRaisesRegex(Die, f"recovery of lane opus stopped: the station table .*{name} cannot be read"):
+					self.recover()
+				self.assertIn(name, log.read_text(encoding="utf-8"))
+				self.assertIn("factory:building", self.gh.labels(7))
 
 	def test_a_lease_of_the_lane_means_its_run_may_be_alive(self):
 		lease.write(self.ctx.state_dir, "build-opus", 1, 1, "auto-1", "opus")
@@ -383,6 +421,84 @@ class RecoverTest(unittest.TestCase):
 		git(other, "checkout", "-q", BRANCH)  # what `gh pr checkout` runs when the branch exists here
 		git(other, "merge", "-q", "--ff-only", f"origin/{BRANCH}")
 		self.assertEqual(pushed, git(other, "rev-parse", "HEAD"))
+
+	def unfinished(self, *steps: tuple[str, ...], solved: bool = False) -> dict[str, bytes]:
+		"""bot-builder-opus-1 on the branch, with an unpushed commit, a new file and git stopped halfway through the last of
+		`steps`; `solved`: its conflict is resolved, not committed. Returns `files`."""
+		ws, main = self.rig.repo.tmp / "bot-builder-opus-1", self.rig.git("rev-parse", "main").strip()
+		self.addCleanup(self.rig.git, "reset", "-q", "--hard", main)
+		self.rig.git("worktree", "add", "-q", ws.as_posix(), BRANCH)
+		for where, text in ((self.rig.repo.root, "main's\n"), (ws, "the builder's\n")):
+			(where / "both.txt").write_text(text, encoding="utf-8", newline="\n")
+			for args in (("add", "both.txt"), ("commit", "-q", "-m", text.strip())):
+				subprocess.run(["git", "-C", str(where), *args], check=True)
+		for step in steps:
+			subprocess.run(["git", "-C", str(ws), *step], capture_output=True)
+		(ws / "new.txt").write_text("not added\n", encoding="utf-8")
+		if solved:
+			(ws / "both.txt").write_text("both\n", encoding="utf-8", newline="\n")
+			subprocess.run(["git", "-C", str(ws), "add", "both.txt"], check=True)
+		elif steps[-1][0] != "bisect":
+			self.assertIn(b"<<<<<<<", (ws / "both.txt").read_bytes())
+		return self.files()
+
+	def files(self) -> dict[str, bytes]:
+		ws = self.rig.repo.tmp / "bot-builder-opus-1"
+		status = subprocess.run(["git", "-C", str(ws), "status", "--porcelain"], capture_output=True, check=True).stdout
+		return {"git status": status} | {f.relative_to(ws).as_posix(): f.read_bytes() for f in ws.rglob("*") if f.is_file() and f.name != ".git"}
+
+	def errors(self) -> str:
+		log = self.ctx.logs / "errors.log"
+		return log.read_text(encoding="utf-8") if log.exists() else ""
+
+	def test_a_workspace_in_the_middle_of_a_merge_or_a_rebase_keeps_its_files_and_lets_go_of_the_branch(self):
+		states = {
+			"merge": ([("merge", "main")], False),
+			"merge, solved": ([("merge", "main")], True),
+			"rebase": ([("rebase", "main")], False),
+			"cherry-pick": ([("cherry-pick", "main")], False),
+		}
+		other = self.rig.repo.tmp / "next-claim"
+		for work, number, stage in (("PR", 8, "rework"), ("issue", 7, "ready")):
+			for state, (steps, solved) in states.items():
+				with self.subTest(work=work, state=state):
+					self.doCleanups()
+					self.setUp()
+					self.addCleanup(self.rig.quietly, "worktree", "remove", "--force", other.as_posix())
+					pushed = self.sent_back() if work == "PR" else self.push_work()
+					before, logged = self.unfinished(*steps, solved=solved), self.errors()
+					after = timedelta(days=1)
+					self.assertEqual(1, self.recover_rework(after) if work == "PR" else self.recover(after))
+					self.assertIn(f"factory:{stage}", self.gh.labels(number))
+					self.assertEqual(before, self.files())
+					self.rig.git("worktree", "add", "-q", other.as_posix(), BRANCH)
+					self.assertEqual(pushed, self.rig.git("rev-parse", BRANCH).strip())
+					self.assertEqual(logged, self.errors())
+
+	def test_a_workspace_that_an_earlier_builder_left_in_a_merge_lets_go_too(self):
+		"""It died after `cannot-join`; the builder that is gone now could not check the branch out."""
+		pushed = self.sent_back()
+		before = self.unfinished(("merge", "main"))
+		later = self.rig.repo.tmp / "bot-builder-opus-2"
+		self.rig.git("worktree", "add", "-q", "--detach", later.as_posix(), "main")
+		self.addCleanup(self.rig.quietly, "worktree", "remove", "--force", later.as_posix())
+		(later / "notes.txt").write_text("kept\n", encoding="utf-8")
+		self.log("builder-opus", "pr#8", "stuck:navigator", self.claimed, ws="bot-builder-opus-1")
+		self.log("builder-opus", "pr#8", "claimed-rework", self.claimed, ws="bot-builder-opus-2")
+		self.assertEqual(1, self.recover_rework(timedelta(days=1)))
+		self.assertEqual(before, self.files())
+		self.rig.git("checkout", "-q", BRANCH)
+		self.assertEqual(pushed, self.rig.git("rev-parse", "HEAD").strip())
+
+	def test_a_branch_that_cannot_be_freed_is_logged_and_the_work_still_goes_back(self):
+		self.sent_back()
+		before, logged = self.unfinished(("bisect", "start", "HEAD", "HEAD~1")), self.errors()
+		self.assertEqual(1, self.recover_rework(timedelta(days=1)))
+		self.assertIn("factory:rework", self.gh.labels(8))
+		self.assertEqual(before, self.files())
+		line = self.errors()[len(logged):]
+		for part in ("could not free", BRANCH, "bot-builder-opus-1", "used by worktree"):
+			self.assertIn(part, line)
 
 
 if __name__ == "__main__":

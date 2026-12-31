@@ -1,6 +1,6 @@
 """Attaches this project's stations to the Orca Bots team (bots are shared by every project; see PLAYBOOK §The bot team).
 
-Stations, schedules, models and prechecks live in factory/stations.tsv. Safe to rerun. Two modes (the setting FACTORY_SCHEDULER):
+Stations, schedules, models and prechecks live in the station table (stations.py). Safe to rerun. Two modes (the setting FACTORY_SCHEDULER):
   nhip (default): one automation "<project> · Nhịp" on Laurie whose precheck `factory tick` dispatches each station run (#118);
                   removes old station automations named in the table.
   stations (the way back: change the setting, then run setup-bots): disables and removes Nhịp, removes one-off runs not
@@ -13,7 +13,7 @@ import json
 import re
 import shlex
 from pathlib import Path
-from typing import Callable
+from typing import Callable, TypedDict
 
 from . import awake, host, stations
 from .context import Context
@@ -27,6 +27,18 @@ NHIP_BOT = "Laurie"  # the bot the Nhịp automation runs on
 
 class SetupError(Exception):
 	pass
+
+
+class _Automation(TypedDict):
+	"""What Orca.create and Orca.edit both take."""
+	agent: str
+	model: str
+	effort: str
+	prompt: str
+	timezone: str
+	trigger: str
+	precheck: str
+	grace: int
 
 
 def precheck_command(bin_dir: str, windows: bool = host.WINDOWS) -> str:
@@ -118,7 +130,10 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 	P = stations.project_name(M)
 	tz = cfg.get("FACTORY_TZ")
 	repo = cfg.get("FACTORY_REPO")
-	table = stations.load(ctx.factory_dir / "stations.tsv")
+	loaded = ctx.stations()
+	table = loaded.stations
+	for d in loaded.dropped:
+		say(f"{d.why}; if Orca still has an automation of its own for it, remove it there")
 	existing = orca.automations() or {}
 	# The machine-wide gate (~/.orca/bin/slot.sh): spaces out run starts, blocks when the machine is overloaded.
 	# Stations mode: an intraday job that misses its time is skipped (grace 10 minutes); daily/weekly jobs catch up and wait their turn (--wait).
@@ -137,7 +152,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 		prompt = stations.run_prompt(P, M, repo, st.section, st.task)
 		if slot.is_file():
 			pre = _script(str(slot), *(["--wait"] if st.grace > 10 else []), *([pre] if pre else []))
-		args = dict(agent="codex" if link.label == "codex" else "claude", model=link.model, effort=st.effort, prompt=prompt,
+		args = _Automation(agent="codex" if link.label == "codex" else "claude", model=link.model, effort=st.effort, prompt=prompt,
 			timezone=tz, trigger=st.cron, precheck=pre, grace=st.grace)
 		id_ = find_id(existing, name)
 		if id_:
@@ -157,7 +172,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 		name = nhip_name(P)
 		id_ = find_id(existing, name)
 		state = str(ctx.state_dir).replace("\\", "/") if host.WINDOWS else str(ctx.state_dir)
-		args = dict(agent="claude", model="sonnet", effort="low", trigger="*/5 * * * *", timezone=tz,
+		args = _Automation(agent="claude", model="sonnet", effort="low", trigger="*/5 * * * *", timezone=tz,
 			prompt=alarm_prompt(P, M, state, f"{B}/{stations.LAUNCHER}", cfg.get("FACTORY_CHAT_LANGUAGE")),
 			precheck=precheck_command(B), grace=10)
 		if id_:
@@ -195,14 +210,14 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 		labels = ",".join(c.label for c in st.chain)
 		direct = bool(st.precheck) and st.precheck[0] == "factory"  # `factory <command>` runs through the launcher, not Git's bash
 		if direct:
-			script, args = launcher, st.precheck[1:]
+			script, words = launcher, st.precheck[1:]
 		else:
-			script, args = (f"{B}/{st.precheck[0]}", st.precheck[1:]) if st.precheck else ("", ())
+			script, words = (f"{B}/{st.precheck[0]}", st.precheck[1:]) if st.precheck else ("", ())
 		for link, name in zip(st.chain, station_names(P, st)):
 			if len(st.chain) > 1:  # `factory lane` decides whether this model has its turn, then runs the station's precheck
-				cmd = " ".join([f'"{launcher}"', "lane", labels, link.label, *([f'"{script}"', *args] if script else [])])
+				cmd = " ".join([f'"{launcher}"', "lane", labels, link.label, *([f'"{script}"', *words] if script else [])])
 			elif direct:
-				cmd = " ".join([f'"{script}"', *args])
+				cmd = " ".join([f'"{script}"', *words])
 			else:
-				cmd = _script(script, *args) if script else ""
+				cmd = _script(script, *words) if script else ""
 			mk(st, link, name, cmd)

@@ -144,6 +144,13 @@ class StatusTest(StatusCase):
 		(self.repo.ctx().state_dir / "nhip" / "last").write_text("1700000000\n")
 		self.assertEqual(1700000000, status.status(self.ctx(), FakeOrca())["last_tick"])
 
+	def test_the_PCs_table_is_the_one_reported(self):
+		from factory import status
+		from fakes import FakeOrca
+		(self.repo.factory / "stations.tsv").write_text(TABLE, encoding="utf-8", newline="\n")
+		self.repo.add_entry(path=self.repo.root, stations="mine\tMonica\tMine\topus:opus\thigh\t5 * * * *\t10\t-\tqa\t-\n")
+		self.assertEqual([{"key": "mine", "bot": "Monica"}], status.status(self.ctx(), FakeOrca())["stations"])
+
 	def test_the_command_prints_one_json_object_and_exits_0(self):
 		import json
 		self.ctx()
@@ -201,6 +208,13 @@ class StationsCheckTest(unittest.TestCase):
 		self.assertEqual([], self.check((cli.FACTORY_DIR / "tests" / "shipped-stations.tsv").read_text(encoding="utf-8")))
 		self.assertEqual([], self.check(TABLE))
 
+	def test_equals_takes_the_programs_value_and_is_refused_where_it_may_not_be(self):
+		row = "ship\tLaurie\t=\tscript:-\t-\t0 21 * * *\t=\t= \t=\t="
+		self.assertEqual([], self.check(row + "\n"))
+		self.assertEqual(["line 1: station ship bot may not be `=`: write its value",
+			"line 2: station gone does not start: it has a `=` cell, and the program's table has no station gone"],
+			self.check(row.replace("Laurie", "=") + "\n" + row.replace("ship", "gone") + "\n"))
+
 	def test_names_each_bad_line(self):
 		rows = TABLE.splitlines()
 		bad = "\n".join([rows[0], rows[1].replace("*/15 * * * *", "*/15 * * *"), "short\trow", rows[2].replace("\t-\tshipper", "\tnot-a-script.sh\tshipper"),
@@ -222,6 +236,10 @@ class StationsCheckTest(unittest.TestCase):
 			self.assertIn("is not a factory command", problem)
 		(problem,) = self.check((row + "status\n").replace("script:-", "script:-,opus:opus"))
 		self.assertIn("a script station's chain is exactly script:-", problem)
+
+	def test_refuses_a_table_without_stations(self):
+		(problem,) = self.check("# none\n")
+		self.assertIn("lists no station", problem)
 
 	def test_names_a_malformed_effort_cell(self):
 		rows = TABLE.splitlines()
