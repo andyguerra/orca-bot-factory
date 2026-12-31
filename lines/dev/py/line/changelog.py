@@ -7,6 +7,7 @@ Standard library only, so verify.sh can run it by path from the source tree: pyt
 """
 from __future__ import annotations
 
+import io
 import re
 import subprocess
 import sys
@@ -18,11 +19,13 @@ EXEMPT = re.compile(r"^Changelog: none \(\S.*\)", re.M)
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
-	return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+	return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+		check=False)
 
 
 def _names(repo: Path, *args: str) -> list[str]:
 	r = _git(repo, "diff", "--name-only", "--no-renames", "-z", *args)
+	r.check_returncode()
 	return [p for p in r.stdout.split("\0") if p]
 
 
@@ -39,9 +42,13 @@ def missing(repo: Path, base: str, head: str, exempt: str, item: str) -> str:
 	mb_sha = mb.stdout.strip()
 	if not _is_factory_repo(repo, mb_sha):
 		return ""
-	changed = [p for p in _names(repo, mb_sha, head)
-		if p.split("/")[0] in WATCHED and not {"tests", "changelog"} & set(p.split("/")[:-1])]
-	if not changed or _names(repo, "--diff-filter=A", mb_sha, head, "--", f"{FOLDER}/") or EXEMPT.search(exempt):
+	try:
+		changed = [p for p in _names(repo, mb_sha, head)
+			if p.split("/")[0] in WATCHED and not {"tests", "changelog"} & set(p.split("/")[:-1])]
+		added = _names(repo, "--diff-filter=A", mb_sha, head, "--", f"{FOLDER}/")
+	except subprocess.CalledProcessError as e:
+		return f"cannot check the changelog file: git diff failed ({e.stderr.strip()})"
+	if not changed or added or EXEMPT.search(exempt):
 		return ""
 	return (f"the branch changes {changed[0]}" + (f" and {len(changed) - 1} more factory file(s)" if len(changed) > 1 else "")
 		+ f" but adds no file under {FOLDER}/: add {FOLDER}/<YYYY-MM-DD>-{item}.md with the one line PLAYBOOK §Builder step 7"
@@ -59,6 +66,7 @@ def on_branch(repo: Path, base: str) -> str:
 def main(base: str) -> int:
 	why = on_branch(Path.cwd(), base)
 	if why:
+		assert isinstance(sys.stdout, io.TextIOWrapper)
 		sys.stdout.reconfigure(encoding="utf-8")
 		print(why)
 		return 1

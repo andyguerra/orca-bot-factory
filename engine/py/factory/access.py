@@ -77,7 +77,7 @@ class Flag:
 		self.orca, self.link = orca, link
 
 	def up(self, reason: str) -> str:
-		return self._why(lambda: orcas.raise_needs_you(self.orca, self.link, TITLE, reason, FLAG_MARK, "Nothing runs until then."))
+		return self._why(lambda: orcas.raise_needs_you(self.orca, self.link, TITLE, reason, mark=FLAG_MARK, todo="Nothing runs until then."))
 
 	def down(self) -> str:
 		return self._why(lambda: orcas.close_own(self.orca, self.link, FLAG_MARK, "Access to GitHub is back."))

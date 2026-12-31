@@ -80,6 +80,8 @@ class HasMedicTest(unittest.TestCase):
 		self.log("review", "blocked:merge")
 		self.log("qa", "fail")
 		self.log("shipper", "lease-ttl")
+		self.log("review", "lease-lost")
+		self.log("qa", "lease-lost")
 		self.assertEqual(1, self.medic())
 
 	def test_what_the_Medic_already_saw_does_not_count_again(self):

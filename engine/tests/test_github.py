@@ -3,16 +3,17 @@ Also the token, the settings and the choice of adapter (factory.trackers)."""
 from __future__ import annotations
 
 import dataclasses
+import http.client
 import json
 import os
 import unittest
 from unittest import mock
 
 from factory import github, trackers
-from factory.config import Config
 from factory.errors import Die
 from factory.ports import CheckState, MergeResult, Priority, Refused, Unverified, item_in, verdicts_in
-from fakegithub import Rig
+from fakegithub import Rig, cut_off, no_user, not_json
+from factorytest import config
 
 SHA = "a" * 40
 
@@ -63,6 +64,26 @@ class PaginationTest(GitHubCase):
 		client = github.Client(lambda: "t", transport)
 		with self.assertRaises(github.ApiError):
 			client.all("repos/acme/app/issues")
+
+
+class FilesTest(GitHubCase):
+	def files(self, *files, sha: str = "") -> list[str]:
+		n = self.gh.add_pr(files=files)
+		return self.forge.files(str(n), sha or self.gh.items[n]["head_sha"])
+
+	def test_every_page_and_both_names_of_a_renamed_file(self):
+		self.gh.page_size = 1
+		self.assertEqual(["a", "old", "new"], self.files("a", {"filename": "new", "previous_filename": "old", "status": "renamed"}))
+
+	def test_a_list_cut_short_is_not_an_answer(self):
+		n = self.gh.add_pr(files=["a", "b"])
+		self.gh.items[n]["files_shown"] = 1
+		with self.assertRaisesRegex(Unverified, "listed 1 of the 2 files"):
+			self.forge.files(str(n), self.gh.items[n]["head_sha"])
+
+	def test_the_files_of_another_HEAD_are_not_an_answer(self):
+		with self.assertRaisesRegex(Unverified, "moved"):
+			self.files("a", sha="f" * 40)
 
 
 class QueryTest(GitHubCase):
@@ -149,6 +170,17 @@ class QueryTest(GitHubCase):
 			self.tracker.query("ready")
 		with self.assertRaises(Unverified):
 			self.forge.get("1")
+
+	def test_an_answer_that_cannot_be_understood_is_unverified_and_names_the_request_and_the_error(self):
+		self.gh.add_issue(number=1)
+		for how, error in ((not_json, "JSONDecodeError: Expecting value"), (no_user, "KeyError: 'user'"), (cut_off, "IncompleteRead")):
+			with self.subTest(how=how.__name__):
+				self.gh.spoil("GET", "issues", how)
+				with self.assertRaises(Unverified) as got:
+					self.tracker.query()
+				self.assertIn("GET repos/acme/app/issues?state=open", str(got.exception))
+				self.assertIn(error, str(got.exception))
+				self.assertNotIn("\n", str(got.exception))
 
 
 class SetStageTest(GitHubCase):
@@ -379,6 +411,62 @@ class CheckTest(GitHubCase):
 			self.forge.set_check(SHA, CheckState.NONE, "")
 
 
+class RequiredChecksTest(GitHubCase):
+	def required(self) -> dict:
+		return self.forge.required_checks(str(self.n), SHA, "main")
+
+	def setUp(self):
+		super().setUp()
+		self.n = self.gh.add_pr(sha=SHA)
+
+	def test_a_base_that_requires_nothing_has_none_whatever_ran(self):
+		self.assertEqual({}, self.required())
+		self.gh.add_check_run(SHA, "lint", "FAILURE", required=False)
+		self.assertEqual({}, self.required())
+
+	def test_a_required_check_that_has_not_reported_is_pending(self):
+		self.gh.protected = ["verify", "factory/checks"]
+		self.assertEqual({"verify": CheckState.PENDING, "factory/checks": CheckState.PENDING}, self.required())
+
+	def test_each_result_as_github_words_it(self):
+		self.gh.protected = ["verify"]
+		for conclusion, want in ((None, CheckState.PENDING), ("SUCCESS", CheckState.SUCCESS), ("NEUTRAL", CheckState.SUCCESS),
+				("SKIPPED", CheckState.SUCCESS), ("FAILURE", CheckState.FAILURE), ("CANCELLED", CheckState.FAILURE), ("TIMED_OUT", CheckState.FAILURE)):
+			with self.subTest(conclusion):
+				self.gh.check_runs.clear()
+				self.gh.add_check_run(SHA, "verify", conclusion)
+				self.assertEqual({"verify": want}, self.required())
+
+	def test_a_commit_status_can_be_a_required_check(self):
+		self.gh.protected = ["factory/checks"]
+		for state, want in (("pending", CheckState.PENDING), ("error", CheckState.FAILURE), ("success", CheckState.SUCCESS)):
+			self.gh.add_status(SHA, state)
+			self.assertEqual({"factory/checks": want}, self.required())
+
+	def test_a_check_only_githubs_mark_names_counts_on_any_page(self):
+		"""A ruleset's checks are not in the branch's protection."""
+		self.gh.page_size = 1
+		self.gh.add_check_run(SHA, "lint", "FAILURE", required=False)
+		self.gh.add_check_run(SHA, "ruled", "FAILURE")
+		self.assertEqual({"ruled": CheckState.FAILURE}, self.required())
+
+	def test_a_name_that_reported_twice_counts_by_its_worst_result(self):
+		self.gh.protected = ["verify"]
+		self.gh.add_check_run(SHA, "verify", "FAILURE")
+		self.gh.add_check_run(SHA, "verify", "SUCCESS")
+		self.assertEqual({"verify": CheckState.FAILURE}, self.required())
+
+	def test_an_answer_without_the_checks_is_unverified_never_none_required(self):
+		self.gh.protected = ["verify"]
+		for answer in ({"data": None}, {"data": {"repository": {"object": None}}}, {"errors": [{"message": "no"}]}, None):
+			with self.subTest(answer=answer), mock.patch.object(self.gh, "_graphql", return_value=(200, {}, answer)):
+				with self.assertRaises(Unverified):
+					self.required()
+		self.gh.fail("GET", "branches/main", 502)
+		with self.assertRaises(Unverified):
+			self.required()
+
+
 class MergeTest(GitHubCase):
 	def test_200_merges_the_approved_commit_by_squash_and_deletes_the_branch(self):
 		"""merge: 200 -> MERGED"""
@@ -419,6 +507,15 @@ class MergeTest(GitHubCase):
 
 	def test_the_ref_to_fetch(self):
 		self.assertEqual("pull/7/head", self.forge.fetch_ref("7"))
+
+	def test_a_write_whose_answer_cannot_be_understood_is_not_called_refused(self):
+		self.gh.spoil("POST", "issues", not_json)
+		with self.assertRaises(json.JSONDecodeError):
+			self.tracker.create("T", "B", [])
+		n = self.gh.add_pr(sha=SHA)
+		self.gh.spoil("PUT", f"pulls/{n}/merge", cut_off)
+		with self.assertRaises(http.client.IncompleteRead):
+			self.forge.merge(str(n), SHA)
 
 
 class ClosesTest(GitHubCase):
@@ -573,7 +670,7 @@ class DependenciesAndThreadsTest(GitHubCase):
 class SettingsTest(unittest.TestCase):
 	def cfg(self, **kv):
 		base = {"FACTORY_REPO": "acme/app", "FACTORY_OWNER": "acme", "FACTORY_STAGES": "ready building"}
-		return Config({**base, **kv}, {})
+		return config(**{**base, **kv})
 
 	def test_the_settings_come_from_config(self):
 		s = github.Settings.from_config(self.cfg(FACTORY_PROJECT_ID="P", FACTORY_STATUS_FIELD_ID="F", FACTORY_OPT_BUILDING="o1",
@@ -638,7 +735,7 @@ class TokenTest(unittest.TestCase):
 
 class TrackersTest(GitHubCase):
 	def ctx(self, **kv):
-		cfg = Config({"FACTORY_REPO": "acme/app", "FACTORY_OWNER": "acme", **kv}, {})
+		cfg = config(**{"FACTORY_REPO": "acme/app", "FACTORY_OWNER": "acme", **kv})
 		return dataclasses.replace(self.rig.ctx, cfg=cfg)
 
 	def test_github_is_the_default_and_the_named_one(self):

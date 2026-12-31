@@ -19,7 +19,7 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 		raise Die(f"cannot read {args[0]}: {e}") from e
 	thread = tracker.thread("liaison")
 	if thread is None:
-		raise Die("no liaison issue: set FACTORY_LIAISON_ISSUE in config.sh")
+		raise Die("no liaison issue: set FACTORY_LIAISON_ISSUE in .factory/config.sh")
 	tracker.comment(thread, f"{OWN_COMMENT}\n{text.rstrip(chr(10))}\n")
 	host.write_atomic(ctx.state_dir / "jared-last", clock.stamp() + "\n")
 	runlog.append(ctx, "jared", f"issue#{thread}", "posted")

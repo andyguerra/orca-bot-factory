@@ -7,6 +7,7 @@ behind a label change. A stage is the label `factory:<stage>` for a stage of FAC
 from __future__ import annotations
 
 import functools
+import http.client
 import json
 import os
 import re
@@ -19,13 +20,11 @@ from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from .config import Config
 from .errors import Die
-from .ports import (CheckState, ChangeId, Change, Comment, ITEM_MARK, Item, ItemId, MergeResult, Refused, Unverified,
-	Priority, dependencies_in, item_in, queue_key)
+from .ports import (ITEM_MARK, STAGE_PREFIX, CheckState, ChangeId, Change, Comment, Item, ItemId, MergeResult,
+	Refused, Unverified, Priority, dependencies_in, item_in, queue_key)
 
 API = "https://api.github.com"
-STAGE_PREFIX = "factory:"
 PRIORITY_LABELS = {"priority:high": Priority.HIGH, "priority:low": Priority.LOW}  # no label: NORMAL; both: the higher; any case
-DEFAULT_STAGES = "idea ready building review approved needs-human"  # what the engine assumes when config.sh names none
 
 Transport = Callable[[str, str, Mapping[str, str], "bytes | None"], "tuple[int, Mapping[str, str], bytes]"]
 
@@ -67,7 +66,7 @@ def default_token() -> str:
 			return os.environ[name]
 	if not _gh_token:
 		try:
-			r = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=30)
+			r = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=30, check=False)
 		except (OSError, subprocess.SubprocessError) as e:
 			raise ApiError(f"no GitHub token: set GH_TOKEN, or install gh and run `gh auth login` ({e})") from e
 		if r.returncode != 0 or not r.stdout.strip():
@@ -84,9 +83,11 @@ class Client:
 
 	def __init__(self, token: Callable[[], str] = default_token, transport: Transport = urllib_transport, api: str = API):
 		self._token, self._transport, self.api = token, transport, api
+		self.last_request = ""
 
 	def call(self, method: str, path: str, body: Any = None) -> Response:
 		"""One request; any HTTP status comes back as a Response. A missing token or a dead network raises ApiError."""
+		self.last_request = f"{method} {path}"
 		url = path if path.startswith("http") else f"{self.api}/{path}"
 		headers = {"Authorization": f"Bearer {self._token()}", "Accept": "application/vnd.github+json",
 			"X-GitHub-Api-Version": "2022-11-28", "User-Agent": "orca-bot-factory"}
@@ -142,20 +143,27 @@ def _reason(r: Response) -> str:
 		return ""
 
 
-def _guard(raises: type[Exception]):
+# What an answer that is cut off, is not JSON or lacks a field raises while it is read.
+_NOT_UNDERSTOOD = (http.client.HTTPException, ValueError, LookupError, TypeError, AttributeError)
+
+
+def _guard(raises: type[Exception], unclear: tuple[type[Exception], ...] = ()):
 	def deco(fn):
 		@functools.wraps(fn)
-		def inner(*a, **kw):
+		def inner(self, *a, **kw):
 			try:
-				return fn(*a, **kw)
+				return fn(self, *a, **kw)
 			except ApiError as e:
 				raise raises(str(e)) from e
+			except unclear as e:
+				raise raises(f"{self.c.last_request}: could not understand the answer: {type(e).__name__}: {' '.join(str(e).split())}") from e
 		return inner
 	return deco
 
 
-reads = _guard(Unverified)  # an adapter method that reads: whatever the API fails at, the answer is unknown
+reads = _guard(Unverified, _NOT_UNDERSTOOD)  # an adapter method that reads: whatever the API fails at, the answer is unknown
 writes = _guard(Refused)    # one that changes something: whatever it fails at, assume nothing changed
+merges = _guard(Unverified)  # a write that may have happened when it fails; an answer it can't understand is left alone, as in `writes`
 
 
 @dataclass(frozen=True)
@@ -180,21 +188,24 @@ class Settings:
 	def from_config(cls, cfg: Config) -> "Settings":
 		repo, owner = cfg.get("FACTORY_REPO"), cfg.get("FACTORY_OWNER")
 		if "/" not in repo:
-			raise Die("FACTORY_REPO in factory/config.sh must look like owner/name")
-		if not owner:
-			raise Die("FACTORY_OWNER in factory/config.sh is empty: no issue could be trusted")
-		stages = tuple((cfg.get("FACTORY_STAGES") or DEFAULT_STAGES).split())
+			raise Die("FACTORY_REPO must look like owner/name")
+		stages = tuple(cfg.get("FACTORY_STAGES").split())
 		board = None
 		if cfg.get("FACTORY_PROJECT_ID") and cfg.get("FACTORY_STATUS_FIELD_ID"):
 			options = {s: cfg.get("FACTORY_OPT_" + s.upper().replace("-", "_")) for s in stages}
 			board = Board(cfg.get("FACTORY_PROJECT_ID"), cfg.get("FACTORY_STATUS_FIELD_ID"), {s: o for s, o in options.items() if o})
 		return cls(repo, owner, stages, tuple(cfg.get("FACTORY_PR_CLEAR_OFF_NEEDS_HUMAN").split()),
-			cfg.get("FACTORY_STATUS_CONTEXT") or "factory/checks", board,
+			cfg.get("FACTORY_STATUS_CONTEXT"), board,
 			{"digest": cfg.get("FACTORY_DIGEST_ISSUE"), "liaison": cfg.get("FACTORY_LIAISON_ISSUE")})
 
 
 def _label(name: str) -> str:
 	return urllib.parse.quote(name, safe="")
+
+
+def _author(row: dict) -> str:
+	"""The login an issue, a pull request or a comment names, "" for none: GitHub's schema lets `user` be null."""
+	return (row["user"] or {}).get("login", "")
 
 
 class _Repo:
@@ -253,11 +264,11 @@ class _Repo:
 
 	@reads
 	def comments(self, id, since: str | None = None) -> list[Comment]:
-		q = f"?per_page=100" + (f"&since={urllib.parse.quote(since)}" if since else "")
+		q = "?per_page=100" + (f"&since={urllib.parse.quote(since)}" if since else "")
 		trusted = {self.c.login.lower(), self.s.owner.lower()}
 		rows = self.c.all(f"{self.base}/issues/{id}/comments{q}")
-		authors = [(c["user"] or {}).get("login", "") for c in rows]  # GitHub's schema lets `user` be null
-		return [Comment(who, c["body"] or "", c["created_at"], c["html_url"], who.lower() in trusted) for who, c in zip(authors, rows)]
+		authors = [_author(c) for c in rows]
+		return [Comment(who, c["body"] or "", c["created_at"], c["html_url"], bool(who) and who.lower() in trusted) for who, c in zip(authors, rows)]
 
 
 class GitHubTracker(_Repo):
@@ -265,8 +276,9 @@ class GitHubTracker(_Repo):
 
 	def _item(self, i: dict) -> Item:
 		stages, flags = self._split(i)
+		who = _author(i)
 		return Item(ItemId(str(i["number"])), i["title"], i.get("body") or "", stages, flags,
-			i["user"]["login"].lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
+			bool(who) and who.lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
 			min((PRIORITY_LABELS[f.lower()] for f in flags if f.lower() in PRIORITY_LABELS), default=Priority.NORMAL))
 
 	@reads
@@ -289,7 +301,7 @@ class GitHubTracker(_Repo):
 		"""The Project's Status column follows the stage. Optional, so a failure here never fails the stage change."""
 		b = self.s.board
 		option = b.options.get(stage) if b else None
-		if not option or not issue.get("node_id"):
+		if not b or not option or not issue.get("node_id"):
 			return
 		add = "mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}"
 		edit = ("mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,"
@@ -352,6 +364,15 @@ class GitHubTracker(_Repo):
 _STATUS = {"success": CheckState.SUCCESS, "failure": CheckState.FAILURE, "error": CheckState.FAILURE, "pending": CheckState.PENDING}
 
 
+def _check_state(check: dict) -> CheckState:
+	"""A check run's or a commit status's place in GitHub's rollup."""
+	if "context" in check:
+		return {"SUCCESS": CheckState.SUCCESS, "PENDING": CheckState.PENDING, "EXPECTED": CheckState.PENDING}.get(check["state"], CheckState.FAILURE)
+	if check["status"] != "COMPLETED":
+		return CheckState.PENDING
+	return CheckState.SUCCESS if check["conclusion"] in ("SUCCESS", "NEUTRAL", "SKIPPED") else CheckState.FAILURE
+
+
 class GitHubForge(_Repo):
 	"""Forge: the repository's pull requests."""
 
@@ -398,6 +419,18 @@ class GitHubForge(_Repo):
 				if i["repository"]["nameWithOwner"] == repo["nameWithOwner"]]
 		except (AttributeError, KeyError, TypeError) as e:
 			raise ApiError(f"could not read the issues #{id} closes: unexpected answer") from e
+
+	@reads
+	def files(self, id, sha: str) -> list[str]:
+		"""GitHub lists at most 3000 files and says nothing when there are more, so the list has to be as long as the pull request says.
+		That is read after the list: a HEAD that is still `sha` then was `sha` for the list too."""
+		rows = self.c.all(f"{self.base}/pulls/{id}/files?per_page=100")
+		p = self.c.json("GET", f"{self.base}/pulls/{id}")
+		if p["head"]["sha"] != sha:
+			raise ApiError(f"the HEAD of #{id} moved while its files were read")
+		if len(rows) != p["changed_files"]:
+			raise ApiError(f"GitHub listed {len(rows)} of the {p['changed_files']} files #{id} changes")
+		return [name for r in rows for name in (r.get("previous_filename"), r["filename"]) if name]
 
 	@reads
 	def merged_since(self, since: str) -> list[Change]:
@@ -457,6 +490,44 @@ class GitHubForge(_Repo):
 		return _STATUS.get(max(mine, key=lambda s: (s["created_at"], s["id"]))["state"], CheckState.NONE)
 
 	@reads
+	def required_checks(self, id, sha: str, base: str) -> Mapping[str, CheckState]:
+		"""The names come from the base branch, which any reader may see, and from GitHub's own mark on the commit's checks (a
+		ruleset's checks have only that). A name that reported more than once counts by its worst result."""
+		protection = self.c.json("GET", f"{self.base}/branches/{urllib.parse.quote(base, safe='')}").get("protection") or {}
+		names = (protection.get("required_status_checks") or {}).get("contexts") or []
+		results: dict[str, list[CheckState]] = {n: [] for n in names}
+		for check in self._rollup(id, sha):
+			name = check.get("name") or check["context"]
+			if name in results or check["isRequired"]:
+				results.setdefault(name, []).append(_check_state(check))
+		worst = (CheckState.FAILURE, CheckState.PENDING, CheckState.SUCCESS)
+		return {name: min(got, key=worst.index, default=CheckState.PENDING) for name, got in results.items()}
+
+	def _rollup(self, id, sha: str) -> Iterator[dict]:
+		"""Every check run and status GitHub shows on the commit."""
+		owner, name = self.s.repo.split("/")
+		query = ("query($o:String!,$r:String!,$n:Int!,$c:GitObjectID!,$a:String){repository(owner:$o,name:$r){object(oid:$c){"
+			"... on Commit{statusCheckRollup{contexts(first:100,after:$a){pageInfo{hasNextPage endCursor} nodes{"
+			"... on CheckRun{name status conclusion isRequired(pullRequestNumber:$n)} "
+			"... on StatusContext{context state isRequired(pullRequestNumber:$n)}}}}}}}}")
+		after = None
+		while True:
+			got = self.c.json("POST", "graphql", {"query": query, "variables": {"o": owner, "r": name, "n": int(id), "c": sha, "a": after}})
+			try:
+				if got.get("errors"):
+					raise ApiError(f"could not read the checks of #{id}: {got['errors'][0]['message']}")
+				rollup = got["data"]["repository"]["object"]["statusCheckRollup"]
+				if rollup is None:  # nothing has reported yet
+					return
+				page = rollup["contexts"]
+				yield from page["nodes"]
+				if not page["pageInfo"]["hasNextPage"]:
+					return
+				after = page["pageInfo"]["endCursor"]
+			except (AttributeError, KeyError, TypeError) as e:
+				raise ApiError(f"could not read the checks of #{id}: unexpected answer") from e
+
+	@merges
 	def merge(self, id, expected_sha: str) -> MergeResult:
 		"""Squash-merge only `expected_sha`: GitHub answers 409 when the head moved and 405 when it cannot merge it. Then delete the branch."""
 		pr = self.c.json("GET", f"{self.base}/pulls/{id}")

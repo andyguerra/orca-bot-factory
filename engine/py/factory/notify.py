@@ -57,19 +57,25 @@ def run(args: list[str], platform: str = sys.platform, runner=subprocess.run) ->
 	return 0
 
 
-def needs_human(ctx: Context, ref: str, number: str, reason: str, runner=None, *, link: str = "", title: str = "", orca=None) -> None:
+def needs_human(ctx: Context, ref: str, number: str, reason: str, runner=None, *, link: str = "", title: str = "", ask: str = "",
+		orca=None) -> None:
 	"""The alert for a move of `ref` (pr#<id> or issue#<id>) to needs-human. Every engine move to needs-human sends it
 	itself, so no bot has to remember. With the work's `link`, the calling bot's card in Orca also gets the Needs you flag,
 	which stays until the owner answers (#41); a flag Orca does not take, as from a command outside a bot's chat, is owed
-	(owed.py)."""
+	(owed.py). `ask`: a question on the flag that the owner answers with a button; `owner_answers` reads the answer."""
 	reason = reason or "(no reason given)"
 	run([f"needs-human: #{number}", reason], runner=runner or subprocess.run)
 	if link:
 		title = title or f"#{number}"
-		if orcas.raise_needs_you(orca or orcas.Orca(), link, title, reason):
+		if orcas.raise_needs_you(orca or orcas.Orca(), link, title, reason, ask):
 			owed.drop(ctx, link)
 		else:
-			owed.owe(ctx, ref, link, title, reason)
+			owed.owe(ctx, ref, link, title, reason, ask)
+
+
+def owner_answers(link: str, ask: str, orca=None) -> list[str]:
+	"""The owner's own answers to the question `ask` about the work at `link`, oldest first; raises Unverified."""
+	return (orca or orcas.Orca()).owner_answers(link, ask)
 
 
 def left_needs_human(ctx: Context, link: str, stage: str, orca=None) -> None:

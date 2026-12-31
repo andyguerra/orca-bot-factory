@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from factory import access, notify, tick
+from factory import access, cli, notify, tick
 from factory.orca import MARK
 from test_needs_you import FakeItems
 from test_tick import QA, TickCase, at
@@ -236,7 +236,7 @@ class RealDepsTest(OutageCase):
 		self.assertNotIn(token, said)
 
 	def test_a_real_tick_checks_the_checkout_and_alerts_on_the_desktop(self):
-		d = tick.real_deps(self.r.ctx, {"ORCA": "my-orca"})
+		d = tick.real_deps(self.r.ctx, cli.main, {"ORCA": "my-orca"})
 		self.assertEqual(("my-orca", "https://github.com/acme/app"), (d.flag.orca.exe, d.flag.link))
 		runner = mock.Mock(return_value=subprocess.CompletedProcess([], 1, "", "no toast"))
 		with mock.patch.object(notify.subprocess, "run", runner):

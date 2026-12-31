@@ -4,7 +4,7 @@
 
 A bot team that builds a real product on its own: a pipeline of [Orca](https://orca.dev) bots that picks up GitHub issues, builds them, reviews, tests, and ships, with the owner only deciding design and architecture.
 
-The scripts are general. A project fills in `tools/dev/verify.sh`, the settings in `factory/config.sh` (`FACTORY_RUN_APP`, `FACTORY_RELEASE`) and its role notes in `factory/roles/` ([INSTALL.md](docs/INSTALL.md) step 6).
+The scripts are general. A project fills in `tools/dev/verify.sh`, its settings in `.factory/config.sh` (`FACTORY_RUN_APP`, `FACTORY_RELEASE`) and its role notes in `.factory/roles/` ([INSTALL.md](docs/INSTALL.md) step 6).
 
 ## Watch it run
 
@@ -33,8 +33,8 @@ The repo has an **engine** shared by every line of work, and **lines**, each a p
 ## Set it up
 
 ```sh
-git clone https://github.com/ngoclinh93qt/orca-bot-factory ~/orca-bot-factory
-~/orca-bot-factory/install.sh --line dev /path/to/your-repo   # then edit factory/config.sh and stations.tsv
+git clone https://github.com/andyguerra/orca-bot-factory ~/orca-bot-factory
+~/orca-bot-factory/install.sh --line dev /path/to/your-repo   # then edit your settings on this PC and .factory/config.sh
 cd /path/to/your-repo
 gh auth refresh -s project && factory/bin/setup-github.sh      # labels, board, digest issue
 factory/bin/factory setup-gitleaks                             # the secret scanner the gate needs, once per clone
@@ -42,10 +42,10 @@ factory/bin/factory setup-gitleaks                             # the secret scan
 factory/bin/factory setup-bots                                 # one scheduler, every 5 minutes
 ```
 
-Run `install.sh` again to update: scripts and tests are replaced, your `config.sh`, playbook and stations are
-kept (`--force` replaces everything except `config.sh`).
+Run `install.sh` again to update: scripts and tests are replaced, your playbook is kept (`--force`
+replaces it too), and no update touches your settings: yours are on this PC, the project's in `.factory/`.
 
-Needs macOS (or Windows, see [docs/INSTALL.md](docs/INSTALL.md)), Orca with Claude Code (Codex optional), `gh`, `jq` and a script that builds and tests
+Needs macOS (or Windows, see [docs/INSTALL.md](docs/INSTALL.md)), Orca with Claude Code (Codex optional), `gh`, `jq`, Python 3 and a script that builds and tests
 your project. **The step-by-step guide, including what each project fills in, is in
 [docs/INSTALL.md](docs/INSTALL.md).** To let your agent do it, copy `skill/orca-bot-factory` into its skills
 folder (for Claude Code, `~/.claude/skills/`).
@@ -57,16 +57,17 @@ steps, for a repository Orca already knows.
 
 1. **This machine**: gh (signed in), jq, git, Python 3, the Orca CLI, Claude Code or Codex.
 2. **Install**: runs `install.sh` for the line you pick, and lists what the dev line still needs.
-3. **Configure and test**: edit `factory/config.sh` and `factory/stations.tsv` in place (the station
-   table is checked before it is saved), then run every factory test.
+3. **Configure and test**: edit `config.sh` and `stations.tsv` in place, the PC's own files when it has them,
+   else the ones in `factory/` (each is checked before it is saved), then run every factory test.
 4. **The bot team**: which of the nine bots Orca has, and which still need their factory soul. Orca
    lets only you create bots, so the panel gives you a prompt to paste into any bot's chat: it offers
    one card per missing bot, and you press **Create bot** on each. **Apply souls** then writes each
    bot's SOUL.md (the old one is kept as SOUL.orig.md).
 5. **GitHub**: `setup-github.sh` (labels, board, digest issue). For the dev line, also run
    `factory/bin/factory setup-gitleaks` in a terminal, once per clone: the panel does not run it.
-6. **Go live**: once `factory/` and `.github/ISSUE_TEMPLATE/factory.md` are committed and pushed,
-   `factory setup-bots` creates the one Nhịp automation. **Pause** and **Resume** stop and restart dispatching.
+6. **Go live**: once `factory/`, `.factory/` (when the project has it), `.github/ISSUE_TEMPLATE/factory.md` and
+   `tools/dev/verify.sh` are on the main branch, `factory setup-bots` creates the one Nhịp automation.
+   **Pause** and **Resume** stop and restart dispatching.
 
 ```sh
 orca plugin install andyguerra/orca-bot-factory      # then again with --approve <fingerprint>
@@ -92,4 +93,4 @@ orca plugin install ngoclinh93qt/orca-bot-metrics      # then again with --appro
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). This is a fork of [ngoclinh93qt/orca-bot-factory](https://github.com/ngoclinh93qt/orca-bot-factory), the original factory.
