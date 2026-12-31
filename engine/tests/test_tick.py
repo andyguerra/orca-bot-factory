@@ -82,7 +82,8 @@ class Rig:
 		d = tick.Deps(orca=self.orca, now=at(when), table=self.table_path, precheck=self._precheck,
 			machine_slot=self._machine_slot, fable_limited=lambda: self.fable, codex_limited=lambda: self.codex,
 			refresh=lambda: self.ctx,
-			start_script=lambda tok, minutes, words: script_station.start(self.ctx, tok, minutes, words), monotonic=lambda: 0.0)
+			start_script=lambda tok, minutes, words: script_station.start(self.ctx, tok, minutes, words), monotonic=lambda: 0.0,
+			access=lambda: None, alert=lambda title, text: "", flag=None)
 		return dataclasses.replace(d, **over)
 
 	def tick(self, when: str, seed: bool = False, **over) -> int:
@@ -914,6 +915,7 @@ class AlarmTest(TickCase):
 		with mock.patch.dict(os.environ, env), mock.patch.object(cli, "FACTORY_DIR", r.ctx.factory_dir), \
 				mock.patch.dict(cli.COMMANDS, {"probe": probe}), mock.patch.object(github, "_gh_token", []), \
 				mock.patch.object(subprocess, "run", run), mock.patch.object(limits, "fable_limited", return_value=(False, "")), \
+				mock.patch.object(github.GitHubForge, "sign_in_error", return_value=None), \
 				mock.patch.object(limits, "codex_limited", return_value=(False, "")):
 			self.assertEqual(1, cli.main(["tick"]))
 		self.assertEqual([("one", os.getpid(), "a-token"), ("two", os.getpid(), "a-token")], ran)
