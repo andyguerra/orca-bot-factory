@@ -2,6 +2,7 @@
 that fail, hang or print a token."""
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import time
@@ -9,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from factory import access, cli, host, notify, tick
+from factory import access, cli, host, notify, owed, tick
 from factory.github import GitHubForge
 from factory.orca import MARK
 from test_needs_you import FakeItems
@@ -171,6 +172,36 @@ class OutageTest(OutageCase):
 		self.fail = None
 		self.tick(f"{DAY} 11:10", refresh=refresh)
 		self.assertIn("station gone does not start", self.r.error_log())
+
+	def test_an_owed_flag_starts_no_alarm_run_while_access_is_down(self):
+		owed.owe(self.r.ctx, "pr#7", "https://github.com/acme/app/pull/7", "PR #7: t", "why", "")
+		for f in (self.r.ctx.state_dir / "owed-flags").glob("*.json"):
+			f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), "at": 0}), encoding="utf-8")
+		self.assertEqual([1, 0], self.down("10:01", "10:06"))
+		self.assertNotIn(owed.ALARM, self.r.error_log())
+		self.fail = None
+		self.assertEqual(0, self.tick(f"{DAY} 11:10"))
+		self.assertIn(owed.ALARM, self.r.error_log())
+
+	def test_an_outage_releases_leases_unless_its_tick_alarms_or_has_no_time_left(self):
+		self.r.lease("review", f"{DAY} 01:00", "opus", started=True)
+		self.tick(f"{DAY} 10:01", monotonic=iter([0.0, *[100.0] * 9]).__next__)
+		self.assertTrue(self.r.has_lease("review"))
+		self.assertEqual([0], self.down("10:06"))
+		self.assertTrue(self.r.has_lease("review"))
+		self.down("10:11")
+		self.assertFalse(self.r.has_lease("review"))
+
+	def test_an_unreadable_record_does_not_leave_the_flag_up(self):
+		self.down("10:01", "10:06")
+		(self.r.N / access.FILE).write_text("")
+		self.fail, self.items.fail = None, {"done"}
+		self.down("10:09")
+		self.assertEqual(1, len(self.items.open()))
+		self.items.fail = set()
+		self.down("10:16")
+		self.assertEqual([], self.items.open())
+		self.assertFalse((self.r.N / access.FILE).exists())
 
 	def test_an_unreadable_record_counts_as_none(self):
 		(self.r.N / access.FILE).write_text("")

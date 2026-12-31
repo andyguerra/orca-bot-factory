@@ -170,10 +170,12 @@ def _down(t: Tick, rec: Record, fail: Failure) -> None:
 
 
 def _back(t: Tick, path: Path, rec: Record | None) -> None:
-	ended = bool(rec and rec["fails"] and rec["told"])
-	if rec and ended:
+	if rec is None:  # unreadable: the flag may be up
+		rec = {"since": t.now, "fails": 0, "told": "", "flag": True}
+	ended = bool(rec["fails"] and rec["told"])
+	if ended:
 		t.log("github", "access-back", f"down since {t.fmt(rec['since'])}")
-	if rec and (ended or rec["flag"]) and not _try(t, "closing the Needs you flag", t.d.flag.down, say=ended) and rec["flag"]:
+	if (ended or rec["flag"]) and not _try(t, "closing the Needs you flag", t.d.flag.down, say=ended) and rec["flag"]:
 		t.put(FILE, json.dumps({**rec, "fails": 0, "told": ""}))
 		return
 	path.unlink(missing_ok=True)

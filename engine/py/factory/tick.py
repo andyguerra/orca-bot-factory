@@ -287,7 +287,8 @@ class Tick:
 		if due or any(N.glob("*.lease")):
 			lim["fable"] = self._limited("fable", self.d.fable_limited)
 			lim["codex"] = self._limited("codex", self.d.codex_limited)
-		if not held or self.d.monotonic() - self.start < self.d.budget:  # a hung Orca may have used up an outage's tick
+		# A hung git and a hung Orca may have used up an outage's tick: what is left is for its alarm to get out.
+		if not held or (not self.alarmed and self.d.monotonic() - self.start < self.d.budget):
 			self._release_leases(lim)
 		if not held:
 			self._dispatch_due(due, lim)
