@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import sys
 import time
@@ -78,6 +79,10 @@ class SqueezeTest(unittest.TestCase):
 		self.assertEqual((41, "kept 40"), (len(lines), lines[39]))
 		self.assertIn("19 more lines", lines[40])
 
+	def test_the_last_line_says_when_haiku_read_only_a_part(self):
+		_, out = self.squeeze(FakeHaiku(), stdin=b"x" * (squeeze.MAX_INPUT + 1))
+		self.assertIn("read 400000 of 400001 characters", out.splitlines()[-1])
+
 	def test_the_commands_exit_code_comes_back(self):
 		for text in ("short\n", LONG):
 			for code in (0, 3):
@@ -136,7 +141,7 @@ class HaikuTest(unittest.TestCase):
 	"""The real call, with a Python script in place of the claude program."""
 
 	def ask(self, script: str, text="THE LOG", **kw):
-		with mock.patch.object(squeeze, "_claude", lambda model: [sys.executable, "-c", script]):
+		with mock.patch.object(squeeze, "_claude", lambda *_: [sys.executable, "-c", script]):
 			return squeeze.haiku(text, "THE NEED", "m", **kw)
 
 	def test_the_log_and_the_need_go_in_on_stdin(self):
@@ -156,7 +161,11 @@ class HaikuTest(unittest.TestCase):
 				self.ask(script)
 
 	def test_a_missing_claude_is_unavailable(self):
-		with mock.patch.object(squeeze, "_claude", lambda model: ["no-such-program"]), self.assertRaises(squeeze.Unavailable):
+		with mock.patch.object(squeeze, "_claude", lambda *_: ["no-such-program"]), self.assertRaises(squeeze.Unavailable):
+			squeeze.haiku("log", "need", "m")
+
+	def test_rules_that_cannot_be_written_are_unavailable(self):
+		with mock.patch.object(squeeze.tempfile, "TemporaryDirectory", side_effect=OSError("disk full")), self.assertRaisesRegex(squeeze.Unavailable, "disk full"):
 			squeeze.haiku("log", "need", "m")
 
 	def test_a_timeout_is_unavailable_and_stops_what_claude_started(self):
@@ -166,8 +175,18 @@ class HaikuTest(unittest.TestCase):
 			self.ask(child, timeout=1)
 		self.assertLess(time.monotonic() - start, 20)
 
+	def test_the_rules_go_in_a_file_and_no_argument_holds_a_line_break(self):
+		"""An npm install's claude is a .cmd file on Windows, and cmd.exe ends the command line at the first line break."""
+		script = "import json, os, sys; a = sys.argv[1:]; print(json.dumps([a, {f: open(f, encoding='utf-8').read() for f in a if os.path.isfile(f)}]))"
+		real = squeeze._claude
+		with mock.patch.object(squeeze, "_claude", lambda *a: [sys.executable, "-c", script, *real(*a)[1:]]):
+			args, files = json.loads(squeeze.haiku("log", "need", "m"))
+		self.assertEqual([], [a for a in args if "\n" in a])
+		self.assertEqual([squeeze.SYSTEM], list(files.values()))
+		self.assertFalse(any(os.path.exists(f) for f in files))
+
 	def test_the_call_has_no_tools_servers_settings_or_session(self):
-		cmd = squeeze._claude("m")
+		cmd = squeeze._claude("m", Path("rules.txt"))
 		self.assertEqual("", cmd[cmd.index("--tools") + 1])
 		self.assertEqual("", cmd[cmd.index("--setting-sources") + 1])
 		for flag in ("--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"):

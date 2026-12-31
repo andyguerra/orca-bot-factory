@@ -39,9 +39,10 @@ class Unavailable(Exception):
 	"""Haiku gave no short version; the message says why."""
 
 
-def _claude(model: str) -> list[str]:
+def _claude(model: str, rules: Path) -> list[str]:
+	"""The rules go in a file: an npm install's claude is a .cmd file on Windows, and cmd.exe ends the command line at the first line break."""
 	return [shutil.which("claude") or "claude", "-p", "--model", model, "--tools", "", "--strict-mcp-config", "--setting-sources", "",
-		"--disable-slash-commands", "--no-session-persistence", "--system-prompt", SYSTEM]
+		"--disable-slash-commands", "--no-session-persistence", "--system-prompt-file", str(rules)]
 
 
 def haiku(text: str, need: str, model: str, timeout: float = TIMEOUT) -> str:
@@ -50,12 +51,19 @@ def haiku(text: str, need: str, model: str, timeout: float = TIMEOUT) -> str:
 		text = f"{text[:head]}\n[... {len(text) - head - tail} characters left out ...]\n{text[-tail:]}"
 	mark = f"=== output {secrets.token_hex(8)} ==="  # random, so the output cannot contain the line that ends it
 	prompt = f"What the agent needs: {need}\n{mark}\n{text}\n{mark}\n"
-	try:  # in the temp folder: no project's CLAUDE.md applies there
-		p = subprocess.Popen(_claude(model), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-			cwd=tempfile.gettempdir(), start_new_session=not host.WINDOWS)
+	try:
+		with tempfile.TemporaryDirectory(prefix="factory-squeeze-", ignore_cleanup_errors=True) as folder:
+			rules = Path(folder) / "rules.txt"
+			rules.write_text(SYSTEM, encoding="utf-8")
+			return _answer(_claude(model, rules), prompt, timeout)
 	except OSError as e:
 		raise Unavailable(f"claude did not start: {e}") from e
-	with p:
+
+
+def _answer(command: list[str], prompt: str, timeout: float) -> str:
+	# in the temp folder: no project's CLAUDE.md applies there
+	with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+			cwd=tempfile.gettempdir(), start_new_session=not host.WINDOWS) as p:
 		try:
 			out, _ = p.communicate(prompt.encode("utf-8"), timeout=timeout)
 		except BaseException as e:  # the timeout, and Ctrl-C, which does not reach claude's own session on POSIX
@@ -134,6 +142,8 @@ def run(ctx: Context, args: list[str], stdin: BinaryIO | None = None, shorten: C
 		print(f"[squeeze: not shortened: {e}; full output: {full}]")
 		return code
 	more = f" ({len(short) - MAX_LINES} more lines of its answer cut)" if len(short) > MAX_LINES else ""
+	if len(text) > MAX_INPUT:
+		more += f" (it read {MAX_INPUT} of {len(text)} characters)"
 	print("\n".join(short[:MAX_LINES]))
 	print(f"[squeeze: {len(lines)} lines shortened by {model}{more}; full output: {full}]")
 	return code
