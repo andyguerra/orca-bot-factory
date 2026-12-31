@@ -1,5 +1,5 @@
 """What a run's Orca workspace shows (#68): `<Bot> · #<n> <short title>`, links to the issue and the PR, and the board status
-of the stage the work is at. `factory start` already wrote the station and the chat's session id into its comment.
+of the stage the work is at. `factory start` already wrote the station into its comment.
 
 Only a run's own workspace (the folder `factory start` made) is labelled: the same command run as a precheck or by a person
 in the main checkout changes nothing. Whatever fails here is a warning in the run log, never a failed command.
