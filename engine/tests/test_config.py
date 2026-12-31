@@ -428,9 +428,10 @@ class CommandTest(unittest.TestCase):
 		self.assertIn("line 1: FACTORY_BASE has no value", line)
 
 	def test_check_refuses_a_line_that_does_not_count_on_the_PC_and_only_there(self):
-		text = 'FACTORY_LINE="dev"\nFACTORY_MAIN_CHECKOUT="/x"\n'
+		text = 'FACTORY_LINE="dev"\nFACTORY_MAIN_CHECKOUT="/x"\nFACTORY_MAX_ROUNDS=9\n'
 		self.assertEqual(["line 1: FACTORY_LINE does not count here: only the program sets it",
-			"line 2: FACTORY_MAIN_CHECKOUT does not count here: the file `path` in this folder says where the main checkout is"],
+			"line 2: FACTORY_MAIN_CHECKOUT does not count here: the file `path` in this folder says where the main checkout is",
+			"line 3: FACTORY_MAX_ROUNDS does not count here: it is a rule about how a pull request is judged, which only the project sets"],
 			self.check_on_pc(self.r.add_entry(), text))
 		f = self.r.tmp / "project.sh"
 		f.write_text(text, encoding="utf-8")

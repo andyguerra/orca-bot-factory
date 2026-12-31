@@ -45,8 +45,7 @@ def _entry_of(file: Path) -> Path | None:
 
 def _on_the_pc(layer: config.Layer, entry: Path) -> list[tuple[int, str]]:
 	"""What else would stop the factory, or not count, with `layer` as the config.sh of `entry`: (line or 0, problem)."""
-	found = [(n, f"{name} does not count here: " + ("the file `path` in this folder says where the main checkout is"
-		if name == "FACTORY_MAIN_CHECKOUT" else "only the program sets it")) for name, n in layer.ignored.items()]
+	found = [(n, f"{name} does not count here: {layer.why_ignored[name]}") for name, n in layer.ignored.items()]
 	path = (entry / "path").as_posix()
 	try:
 		checkout = config.path_of(entry)
