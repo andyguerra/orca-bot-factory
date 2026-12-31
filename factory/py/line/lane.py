@@ -4,7 +4,6 @@ from __future__ import annotations
 import re
 from typing import Iterable
 
-from factory import stations
 from factory.context import Context
 from factory.errors import Usage
 from factory.ports import Change, Forge, Item, Tracker
@@ -47,7 +46,7 @@ def ready(ctx: Context, tracker: Tracker, lane: str) -> list[Item]:
 
 def staffed(ctx: Context) -> set[str]:
 	"""The lanes a station builds for."""
-	return {st.section.removeprefix("builder-") for st in stations.load(ctx.factory_dir / "stations.tsv")
+	return {st.section.removeprefix("builder-") for st in ctx.stations().stations
 		if st.section.startswith("builder-")}
 
 

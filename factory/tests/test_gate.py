@@ -20,13 +20,15 @@ import tempfile
 import time
 import unittest
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from factory import host
+from factory import cleanup, host
 from factory.cli import FACTORY_DIR
 from factory.errors import Die, Usage
 from factory.ports import CheckState
+from fakes import FakeOrca
 from line import escalate, gate, gitleaks, worktree
 from linerig import BuilderRig
 
@@ -1848,6 +1850,84 @@ class BaseScriptTest(unittest.TestCase):
 		rig.git("replace", "HEAD:tools/dev/verify.sh", "HEAD:green.sh")
 		self.assert_the_base_s_script_ran(rig)
 
+	# main's newer script, which calls a file that only main has; its output ends in the middle of a line.
+	CALLS_A_NEW_FILE = '#!/bin/sh\ncd "$(dirname "$0")/../.." && sh tools/dev/new-check.sh || { printf red; exit 1; }\n'
+
+	def behind(self, verify: str, path: str, text: str) -> BuilderRig:
+		"""On a branch with a commit of its own, after main got `path`; origin/main here is still from before that."""
+		rig = self.rig(verify)
+		rig.commit()
+		rig.git("checkout", "-q", "-f", "main")
+		rig.write("tools/dev/new-check.sh", "exit 0\n")
+		rig.commit(path, text, "main moves on")
+		rig.git("push", "-q", "origin", "main")
+		rig.git("update-ref", "refs/remotes/origin/main", "main~1")  # as before another clone's push: only a fetch moves it
+		rig.git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/elsewhere/*")
+		rig.git("checkout", "-q", "-f", "factory/test-base")
+		return rig
+
+	def merge_note(self, base: str = "main") -> str:
+		return (f"{base}'s tools/dev/verify.sh has changed since this branch last had {base}: merge origin/{base} into the branch, "
+			"then run the gate again\n")
+
+	def failed(self, rig: BuilderRig) -> tuple[str, str]:
+		"""What a gate that fails in verify.sh printed, and the log it names."""
+		rc, out, why = run_gate(passing_gitleaks(), rig=rig)
+		self.assertEqual((1, ""), (rc, why), out)
+		return out, Path(re.search(r"^GATE=fail:verify LOG=(.+)$", out, re.M)[1]).read_text(encoding="utf-8")
+
+	def test_a_branch_without_the_base_s_newer_script_is_told_to_merge_and_passes_after_it(self):
+		rig = self.behind("exit 0", "tools/dev/verify.sh", self.CALLS_A_NEW_FILE)
+		out, log = self.failed(rig)
+		self.assertRegex(out, r"GATE=fail:verify LOG=.+\n" + re.escape(self.merge_note()))
+		self.assertTrue(log.endswith("\nred\n" + self.merge_note()), log)
+		rig.git("merge", "-q", "--no-edit", "main")
+		rc, out, why = run_gate(passing_gitleaks(), rig=rig)
+		self.assertEqual((0, ""), (rc, why), out)
+		self.assertNotIn("merge origin/", out)
+
+	def test_the_note_names_the_project_s_own_base_branch(self):
+		rig = self.behind("exit 0", "tools/dev/verify.sh", self.CALLS_A_NEW_FILE)
+		rig.git("push", "-q", "origin", "main:refs/heads/trunk")
+		rig.git("update-ref", "refs/remotes/origin/trunk", "main")  # as after a fetch: the rules are read from there (#265)
+		rig.repo.append_config('FACTORY_BASE="trunk"\n')
+		rig.ctx = rig.repo.ctx()
+		rig.commit("more-work.txt")
+		out, log = self.failed(rig)
+		self.assertIn(self.merge_note("trunk"), out)
+		self.assertIn(self.merge_note("trunk"), log)
+
+	def test_a_branch_that_changes_the_script_too_gets_both_notes(self):
+		rig = self.behind("exit 0", "tools/dev/verify.sh", self.CALLS_A_NEW_FILE)
+		rig.commit("tools/dev/verify.sh", "#!/bin/sh\nexit 0\n# the branch's own\n", "the branch's own change")
+		for text in self.failed(rig):
+			self.assertIn(self.AFTER_MERGE, text)
+			self.assertIn(self.merge_note(), text)
+
+	def test_a_failure_the_base_s_script_did_not_bring_has_no_merge_note(self):
+		up_to_date = self.behind("exit 0", "tools/dev/verify.sh", "#!/bin/sh\nexit 1\n")
+		up_to_date.git("merge", "-q", "--no-edit", "main")
+		for case, rig in (("has main's newest script", up_to_date), ("main moved elsewhere", self.behind("exit 1", "other.txt", "x\n"))):
+			with self.subTest(case):
+				for text in self.failed(rig):
+					self.assertNotIn("merge origin/", text)
+
+	def test_a_branch_behind_the_base_s_script_that_passes_is_told_nothing(self):
+		rig = self.behind("exit 1", "tools/dev/verify.sh", "#!/bin/sh\nexit 0\n")
+		rc, out, why = run_gate(passing_gitleaks(), rig=rig)
+		self.assertEqual((0, ""), (rc, why), out)
+		self.assertNotIn("merge origin/", out + all_gate_logs(rig))
+
+	def test_a_comparison_that_fails_leaves_the_failed_gate_as_it_is(self):
+		rig = self.behind("exit 0", "tools/dev/verify.sh", self.CALLS_A_NEW_FILE)
+		real = host.git
+
+		def no_diff(repo, *args, **kw):
+			return subprocess.CompletedProcess(args, 128, "", "fatal") if args[0] == "diff" else real(repo, *args, **kw)
+		with mock.patch.object(gate.host, "git", side_effect=no_diff):
+			for text in self.failed(rig):
+				self.assertNotIn("merge origin/", text)
+
 	def test_a_tag_with_the_base_s_name_is_not_the_base(self):
 		rig = self.rig("exit 0")
 		rig.git("push", "-q", "origin", "main:refs/tags/main")
@@ -1947,8 +2027,8 @@ class OverlappingGatesTest(unittest.TestCase):
 		self.sha = self.rig.commit()
 		self.gitleaks = passing_gitleaks()
 
-	def second_workspace_on_the_commit(self) -> Path:
-		path = self.rig.repo.tmp / "other-workspace"
+	def second_workspace_on_the_commit(self, name: str = "other-workspace") -> Path:
+		path = self.rig.repo.tmp / name
 		self.rig.quietly("push", "-q", "origin", "--delete", "factory/test-other")
 		self.rig.git("worktree", "add", "-q", "-B", "factory/test-other", str(path), self.sha)
 		self.addCleanup(self.rig.quietly, "worktree", "prune")
@@ -2087,6 +2167,26 @@ class OverlappingGatesTest(unittest.TestCase):
 		self.assertIn("GATE=fail:workspace-gone LOG=", self.out("b"))
 		self.assertIn(f"the workspace is gone: {other}", self.reported_log("b").read_text(encoding="utf-8"))
 		self.assertEqual(["pass", "fail:workspace-gone"], self.results())
+
+	def test_cleanup_waits_for_the_gate_before_it_deletes_the_workspace(self):
+		"""#138: the end of a run finds a gate still running in its workspace."""
+		ws = self.second_workspace_on_the_commit("bot-builder")
+		a = self.start("a", ws)
+		self.wait_for("a", "up")
+		out = io.StringIO()
+		with ThreadPoolExecutor(1) as pool:
+			cleaned = pool.submit(cleanup.run, self.rig.ctx, [str(ws)], main=self.rig.root, here=self.rig.repo.tmp, out=out, err=out, orca=FakeOrca())
+			try:
+				deadline = time.monotonic() + 60
+				while "waiting for the gate" not in out.getvalue():
+					self.assertLess(time.monotonic(), deadline, out.getvalue())
+					time.sleep(0.05)
+				self.assertTrue((ws / ".git").exists())
+			finally:  # also lets the cleanup end
+				rc = self.finish("a", a)
+			self.assertEqual((0, 0), (rc, cleaned.result(timeout=60)), self.out("a") + out.getvalue())
+		self.assertFalse(ws.exists())
+		self.assertEqual((["pending", "success"], ["pass"]), (self.states(), self.results()))
 
 
 class KeepFailLogsTest(unittest.TestCase):

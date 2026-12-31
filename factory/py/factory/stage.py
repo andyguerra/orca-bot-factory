@@ -40,12 +40,17 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 	why = args[3] if len(args) > 3 else ""
 	if kind == "issue" and stage == "ready":
 		_check_size(tracker, id)
-	target = tracker if kind == "issue" else forge
 	work = _work(tracker, forge, kind, id)
+	comment = f"→ **{stage}**: {why}"
 	try:
-		target.set_stage(id, stage)
-		if why:
-			target.comment(id, f"→ **{stage}**: {why}")
+		if kind == "issue":
+			tracker.set_stage(ItemId(id), stage)
+			if why:
+				tracker.comment(ItemId(id), comment)
+		else:
+			forge.set_stage(ChangeId(id), stage)
+			if why:
+				forge.comment(ChangeId(id), comment)
 	except (ValueError, Refused) as e:
 		raise Die(f"could not move {kind} {id} to {stage}: {e}") from e
 	runlog.append(ctx, "stage", f"{kind}#{id}", stage, "0", why)

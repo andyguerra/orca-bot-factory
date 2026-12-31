@@ -8,6 +8,8 @@ from pathlib import Path
 
 from . import config, host, stations
 
+FETCH_LIMIT = 120  # seconds a command that judges a pull request waits for the main branch
+
 
 @dataclass(frozen=True)
 class Place:
@@ -42,6 +44,12 @@ class Place:
 @dataclass(frozen=True)
 class Context(Place):
 	cfg: config.Config
+	table_file: Path     # the station table: the PC's, else factory/stations.tsv
+	program_table: Path  # where its `=` cells look
+
+	def stations(self) -> stations.Table:
+		"""OSError or ValueError when the table cannot be read."""
+		return stations.load(self.table_file, self.program_table)
 
 
 def place(factory_dir: Path) -> Place:
@@ -54,13 +62,15 @@ def place(factory_dir: Path) -> Place:
 	return Place(factory_dir, repo_root, state_dir)
 
 
-def read_settings(p: Place) -> config.Settings:
-	return config.read(p.factory_dir, p.state_dir.parent)
+def read_settings(p: Place, fetch: bool = False, limit: float | None = None) -> config.Settings:
+	return config.read(p.factory_dir, p.state_dir.parent, fetch, limit)
 
 
-def with_settings(p: Place) -> Context:
-	return Context(p.factory_dir, p.repo_root, p.state_dir, read_settings(p).config())
+def with_settings(p: Place, fetch: bool = False, limit: float | None = None) -> Context:
+	s = read_settings(p, fetch, limit)
+	return Context(p.factory_dir, p.repo_root, p.state_dir, s.config(), s.stations, s.program_stations)
 
 
-def load(factory_dir: Path) -> Context:
-	return with_settings(place(factory_dir))
+def load(factory_dir: Path, fetch: bool = False) -> Context:
+	"""`fetch`: for a command that judges a pull request. It fetches the base branch first and stops when it can't."""
+	return with_settings(place(factory_dir), fetch, FETCH_LIMIT)

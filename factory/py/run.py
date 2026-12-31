@@ -1,4 +1,5 @@
 """Entry point of the launchers bin/factory and bin/factory.cmd. They start Python with -I, which leaves this folder off sys.path."""
+import io
 import os
 import sys
 
@@ -40,6 +41,7 @@ class ReaderMayLeave:
 
 # The brief and the repo's text are UTF-8 with LF line endings; a Windows console would print them in its code page.
 for stream in (sys.stdout, sys.stderr):
+	assert isinstance(stream, io.TextIOWrapper)
 	stream.reconfigure(encoding="utf-8", errors="replace", newline="\n")
 out = ReaderMayLeave(sys.stdout)
 sys.stdout = out
@@ -47,6 +49,6 @@ sys.stdout = out
 code = main(sys.argv[1:])
 out.flush()
 # Python flushes the real stdout again at exit; point it at nothing so a reader that left gives no exit-time error.
-if out._gone:
+if out._gone and sys.__stdout__:
 	os.dup2(os.open(os.devnull, os.O_WRONLY), sys.__stdout__.fileno())
 sys.exit(code)
