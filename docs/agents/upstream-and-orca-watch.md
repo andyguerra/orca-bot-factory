@@ -5,7 +5,7 @@ releases. Their prechecks start a model only when there is news. They exist only
 them again from. The text that counts is the one in Orca (`orca automations show <id>`): after changing it there, change it here too.
 
 To make one again, first check with `orca automations list` that it is gone, or it runs twice. Then, in Git Bash at the root of the
-checkout, define this function, which prints the prompt of a section of this file, and run the section's command:
+checkout, in a terminal and not in a bot's chat (`--runs-in new` made from some chats runs in that chat), define this function, which prints the prompt of a section of this file, and run the section's command:
 
 ```sh
 prompt() { awk -v h="## $1" '/^## /{s=($0==h)} /^```$/{p=0} s&&p; /^```text$/{p=1}' docs/agents/upstream-and-orca-watch.md; }
