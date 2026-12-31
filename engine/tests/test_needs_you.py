@@ -221,9 +221,8 @@ class OwnerAnswerTest(unittest.TestCase):
 		}
 		for name, page in pages.items():
 			with self.subTest(name):
-				# A third page would end the history: only the check on the second one can raise.
-				later = iter([page, self.fake._answer(0, {"events": []})])
-				self.fake.run = lambda *a, **kw: next(later) if "--after" in a else real(*a, **kw)
+				bad_page_then_a_clean_end = iter([page, self.fake._answer(0, {"events": []})])
+				self.fake.run = lambda *a, **kw: next(bad_page_then_a_clean_end) if "--after" in a else real(*a, **kw)
 				with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(Unverified):
 					self.answers()
 
