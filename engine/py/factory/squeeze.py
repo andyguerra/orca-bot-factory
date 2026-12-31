@@ -57,7 +57,7 @@ def haiku(text: str, need: str, model: str, timeout: float = TIMEOUT) -> str:
 			rules.write_text(SYSTEM, encoding="utf-8")
 			return _answer(_claude(model, rules), prompt, timeout)
 	except OSError as e:
-		raise Unavailable(f"claude did not start: {e}") from e
+		raise Unavailable(f"could not ask claude: {e}") from e
 
 
 def _answer(command: list[str], prompt: str, timeout: float) -> str:
