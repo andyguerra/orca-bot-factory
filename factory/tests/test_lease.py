@@ -26,6 +26,51 @@ class LeaseTest(unittest.TestCase):
 			self.assertIsNone(lease.read(st, "qa"))
 			self.assertFalse(lease.done(st, lease.Token("none", 1)))
 
+	def test_a_chats_lease_is_lost_only_while_another_run_holds_the_station(self):
+		with TempRepo() as r:
+			st = r.ctx().state_dir
+			self.assertIsNone(lease.lost(st, "chat-1"))  # nothing recorded yet
+			lease.write(st, "qa", 1000, 900, "auto-1", "codex")
+			lease.record_chat(st, "chat-1", "qa:1000")
+			self.assertIsNone(lease.lost(st, "chat-1"))
+			lease.done(st, lease.Token("qa", 1000))
+			self.assertIsNone(lease.lost(st, "chat-1"))
+			lease.write(st, "qa", 2000, 1900, "auto-2", "codex")
+			self.assertEqual(lease.Token("qa", 1000), lease.lost(st, "chat-1"))
+			self.assertIsNone(lease.lost(st, "chat-2"))
+			lease.path(st, "qa").write_text("not a lease", encoding="utf-8")
+			self.assertIsNone(lease.lost(st, "chat-1"))
+
+	def test_a_chats_latest_start_counts(self):
+		with TempRepo() as r:
+			st = r.ctx().state_dir
+			lease.write(st, "qa", 2000, 1900, "auto-2", "codex")
+			for token, lost in (("qa:1000", True), ("qa:2000", False), ("qa:1000", True), ("", False), ("qa", False)):
+				lease.record_chat(st, "chat-1", token)
+				self.assertEqual(lost, lease.lost(st, "chat-1") is not None, token)
+
+	def test_a_broken_line_in_the_chats_file_is_skipped(self):
+		with TempRepo() as r:
+			st = r.ctx().state_dir
+			lease.write(st, "qa", 2000, 1900, "auto-2", "codex")
+			lease.record_chat(st, "chat-1", "qa:1000")
+			with open(lease.chats(st), "a", encoding="utf-8") as f:
+				f.write('{"session":"chat-1","lea\n[]\n')
+			self.assertIsNotNone(lease.lost(st, "chat-1"))
+
+	def test_the_workspaces_leases_hold(self):
+		with TempRepo() as r:
+			st = r.ctx().state_dir
+			self.assertEqual(set(), lease.workspaces(st))
+			lease.write(st, "qa", 1000, 900, "auto-1", "codex")
+			lease.write(st, "ship", 1000, 900, "auto-2", "sonnet")
+			lease.start(st, lease.Token("qa", 1000), ws="bot-qa-1")
+			self.assertEqual({"bot-qa-1"}, lease.workspaces(st))
+			lease.start(st, lease.Token("qa", 1000))
+			self.assertEqual({"bot-qa-1"}, lease.workspaces(st))
+			lease.path(st, "ship").write_text("not json", encoding="utf-8")
+			self.assertIsNone(lease.workspaces(st))
+
 	def test_token_must_be_key_and_number(self):
 		for bad in ("qa", "qa:", "qa:x1", ":12", "Q A:1"):
 			with self.subTest(bad=bad), self.assertRaises(lease.BadToken):

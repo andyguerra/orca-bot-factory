@@ -164,6 +164,9 @@ class PostingTest(DigestCase):
 			self.run_digest("now")
 
 
+IDEA = "- 💡 #15 Check the lease first (idea to approve)\n"  # ContentTest's one open proposal
+
+
 class ContentTest(DigestCase):
 	def setUp(self):
 		super().setUp()
@@ -198,6 +201,8 @@ class ContentTest(DigestCase):
 - PR #6 Stuck change
 - 🎨 #10 Logo (design to be chosen)
 - 🏛 #11 Storage (architecture to be closed)
+
+**Waiting on the Navigator**
 - 💡 #15 Check the lease first (idea to approve)
 
 **In the pipeline**
@@ -226,7 +231,7 @@ class ContentTest(DigestCase):
 		runlog.append(self.rig.ctx, "review", "pr#31", "stuck:navigator")
 		runlog.append(self.rig.ctx, "qa", "pr#31", "stale")  # another run's late verdict, refused: nothing moved
 		owner, navigator = self.sections()
-		self.assertEqual("- #30 Unclear work\n- PR #31 Came back twice\n\n", navigator)
+		self.assertEqual(f"- #30 Unclear work\n- PR #31 Came back twice\n{IDEA}\n", navigator)
 		self.assertNotIn("Unclear work", owner)
 		self.assertNotIn("Came back twice", owner)
 		self.assertIn("- PR #6 Stuck change", owner)
@@ -241,7 +246,7 @@ class ContentTest(DigestCase):
 				for line in after:
 					runlog.append(self.rig.ctx, *line)
 				owner, navigator = self.sections()
-				self.assertEqual("", navigator)
+				self.assertEqual(f"{IDEA}\n", navigator)
 				self.assertIn("- #30 Unclear work", owner)
 				self.assertIn("- PR #31 Came back twice", owner)
 

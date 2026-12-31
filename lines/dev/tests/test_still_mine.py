@@ -6,11 +6,11 @@ import contextlib
 import io
 import unittest
 
-from factory import host
+from factory import host, lease
 from factory.errors import Die, Usage
 from fakegithub import Rig
 from line import mouse, still_mine
-from linerig import as_run
+from linerig import as_run, in_chat
 
 
 class StillMineTest(unittest.TestCase):
@@ -125,6 +125,23 @@ class StillMineTest(unittest.TestCase):
 		lock.mkdir()
 		(lock / "owner").write_text("pr#8 2026-01-01T00:00:00Z\n", encoding="utf-8")
 		self.assertIsInstance(self.run_cmd("7", "qa", "qa")[0], Die)
+
+	def test_a_run_whose_station_was_given_to_another_run_is_told_to_stop(self):
+		self.gh.add_pr(number=7, labels=["factory:qa", "qa:mouse-ok"])
+		mouse.claim(self.ctx, self.rig.forge, "7")
+		self.addCleanup(host.remove_tree, self.rig.ctx.state_dir / "nhip")
+		lease.write(self.ctx.state_dir, "qa", 2000, 2000, "auto-2", "codex")
+		lease.record_chat(self.ctx.state_dir, "old", "qa:1000")
+		lease.record_chat(self.ctx.state_dir, "new", "qa:2000")
+		with in_chat("new"):
+			self.assertEqual(0, self.run_cmd("7", "qa", "qa")[0])
+		with in_chat("old"):
+			rc = self.run_cmd("7", "qa", "qa")[0]
+		self.assertIsInstance(rc, Die)
+		self.assertIn("NO_REPLY", str(rc))
+		self.assertIsNone(mouse.holder(self.ctx))
+		self.assertEqual([("qa", "pr#7", "lease-lost")],
+			[(r["station"], r["ref"], r["result"]) for r in self.rig.runs() if r["station"] == "qa"])
 
 	def test_K4_no_stage_exits_1(self):
 		"""K4 no stage: exits 1"""

@@ -2,16 +2,21 @@
 # Columns are separated by TAB; an empty cell is "-".
 # key: the lease name and the state file name ($STATE/nhip/<key>.*). chain: <label>:<model>, in order of preference when a model is limited
 #   (labels fable/codex are checked for limits; the agent is codex for the codex label, claude otherwise; the last model always runs).
-# grace (minutes): 10 for intraday schedules (a missed slot is dropped), 720 for daily/weekly ones (run once when the machine wakes).
+#   script:- is a script station: no model and no chat; the task column is the `factory` command that does the whole job, with its arguments.
+# effort: one effort for every run, or one followed by <word>:<effort> pairs: `medium,rework:high` runs at high when the precheck
+#   prints `rework` (has-work prints `rework` or `new`) and at medium otherwise. setup-bots' stations mode uses the first value.
+# grace (minutes): 10 for intraday schedules (a missed slot is dropped); longer for daily and weekly ones (run once when the machine wakes, within that time).
 # precheck: a script in factory/bin or a `factory <command>` with its arguments; exit 0 means there is work.
 # Pipeline rhythm (8–23h, two slots an hour per station, staggered so work flows in order): build :00/:30 → review :10/:40 → QA :20/:50 → ship :25/:55.
 # One lane per station: a lease stops a second run while one is running; with no work the precheck skips the slot and no model runs.
 #key	bot	name	chain	effort	cron	grace	precheck	section	task
-build-opus	Dinesh	Build (Opus)	opus:opus	high	0,30 8-23 * * *	10	factory has-work opus	builder-opus	-
-review	Gilfoyle	Review	fable:claude-fable-5-2,opus:opus	high	10,40 8-23 * * *	10	factory next-pr review	reviewer	-
+build-opus	Dinesh	Build (Opus)	opus:opus	medium,rework:high	0,30 8-23 * * *	10	factory has-work opus	builder-opus	-
+review	Gilfoyle	Review	fable:claude-fable-5-2,opus:opus	high	10,40 8-23 * * *	10	factory has-review	reviewer	-
 qa	Big Head	QA	opus:opus	high	20,50 8-23 * * *	10	factory next-pr qa	qa	-
-ship	Laurie	Ship	opus:opus	low	25,55 8-23 * * *	10	factory next-pr approved	shipper	only run factory ship and report
+ship	Laurie	Ship	script:-	-	25,55 8-23 * * *	10	factory next-pr approved	shipper	ship
 medic	Laurie	Medic	opus:opus	medium	5 8-23 * * *	10	factory has-medic	medic	-
-improve	Laurie	Improve	opus:opus	high	0 20 * * *	720	factory has-improve	improver	-
-digest	Laurie	Digest	sonnet:sonnet	low	0 21 * * *	720	-	shipper	only run factory digest and report
-improve-week	Laurie	Weekly improve	opus:opus	high	0 17 * * 5	720	factory has-orca-news	improver	the weekly review: read the last 7 days of runs.jsonl; clean old worktrees with factory/bin/factory cleanup; then the weekly watch (PLAYBOOK section "Improver")
+security	Gilfoyle	Weekly security	fable:claude-fable-5-2,opus:opus	high	0 18 * * 5	4320	-	security	-
+compass	Monica	Weekly compass	opus:opus	high	30 8 * * 1	720	-	navigator	the Weekly compass run: follow the PLAYBOOK section "Weekly compass"
+improve	Laurie	Improve	opus:opus	high	0 11 * * *	1440	factory has-improve	improver	-
+digest	Laurie	Digest	script:-	-	0 21 * * *	1440	-	shipper	digest
+improve-week	Laurie	Weekly improve	opus:opus	high	0 14 * * 5	4320	factory has-orca-news	improver	the weekly review: read the last 7 days of runs.jsonl; clean old worktrees with factory/bin/factory cleanup; then the weekly watch (PLAYBOOK section "Improver")
