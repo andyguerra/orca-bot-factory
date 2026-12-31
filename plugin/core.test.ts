@@ -122,6 +122,13 @@ test('a project the installer has just set up opens and saves the files on the P
       assert.deepEqual(await writeFactoryFile(env, repo, name, f.text + '# mine\n', f.file!), { ok: true, problems: [] })
       assert.equal(fs.readFileSync(path.join(entry, name), 'utf8'), f.text + '# mine\n')
     }
+    const saved = fs.readFileSync(path.join(entry, 'config.sh'), 'utf8')
+    for (const text of [saved.replace(/^FACTORY_BASE=.*$/m, 'FACTORY_BASE=""'), '# no addresses\n']) {
+      const r = await writeFactoryFile(env, repo, 'config.sh', text)
+      assert.equal(r.ok, false)
+      assert.match(r.problems.join('\n'), /FACTORY_BASE has no value/)
+      assert.equal(fs.readFileSync(path.join(entry, 'config.sh'), 'utf8'), saved)
+    }
     assert.equal(git(repo, 'status', '--porcelain'), '')
     fs.rmSync(entry, { recursive: true })
     for (const name of ['config.sh', 'stations.tsv'] as const) {
