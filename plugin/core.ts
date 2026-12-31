@@ -12,28 +12,19 @@ import { fileURLToPath } from 'node:url'
 export type Env = {
   /** Where `~/.orca/bots` lives. */
   home: string
-  /** The orca CLI. */
+  /** The orca CLI; empty when Orca did not name it (Windows). */
   orca: string
   /** This plugin's folder: install.sh, engine/, lines/, bots/. */
   src: string
 }
 
-/** Orca starts the worker in its own install folder (Orca's src/main/plugins/workers/parent-process/plugin-host-process.ts),
- *  and Windows looks in the current folder before PATH, so a bare `orca` there is the app, Orca.exe. */
-function windowsOrca(): string {
-  const isCurrentFolder = (d: string) => path.relative(process.cwd(), d) === ''
-  const onPath = (process.env.PATH ?? '').split(path.delimiter)
-    .filter((d) => !isCurrentFolder(d))
-    .map((d) => path.resolve(d, 'orca.exe'))
-    .find((f) => fs.existsSync(f))
-  return onPath ?? path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'orca', 'resources', 'bin', 'orca.exe')
-}
-
-export function defaultEnv(): Env {
-  const app = '/Applications/Orca.app/Contents/Resources/bin/orca'
+/** Orca names its command program in ORCA_CLI_COMMAND, except in a development build (Orca's
+ *  src/main/plugins/workers/parent-process/plugin-worker-env.ts, v1.4.324). Without it there is none on Windows:
+ *  the worker starts in Orca's own folder, where a bare `orca` is the app, Orca.exe. */
+export function defaultEnv(win = WIN): Env {
   return {
     home: process.env.BOT_FACTORY_HOME || os.homedir(),
-    orca: process.env.ORCA || (WIN ? windowsOrca() : fs.existsSync(app) ? app : 'orca'),
+    orca: process.env.ORCA || process.env.ORCA_CLI_COMMAND || (win ? '' : 'orca'),
     src: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
   }
 }
@@ -179,21 +170,22 @@ export async function checks(env: Env): Promise<Check[]> {
     has('jq', ['--version']),
     has('git', ['--version']),
     WIN ? has('py', ['-3', '--version']).then((r) => (r.code ? has('python', ['--version']) : r)) : has('python3', ['--version']),
-    has(env.orca, ['status', '--json']),
+    env.orca ? has(env.orca, ['status', '--json']) : null,
     has('claude', ['--version']),
     has('codex', ['--version'])
   ])
   const first = (s: string) => s.split('\n')[0].slice(0, 120)
   const fix = WIN
-    ? { gh: 'winget install GitHub.cli', jq: 'winget install jqlang.jq', git: 'winget install Git.Git', py: 'winget install Python.Python.3.13', orca: 'Keep Orca open; the CLI is in %LOCALAPPDATA%\\Programs\\orca\\resources\\bin' }
-    : { gh: 'brew install gh', jq: 'brew install jq', git: 'xcode-select --install', py: 'xcode-select --install', orca: 'Keep Orca open; the CLI is in Orca.app/Contents/Resources/bin' }
+    ? { gh: 'winget install GitHub.cli', jq: 'winget install jqlang.jq', git: 'winget install Git.Git', py: 'winget install Python.Python.3.13', orca: 'Keep Orca open' }
+    : { gh: 'brew install gh', jq: 'brew install jq', git: 'xcode-select --install', py: 'xcode-select --install', orca: 'Keep Orca open' }
   return [
     { id: 'gh', label: 'GitHub CLI', ok: !gh.code, detail: gh.code ? 'not found' : first(gh.out), fix: fix.gh },
     { id: 'gh-auth', label: 'GitHub sign-in', ok: !auth.code, detail: auth.code ? 'not signed in' : 'signed in', fix: 'gh auth login, then gh auth refresh -s project' },
     { id: 'jq', label: 'jq', ok: !jq.code, detail: jq.code ? 'not found' : first(jq.out), fix: fix.jq },
     { id: 'git', label: 'git', ok: !git.code, detail: git.code ? 'not found' : first(git.out), fix: fix.git },
     { id: 'python3', label: 'Python 3', ok: !py.code, detail: py.code ? 'not found' : first(py.out), fix: fix.py },
-    { id: 'orca', label: 'Orca CLI', ok: !orca.code, detail: orca.code ? `cannot reach Orca: ${orcaProblem(env.orca, orca).slice(0, 200)}` : env.orca, fix: fix.orca },
+    !orca ? { id: 'orca', label: 'Orca CLI', ok: false, detail: 'this Orca did not give its command program (ORCA_CLI_COMMAND)', fix: 'Use an installed Orca; a development build does not give it' }
+      : { id: 'orca', label: 'Orca CLI', ok: !orca.code, detail: orca.code ? `cannot reach Orca: ${orcaProblem(env.orca, orca).slice(0, 200)}` : env.orca, fix: fix.orca },
     { id: 'claude', label: 'Claude Code', ok: !claude.code, detail: claude.code ? 'not found' : first(claude.out), fix: 'Install Claude Code and sign in', optional: true },
     { id: 'codex', label: 'Codex', ok: !codex.code, detail: codex.code ? 'not found (remove codex: models from stations.tsv)' : first(codex.out), optional: true }
   ]

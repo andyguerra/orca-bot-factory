@@ -7,7 +7,7 @@
   "license": "MIT",
   "repository": "https://github.com/andyguerra/orca-bot-factory",
   "engines": {
-    "orca": ">=1.4.246"
+    "orca": ">=1.4.324"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,

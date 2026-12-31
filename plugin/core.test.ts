@@ -1,10 +1,9 @@
 // The panel's steps on the made-up machine of fixture.ts.
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import {
-  applySouls, botPrompt, botStates, defaultEnv, jobCommand, launch, live, orcaProblem, parseStatus, readFactoryFile, repoInfo, run, setPaused,
+  applySouls, botPrompt, botStates, checks, defaultEnv, jobCommand, launch, live, orcaProblem, parseStatus, readFactoryFile, repoInfo, setPaused,
   startJob, writeFactoryFile,
   type Env, type Job
 } from './core'
@@ -178,33 +177,31 @@ test('reads souls and the engine version the same with CRLF line endings', async
   }
 })
 
-// Orca starts the worker in its own install folder (Orca's src/main/plugins/workers/parent-process/plugin-host-process.ts),
-// where Windows finds the app, Orca.exe, before the CLI on PATH (#136).
-test('runs the orca CLI on PATH, never an orca.exe in the current folder', { skip: process.platform !== 'win32' }, async () => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bf-')))
-  const [app, bin] = [path.join(root, 'app'), path.join(root, 'bin')]
-  for (const d of [app, bin]) {
-    fs.mkdirSync(d)
-    fs.copyFileSync(process.execPath, path.join(d, 'orca.exe'))
-  }
-  const cwd = process.cwd()
-  const names = ['ORCA', 'PATH', 'LOCALAPPDATA', 'NoDefaultCurrentDirectoryInExePath']
+test('takes the orca program from ORCA, then ORCA_CLI_COMMAND, and never a bare orca on Windows', () => {
+  const names = ['ORCA', 'ORCA_CLI_COMMAND']
   const saved = names.map((n) => process.env[n])
-  try {
-    process.chdir(app)
-    for (const n of names) delete process.env[n]
-    process.env.PATH = ['', '.', app, bin].join(path.delimiter)
-    assert.equal((await run(defaultEnv().orca, ['-p', 'process.execPath'])).out, path.join(bin, 'orca.exe'))
-    process.env.PATH = app
-    process.env.LOCALAPPDATA = root
-    assert.equal(defaultEnv().orca, path.join(root, 'Programs', 'orca', 'resources', 'bin', 'orca.exe'))
-    process.env.ORCA = 'D:\\mine\\orca.exe'
-    assert.equal(defaultEnv().orca, 'D:\\mine\\orca.exe')
-  } finally {
-    process.chdir(cwd)
-    names.forEach((n, i) => (saved[i] === undefined ? delete process.env[n] : (process.env[n] = saved[i])))
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+  const orca = (own: string | null, given: string | null, win: boolean) => {
+    for (const [n, v] of [['ORCA', own], ['ORCA_CLI_COMMAND', given]] as const) v === null ? delete process.env[n] : (process.env[n] = v)
+    return defaultEnv(win).orca
   }
+  try {
+    for (const win of [true, false]) {
+      assert.equal(orca('/mine/orca', '/given/orca', win), '/mine/orca')
+      assert.equal(orca(null, 'C:\\Program Files\\orca.cmd', win), 'C:\\Program Files\\orca.cmd')
+    }
+    assert.equal(orca(null, null, true), '')
+    assert.equal(orca(null, null, false), 'orca')
+  } finally {
+    names.forEach((n, i) => (saved[i] === undefined ? delete process.env[n] : (process.env[n] = saved[i])))
+  }
+})
+
+test('without an orca program the Orca check says why, and the other checks still answer', async () => {
+  const list = await checks({ home: '', orca: '', src: SRC })
+  const orca = list.find((c) => c.id === 'orca')!
+  assert.equal(orca.ok, false)
+  assert.match(orca.detail, /ORCA_CLI_COMMAND/)
+  assert.equal(list.find((c) => c.id === 'git')!.ok, true)
 })
 
 test("says why orca failed in the command's own words", () => {
