@@ -11,6 +11,7 @@ import json
 import re
 import subprocess
 import sys
+from enum import Enum
 from typing import Iterator, NamedTuple
 
 from . import host
@@ -23,6 +24,14 @@ class Result(NamedTuple):
 	ok: bool            # the command exited 0
 	id: str | None      # the automation id in its JSON answer, when it has one
 	err: str            # what it wrote to stderr
+
+
+class ChatState(str, Enum):
+	"""What Orca says of a chat (`Orca.chat_state`)."""
+	LIVE = "live"                  # in a turn, or waiting on a person
+	ENDED = "ended"                # its last turn is over
+	UNKNOWN_CHAT = "unknown-chat"  # Orca answered that it does not know this chat
+	NO_ANSWER = "no-answer"        # the command failed, timed out or answered what cannot be read
 
 
 def walk(o) -> Iterator[dict]:
@@ -147,6 +156,17 @@ class Orca:
 		except (OSError, KeyError, TypeError):
 			return None
 
+	def list_worktrees(self, repo: str) -> list[dict] | None:
+		"""`orca worktree list --repo path:<repo> --json`: Orca's record of each workspace of the project at `repo`; None when
+		Orca does not answer. A workspace whose delete failed stays listed after git forgot it
+		(withUnregisteredRemovalCheckouts in src/main/workspaces/removal/worktree-removal-listing.ts in
+		github.com/stablyai/orca); one with `removing` is being deleted now (src/shared/worktree/types.ts)."""
+		try:
+			p = self._call("worktree", "list", "--repo", f"path:{repo}", "--json")
+			return list(self._json(p)["result"]["worktrees"]) if p.returncode == 0 else None
+		except (OSError, KeyError, TypeError):
+			return None
+
 	def agents(self, path: str) -> list[dict] | None:
 		"""`orca agent list --worktree path:<path> --json`: the chat and terminal agents of the workspace at `path`, each
 		with its `state`: working, blocked, waiting, or done (finished its turn) (docs/site/content/docs/cli/reference.mdx
@@ -194,22 +214,55 @@ class Orca:
 		return {"state": f"open nowhere; its last turn: {read.get('state') or 'unknown'}", "title": "",
 			"said": said[-1] if said else "", "updated": None}, ""
 
-	def chat_idle_since(self, bot: str, session: str) -> float | None:
-		"""When `bot`'s chat `session` was last active (epoch seconds), or None while its turn runs and when Orca does not
-		answer or know the chat. `orca agent read` gives the state of the chat's latest turn, also for a chat `agent list` no
-		longer shows: `working` while it runs, `done` after it, and none when the agent's process died in the middle of it
-		(agentReadPage in src/main/native-chat/agent-session-wire/host/structured-agent-session-conversation-reads.ts in
-		github.com/stablyai/orca). The last activity is the end of the chat's last turn, else its creation
-		(botChatLastActivityAt in src/main/bots/bot-finished-chat-close.ts)."""
+	def _agent(self, command: str, session: str, *args: str) -> dict | ChatState:
+		"""The `result` of `orca agent <command>` for a chat, or which of the two answers without one it is. The code
+		is one of AGENT_CONVERSATION_REFUSAL_CODES in src/shared/agent-conversations/agent-conversation-contracts.ts in
+		github.com/stablyai/orca, v1.4.323."""
 		try:
-			ps = [self.run(*a, "--json", timeout=CHAT_TIMEOUT) for a in (
-				("agent", "read", f"orca_session_id:{session}", "--limit", "1"), ("bot", "chats", "--bot", bot, "--all"))]
-			if any(p.returncode != 0 for p in ps):
+			p = self.run("agent", command, f"orca_session_id:{session}", *args, "--json", timeout=CHAT_TIMEOUT)
+			d = self._json(p)
+			if p.returncode != 0:
+				return ChatState.UNKNOWN_CHAT if d["error"]["code"] == "agent_unknown" else ChatState.NO_ANSWER
+			return d["result"] if d["result"]["orcaSessionId"] == session else ChatState.NO_ANSWER
+		except (OSError, subprocess.SubprocessError, KeyError, TypeError):
+			return ChatState.NO_ANSWER
+
+	def chat_state(self, session: str) -> ChatState:
+		"""Whether the chat with this Orca session id is still in a turn. `orca agent read` gives the state of its latest turn;
+		it gives none while the chat waits on an approval or a question, and none after a turn that failed or was cut off
+		(journalTurnState in src/main/native-chat/agent-session-wire/publication/history/agent-read-journal-page.ts in
+		github.com/stablyai/orca, v1.4.323): "Absent means unknown, never done" (AgentReadResult in the contracts file `_agent`
+		names). Then `orca agent show` decides, by every place the chat is open in (AgentShowResult there): a chat resumed in
+		two places may work in the one updated earlier."""
+		read = self._agent("read", session, "--limit", "1")
+		if isinstance(read, ChatState):
+			return read
+		if "state" in read:
+			states = {read["state"]}
+		else:
+			shown = self._agent("show", session)
+			if isinstance(shown, ChatState):
+				return shown
+			try:
+				states = {p["state"] for p in shown["places"]}
+			except (KeyError, TypeError):
+				return ChatState.NO_ANSWER
+		if states & {"working", "blocked", "waiting"}:
+			return ChatState.LIVE
+		return ChatState.ENDED if states <= {"done"} else ChatState.NO_ANSWER
+
+	def chat_idle_since(self, bot: str, session: str) -> float | None:
+		"""When `bot`'s chat `session` was last active (epoch seconds), or None unless `chat_state` says it has ended: a chat
+		in a turn or waiting on a person is not idle, and no answer is not an end. The last activity is the end of the chat's
+		last turn, else its creation (botChatLastActivityAt in src/main/bots/bot-finished-chat-close.ts in
+		github.com/stablyai/orca)."""
+		if self.chat_state(session) is not ChatState.ENDED:
+			return None
+		try:
+			p = self.run("bot", "chats", "--bot", bot, "--all", "--json", timeout=CHAT_TIMEOUT)
+			if p.returncode != 0:
 				return None
-			turn, chats = (self._json(p)["result"] for p in ps)
-			if turn["orcaSessionId"] != session or turn.get("state", "done") != "done":
-				return None
-			return next((c["lastActivityAt"] / 1000 for c in chats["chats"] if c["id"] == session), None)
+			return next((c["lastActivityAt"] / 1000 for c in self._json(p)["result"]["chats"] if c["id"] == session), None)
 		except (OSError, subprocess.SubprocessError, KeyError, TypeError):
 			return None
 
@@ -288,13 +341,15 @@ class Orca:
 
 	def _item_call(self, *args: str, input: str | None = None) -> dict | None:
 		d, why = self._answer(*args, input=input)
-		return d if d is not None else _say(why)
+		if d is None:
+			_say(why)
+		return d
 
 	def bots(self) -> list[str] | None:
 		"""The names of the bots on this computer (`orca bot list --json`)."""
 		d = self._item_call("bot", "list")
 		try:
-			return [str(b["name"]) for b in d["result"]["bots"]]
+			return [str(b["name"]) for b in (d or {})["result"]["bots"]]
 		except (KeyError, TypeError):
 			return None
 
@@ -302,7 +357,7 @@ class Orca:
 		"""The open items of `bot` (default: the calling bot) that link `link`; with no `link`, all its open items."""
 		d = self._item_call("bot", "item", "list", *(["--link", link] if link else []), "--limit", "100", *(["--bot", bot] if bot else []))
 		try:
-			return [i for i in d["result"]["items"] if isinstance(i, dict)]
+			return [i for i in (d or {})["result"]["items"] if isinstance(i, dict)]
 		except (KeyError, TypeError):
 			return None
 
@@ -312,7 +367,7 @@ class Orca:
 		src/cli/bots/bot-items.ts)."""
 		d = self._item_call("bot", "item", "add", "--title", title, "--description-file", "-", "--link", link, input=description)
 		try:
-			return str(d["result"]["item"]["number"])
+			return str((d or {})["result"]["item"]["number"])
 		except (KeyError, TypeError):
 			return None
 
@@ -361,6 +416,7 @@ def raise_needs_you(orca: Orca, link: str, title: str, reason: str) -> bool:
 	if found is None:
 		return False
 	mine = [str(i["number"]) for i in found if MARK in str(i.get("description") or "") and "number" in i]
+	number: str | None
 	if mine:
 		number = mine[0]
 	else:

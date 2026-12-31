@@ -89,6 +89,7 @@ rules it is judged by (before the first commit of `factory/`, the files in this 
 | `FACTORY_RUN_APP` | the command that starts your app for QA and review, run at the worktree's top folder with `FACTORY_QA_DIR` and `TMPDIR` set |
 | `FACTORY_RELEASE` | the command that builds and installs `origin/<base>` after `verify.sh` passes; empty for no releases |
 | `FACTORY_MAX_ROUNDS` | how many times a PR may go back to its builder; the next return stops it and hands it to the Navigator (default 1) |
+| `FACTORY_PROTECTED_PATHS` | files that decide whether a PR is good enough, written as git shows them (`test.sh`, not `./test.sh`; no wildcards), separated by spaces, a folder with a `/` at the end. Keep the settings files on it: they hold this list. A PR that changes one is built and checked as usual, then waits for you: press **Approve** on its item in Orca (a label on GitHub does not count, since the bots use your account there). Default: the gate's script, the GitHub workflows and the factory's settings files, `factory/defaults/config.sh` included, so an update that changes that file waits for you too. Add your own test script if `tools/dev/verify.sh` calls one; empty turns it off |
 | `FACTORY_LIAISON_ISSUE` | the issue Jared uses to talk with a marketing team; ignore it if you have none |
 | `FACTORY_SHARED_TARGET` | a build folder every worktree shares (`target` for Rust); empty for none |
 | `FACTORY_LEASE_TTL` | minutes before a stuck station run is freed, per station glob |

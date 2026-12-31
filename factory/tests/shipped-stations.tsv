@@ -1,4 +1,5 @@
 # The project's station table: the single source for the Nhịp schedule (`factory tick`) and for the older "stations" mode (`factory setup-bots`). See #118.
+# A table on the PC (~/.orca-bot-factory/projects/<name>/stations.tsv) replaces this one; its name, grace, precheck, section and task cells may be `=`: the value the program's table has for that key.
 # Columns are separated by TAB; an empty cell is "-".
 # key: the lease name and the state file name ($STATE/nhip/<key>.*). chain: <label>:<model>, in order of preference when a model is limited
 #   (labels fable/codex are checked for limits; the agent is codex for the codex label, claude otherwise; the last model always runs).
