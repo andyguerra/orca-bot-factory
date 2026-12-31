@@ -75,7 +75,7 @@ def as_json(s: config.Settings, notes: list[config.RoleNote], old_notes: list[st
 			"pc": (s.entry / "config.sh").as_posix() if s.entry else None, "stations": s.stations.as_posix()},
 		"settings": listed, **_table(s), "roles": [{"station": n.station, "source": n.source, "file": n.file.as_posix()} for n in notes],
 		"unknown": where("unknown"), "ignored": where("ignored"), "left_over": s.left_over + old_notes,
-		"problems": [{"file": p.file.as_posix() if p.file else None, "line": p.line, "problem": p.text} for p in _problems(s)]}
+		"problems": [{"file": p.file.as_posix() if p.file else None, "line": p.line, "problem": p.text, "on": p.on or None} for p in _problems(s)]}
 
 
 def _problems(s: config.Settings) -> list[config.Problem]:
