@@ -42,7 +42,7 @@ The factory needs Python 3. On Windows, read "Windows" in the source's `docs/INS
    clone; `factory gate` stops without it.
 8. Bots: every bot named in `stations.tsv` must exist in Orca (`orca bot list`). The owner creates missing ones;
    their souls are in `~/orca-bot-factory/bots/<name>/SOUL.md`. Never press Create or approve anything for the owner.
-9. Commit `factory/` and `.factory/` (dev line: also `.github/ISSUE_TEMPLATE/factory.md` and `tools/dev/verify.sh`) to the base branch and push. Station runs work
+9. Commit `factory/` and `.factory/` (dev line: also `.github/ISSUE_TEMPLATE/factory.md`, `tools/dev/verify.sh` and `AGENTS.md`) to the base branch and push. Station runs work
    in fresh worktrees of `origin/<base>`.
 10. `factory/bin/factory setup-bots`, then `orca automations list` shows `<project> · Nhịp`.
 
@@ -58,6 +58,8 @@ Edit the station's row in the owner's `stations.tsv` (`factory/bin/factory setti
 - `precheck` is a script in `factory/bin`, or `factory <command> [arguments]` (for example `factory next-pr qa`). Exit 0 means there is work.
 - `chain` is the models in order of preference, or `script:-` for a station with no model: its `task` is then the `factory` command to run, with its
   arguments, `effort` is `-`, and its output goes to `nhip/<key>.log`. Only the Nhịp scheduler runs one.
+- `effort` is one effort for every run, or one followed by `<word>:<effort>` pairs: `medium,rework:high` runs at high when
+  the precheck prints `rework`, and at medium otherwise.
 - `section` picks the role notes and the `brief.tsv` row.
 
 Check it with `factory/bin/factory stations check <file>`, then rerun `factory/bin/factory setup-bots`. A new section also needs a row in

@@ -35,7 +35,7 @@ FACTORY_QA_BATCH_MAX_DAYS=3        # [project number] ...or when the oldest queu
 FACTORY_CODEX_PROBE_MIN=60       # [pc number] Codex/Fable limited with no reset time: the next tier works this many minutes, then the model gets one trial run
 FACTORY_WT_MAX_AGE_HOURS=3       # [pc number] `factory cleanup` (run by `factory start` at the start of each run) deletes clean, pushed bot-* worktrees older than this many hours
 FACTORY_TARGET_MAX_GB=12          # [pc number] `factory start`: a station's shared Rust build folder (<repo>-wt/.targets/<station>) is deleted for a fresh build past this many GB
-FACTORY_SCHEDULER="nhip"   # [pc one-of:nhip|stations] factory setup-bots: nhip = one automation "<project> · Nhịp" dispatching every station (factory tick, #118); stations = one automation per station (the way back)
+FACTORY_SCHEDULER="nhip"   # [pc one-of:nhip|stations] factory setup-bots: nhip = one automation "<project> · Nhịp" dispatching every station (factory tick, #118); stations = one automation per station (the way back; it makes none for a `script:-` row, so give `ship` and `digest` a model chain first)
 
 # --- Engine settings ---
 FACTORY_LINE="dev"         # [program text] the line this install runs

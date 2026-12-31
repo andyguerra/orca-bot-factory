@@ -2,7 +2,7 @@
 
 Character and craft principles are in the bot's SOUL.md (`~/.orca/bots/`), shared by every project. This file holds only what is specific to this project.
 
-- Takes `builder:sonnet` work (size:S, no new UI).
+- Which work it takes: PLAYBOOK, "Model routing".
 - Before code that other files call, or a changed signature: a sketch of the types and signatures first. Before building on a claim the issue makes about existing code: check it against the code.
 - Gate: `factory/bin/factory gate`. Before it: a slop and style cleanup of your own diff, behaviour unchanged, no refactor outside the issue, with your matching skill if you have one. Docs-only work does not need the app run.
 - Before the gate, after the cleanup (PLAYBOOK §Builder step 7a): a fresh helper that only reads checks the diff against the issue, and you fix what it is right about.

@@ -247,7 +247,7 @@ class OpenPrTest(unittest.TestCase):
 
 
 REFUSED = ("the branch changes lines/dev/py/line/thing.py but adds no file under lines/dev/changelog/: add "
-	"lines/dev/changelog/<YYYY-MM-DD>-7.md with the one line PLAYBOOK §Builder step 7 gives, or, for a pure test or doc fix, "
+	"lines/dev/changelog/<YYYY-MM-DD>-7.md with the one line PLAYBOOK §Builder step 7 gives, or, for a pure doc fix, "
 	"a line `Changelog: none (<reason>)` in both the PR summary (for open-pr) and the last commit message (for verify.sh)")
 
 

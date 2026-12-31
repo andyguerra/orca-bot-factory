@@ -52,7 +52,7 @@ def missing(repo: Path, base: str, head: str, exempt: str, item: str) -> str:
 		return ""
 	return (f"the branch changes {changed[0]}" + (f" and {len(changed) - 1} more factory file(s)" if len(changed) > 1 else "")
 		+ f" but adds no file under {FOLDER}/: add {FOLDER}/<YYYY-MM-DD>-{item}.md with the one line PLAYBOOK §Builder step 7"
-		f" gives, or, for a pure test or doc fix, a line `Changelog: none (<reason>)` in both the PR summary (for open-pr) and"
+		f" gives, or, for a pure doc fix, a line `Changelog: none (<reason>)` in both the PR summary (for open-pr) and"
 		" the last commit message (for verify.sh)")
 
 

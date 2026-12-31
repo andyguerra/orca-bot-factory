@@ -386,7 +386,8 @@ class Tick:
 		(a) is `factory lease done`. A script station's run releases its own lease, also at its time limit; here only when it
 		died before that: logged as `failed`.
 		Every limit on a model's run counts from the later of its own start and `back`, when the computer was last back
-		(awake.py, #228): a run cannot start, work or end while it is off. Orca resumes the chats it cut when it launches
+		(awake.py, #228): a run cannot start, work or end while it is off. Orca resumes the chats it cut once per
+		start, and only when its setting `resumeWorkOnRestart` is on
 		(src/main/runtime/agent-session/lifecycle/structured-agent-session-launch-continuation.ts in github.com/stablyai/orca);
 		whether that is before or after the first tick is not confirmed, and the rule holds in either order."""
 		listing: dict[str, str] | None = None  # id -> lastRunAt from automations list, read once; None means the read failed (no release under rule c)

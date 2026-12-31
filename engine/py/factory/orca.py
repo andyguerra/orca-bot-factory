@@ -356,7 +356,8 @@ class Orca:
 
 	def items(self, link: str, bot: str = "", closed: bool = False) -> list[dict] | None:
 		"""The open items of `bot` (default: the calling bot) that link `link`, with `closed` the closed ones too; with no `link`,
-		all its open items."""
+		all its open items: Orca filters by link only when it gets one (`bots.items.list` in
+		src/main/runtime/rpc/methods/bots/items/bots-items.ts in github.com/stablyai/orca, v1.4.329)."""
 		d = self._item_call("bot", "item", "list", *(["--all"] if closed else []), *(["--link", link] if link else []), "--limit", "100", *(["--bot", bot] if bot else []))
 		try:
 			return [i for i in (d or {})["result"]["items"] if isinstance(i, dict)]
