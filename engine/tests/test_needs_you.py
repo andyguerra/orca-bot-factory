@@ -15,8 +15,6 @@ from factory.ports import Unverified
 from factorytest import TempRepo
 
 LINK = "https://github.com/acme/app/issues/41"
-
-
 EVENTS_PAGE = 50  # the most events one `show` gives: BOT_ITEM_LIMITS.eventsPage in src/shared/bots/items/bot-items.ts, Orca v1.4.326
 
 
@@ -198,9 +196,6 @@ class OwnerAnswerTest(unittest.TestCase):
 		for _ in range(count):
 			self.fake.event(self.item, "bot", text="a remark")
 
-	def shows(self) -> list[list[str]]:
-		return [c for c in self.fake.calls if c[:3] == ["bot", "item", "show"]]
-
 	def test_an_answer_past_the_first_page_counts_after_the_ones_before_it(self):
 		self.fake.press(self.item, "Approve")
 		self.remarks(2 * EVENTS_PAGE)
@@ -211,7 +206,7 @@ class OwnerAnswerTest(unittest.TestCase):
 		self.fake.press(self.item, "Approve")
 		self.remarks(EVENTS_PAGE - len(self.item["events"]))
 		self.assertEqual(["Approve"], self.answers())
-		self.assertEqual(1, len(self.shows()))
+		self.assertEqual(1, sum(c[:3] == ["bot", "item", "show"] for c in self.fake.calls))
 
 	def test_a_later_page_that_cannot_be_read_hides_the_answers_before_it(self):
 		self.fake.press(self.item, "Approve")
