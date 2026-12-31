@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -96,6 +97,19 @@ class FileTest(unittest.TestCase):
 				with self.assertRaisesRegex(ConfigError, "config.sh:1: FACTORY_X"):
 					Catalog.read(Path(d, "config.sh"))
 
+	def test_every_setting_only_the_owner_may_change_is_refused_in_the_PCs_file(self):
+		names = re.findall(r"(?m)^(FACTORY_\w+)=.*safety: only the owner", SHIPPED.read_text(encoding="utf-8"))
+		self.assertLessEqual({"FACTORY_MAX_ROUNDS", "FACTORY_PROTECTED_PATHS"}, set(names))
+		for name in names:
+			with self.subTest(name):
+				self.assertTrue(config.Layer("pc", Path("config.sh")).may_not_set(CATALOG.named[name]))
+
+	def test_the_loader_from_before_the_second_bracket_reads_the_shipped_list(self):
+		before = re.compile(r"^#\s*\[(address|project|pc|program) (text|number|durations|one-of:[^\s,\]]+)(, may be empty)?\]()")  # () stands for the mark it doesn't know
+		with mock.patch.object(config, "_MARK", before):
+			read = Catalog.read(SHIPPED).named
+		self.assertEqual({n: dataclasses.replace(s, not_on_the_pc=False) for n, s in CATALOG.named.items()}, read)
+
 
 class SameAsBeforeTest(unittest.TestCase):
 	def test_an_install_with_the_old_files_and_no_entry_keeps_every_value(self):
@@ -126,15 +140,15 @@ class LayersTest(unittest.TestCase):
 		return context.read_settings(context.place(factory or self.r.factory))
 
 	def test_the_PC_wins_for_the_values_it_names_and_each_value_says_where_it_is_from(self):
-		self.r.append_config('FACTORY_PROJECT_TITLE="Ours"\nFACTORY_MAX_ROUNDS=5\n')
+		self.r.append_config('FACTORY_PROJECT_TITLE="Ours"\nFACTORY_QA_BATCH_MAX_DAYS=5\n')
 		(self.r.factory / "config.sh").write_text("\n".join(x for x in (self.r.factory / "config.sh").read_text(encoding="utf-8").splitlines()
 			if not x.startswith("FACTORY_QA_BATCH_SIZE")) + "\n", encoding="utf-8")
 		self.r.publish()
-		entry = self.r.add_entry(config='FACTORY_TZ="Asia/Tokyo"\nFACTORY_MAX_ROUNDS=1\nFACTORY_APP="$FACTORY_PROJECT_TITLE app"\n')
+		entry = self.r.add_entry(config='FACTORY_TZ="Asia/Tokyo"\nFACTORY_QA_BATCH_MAX_DAYS=1\nFACTORY_APP="$FACTORY_PROJECT_TITLE app"\n')
 		s = self.read()
 		v = s.values()
 		self.assertEqual(("Asia/Tokyo", "pc", entry / "config.sh", 1), tuple(vars(v["FACTORY_TZ"]).values()))
-		self.assertEqual(("1", "pc"), (v["FACTORY_MAX_ROUNDS"].text, v["FACTORY_MAX_ROUNDS"].source))
+		self.assertEqual(("1", "pc"), (v["FACTORY_QA_BATCH_MAX_DAYS"].text, v["FACTORY_QA_BATCH_MAX_DAYS"].source))
 		self.assertEqual("Ours app", v["FACTORY_APP"].text)
 		self.assertEqual(("Ours", "project"), (v["FACTORY_PROJECT_TITLE"].text, v["FACTORY_PROJECT_TITLE"].source))
 		self.assertEqual(("5", "program"), (v["FACTORY_QA_BATCH_SIZE"].text, v["FACTORY_QA_BATCH_SIZE"].source))
@@ -160,6 +174,17 @@ class LayersTest(unittest.TestCase):
 		self.assertEqual(self.r.root.as_posix(), s.config().get("FACTORY_MAIN_CHECKOUT"))
 		with self.assertRaises(LookupError):
 			s.config().get("FACTORY_NEW_IDEA")
+
+	def test_a_rule_the_PC_may_not_set_keeps_the_projects_value_and_the_line_is_listed(self):
+		self.r.append_config('FACTORY_MAX_ROUNDS=2\nFACTORY_PROTECTED_PATHS="test.sh"\n')
+		self.r.publish()
+		file = (self.r.add_entry(config='FACTORY_MAX_ROUNDS=9\nFACTORY_PROTECTED_PATHS=""\n') / "config.sh").as_posix()
+		out = io.StringIO()
+		with contextlib.redirect_stdout(out):
+			self.assertEqual(0, settings.run(self.r.factory, []))
+		self.assertRegex(out.getvalue(), r"FACTORY_MAX_ROUNDS +2  \[project \w+ factory/config\.sh:\d+\]")
+		self.assertRegex(out.getvalue(), r"FACTORY_PROTECTED_PATHS +test\.sh  \[project \w+ factory/config\.sh:\d+\]")
+		self.assertIn(f"Ignored, they may not be set there:\n  FACTORY_MAX_ROUNDS  {file}:1\n  FACTORY_PROTECTED_PATHS  {file}:2\n", out.getvalue())
 
 	def test_a_worktree_finds_the_entry_of_its_main_checkout(self):
 		self.r.publish()

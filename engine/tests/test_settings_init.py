@@ -167,6 +167,10 @@ class InitTest(unittest.TestCase):
 					self.push("odd")
 					self.refused(why)
 
+	def test_a_rule_the_PC_may_not_set_is_not_moved_there(self):
+		self.old(f'FACTORY_PROTECTED_PATHS="{self.r.root.as_posix()}/test.sh"\n')
+		self.refused("nothing written: these would not stay the same: FACTORY_PROTECTED_PATHS: ")
+
 	def test_a_broken_old_file_is_named_with_its_line_and_nothing_is_written(self):
 		self.old("oops\n")
 		n = (self.r.factory / "config.sh").read_text(encoding="utf-8").splitlines().index("oops") + 1

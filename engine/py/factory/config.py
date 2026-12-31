@@ -1,6 +1,6 @@
 """The factory's settings: one loader for every command and script (docs/adr/0002-settings-in-three-layers.md).
 
-Three layers, the last one that names a value wins, for that value only:
+Three layers, the last one that names a value wins, for that value only (the PC may not name one marked [not on the pc]):
   program  factory/defaults/config.sh, the list of all settings with each one's default, home and kind
   project  .factory/config.sh, then .factory/project.env; until .factory/ is on the main branch, the same files in factory/
   PC       <home>/projects/<name>/config.sh, in the entry whose file `path` names this repository's main checkout
@@ -42,7 +42,7 @@ MOVED = ".factory/"
 OLD_CONFIG = "factory/config.sh"
 PROJECT_FILES = ("config.sh", "project.env")
 PROGRAM_ROLES, MOVED_ROLES, OLD_ROLES = "factory/defaults/roles/", f"{MOVED}roles/", "factory/roles/"
-_MARK = re.compile(r"^#\s*\[(address|project|pc|program) (text|number|durations|one-of:[^\s,\]]+)(, may be empty)?\]")
+_MARK = re.compile(r"^#\s*\[(address|project|pc|program) (text|number|durations|one-of:[^\s,\]]+)(, may be empty)?\](?: \[(not on the pc)\])?")
 
 
 class ConfigError(Die):
@@ -109,6 +109,7 @@ class Setting:
 	home: str
 	kind: str
 	may_be_empty: bool
+	not_on_the_pc: bool = False
 
 	def problem(self, value: str) -> str:
 		"""Why `value` is not of this setting's kind; "" when it is."""
@@ -159,7 +160,7 @@ class Catalog:
 			mark = _MARK.match(comment)
 			if not mark:
 				raise ConfigError(f"{file}:{n}: {m[1]} has no [home kind] in its comment")
-			s = Setting(m[1], default, mark[1], mark[2], bool(mark[3]) or (not default and mark[1] != "address"))
+			s = Setting(m[1], default, mark[1], mark[2], bool(mark[3]) or (not default and mark[1] != "address"), bool(mark[4]))
 			if why := s.problem(default):
 				raise ConfigError(f"{file}:{n}: {m[1]} {why}")
 			settings.append(s)
@@ -204,7 +205,7 @@ class Layer:
 
 	def may_not_set(self, setting: Setting) -> bool:
 		if self.source == "pc":
-			return setting.home == "program" or setting.name == "FACTORY_MAIN_CHECKOUT"
+			return setting.home == "program" or setting.not_on_the_pc or setting.name == "FACTORY_MAIN_CHECKOUT"
 		return self.moved and (setting.home in ("program", "address") or setting.name in ONLY_ON_THE_PC)
 
 

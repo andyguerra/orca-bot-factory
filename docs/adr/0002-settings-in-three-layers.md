@@ -22,7 +22,11 @@ layer that names a value wins, for that value only. The format stays `KEY="value
 - **The program's `config.sh` is the list of all settings,** each with its default, its home (address, project, pc or
   program) and its kind. The code holds no second default. A name that is not in the list is unknown: `factory settings`
   shows it and nothing uses it. The home is where a setting is normally set: a project may name a PC setting as its
-  standard, and the PC may replace any project setting.
+  standard, and the PC may replace any project setting that is not marked `[not on the pc]`.
+- **`[not on the pc]` marks a rule about how a pull request is judged** (#386): the round limit and the protected files. It
+  belongs to the project, in one place that everybody can see. In the PC's file it is ignored and reported. A new setting gets
+  the mark when a looser value would let a pull request go on without the owner's or the Navigator's decision. The mark is a
+  second bracket, because a loader from before it stops on a first bracket it doesn't know.
 - **An address has no default.** Without one the project is "not set up on this PC" and nothing starts.
 - **A broken file stops everything:** a line that can't be read, a value of the wrong kind, a `$NAME` that nothing sets, or
   two entries for one checkout. No command then uses any layer. The tick starts nothing and alarms once per reason, until
@@ -75,5 +79,6 @@ layer that names a value wins, for that value only. The format stays `KEY="value
 - Every test sets `FACTORY_HOME`, so that none reads the owner's files (`factory test`, `TempRepo`, and each shell test).
 - `FACTORY_SCHEDULER=stations factory setup-bots` no longer works: change the setting, then run `setup-bots`.
 - `pause` and `resume` no longer refuse in `stations` mode (0001), because they would have to read the scheduler setting.
-- An edit of the project's files counts once it is on the main branch, not before. What should count at once goes in the PC's file.
+- An edit of the project's files counts once it is on the main branch, not before. What should count at once goes in the PC's file,
+  unless it is marked `[not on the pc]`.
 - A pull request that changes the program's code is still judged by its own code (step 2 of #245).
