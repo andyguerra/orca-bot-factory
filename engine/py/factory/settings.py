@@ -55,8 +55,9 @@ def _on_the_pc(layer: config.Layer, entry: Path) -> list[tuple[int, str]]:
 	if not os.path.isdir(checkout):
 		return found + [(0, f"{path} names no folder that is there: {checkout!r}")]
 	addresses, problems = config.read_addresses(Path(checkout), entry, layer.file)
-	found += [(p.line or 0, p.text) for p in problems if p.file == layer.file and p not in layer.problems]
-	named = {p.name for p in layer.problems + problems}
+	own = [p for p in problems if p.file == layer.file and p not in layer.problems]
+	found += [(p.line or 0, p.text) for p in own]
+	named = {p.name for p in layer.problems + own}
 	return found + [(layer.empty.get(name, 0), f"{name} has no value, and without it the project is not set up on this PC")
 		for name in config.ADDRESSES if name not in addresses and name not in named]
 

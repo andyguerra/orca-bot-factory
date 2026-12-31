@@ -395,7 +395,13 @@ class CommandTest(unittest.TestCase):
 		self.assertEqual([], self.check_on_pc(entry, good))
 
 	def test_check_accepts_a_PC_file_without_the_addresses_the_main_checkout_gives(self):
-		self.assertEqual([], self.check_on_pc(self.r.add_entry(), 'FACTORY_BASE=""\nFACTORY_WIP_OPUS=2\n'))
+		entry, text = self.r.add_entry(), 'FACTORY_BASE=""\nFACTORY_WIP_OPUS=2\n'
+		self.assertEqual([], self.check_on_pc(entry, text))
+		self.r.append_config('FACTORY_BASE="main\n')
+		self.assertEqual([], self.check_on_pc(entry, text))  # the line before it still gives the address
+		(self.r.factory / "config.sh").write_text('FACTORY_REPO="acme/app"\nFACTORY_OWNER="acme"\nFACTORY_BASE="main\n', encoding="utf-8")
+		(line,) = self.check_on_pc(entry, text)
+		self.assertIn("line 1: FACTORY_BASE has no value", line)
 
 	def test_check_refuses_a_line_that_does_not_count_on_the_PC_and_only_there(self):
 		text = 'FACTORY_LINE="dev"\nFACTORY_MAIN_CHECKOUT="/x"\n'
