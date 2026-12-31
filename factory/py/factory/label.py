@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .context import Context
 from .errors import Die, Usage
-from .ports import Forge, Refused, Tracker
+from .ports import ChangeId, Forge, ItemId, Refused, Tracker
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
@@ -23,7 +23,10 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 		else:
 			raise Die(f"argument '{a}' must start with + or -")
 	try:
-		(forge if on_change else tracker).set_flags(id, add, remove)
+		if on_change:
+			forge.set_flags(ChangeId(id), add, remove)
+		else:
+			tracker.set_flags(ItemId(id), add, remove)
 	except Refused as e:
 		raise Die(f"could not change the labels on #{id}: {e}") from e
 	return 0

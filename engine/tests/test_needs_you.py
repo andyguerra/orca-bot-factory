@@ -11,6 +11,7 @@ from unittest import mock
 
 from factory import notify, orca as orcas, owed
 from factory.orca import MARK, Orca
+from factory.ports import Unverified
 from factorytest import TempRepo
 
 LINK = "https://github.com/acme/app/issues/41"
@@ -24,6 +25,8 @@ class FakeItems:
 		self.items: list[dict] = []
 		self.calls: list[list[str]] = []
 		self.sent: list[dict] = []
+		self.ticks = 0
+		self.woken: list[str] = []    # the bots an item was added for by another bot: Orca sends them the request
 		self.fail: set[str] = set()   # subcommands (add, set, done, list) that fail
 
 	def orca(self) -> Orca:
@@ -33,9 +36,20 @@ class FakeItems:
 
 	def item(self, bot: str, title: str = "x", description: str = MARK, link: str = LINK, status: str = "in-progress") -> dict:
 		it = {"number": len(self.items) + 1, "bot": bot, "title": title, "description": description, "links": [link],
-			"status": status, "comments": []}
+			"status": status, "comments": [], "events": []}
 		self.items.append(it)
 		return it
+
+	def event(self, it: dict, kind: str, **data) -> str:
+		self.ticks += 1
+		it["events"].append({"id": f"e{self.ticks}", "kind": "commented", "actor": {"kind": kind}, "data": data, "at": self.ticks})
+		return it["events"][-1]["id"]
+
+	def press(self, it: dict, text: str, kind: str = "owner", **actor) -> None:
+		"""`kind` answers the item's last question."""
+		asked = [e["id"] for e in it["events"] if "ask" in e["data"]][-1]
+		self.event(it, kind, text=text, answers=asked)
+		it["events"][-1]["actor"].update(actor)
 
 	def run(self, *args: str, input: str | None = None, timeout=None) -> subprocess.CompletedProcess:
 		args = list(args)
@@ -45,7 +59,7 @@ class FakeItems:
 		cmd = args[2] if args[:2] == ["bot", "item"] else args[1]
 		if cmd in self.fail:
 			return self._answer(1, error="refused")
-		if self.me is None and args[:2] == ["bot", "item"] and "--bot" not in opts:
+		if self.me is None and args[:2] == ["bot", "item"] and "--bot" not in opts and cmd != "show":
 			return self._answer(1, error="Only a bot writes items, from one of its own chats.")
 		if args[:2] == ["bot", "list"]:
 			return self._answer(0, {"bots": [{"name": n} for n in self.names]})
@@ -55,17 +69,28 @@ class FakeItems:
 			return self._answer(0, {})
 		if cmd == "list":
 			bot = opts.get("--bot", self.me)
-			found = [i for i in self.items if i["bot"] == bot and opts.get("--link", i["links"][0]) in i["links"] and i["status"] not in ("done", "canceled")]
+			found = [i for i in self.items if i["bot"] == bot and opts.get("--link", i["links"][0]) in i["links"]
+				and ("--all" in args or i["status"] not in ("done", "canceled"))]
 			return self._answer(0, {"items": found})
 		if cmd == "add":
-			it = self.item(self.me, opts["--title"], text("--description-file"), opts["--link"], "planned")
+			name = opts.get("--for", f"bot:{self.me}").removeprefix("bot:")
+			if name not in self.names:
+				return self._answer(1, error=f"There is no bot named {name} on this computer")
+			if name != self.me:
+				self.woken.append(name)
+			it = self.item(name, opts["--title"], text("--description-file"), opts["--link"], "planned")
 			return self._answer(0, {"item": it})
 		it = next(i for i in self.items if str(i["number"]) == args[3])
+		if cmd == "show":
+			return self._answer(0, {"item": it, "events": it["events"]})
 		if it["bot"] != self.me:
 			return self._answer(1, error=f"Item {it['number']} belongs to another bot. Read it, or ask its bot.")
 		if cmd == "set":
 			it["status"] = opts["--status"]
 			it["comments"].append(text("--comment-file"))
+			if "--ask" in opts:
+				options = [{"label": args[i + 1]} for i, a in enumerate(args) if a == "--option"]
+				self.event(it, "bot", text=text("--comment-file"), ask={"questions": [{"prompt": opts["--ask"], "options": options}]})
 		elif cmd == "done":
 			assert "--force" in args, "done without --force is refused while an open PR is linked"
 			it["status"] = "done"
@@ -119,6 +144,49 @@ class RaiseTest(unittest.TestCase):
 		orcas.raise_needs_you(fake.orca(), LINK, "#41: t", "why")
 		self.assertEqual(("in-progress", []), (own["status"], own["comments"]))
 		self.assertEqual(2, len(fake.open()))
+
+
+class OwnerAnswerTest(unittest.TestCase):
+	"""What tells the owner's approval from a bot's (#160): Orca's own record of who answered."""
+	ASK = "May PR #7 be merged?"
+
+	def setUp(self):
+		self.fake = FakeItems()
+		orcas.raise_needs_you(self.fake.orca(), LINK, "PR #7: t", "why", self.ASK)
+		(self.item,) = self.fake.items
+
+	def answers(self, ask: str = ASK, me: str | None = None) -> list[str]:
+		self.fake.me = me
+		return self.fake.orca().owner_answers(LINK, ask)
+
+	def test_the_owner_s_answers_are_read_outside_a_chat_oldest_first_also_from_a_closed_item(self):
+		self.fake.press(self.item, "Send it back")
+		self.fake.press(self.item, "Approve")
+		self.item["status"] = "done"
+		self.assertEqual(["Send it back", "Approve"], self.answers())
+
+	def test_the_question_has_a_button_for_each_answer(self):
+		(question,) = self.item["events"][0]["data"]["ask"]["questions"]
+		self.assertEqual([{"label": a} for a in orcas.ANSWERS], question["options"])
+
+	def test_an_answer_that_is_not_the_owner_s_own_does_not_count(self):
+		self.fake.press(self.item, "Approve", "bot")
+		self.fake.press(self.item, "Approve", person={"accountId": "a1", "name": "A teammate"})
+		self.fake.event(self.item, "owner", text="Approve")  # a remark, which answers no question
+		self.assertEqual([], self.answers())
+
+	def test_an_answer_to_another_question_does_not_count(self):
+		orcas.raise_needs_you(self.fake.orca(), LINK, "PR #7: t", "why", "May PR #7 be closed?")
+		self.fake.press(self.item, "Approve")
+		self.assertEqual([], self.answers())
+		self.assertEqual(["Approve"], self.answers("May PR #7 be closed?"))
+
+	def test_orca_not_telling_is_never_no_answer(self):
+		for cmd in ("list", "show"):
+			with self.subTest(cmd):
+				self.fake.fail = {cmd}
+				with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(Unverified):
+					self.answers()
 
 
 class CloseTest(unittest.TestCase):

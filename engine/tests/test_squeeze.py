@@ -55,7 +55,7 @@ class SqueezeTest(unittest.TestCase):
 		self.assertEqual(([], []), (haiku.calls, self.saved()))
 
 	def test_the_limit_is_in_characters_and_can_be_set(self):
-		self.repo.append_config("FACTORY_SQUEEZE_MIN=10\nFACTORY_SQUEEZE_MODEL=some-model\n")
+		self.repo.append_pc("FACTORY_SQUEEZE_MIN=10\nFACTORY_SQUEEZE_MODEL=some-model\n")
 		self.ctx, haiku = self.repo.ctx(), FakeHaiku()
 		self.assertEqual("é" * 10, self.squeeze(haiku, stdin=("é" * 10).encode())[1])
 		self.assertEqual([], haiku.calls)
@@ -67,7 +67,7 @@ class SqueezeTest(unittest.TestCase):
 		rc, out = self.squeeze(haiku, stdin=LONG.encode())
 		[saved] = self.saved()
 		self.assertEqual(LONG.encode(), saved.read_bytes())
-		self.assertEqual([(LONG, "what failed", squeeze.MODEL)], haiku.calls)
+		self.assertEqual([(LONG, "what failed", "claude-haiku-5-5")], haiku.calls)
 		first, last = out.splitlines()
 		self.assertEqual((0, "the short version"), (rc, first))
 		self.assertIn(saved.as_posix(), last)

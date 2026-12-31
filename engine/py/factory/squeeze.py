@@ -19,8 +19,6 @@ from .context import Context
 from .errors import Die, Usage
 
 USAGE = 'squeeze "<what you need from it>" [-- <command> [arguments]]   (without a command it reads stdin)'
-MIN = 6000               # characters; output up to this long is printed unchanged
-MODEL = "claude-haiku-5-5"
 MAX_LINES = 40
 HEAD, TAIL = 40, 60      # the lines printed when Haiku gives no answer
 KEEP_DAYS = 3
@@ -91,7 +89,7 @@ def _run(command: list[str]) -> tuple[bytes, int]:
 	"""The command's output and exit code. Through a file: a pipe would stay open for as long as anything the command left running holds it."""
 	with tempfile.TemporaryFile() as out:
 		try:
-			code = subprocess.run(_program(command), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT).returncode
+			code = subprocess.run(_program(command), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, check=False).returncode
 		except OSError as e:
 			raise Die(f"squeeze: cannot run {command[0]}: {e}") from e
 		out.seek(0)
@@ -115,7 +113,7 @@ def run(ctx: Context, args: list[str], stdin: BinaryIO | None = None, shorten: C
 		raise Usage(USAGE)
 	data, code = _run(rest[1:]) if rest else ((stdin or sys.stdin.buffer).read(), 0)
 	text = data.decode("utf-8", "replace")
-	if len(text) <= ctx.cfg.int("FACTORY_SQUEEZE_MIN", MIN):
+	if len(text) <= ctx.cfg.int("FACTORY_SQUEEZE_MIN"):
 		print(text, end="")
 		return code
 	try:
@@ -125,7 +123,7 @@ def run(ctx: Context, args: list[str], stdin: BinaryIO | None = None, shorten: C
 		print(text, end="")
 		return code
 	lines = text.splitlines()
-	model = ctx.cfg.get("FACTORY_SQUEEZE_MODEL") or MODEL
+	model = ctx.cfg.get("FACTORY_SQUEEZE_MODEL")
 	try:
 		short = shorten(text, need, model).splitlines()
 	except Unavailable as e:
