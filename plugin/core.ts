@@ -116,27 +116,40 @@ export type RepoInfo = {
 
 const VERIFY = 'tools/dev/verify.sh'
 const TEMPLATE = '.github/ISSUE_TEMPLATE/factory.md'
-const RULES = '.factory'
+
+/** The project's own rules: the files in .factory/ that the factory reads (docs/adr/0002-settings-in-three-layers.md). */
+function rulesIn(repo: string): string[] {
+  let notes: string[] = []
+  try {
+    // Only names that need no quotes in a shell: they go into the command the owner pastes.
+    notes = fs.readdirSync(path.join(repo, '.factory', 'roles')).filter((f) => /^\w[\w.-]*\.md$/.test(f))
+  } catch {
+    /* no role notes */
+  }
+  return ['config.sh', 'project.env', ...notes.map((f) => `roles/${f}`)].map((f) => `.factory/${f}`).filter((f) => fs.existsSync(path.join(repo, f)))
+}
 
 /** Asks git what origin/<base> has: `git status` alone says nothing about a file an ignore rule covers. */
 async function goLiveHold(repo: string, base: string | null, installed: { line: string; managed: boolean }): Promise<Pick<RepoInfo, 'hold' | 'commitCommand'>> {
   const inFolder = (f: string) => fs.existsSync(path.join(repo, f))
   const dev = installed.line === 'dev'
-  const compared = ['factory', ...[RULES, ...(dev ? [TEMPLATE] : [])].filter(inFolder)]
+  const compared = ['factory', ...rulesIn(repo), ...(dev && inFolder(TEMPLATE) ? [TEMPLATE] : [])]
   const needed = [...compared, ...(dev ? [VERIFY] : [])]
   const probe = (f: string) => (f !== 'factory' ? f : installed.managed ? 'factory/.factory-version' : 'factory/bin/lib.sh')
   const onBase = base ? (await run('git', ['-C', repo, 'ls-tree', '-z', '--name-only', `origin/${base}`, ...needed.map(probe)])).stdout.split('\0') : []
   const absent = needed.filter((f) => !onBase.includes(probe(f)))
   const differs = await Promise.all(compared.map(async (f) => {
     const [status, diff] = await Promise.all([
-      // --ignored: a rule such as *.env hides .factory/project.env, and the project would run without it.
-      run('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=normal', ...(f === RULES ? ['--ignored'] : []), '--', f]),
+      run('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=normal', '--', f]),
       run('git', ['-C', repo, 'diff', '--quiet', `origin/${base}`, 'HEAD', '--', f])
     ])
-    return Boolean(status.out) || diff.code !== 0
+    if (status.out || !diff.code) return status.out ? 'here' : ''
+    const ours = await run('git', ['-C', repo, 'diff', '--quiet', `origin/${base}...HEAD`, '--', f]) // since the two parted
+    return ours.code ? 'here' : 'there'
   }))
-  const changed = compared.filter((f, i) => differs[i] && !absent.includes(f))
-  if (!absent.length && !changed.length) return { hold: null, commitCommand: null }
+  const changed = compared.filter((f, i) => differs[i] === 'here' && !absent.includes(f))
+  const behind = compared.filter((f, i) => differs[i] === 'there' && !absent.includes(f))
+  if (!absent.length && !changed.length && !behind.length) return { hold: null, commitCommand: null }
 
   const main = base ? `origin/${base}` : 'The main branch on GitHub'
   const toWrite = absent.filter((f) => !inFolder(f))
@@ -144,6 +157,7 @@ async function goLiveHold(repo: string, base: string | null, installed: { line: 
   const hold = [
     absent.length ? `${main} does not have ${absent.join(', ')}.` : '',
     changed.length ? `Changes in ${changed.join(', ')} are not on ${main}.` : '',
+    behind.length ? `${main} has a newer ${behind.join(', ')}: pull first.` : '',
     toWrite.length ? `Write ${toWrite.join(', ')} first: it is not in the folder either.` : '',
     toCommit.length ? `Commit and push ${toCommit.join(', ')}.` : ''
   ].filter(Boolean).join(' ')
@@ -289,6 +303,8 @@ export async function readFactoryFile(env: Env, repo: string, name: Editable): P
   const at = await placeOf(env, repo, name)
   if ('problem' in at) return { text: null, file: null, pc: false, problems: [at.problem] }
   if (at.pc && !fs.existsSync(at.file)) return { ...at, text: '' }
+  if (!at.pc && !EDITABLE.some((f) => fs.existsSync(path.join(repo, 'factory', f))))
+    return { text: null, file: null, pc: false, problems: ['This PC has no settings for this project yet. Press Update in step 2, or run factory/bin/factory settings init.', ...at.problems] }
   const text = read(at.file)
   return { ...at, text, problems: text === null ? [`${at.file} cannot be read`, ...at.problems] : at.problems }
 }

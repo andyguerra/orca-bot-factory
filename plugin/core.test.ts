@@ -123,6 +123,14 @@ test('a project the installer has just set up opens and saves the files on the P
       assert.equal(fs.readFileSync(path.join(entry, name), 'utf8'), f.text + '# mine\n')
     }
     assert.equal(git(repo, 'status', '--porcelain'), '')
+    fs.rmSync(entry, { recursive: true }) // the same project on another PC
+    for (const name of ['config.sh', 'stations.tsv'] as const) {
+      const f = await readFactoryFile(env, repo, name)
+      assert.deepEqual([f.text, f.file], [null, null])
+      assert.match(f.problems[0], /^This PC has no settings for this project yet\. Press Update/)
+    }
+    assert.equal((await until(env, 'install', repo, 'dev')).code, 0)
+    assert.equal((await readFactoryFile(env, repo, 'config.sh')).pc, true)
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
@@ -196,25 +204,33 @@ test('Go live waits for what origin/main lacks, and the shown command brings it 
     commit('factory', '.gitignore')
     git(repo, 'push', '-q')
     git(repo, 'config', 'status.showUntrackedFiles', 'no')
-    assert.equal(await hold(), `origin/main does not have .factory, ${template}, tools/dev/verify.sh. Write tools/dev/verify.sh first: it is not in the folder either. Commit and push .factory, ${template}.`)
+    assert.equal(await hold(), `origin/main does not have .factory/config.sh, ${template}, tools/dev/verify.sh. Write tools/dev/verify.sh first: it is not in the folder either. Commit and push .factory/config.sh, ${template}.`)
     write('tools/dev/verify.sh', 'exit 0\n')
     await paste(findBash(), '-c')
     assert.deepEqual([await hold(), (await repoInfo(repo)).commitCommand], [null, null])
     const onOrigin = () => git(origin, 'ls-tree', '-r', '--name-only', 'main').split('\n')
     for (const f of [template, '.factory/config.sh']) assert.ok(onOrigin().includes(f), f)
 
-    const rules = 'Changes in .factory are not on origin/main. Commit and push .factory.'
-    write('.factory/project.env', 'FACTORY_PROJECT_NUMBER=1\n') // ignored by *.env
-    assert.equal(await hold(), rules)
-    await paste(findBash(), '-c')
-    assert.ok(onOrigin().includes('.factory/project.env'))
+    const native = () => (process.platform === 'win32' ? paste('powershell', '-NoProfile', '-Command') : paste('sh', '-c'))
+    const rules = 'Changes in .factory/config.sh are not on origin/main. Commit and push .factory/config.sh.'
+    // *.env hides both. Only the one the factory reads holds Go live, and the command leaves the other alone.
+    write('.factory/project.env', 'FACTORY_PROJECT_NUMBER=1\n')
+    write('.factory/secrets.env', 'x\n')
+    write('.factory/roles/qa.md', 'x\n')
+    assert.equal(await hold(), 'origin/main does not have .factory/project.env, .factory/roles/qa.md. Commit and push .factory/project.env, .factory/roles/qa.md.')
+    await native()
+    assert.deepEqual(onOrigin().filter((f) => f.startsWith('.factory/')), ['.factory/config.sh', '.factory/project.env', '.factory/roles/qa.md'])
     assert.equal(await hold(), null)
     write('.factory/config.sh', 'FACTORY_RELEASE=""\n')
     assert.equal(await hold(), rules)
-    commit('.factory')
+    commit('.factory/config.sh')
     assert.equal(await hold(), rules)
     git(repo, 'push', '-q')
     assert.equal(await hold(), null)
+    git(repo, 'reset', '-q', '--hard', 'HEAD~1') // merged on GitHub and not pulled yet
+    const old = await repoInfo(repo)
+    assert.deepEqual([old.hold, old.commitCommand], ['origin/main has a newer .factory/config.sh: pull first.', null])
+    git(repo, 'merge', '-q', 'origin/main')
 
     write(template, 'new\n')
     commit(template)
@@ -222,8 +238,7 @@ test('Go live waits for what origin/main lacks, and the shown command brings it 
     git(repo, 'push', '-q')
     write('factory/new.md', 'x\n')
     assert.equal(await hold(), 'Changes in factory are not on origin/main. Commit and push factory.')
-    if (process.platform === 'win32') await paste('powershell', '-NoProfile', '-Command')
-    else await paste('sh', '-c')
+    await native()
     assert.equal(await hold(), null)
 
     git(repo, 'rm', '-q', 'tools/dev/verify.sh')

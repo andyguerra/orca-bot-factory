@@ -23,7 +23,7 @@ test('lists repos, installs, refuses a second step at once, and holds Go live un
     const done = worker.posts.map((p) => p.payload as Job).find((j) => j.id === job.id && j.done)!
     assert.equal(done.code, 0)
 
-    await assert.rejects(worker.request('job.start', { repo, kind: 'golive' }), /origin\/main does not have factory, \.factory, .*tools\/dev\/verify\.sh/)
+    await assert.rejects(worker.request('job.start', { repo, kind: 'golive' }), /origin\/main does not have factory, \.factory\/config\.sh, .*tools\/dev\/verify\.sh/)
     fs.rmSync(`${repo}/factory/.factory-version`)
     await assert.rejects(worker.request('job.start', { repo, kind: 'install' }), /not installed by Bot Factory/)
     await assert.rejects(worker.request('file.get', { repo, name: '../.ssh/id_rsa' as 'config.sh' }), /not an editable file/)

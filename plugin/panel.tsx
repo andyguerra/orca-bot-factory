@@ -176,7 +176,7 @@ function Install() {
         <Select label="Line" value={read(line)} options={(v?.lines ?? ['dev']).map((l) => ({ value: l, label: l }))} onChange={(x) => set(line, x)} />
         <Button icon="download" disabled={!ready || read(busy) || (info?.installed ? !info.installed.managed : false)} onPress={() => start('install')}>{info?.installed ? 'Update' : 'Install'}</Button>
       </Row>
-      <Text muted size="xs">Copies the engine and the line into factory/. Your config.sh and edited line files are kept on update.</Text>
+      <Text muted size="xs">Copies the engine and the line into factory/. A new project also gets .factory/ for its own rules, and you get a folder outside the repo for your settings. An update keeps the settings and the line files you edited.</Text>
       <JobOut kind="install" />
     </Step>
   )
