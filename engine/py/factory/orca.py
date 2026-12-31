@@ -386,6 +386,23 @@ class Orca:
 		question = ["--ask", ask, *(x for a in ANSWERS for x in ("--option", a))] if ask else []
 		return self._item_call("bot", "item", "set", number, "--status", status, "--comment-file", "-", *question, input=comment) is not None
 
+	def _item_events(self, number: str) -> list[dict]:
+		"""All events of an item, oldest first. Raises Unverified when Orca does not tell them to the end. One answer holds at
+		most 50, with a `nextCursor`, the id to read on after, only when there are more (`bots.items.show` in
+		src/main/runtime/rpc/methods/bots/items/bots-items.ts in github.com/stablyai/orca, v1.4.326)."""
+		events: list[dict] = []
+		read_from: list[str] = []
+		while True:
+			after = ["--after", read_from[-1]] if read_from else []
+			d = self._item_call("bot", "item", "show", number, *after) or _untold(f"what happened on item {number}")
+			events += d["result"]["events"]
+			if "nextCursor" not in d["result"]:
+				return events
+			cursor = d["result"]["nextCursor"]
+			if not isinstance(cursor, str) or cursor in read_from:
+				_untold(f"how the history of item {number} goes on")
+			read_from.append(cursor)
+
 	def owner_answers(self, link: str, ask: str) -> list[str]:
 		"""What the owner answered to the question `ask` on any bot's item for `link`, closed items too, oldest first. Raises
 		Unverified when Orca does not tell. Orca itself says who made each event: an answer given in its window or on the
@@ -397,8 +414,7 @@ class Orca:
 			for bot in self.bots() or _untold("which bots there are"):
 				items = self.items(link, bot, closed=True)
 				for item in _untold(f"the items of {bot}") if items is None else items:
-					d = self._item_call("bot", "item", "show", str(item["number"])) or _untold(f"what happened on item {item['number']}")
-					found += _owner_answers(d["result"]["events"], ask)
+					found += _owner_answers(self._item_events(str(item["number"])), ask)
 		except (AttributeError, KeyError, TypeError) as e:
 			raise Unverified(f"unexpected answer from Orca: {type(e).__name__}: {e}") from e
 		return [text for _, text in sorted(found)]
