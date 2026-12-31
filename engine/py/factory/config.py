@@ -199,16 +199,25 @@ class Layer:
 	values: dict[str, tuple[str, int]] = field(default_factory=dict)  # name -> value, line
 	unknown: dict[str, int] = field(default_factory=dict)             # name -> line: not in the list
 	ignored: dict[str, int] = field(default_factory=dict)             # name -> line: may not be set in this layer
+	why_ignored: dict[str, str] = field(default_factory=dict)         # name -> why it is in `ignored`
 	empty: dict[str, int] = field(default_factory=dict)               # name -> line: an empty value that does not count
 	problems: list[Problem] = field(default_factory=list)
 
 	def wrong(self, line: int | None, text: str, name: str = "") -> None:
 		self.problems.append(Problem(self.file, line, text, name, self.on))
 
-	def may_not_set(self, setting: Setting) -> bool:
-		if self.source == "pc":
-			return setting.home == "program" or setting.not_on_the_pc or setting.name == "FACTORY_MAIN_CHECKOUT"
-		return self.moved and (setting.home in ("program", "address") or setting.name in ONLY_ON_THE_PC)
+	def may_not_set(self, setting: Setting) -> str:
+		"""Why a line for `setting` does not count in this layer; "" when it does."""
+		pc = self.source == "pc"
+		if setting.home == "program" and (pc or self.moved):
+			return "only the program sets it"
+		if pc and setting.name == "FACTORY_MAIN_CHECKOUT":
+			return "the file `path` in this folder says where the main checkout is"
+		if pc and setting.not_on_the_pc:
+			return "it is a rule about how a pull request is judged, which only the project sets"
+		if self.moved and (setting.home == "address" or setting.name in ONLY_ON_THE_PC):
+			return "it belongs on the PC"
+		return ""
 
 
 def read_layer(source: str, path: Path, catalog: Catalog, below: dict[str, str], moved: bool = False) -> Layer:
@@ -266,8 +275,8 @@ def fill(layer: Layer, data: bytes, catalog: Catalog, below: dict[str, str]) -> 
 			layer.unknown[name] = n
 			below[name] = value  # a helper that a later line may use, as in bash
 			continue
-		if layer.may_not_set(setting):
-			layer.ignored[name] = n
+		if why := layer.may_not_set(setting):
+			layer.ignored[name], layer.why_ignored[name] = n, why
 			continue
 		if not value and not setting.may_be_empty:  # as if this file did not name it, whatever an earlier line says
 			layer.values.pop(name, None)
@@ -508,7 +517,8 @@ def _note(file: Path, data: bytes) -> str:
 
 def check_commit(repo: Path, commit: str, catalog: Catalog) -> list[str]:
 	"""What would be broken once `commit` is on the main branch: its list (`catalog` when it has none), its project files and
-	the notes in .factory/roles/. In .factory/ a name that is not in the list is refused too; the old files may still hold names that an update retired."""
+	the notes in .factory/roles/. In .factory/ a name that is not in the list, or a line that does not count there, is refused too; the old
+	files may still hold names that an update retired, and addresses."""
 	files = files_in(repo, commit)
 	try:
 		catalog = Catalog.parse(files[LIST], LIST) if LIST in files else catalog
@@ -518,8 +528,12 @@ def check_commit(repo: Path, commit: str, catalog: Catalog) -> list[str]:
 	except ConfigError as e:
 		return [str(e)]
 	layers = project_layers(files, "", catalog, {name: s.default for name, s in catalog.named.items()})
-	return [str(p) for layer in layers for p in layer.problems] + [f"{layer.file.as_posix()}:{n}: {name} is not a setting"
-		for layer in layers if layer.moved for name, n in layer.unknown.items()]
+	found = [str(p) for layer in layers for p in layer.problems]
+	for layer in layers:
+		if layer.moved:
+			found += [f"{layer.file.as_posix()}:{n}: {name} is not a setting" for name, n in layer.unknown.items()]
+			found += [f"{layer.file.as_posix()}:{n}: {name} does not count here: {layer.why_ignored[name]}; remove the line" for name, n in layer.ignored.items()]
+	return found
 
 
 class Config:
