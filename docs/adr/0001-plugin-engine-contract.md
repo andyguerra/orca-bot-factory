@@ -23,7 +23,10 @@ The plugin never opens a file under `<state>/` and never re-derives an engine ru
 
 Allowed direct reads, for install detection only: whether `factory/bin/` exists, `factory/.factory-version`, and
 `FACTORY_LINE` in `config.sh` for a factory not installed by Bot Factory. Without an entry on the PC (`files.pc` is null) the
-config tab opens `factory/config.sh`.
+config tab opens `factory/config.sh`, when `files.project` does not name `.factory/`.
+
+For Go live the panel also looks which project files are in the folder and asks git whether the main branch has them: `factory/`,
+`config.sh`, `project.env` and `roles/*.md` in `.factory/`, the issue template and `tools/dev/verify.sh`. It reads none of them (#269).
 
 Version skew: an engine older than the panel answers a command it lacks with exit 2 and its general usage; the panel
 then says "factory/ is older than this panel" and how to update it. A `schema` other than 1 means "update the plugin".

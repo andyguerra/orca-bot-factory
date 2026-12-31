@@ -32,7 +32,7 @@ test('looks at a repository before and after installing the dev line', async () 
     assert.equal(info.installed?.line, 'dev')
     assert.deepEqual(info.missing, ['tools/dev/verify.sh', 'AGENTS.md'])
     assert.match(info.hold ?? '', /^origin\/main does not have factory, /)
-    assert.doesNotMatch(`${info.hold} ${info.commitCommand}`, /\.factory\b/) // the old files only: nothing to commit there
+    assert.doesNotMatch(`${info.hold} ${info.commitCommand}`, /\.factory\b/)
     assert.ok(fs.existsSync(path.join(repo, 'factory', 'spec', 'bot-run-log-v1.schema.json')))
     assert.equal(info.installed?.managed, true)
     // Tests and Go live run `factory <command>` from the installed factory (factory.cmd on Windows).
@@ -123,7 +123,7 @@ test('a project the installer has just set up opens and saves the files on the P
       assert.equal(fs.readFileSync(path.join(entry, name), 'utf8'), f.text + '# mine\n')
     }
     assert.equal(git(repo, 'status', '--porcelain'), '')
-    fs.rmSync(entry, { recursive: true }) // the same project on another PC
+    fs.rmSync(entry, { recursive: true })
     for (const name of ['config.sh', 'stations.tsv'] as const) {
       const f = await readFactoryFile(env, repo, name)
       assert.deepEqual([f.text, f.file], [null, null])
@@ -213,7 +213,6 @@ test('Go live waits for what origin/main lacks, and the shown command brings it 
 
     const native = () => (process.platform === 'win32' ? paste('powershell', '-NoProfile', '-Command') : paste('sh', '-c'))
     const rules = 'Changes in .factory/config.sh are not on origin/main. Commit and push .factory/config.sh.'
-    // *.env hides both. Only the one the factory reads holds Go live, and the command leaves the other alone.
     write('.factory/project.env', 'FACTORY_PROJECT_NUMBER=1\n')
     write('.factory/secrets.env', 'x\n')
     write('.factory/roles/qa.md', 'x\n')
@@ -227,9 +226,15 @@ test('Go live waits for what origin/main lacks, and the shown command brings it 
     assert.equal(await hold(), rules)
     git(repo, 'push', '-q')
     assert.equal(await hold(), null)
-    git(repo, 'reset', '-q', '--hard', 'HEAD~1') // merged on GitHub and not pulled yet
+    git(repo, 'reset', '-q', '--hard', 'HEAD~1')
     const old = await repoInfo(repo)
-    assert.deepEqual([old.hold, old.commitCommand], ['origin/main has a newer .factory/config.sh: pull first.', null])
+    assert.deepEqual([old.hold, old.commitCommand], ['.factory/config.sh changed on origin/main: pull first.', null])
+    git(repo, 'merge', '-q', 'origin/main')
+    git(repo, 'rm', '-q', '.factory/roles/qa.md')
+    git(repo, 'commit', '-qm', 'x')
+    git(repo, 'push', '-q')
+    git(repo, 'reset', '-q', '--hard', 'HEAD~1')
+    assert.equal(await hold(), '.factory/roles/qa.md changed on origin/main: pull first.')
     git(repo, 'merge', '-q', 'origin/main')
 
     write(template, 'new\n')

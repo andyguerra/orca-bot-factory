@@ -117,11 +117,11 @@ export type RepoInfo = {
 const VERIFY = 'tools/dev/verify.sh'
 const TEMPLATE = '.github/ISSUE_TEMPLATE/factory.md'
 
-/** The project's own rules: the files in .factory/ that the factory reads (docs/adr/0002-settings-in-three-layers.md). */
+/** The files in .factory/ that the factory reads: PROJECT_FILES and MOVED_ROLES in engine/py/factory/config.py. */
 function rulesIn(repo: string): string[] {
   let notes: string[] = []
   try {
-    // Only names that need no quotes in a shell: they go into the command the owner pastes.
+    // A note counts only under a station's name. Any other name is left out of the command the owner pastes, which quotes none.
     notes = fs.readdirSync(path.join(repo, '.factory', 'roles')).filter((f) => /^\w[\w.-]*\.md$/.test(f))
   } catch {
     /* no role notes */
@@ -137,7 +137,6 @@ async function goLiveHold(repo: string, base: string | null, installed: { line: 
   const needed = [...compared, ...(dev ? [VERIFY] : [])]
   const probe = (f: string) => (f !== 'factory' ? f : installed.managed ? 'factory/.factory-version' : 'factory/bin/lib.sh')
   const onBase = base ? (await run('git', ['-C', repo, 'ls-tree', '-z', '--name-only', `origin/${base}`, ...needed.map(probe)])).stdout.split('\0') : []
-  const absent = needed.filter((f) => !onBase.includes(probe(f)))
   const differs = await Promise.all(compared.map(async (f) => {
     const [status, diff] = await Promise.all([
       run('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=normal', '--', f]),
@@ -147,8 +146,9 @@ async function goLiveHold(repo: string, base: string | null, installed: { line: 
     const ours = await run('git', ['-C', repo, 'diff', '--quiet', `origin/${base}...HEAD`, '--', f]) // since the two parted
     return ours.code ? 'here' : 'there'
   }))
+  const behind = compared.filter((f, i) => differs[i] === 'there')
+  const absent = needed.filter((f) => !onBase.includes(probe(f)) && !behind.includes(f))
   const changed = compared.filter((f, i) => differs[i] === 'here' && !absent.includes(f))
-  const behind = compared.filter((f, i) => differs[i] === 'there' && !absent.includes(f))
   if (!absent.length && !changed.length && !behind.length) return { hold: null, commitCommand: null }
 
   const main = base ? `origin/${base}` : 'The main branch on GitHub'
@@ -157,7 +157,7 @@ async function goLiveHold(repo: string, base: string | null, installed: { line: 
   const hold = [
     absent.length ? `${main} does not have ${absent.join(', ')}.` : '',
     changed.length ? `Changes in ${changed.join(', ')} are not on ${main}.` : '',
-    behind.length ? `${main} has a newer ${behind.join(', ')}: pull first.` : '',
+    behind.length ? `${behind.join(', ')} changed on ${main}: pull first.` : '',
     toWrite.length ? `Write ${toWrite.join(', ')} first: it is not in the folder either.` : '',
     toCommit.length ? `Commit and push ${toCommit.join(', ')}.` : ''
   ].filter(Boolean).join(' ')
