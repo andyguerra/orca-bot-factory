@@ -215,6 +215,7 @@ class OwnerAnswerTest(unittest.TestCase):
 		pages = {
 			"refused": self.fake._answer(1, error="refused"),
 			"no events": self.fake._answer(0, {"item": self.item}),
+			"events that are no list": self.fake._answer(0, {"events": {}}),
 			"a cursor that is no event id": self.fake._answer(0, {"events": [], "nextCursor": None}),
 			"a cursor that does not move on": self.fake._answer(0, {"events": [], "nextCursor": f"e{EVENTS_PAGE}"}),
 		}

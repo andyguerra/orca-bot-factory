@@ -395,7 +395,10 @@ class Orca:
 		while True:
 			after = ["--after", read_from[-1]] if read_from else []
 			d = self._item_call("bot", "item", "show", number, *after) or _untold(f"what happened on item {number}")
-			events += d["result"]["events"]
+			page = d["result"]["events"]
+			if not isinstance(page, list):
+				_untold(f"what happened on item {number}")
+			events += page
 			if "nextCursor" not in d["result"]:
 				return events
 			cursor = d["result"]["nextCursor"]
