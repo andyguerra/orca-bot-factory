@@ -14,14 +14,11 @@ import json
 import os
 import re
 import subprocess
-from datetime import datetime
+from datetime import datetime, tzinfo
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Mapping, NamedTuple
+from typing import Callable, Mapping, NamedTuple, Protocol, TypedDict
 
 from . import host, orca as orcas
-
-if TYPE_CHECKING:
-	from .tick import Tick
 
 LIMIT = 20  # seconds for each check and for the desktop alert: with one hung Orca call, 90 of the precheck's 120
 FILE = "outage"
@@ -31,8 +28,10 @@ FLAG_MARK = "Raised by the factory's scheduler; it closes when access to GitHub 
 TODO = {"remote": "Check the internet connection; if it works, run `gh auth login`.", "auth": "Run `gh auth login` in a terminal."}
 
 # No prompt and no window: git's own, Git Credential Manager's (docs/environment.md in
-# github.com/git-ecosystem/git-credential-manager), an askpass program's (empty: none), ssh's and gh's.
+# github.com/git-ecosystem/git-credential-manager), an askpass program's (empty: none), ssh's, and gh's, which can be git's credential helper.
 QUIET = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "0", "GIT_ASKPASS": "", "SSH_ASKPASS_REQUIRE": "never", "GH_PROMPT_DISABLED": "1"}
+# What a desktop alert or an Orca call can raise: the program does not run, or its answer can't be read.
+_FAILS = (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError, AttributeError)
 _TOKEN = re.compile(r"(?:gh[a-z]_|github_pat_)\w+|(?<=://)[^/@\s]+(?=@)")
 
 
@@ -41,10 +40,11 @@ class Failure(NamedTuple):
 	note: str  # the error line, tokens masked
 
 
-def commands(repo: Path) -> tuple[tuple[str, list[str]], ...]:
-	"""git goes first: offline, gh also reports a bad token. `rate_limit` needs a valid token and costs no request."""
-	return (("remote", ["git", "-C", str(repo), "ls-remote", "origin", "HEAD"]),
-		("auth", ["gh", "api", "rate_limit", "--silent"]))
+class Record(TypedDict):
+	since: int
+	fails: int  # in a row; 0: the outage is over and only its flag is left to close
+	told: str   # the day of the last desktop alert
+	flag: bool  # the Needs you flag is up
 
 
 def _note(text: str, env: Mapping[str, str]) -> str:
@@ -56,18 +56,19 @@ def _note(text: str, env: Mapping[str, str]) -> str:
 	return _TOKEN.sub("***", line)[:300]
 
 
-def check(repo: Path, env: Mapping[str, str] | None = None, limit: float = LIMIT) -> Failure | None:
+def check(repo: Path, sign_in: Callable[[float], str | None], env: Mapping[str, str] | None = None, limit: float = LIMIT) -> Failure | None:
+	"""`sign_in` is Forge.sign_in_error. git goes first: offline, the sign-in fails too."""
 	env = os.environ if env is None else env
-	for kind, cmd in commands(repo):
-		try:
-			p = host.run_limited(cmd, limit, env={**os.environ, **env, **QUIET})
-		except subprocess.TimeoutExpired:
-			return Failure(kind, f"no answer after {limit:g} seconds")
-		except OSError as e:
-			return Failure(kind, _note(f"could not run {cmd[0]}: {e}", env))
-		if p.returncode != 0:
-			return Failure(kind, _note(p.stderr, env))
-	return None
+	try:
+		p = host.git(repo, "ls-remote", "origin", "HEAD", env={**os.environ, **env, **QUIET}, limit=limit)
+	except host.GitTimeout:
+		return Failure("remote", f"no answer after {limit:g} seconds")
+	except OSError as e:
+		return Failure("remote", _note(f"could not run git: {e}", env))
+	if p.returncode != 0:
+		return Failure("remote", _note(p.stdout, env))
+	why = sign_in(limit)
+	return None if why is None else Failure("auth", _note(why, env))
 
 
 class Flag:
@@ -90,7 +91,32 @@ class Flag:
 		return "" if ok else " ".join(err.getvalue().split()) or "Orca did not take it"
 
 
-def _read(path: Path) -> dict | None:
+class Deps(Protocol):
+	"""What an outage uses of tick.Deps, which says what each is."""
+	@property
+	def access(self) -> Callable[[], Failure | None]: ...
+	@property
+	def alert(self) -> Callable[[str, str], str]: ...
+	@property
+	def flag(self) -> Flag: ...
+
+
+class Tick(Protocol):
+	"""What an outage uses of tick.Tick, which imports this module."""
+	N: Path
+	now: int
+
+	@property
+	def d(self) -> Deps: ...
+	def put(self, name: str, value: object) -> None: ...
+	def err(self, msg: str) -> None: ...
+	def log(self, key: str, result: str, note: str) -> None: ...
+	def alarm(self, reason: str, always: bool = ...) -> None: ...
+	def tz(self) -> tzinfo: ...
+	def fmt(self, epoch: int) -> str: ...
+
+
+def _read(path: Path) -> Record | None:
 	try:
 		d = json.loads(path.read_text(encoding="utf-8"))
 		return {"since": int(d["since"]), "fails": int(d["fails"]), "told": str(d["told"]), "flag": bool(d["flag"])}
@@ -99,10 +125,10 @@ def _read(path: Path) -> dict | None:
 
 
 def _try(t: Tick, what: str, call: Callable[..., str], *args: str, say: bool = True) -> bool:
-	"""Whether `call` worked; one that fails or crashes is told to error.log (when `say`) and stops nothing else."""
+	"""Whether `call` worked; one that fails is told to error.log (when `say`) and stops nothing else."""
 	try:
 		why = call(*args)
-	except Exception as e:
+	except _FAILS as e:
 		why = f"{type(e).__name__}: {e}"
 	if why and say:
 		t.err(f"{ALARM} {what}: {why}")
@@ -110,8 +136,7 @@ def _try(t: Tick, what: str, call: Callable[..., str], *args: str, say: bool = T
 
 
 def held(t: Tick) -> bool:
-	"""Check access; True while it is down and nothing may be dispatched. The record: `since` and `fails` of this outage (0
-	fails: it is over and only its flag is left to close), `told` = the day of the last desktop alert, `flag` = it is up."""
+	"""Check access; True while it is down and nothing may be dispatched."""
 	path = t.N / FILE
 	rec, fail = _read(path), t.d.access()
 	if fail is None:
@@ -128,7 +153,7 @@ def held(t: Tick) -> bool:
 	return True
 
 
-def _down(t: Tick, rec: dict, fail: Failure) -> None:
+def _down(t: Tick, rec: Record, fail: Failure) -> None:
 	today = datetime.fromtimestamp(t.now, t.tz()).strftime("%Y-%m-%d")
 	first, remind = not rec["told"], rec["told"] != today
 	rec["told"] = today
@@ -144,9 +169,9 @@ def _down(t: Tick, rec: dict, fail: Failure) -> None:
 		t.put(FILE, json.dumps(rec))
 
 
-def _back(t: Tick, path: Path, rec: dict | None) -> None:
+def _back(t: Tick, path: Path, rec: Record | None) -> None:
 	ended = bool(rec and rec["fails"] and rec["told"])
-	if ended:
+	if rec and ended:
 		t.log("github", "access-back", f"down since {t.fmt(rec['since'])}")
 	if rec and (ended or rec["flag"]) and not _try(t, "closing the Needs you flag", t.d.flag.down, say=ended) and rec["flag"]:
 		t.put(FILE, json.dumps({**rec, "fails": 0, "told": ""}))  # a later tick tries again

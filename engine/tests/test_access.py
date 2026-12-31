@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from factory import access, cli, notify, tick
+from factory import access, cli, host, notify, tick
+from factory.github import GitHubForge
 from factory.orca import MARK
 from test_needs_you import FakeItems
 from test_tick import QA, TickCase, at
@@ -85,6 +86,8 @@ class OutageTest(OutageCase):
 	def test_access_back_clears_the_outage_and_a_second_one_alarms_again(self):
 		self.down("10:01", "10:06")
 		self.assertEqual("needs-you", self.items.items[0]["status"])
+		self.assertIn("Nothing runs until then.", self.items.items[0]["description"])
+		self.assertEqual([], self.items.items[0]["events"])  # no question, so no Approve button
 		self.fail = None
 		self.assertEqual([1], self.down("10:09"))
 		self.assertEqual([], self.items.open())
@@ -126,9 +129,9 @@ class OutageTest(OutageCase):
 
 	def test_a_desktop_alert_that_fails_or_crashes_does_not_stop_the_flag(self):
 		def crash(title, text):
-			raise RuntimeError("no desktop")
+			raise ValueError("embedded null character")
 		self.alert_error = "powershell.exe exited 1"
-		for over, why in (({}, "desktop alert: powershell.exe exited 1"), ({"alert": crash}, "desktop alert: RuntimeError: no desktop")):
+		for over, why in (({}, "desktop alert: powershell.exe exited 1"), ({"alert": crash}, "desktop alert: ValueError: embedded null character")):
 			with self.subTest(why):
 				self.setUp()
 				self.alert_error = "powershell.exe exited 1"
@@ -158,6 +161,17 @@ class OutageTest(OutageCase):
 		self.assertEqual([1], self.down("10:06"))
 		self.assertEqual(0, self.checks)
 
+	def test_while_access_is_down_nothing_is_fetched_and_a_dropped_station_is_told_later(self):
+		self.r.table(QA, QA.replace("qa|", "gone|", 1).replace("|QA|", "|=|"))
+		refresh = mock.Mock(return_value=self.r.ctx)
+		for t in ("10:01", "10:06"):
+			self.tick(f"{DAY} {t}", refresh=refresh)
+		refresh.assert_not_called()
+		self.assertNotIn("station gone does not start", self.r.error_log())
+		self.fail = None
+		self.tick(f"{DAY} 11:10", refresh=refresh)
+		self.assertIn("station gone does not start", self.r.error_log())
+
 	def test_an_unreadable_record_counts_as_none(self):
 		(self.r.N / access.FILE).write_text("")
 		self.assertEqual([1, 0], self.down("10:01", "10:06"))
@@ -173,24 +187,30 @@ class OutageTest(OutageCase):
 		self.assertEqual(1, has_medic.run(self.r.repo.ctx(), []))
 
 
-def python(code: str) -> list[str]:
-	return [sys.executable, "-c", code]
+def git_is(*program: str):
+	"""Every git with a time limit is this program instead."""
+	real = host._run_for
+	return mock.patch.object(host, "_run_for", lambda cmd, seconds, env: real(list(program), seconds, env))
+
+
+def python(code: str) -> tuple[str, ...]:
+	return sys.executable, "-c", code
 
 
 class CheckTest(unittest.TestCase):
-	"""access.check with the two commands replaced by small programs."""
+	"""access.check with git replaced by a small program. The sign-in's own command is in test_github.py."""
 
-	def check(self, git: str = "", gh: str = "", limit: float = 20, env=None) -> access.Failure | None:
-		with mock.patch.object(access, "commands", lambda repo: (("remote", python(git)), ("auth", python(gh)))):
-			return access.check(Path("."), env or {}, limit)
+	def check(self, git: str = "", sign_in: str | None = None, limit: float = 20, env=None) -> access.Failure | None:
+		with git_is(*python(git)):
+			return access.check(Path("."), lambda seconds: sign_in, env or {}, limit)
 
 	def test_both_fine(self):
 		self.assertIsNone(self.check())
 
 	def test_git_goes_first(self):
-		bad = "import sys; sys.exit('{}')".format
-		self.assertEqual(("remote", "git is down"), self.check(bad("git is down"), bad("gh is down")))
-		self.assertEqual(("auth", "gh is down"), self.check("", bad("gh is down")))
+		self.assertEqual(("remote", "git is down"), self.check("import sys; sys.exit('git is down')", "gh is down"))
+		self.assertEqual(("auth", "gh is down"), self.check("", "gh is down"))
+		self.assertEqual(("auth", "no error text"), self.check("", ""))
 
 	def test_a_hung_check_ends_at_its_limit_with_what_it_started(self):
 		hang = "import subprocess, sys; subprocess.run([sys.executable, '-c', 'import time; time.sleep(30)'])"
@@ -199,43 +219,50 @@ class CheckTest(unittest.TestCase):
 		self.assertLess(time.monotonic() - t, 10)
 
 	def test_a_missing_program_is_a_failure(self):
-		with mock.patch.object(access, "commands", lambda repo: (("remote", ["no-such-program-170"]),)):
-			self.assertEqual("remote", access.check(Path("."), {}).kind)
+		with git_is("no-such-program-170"):
+			self.assertEqual("remote", access.check(Path("."), lambda seconds: None, {}).kind)
 
 	def test_the_note_is_the_error_line_without_tokens(self):
 		secret = "hush"
 		for line in ("fatal: unable to access 'https://me:hush@github.com/a/b/'", "fatal: https://hush@github.com/a/b",
 				"fatal: ghp_hush", "fatal: github_pat_11AA_hush", "fatal: bad token hush"):
-			with self.subTest(line):
-				got = self.check(f"import sys; sys.exit('remote: hello\\n' + {line!r} + '\\nfix it')", env={"GH_TOKEN": secret})
-				self.assertTrue(got.note.startswith("fatal: "), got.note)
-				self.assertNotIn(secret, got.note)
-				self.assertIn("***", got.note)
+			said = f"remote: hello\n{line}\nfix it"
+			for name, got in (("git", self.check(f"import sys; sys.exit({said!r})", env={"GH_TOKEN": secret})),
+					("sign-in", self.check("", said, env={"GH_TOKEN": secret}))):
+				with self.subTest(line, by=name):
+					self.assertTrue(got.note.startswith("fatal: "), got.note)
+					self.assertNotIn(secret, got.note)
+					self.assertIn("***", got.note)
 
 	def test_nothing_can_prompt(self):
 		code = ("import os, sys; sys.exit(' '.join(os.environ.get(k, '-') or 'empty' for k in "
 			"('GIT_TERMINAL_PROMPT', 'GCM_INTERACTIVE', 'GIT_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'GH_PROMPT_DISABLED')) + repr(sys.stdin.read()))")
 		self.assertEqual("0 0 empty never 1''", self.check(code).note)
 
-	def test_the_real_commands(self):
-		(_, git), (_, gh) = access.commands(Path("some-repo"))
-		self.assertEqual(["git", "-C", "some-repo", "ls-remote", "origin", "HEAD"], git)
-		self.assertEqual(["gh", "api", "rate_limit", "--silent"], gh)
+	def test_the_real_command(self):
+		done = subprocess.CompletedProcess([], 0, "", "")
+		with mock.patch.object(host, "_run_for", return_value=done) as ran:
+			access.check(Path("some-repo"), lambda seconds: None, {})
+		self.assertEqual((["git", "-C", "some-repo", "ls-remote", "origin", "HEAD"], access.LIMIT), ran.call_args.args[:2])
 
 
 class RealDepsTest(OutageCase):
 	def test_no_token_reaches_the_log_the_alert_the_flag_or_error_log(self):
 		token = "ghp_" + "x" * 20
-		git = python(f"import sys; sys.exit('fatal: https://x:{token}@github.com/a refused {token}')")
-		with mock.patch.object(access, "commands", lambda repo: (("remote", git),)):
+		with git_is(*python(f"import sys; sys.exit('fatal: https://x:{token}@github.com/a refused {token}')")):
 			for t in ("10:01", "10:06"):
-				self.tick(f"{DAY} {t}", access=lambda: access.check(Path("."), {}))
+				self.tick(f"{DAY} {t}", access=lambda: access.check(Path("."), lambda seconds: None, {}))
 		self.assertEqual(1, len(self.alerts))
 		said = self.r.error_log() + self.r.ctx.runs.read_text(encoding="utf-8") + repr(self.alerts) + repr(self.items.items)
 		self.assertIn("refused ***", said)
 		self.assertNotIn(token, said)
 
-	def test_a_real_tick_checks_the_checkout_and_alerts_on_the_desktop(self):
+	def test_a_real_tick_asks_git_and_then_the_forge(self):
+		with git_is(*python("")), mock.patch.object(GitHubForge, "sign_in_error", return_value="gh: Bad credentials (HTTP 401)") as asked:
+			self.assertEqual(AUTH, tick.real_deps(self.r.ctx, cli.main, {}).access())
+		asked.assert_called_once_with(access.LIMIT)
+
+	def test_a_real_tick_alerts_on_the_desktop(self):
 		d = tick.real_deps(self.r.ctx, cli.main, {"ORCA": "my-orca"})
 		self.assertEqual(("my-orca", "https://github.com/acme/app"), (d.flag.orca.exe, d.flag.link))
 		runner = mock.Mock(return_value=subprocess.CompletedProcess([], 1, "", "no toast"))

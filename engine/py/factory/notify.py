@@ -51,7 +51,7 @@ def show(title: str, text: str, platform: str = sys.platform, runner=None, timeo
 def run(args: list[str], platform: str = sys.platform, runner=subprocess.run) -> int:
 	if len(args) != 2:
 		raise Usage('notify "<title>" "<text>"')
-	why = show(*args, platform, runner)
+	why = show(args[0], args[1], platform, runner)
 	if why:
 		print(f"factory: notify: {why}", file=sys.stderr)
 	return 0

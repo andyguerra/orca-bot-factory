@@ -25,7 +25,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Mapping
 
-from . import access, awake, context, host, lease, limits, notify, owed, runlog, script_station, stations
+from . import access, awake, context, host, lease, limits, notify, owed, runlog, script_station, stations, trackers
+from .access import Failure, Flag
 from .config import CannotFetch, ConfigError
 from .context import Context, Place
 from .orca import Orca, last_run_at
@@ -57,9 +58,9 @@ class Deps:
 	codex_limited: Callable[[], bool]
 	refresh: Callable[[], Context]             # fetch the main branch and read the settings again; ConfigError when either fails
 	start_script: Callable[[lease.Token, int, list[str]], object]  # a script station's lease, time limit in minutes and command
-	access: Callable[[], access.Failure | None]  # None: git reaches origin and the GitHub sign-in works
+	access: Callable[[], Failure | None]       # None: git reaches origin and the GitHub sign-in works
 	alert: Callable[[str, str], str]           # a desktop alert's title and text -> "", or why it was not shown
-	flag: access.Flag
+	flag: Flag
 	budget: float = 90                         # seconds; stations not reached wait for the next tick (the precheck has 120)
 	monotonic: Callable[[], float] = time.monotonic
 	wall: Callable[[], float] = time.time      # the real clock: error.log lines and the `--by` time of a one-off run
@@ -92,9 +93,9 @@ def real_deps(ctx: Context, factory: Callable[[list[str]], int], env: Mapping[st
 		codex_limited=lambda: limits.codex_limited(probe)[0],
 		refresh=lambda: _with_addresses(ctx, fetch=True),
 		start_script=lambda tok, minutes, words: script_station.start(ctx, tok, minutes, words),
-		access=lambda: access.check(ctx.repo_root, env),
+		access=lambda: access.check(ctx.repo_root, trackers.load(ctx)[1].sign_in_error, env),
 		alert=lambda title, text: notify.show(title, text, timeout=access.LIMIT),
-		flag=access.Flag(Orca(env.get("ORCA") or None), f"https://github.com/{ctx.cfg.get('FACTORY_REPO')}"),
+		flag=Flag(Orca(env.get("ORCA") or None), f"https://github.com/{ctx.cfg.get('FACTORY_REPO')}"),
 		budget=float(env.get("TICK_BUDGET") or 90),
 	)
 

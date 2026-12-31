@@ -170,6 +170,9 @@ class Tracker(Protocol):
 
 
 class Forge(Protocol):
+	# None when the forge accepts the factory's sign-in; else why not, in its program's words, which may hold a token. It never
+	# prompts, and takes `limit` seconds at most.
+	def sign_in_error(self, limit: float) -> str | None: ...
 	def get(self, id: ChangeId) -> Change: ...                  # raises Unverified
 	def query(self, stage: str | None = None, flags: Iterable[str] = ()) -> list[Change]: ...  # open, oldest created first (ties: id)
 	def find_open(self, branch: str) -> Change | None: ...
