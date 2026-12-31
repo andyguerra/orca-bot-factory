@@ -67,6 +67,7 @@ class Change:
 	title: str
 	body: str
 	branch: str
+	base: str                  # the branch it goes into
 	head_sha: str
 	stages: frozenset[str]
 	flags: frozenset[str]

@@ -540,15 +540,15 @@ class ClosesTest(GitHubCase):
 
 class ForgeListsTest(GitHubCase):
 	def test_changes_at_a_stage_come_lowest_first_with_their_fields(self):
-		self.gh.add_pr(number=9, labels=["factory:review"], branch="factory/9-z", sha=SHA, body="Closes #4")
+		self.gh.add_pr(number=9, labels=["factory:review"], branch="factory/9-z", sha=SHA, body="Closes #4", base="release")
 		self.gh.add_pr(number=3, labels=["factory:review", "size:S"])
 		self.gh.add_pr(number=5, labels=["factory:qa"])
 		self.gh.add_issue(number=6, labels=["factory:review"])
 		got = self.forge.query("review")
 		self.assertEqual(["3", "9"], [c.id for c in got])
 		nine = got[1]
-		self.assertEqual(("factory/9-z", SHA, "4", "open", frozenset({"review"})),
-			(nine.branch, nine.head_sha, nine.item, nine.state, nine.stages))
+		self.assertEqual(("factory/9-z", "release", SHA, "4", "open", frozenset({"review"})),
+			(nine.branch, nine.base, nine.head_sha, nine.item, nine.state, nine.stages))
 		self.assertEqual(["3"], [c.id for c in self.forge.query("review", ["size:S"])])
 		self.assertEqual(["3", "5", "9"], [c.id for c in self.forge.query(None)])
 

@@ -380,7 +380,7 @@ class GitHubForge(_Repo):
 		stages, flags = self._split(p)
 		body = p.get("body") or ""
 		state = "merged" if p.get("merged_at") else p["state"]
-		return Change(ChangeId(str(p["number"])), p["title"], body, p["head"]["ref"], p["head"]["sha"], stages, flags,
+		return Change(ChangeId(str(p["number"])), p["title"], body, p["head"]["ref"], p["base"]["ref"], p["head"]["sha"], stages, flags,
 			item_in(body), state, p["created_at"], p.get("merged_at"), p["html_url"])
 
 	@reads

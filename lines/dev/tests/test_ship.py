@@ -680,6 +680,45 @@ class BlockedMergeTest(ShipCase):
 		self.assertEqual("PR=7 MERGED", self.only())
 
 
+class OtherBaseTest(ShipCase):
+	"""#387: ship tests a PR with the main branch, so it merges none that goes into another one."""
+
+	def test_it_is_not_merged_one_comment_names_both_branches_and_the_next_PR_gets_its_turn(self):
+		self.gh.add_issue(number=5, labels=["factory:approved"])
+		self.pr(A, comments=passed(A), base="release")
+		self.pr(B, comments=passed(B), number=8, branch="factory/5-work", body=NAMED.replace("3", "5"))
+		self.assertEqual(["PR=7 BLOCKED wrong base", "PR=8 MERGED"], self.ship())
+		self.ship()  # main has moved since the first run
+		self.assertFalse(self.merged())
+		self.assertEqual(({"factory:approved"}, "open"), (self.labels(), self.gh.items[3]["state"]))
+		(comment,) = self.gh.comments(7)[2:]
+		self.assertIn("`release`", comment)
+		self.assertIn("`main`", comment)
+		self.assertEqual([], self.gated)
+		self.assertEqual([("pr#7", "blocked:wrong-base")] * 2, [r for r in self.results() if r[0] == "pr#7"])
+
+	def test_the_sixth_run_hands_it_to_the_navigator(self):
+		self.pr(A, comments=passed(A), base="release")
+		for _ in range(6):
+			self.ship()
+		self.assertEqual({"factory:needs-human"}, self.labels())
+		((_, _, body),) = self.rig.handed
+		self.assertIn("Block: blocked:wrong-base", body)
+
+	def test_a_target_that_changes_while_the_gate_runs_is_not_merged(self):
+		self.pr(A, comments=passed(A), gate=False)
+		self.during = lambda: self.gh.items[7].update(base="release")
+		self.assertEqual("PR=7 BLOCKED wrong base", self.only())
+		self.assertEqual([A], self.gated)
+		self.assertFalse(self.merged())
+
+	def test_it_merges_by_itself_once_the_target_is_put_right(self):
+		self.pr(A, comments=passed(A), base="release")
+		self.ship()
+		self.gh.items[7]["base"] = "main"
+		self.assertEqual("PR=7 MERGED", self.only())
+
+
 class ItemMarkTest(ShipCase):
 	"""#40: a PR whose body lost the item mark would leave its item open and unmoved after the merge."""
 
