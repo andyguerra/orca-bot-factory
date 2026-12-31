@@ -70,8 +70,11 @@ class _Joiner:
 		self.on_their_way.add(change.id)
 		self.forge.comment(change.id, _comment(files))
 		self.forge.set_stage(change.id, "rework")
+		item = branch_item(change.branch)
+		if item is None:  # not here: Queue.to_join never joins such a branch
+			return
 		try:
-			self.tracker.set_stage(branch_item(change.branch), "building")
+			self.tracker.set_stage(item, "building")
 		except Refused as e:  # the builder finds its work by the PR, and open-pr moves the issue again
 			_unknown(self.ctx, f"pr#{change.id}", f"sent to be joined, but its issue did not move: {e}")
 

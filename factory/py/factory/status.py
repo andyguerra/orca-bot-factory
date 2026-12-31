@@ -1,4 +1,4 @@
-"""The engine state the Bot Factory panel reads and changes, through these commands only (docs/adr/0001-plugin-engine-contract.md):
+"""The engine state the Bot Factory panel reads and changes, through these commands and `factory settings` only (docs/adr/0001-plugin-engine-contract.md):
 `factory status --json` (schema in factory/spec/factory-status-v1.schema.json), `factory pause`, `factory resume` and
 `factory stations check <file>`."""
 from __future__ import annotations
@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-from . import setup_bots, stations
+from . import config, setup_bots, stations
 from .context import Context, Place
 from .errors import Die
 from .orca import Orca, walk
@@ -20,7 +20,7 @@ def status(ctx: Context, orca: Orca) -> dict:
 	"""`automations` is None when Orca does not answer or FACTORY_MAIN_CHECKOUT is not set yet (a fresh install)."""
 	cfg = ctx.cfg
 	try:
-		table = stations.load(ctx.factory_dir / "stations.tsv")
+		table = ctx.stations().stations
 	except ValueError as e:
 		raise Die(str(e)) from e
 	mode = cfg.get("FACTORY_SCHEDULER")
@@ -70,4 +70,6 @@ def check_stations(path: Path, bin_dir: Path, find_command: Callable[[str], obje
 		if words[0] == "factory":
 			return len(words) > 1 and find_command(words[1]) is not None
 		return (bin_dir / words[0]).is_file()
-	return stations.check(path, known, lambda name: find_command(name) is not None)
+	program = bin_dir.parent / "defaults" / "stations.tsv"
+	return stations.check(path, program, known, lambda name: find_command(name) is not None) or [
+		p.text for p in config.table_problems(path, program, may_be_empty=False)]
