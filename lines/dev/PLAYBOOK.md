@@ -2,7 +2,7 @@
 
 The product development pipeline for this repo. It covers **product development** only: idea → design → architecture → build → review → QA → ship. The factory does no marketing or competitor analysis; the Jared bot only carries information to and from the marketing team (see §Dev ↔ Marketing).
 
-Every bot reads the root `AGENTS.md` first, then its own SOUL.md (`~/.orca/bots/<name>`), then the notes for its role, then its section here (`factory start` prints both). State lives in **GitHub labels** (`factory:<stage>`); the GitHub Project board only mirrors the labels. **Scripts keep the books, agents do the thinking**: never edit labels by hand where a script exists. Add or remove a label on an issue or PR only through `factory label <number> +label -label` (stage changes still go through `factory stage`); do not use `gh pr edit`, which always fails on Projects classic.
+Every bot reads the root `AGENTS.md` first, then its own SOUL.md (`~/.orca/bots/<name>`), then the notes for its role, then its section here (`factory start` prints both). State lives in **GitHub labels** (`factory:<stage>`); the GitHub Project board only mirrors the labels. **Scripts keep the books, agents do the thinking**: never edit labels by hand where a script exists. Add or remove a label on an issue or PR only through `factory label <number> +label -label` (stage changes still go through `factory stage`); do not use `gh pr edit` for labels, which always fails on Projects classic.
 
 `$STATE` below is `$(git rev-parse --git-common-dir)/factory` (shared by every worktree, never committed). Run log: `$STATE/runs.jsonl`, in the [bot run log standard](spec/README.md) (write it only through `factory/bin/factory log-run <station> <ref> <result> [rounds] [note]`).
 

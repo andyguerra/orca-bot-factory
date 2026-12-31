@@ -379,7 +379,7 @@ class Ship:
 			if not any(c.trusted and c.body.strip() == stands for c in seen.comments):  # once per commit: a blocked PR comes by again
 				forge.comment(id, stands)
 				runlog.append(ctx, "shipper", f"pr#{id}", "carried", "0", f"approved {_twelve(approved)} → HEAD {_twelve(sha)} (clean merge of {self.base})")
-		if forge.merge(id, sha) != MergeResult.MERGED:  # only the commit that passed the gate: if the HEAD moved, the base stays as it was
+		if forge.merge(id, sha, self.base) != MergeResult.MERGED:  # only the commit that passed the gate: if the HEAD moved, the base stays as it was
 			return Wait(seen, "could not be merged (conflict?)", refused=f"{sha} {seen.main}")
 		runlog.append(ctx, "shipper", f"pr#{id}", "merged", "0", self._difference(sha))
 		_close(ctx, self.tracker, seen.change, seen.item)

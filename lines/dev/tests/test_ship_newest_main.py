@@ -92,7 +92,7 @@ class CombinationTest(NewestMainCase):
 		with mock.patch.object(self.rig.forge, "merge", wraps=self.rig.forge.merge) as merge:
 			self.assertEqual("PR=7 MERGED", self.only())
 		(tested,) = self.gated
-		merge.assert_called_once_with("7", tested)
+		merge.assert_called_once_with("7", tested, "main")
 		self.assertEqual([MADE["P"], MADE["MOVED"]], self.parents(tested))
 		self.assertEqual([("pr#7", "carried"), ("pr#7", "merged")], self.results())
 		self.assertEqual([], self.review_comments())
@@ -529,7 +529,7 @@ class RequiredCheckTest(NewestMainCase):
 
 	def test_one_refusal_at_the_end_of_a_long_wait_does_not_block_the_PR(self):
 		self.first()
-		self.patch(self.rig.forge, "merge", lambda id, sha: MergeResult.REFUSED)
+		self.patch(self.rig.forge, "merge", lambda id, sha, base: MergeResult.REFUSED)
 
 		def nap(seconds, real=self.sleep):
 			real(seconds)

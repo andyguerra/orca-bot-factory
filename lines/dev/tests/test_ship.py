@@ -219,7 +219,7 @@ class ApprovedHeadTest(ShipCase):
 		self.pr(A, comments=[*passed(A)])
 		with mock.patch.object(self.rig.forge, "merge", wraps=self.rig.forge.merge) as merge:
 			self.ship()
-		merge.assert_called_once_with("7", A)
+		merge.assert_called_once_with("7", A, "main")
 
 	def test_a_HEAD_that_changes_midway_is_not_merged(self):
 		"""HEAD changes midway: no merge"""
@@ -232,9 +232,9 @@ class ApprovedHeadTest(ShipCase):
 		"""Right before the merge call, the PR's HEAD becomes `sha`."""
 		real = self.rig.forge.merge
 
-		def racing(id, expected):
+		def racing(id, expected, base):
 			self.origin.move("factory/3-work", sha)
-			return real(id, expected)
+			return real(id, expected, base)
 		patch = mock.patch.object(self.rig.forge, "merge", racing)
 		patch.start()
 		self.addCleanup(patch.stop)
@@ -315,7 +315,7 @@ class ProtectedTest(ShipCase):
 		self.rig.answers = {self.protected(A): ["Send it back", "Approve"]}
 		with mock.patch.object(self.rig.forge, "merge", wraps=self.rig.forge.merge) as merge:
 			self.assertEqual("PR=7 MERGED", self.only())
-		merge.assert_called_once_with("7", A)
+		merge.assert_called_once_with("7", A, "main")
 
 	def test_the_owner_s_last_answer_counts(self):
 		self.rig.answers = {self.protected(A): ["Approve", "Send it back"]}
@@ -712,6 +712,17 @@ class OtherBaseTest(ShipCase):
 		self.assertEqual([A], self.gated)
 		self.assertFalse(self.merged())
 
+	def test_a_target_that_changes_right_before_the_merge_is_not_merged(self):
+		self.pr(A, comments=passed(A))
+		real = self.rig.forge.merge
+
+		def racing(id, expected, base):
+			self.gh.items[7]["base"] = "release"
+			return real(id, expected, base)
+		with mock.patch.object(self.rig.forge, "merge", racing):
+			self.assertEqual("PR=7 BLOCKED wrong base", self.only())
+		self.assertFalse(self.merged())
+
 	def test_it_merges_by_itself_once_the_target_is_put_right(self):
 		self.pr(A, comments=passed(A), base="release")
 		self.ship()
@@ -857,7 +868,7 @@ class CarriedTest(ShipCase):
 		"""(e) HEAD = approved + clean main merge: merge, no re-review | ...merges exactly the new HEAD | ...not sent back to review"""
 		with mock.patch.object(self.rig.forge, "merge", wraps=self.rig.forge.merge) as merge:
 			self.assertEqual("PR=7 MERGED", self.decide(self.MG))
-		merge.assert_called_once_with("7", self.MG)
+		merge.assert_called_once_with("7", self.MG, "main")
 		self.assertNotIn("factory:review", self.labels())
 
 	def test_a_carried_approval_is_commented_and_logged(self):

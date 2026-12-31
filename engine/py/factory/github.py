@@ -528,9 +528,11 @@ class GitHubForge(_Repo):
 				raise ApiError(f"could not read the checks of #{id}: unexpected answer") from e
 
 	@merges
-	def merge(self, id, expected_sha: str) -> MergeResult:
-		"""Squash-merge only `expected_sha`: GitHub answers 409 when the head moved and 405 when it cannot merge it. Then delete the branch."""
+	def merge(self, id, expected_sha: str, base: str) -> MergeResult:
+		"""Squash-merge only `expected_sha`, and only into `base`, which GitHub cannot check itself: it answers 409 when the head moved and 405 when it cannot merge it. Then delete the branch."""
 		pr = self.c.json("GET", f"{self.base}/pulls/{id}")
+		if pr["base"]["ref"] != base:
+			return MergeResult.REFUSED
 		r = self.c.call("PUT", f"{self.base}/pulls/{id}/merge", {"merge_method": "squash", "sha": expected_sha})
 		if r.status == 409:
 			return MergeResult.HEAD_MOVED
