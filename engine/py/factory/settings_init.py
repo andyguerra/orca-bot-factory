@@ -16,8 +16,9 @@ from typing import Mapping
 from . import config, context, host, stations
 from .errors import Die
 
-ENTRY_HEAD = """# Your own settings for this project on this PC: lines NAME="value". They win over the project's and the program's.
-# factory/defaults/config.sh lists every setting, `factory settings` shows what counts now and where it comes from.
+ENTRY_HEAD = """# Your own settings for this project on this PC: lines NAME="value". They win over the project's and the program's,
+# except for a setting marked [not on the pc] in factory/defaults/config.sh, which lists every setting.
+# `factory settings` shows what counts now and where it comes from.
 """
 PROJECT_HEAD = """# This project's own settings: lines NAME="value", only where they differ from the program's (factory/defaults/config.sh lists
 # them all). They count once they are on the main branch. What is one person's choice (hours, models, time zone) is not here.

@@ -95,7 +95,8 @@ rules it is judged by (before the first commit of `factory/`, the files in this 
 | `FACTORY_LEASE_TTL` | minutes before a stuck station run is freed, per station glob |
 
 `factory/bin/factory settings` shows every setting, its value and the file it comes from. Your folder wins over `.factory/`, so you
-may also replace a project's value there, for this PC only. The addresses, `FACTORY_TZ` and `FACTORY_SCHEDULER` count only in your
+may also replace a project's value there, for this PC only, except `FACTORY_MAX_ROUNDS` and `FACTORY_PROTECTED_PATHS`: those two
+count only in the project's file. The addresses, `FACTORY_TZ` and `FACTORY_SCHEDULER` count only in your
 folder. Environment variables set nothing.
 
 `stations.tsv` in your folder is the team: only the stations it lists run. In the columns name, grace, precheck, section and task a
