@@ -24,7 +24,7 @@ The `orca` command ships inside the app. If it is not on your `PATH`, use
 - **Git for Windows.** Its Git Bash runs the station scripts. Install it with the default options.
 - **Python 3.9 or newer** from python.org, so that `py -3` works. Then run `py -3 -m pip install tzdata`: Windows has no
   time zone data, and the scheduler needs it to read the `cron` column in your `FACTORY_TZ`. If it is missing, the scheduler
-  alarms with this command in `nhip/error.log`.
+  alarms with this command in `nhip/error.log`, and every command that reads the settings stops at a `FACTORY_TZ` line and names it.
 - **Run `factory.cmd` from cmd.exe or PowerShell**, in place of `factory/bin/factory` below, for example
   `factory\bin\factory.cmd setup-bots`. In Git Bash, `factory/bin/factory` works as written.
 - Orca runs the scheduler's check in cmd.exe. `setup-bots` writes the line for it, so you do not.

@@ -396,6 +396,77 @@ class CommandTest(unittest.TestCase):
 		self.assertEqual((1, ["line 2", "line 3", "line 4"]), (rc, [x.split(":")[0] for x in out.splitlines()]))
 		self.assertEqual((0, ""), self.run_it("check", str(SHIPPED))[:2])
 
+	def check_on_pc(self, entry: Path, text: str) -> list[str]:
+		trial = entry / "config.sh.tmp-1"
+		trial.write_text(text, encoding="utf-8")
+		rc, out, _ = self.run_it("check", str(trial))
+		self.assertEqual(1 if out else 0, rc)
+		return out.splitlines()
+
+	def test_check_refuses_a_PC_file_that_leaves_an_address_without_a_value(self):
+		(self.r.factory / "config.sh").unlink()
+		good = 'FACTORY_REPO="acme/app"\nFACTORY_OWNER="acme"\nFACTORY_BASE="main"\n'
+		entry = self.r.add_entry(config=good)
+		none = "has no value, and without it the project is not set up on this PC"
+		self.assertEqual([], self.check_on_pc(entry, good))
+		self.assertEqual([f"line 3: FACTORY_BASE {none}"], self.check_on_pc(entry, good.replace('"main"', '""')))
+		self.assertEqual([f"FACTORY_{x} {none}" for x in ("BASE", "OWNER", "REPO")], self.check_on_pc(entry, "# mine\n"))
+		(line,) = self.check_on_pc(entry, good.replace('"main"', '"main'))
+		self.assertIn("line 3: FACTORY_BASE: no closing double quote", line)
+		(line,) = self.check_on_pc(entry, good.replace('"main"', '"$FACTORY_EVIDENCE_BRANCH"'))
+		self.assertIn("line 3: FACTORY_BASE: $FACTORY_EVIDENCE_BRANCH is set by no layer", line)
+		(entry / "config.sh").write_text('FACTORY_BASE=""\noops\n', encoding="utf-8")
+		self.assertEqual([], self.check_on_pc(entry, good))
+
+	def test_check_accepts_a_PC_file_without_the_addresses_the_main_checkout_gives(self):
+		entry, text = self.r.add_entry(), 'FACTORY_BASE=""\nFACTORY_WIP_OPUS=2\n'
+		self.assertEqual([], self.check_on_pc(entry, text))
+		self.r.append_config('FACTORY_BASE="main\n')
+		self.assertEqual([], self.check_on_pc(entry, text))
+		(self.r.factory / "config.sh").write_text('FACTORY_REPO="acme/app"\nFACTORY_OWNER="acme"\nFACTORY_BASE="main\n', encoding="utf-8")
+		(line,) = self.check_on_pc(entry, text)
+		self.assertIn("line 1: FACTORY_BASE has no value", line)
+
+	def test_check_refuses_a_line_that_does_not_count_on_the_PC_and_only_there(self):
+		text = 'FACTORY_LINE="dev"\nFACTORY_MAIN_CHECKOUT="/x"\n'
+		self.assertEqual(["line 1: FACTORY_LINE does not count here: only the program sets it",
+			"line 2: FACTORY_MAIN_CHECKOUT does not count here: the file `path` in this folder says where the main checkout is"],
+			self.check_on_pc(self.r.add_entry(), text))
+		f = self.r.tmp / "project.sh"
+		f.write_text(text, encoding="utf-8")
+		self.assertEqual((0, ""), self.run_it("check", str(f))[:2])
+
+	def test_check_names_a_path_file_that_leads_to_no_project(self):
+		entry = self.r.add_entry()
+		for text, why in (("", "names no folder that is there"), ("/no/such/folder", "names no folder that is there"), (None, "cannot be read")):
+			with self.subTest(text=text):
+				(entry / "path").unlink() if text is None else (entry / "path").write_text(text, encoding="utf-8")
+				(line,) = self.check_on_pc(entry, "FACTORY_WIP_OPUS=2\n")
+				self.assertIn(f"{(entry / 'path').as_posix()} {why}", line)
+
+	def test_a_time_zone_that_cannot_be_loaded_is_refused_in_every_file_and_by_the_loader(self):
+		entry = self.r.add_entry()
+		f = self.r.tmp / "project.sh"
+		for zone in ("Mars/Base", "Europe", "/etc/passwd"):
+			with self.subTest(zone=zone):
+				text = f'# mine\nFACTORY_TZ="{zone}"\n'
+				want = f"line 2: FACTORY_TZ must be a time zone such as Europe/Madrid, not {zone!r}"
+				f.write_text(text, encoding="utf-8")
+				self.assertEqual([want], self.check_on_pc(entry, text))
+				self.assertEqual((1, want + "\n"), self.run_it("check", str(f))[:2])
+		(entry / "config.sh").write_text('FACTORY_TZ="Mars/Base"\n', encoding="utf-8")
+		rc, _, err = self.run_it()
+		self.assertEqual(1, rc)
+		self.assertIn(f"{(entry / 'config.sh').as_posix()}:1: FACTORY_TZ must be a time zone", err)
+
+	def test_a_PC_without_time_zone_data_is_told_so_and_can_still_show_its_settings(self):
+		entry = self.r.add_entry()
+		with mock.patch.object(config, "ZoneInfo", side_effect=KeyError("no data")):
+			(line,) = self.check_on_pc(entry, 'FACTORY_TZ="Europe/Madrid"\n')
+			(self.r.factory / "config.sh").write_text('FACTORY_REPO="acme/app"\nFACTORY_OWNER="acme"\nFACTORY_BASE="main"\n', encoding="utf-8")
+			self.assertEqual(0, self.run_it()[0])
+		self.assertRegex(line, "^line 1: FACTORY_TZ cannot be checked: this PC has no time zone data.*pip install tzdata")
+
 
 HEADER = "#key\tbot\tname\tchain\teffort\tcron\tgrace\tprecheck\tsection\ttask\n"
 PROGRAM_TABLE = (HEADER + "qa\tBig Head\tQA\topus:opus\thigh\t5 * * * *\t10\tfactory next-pr qa\tqa\t-\n"

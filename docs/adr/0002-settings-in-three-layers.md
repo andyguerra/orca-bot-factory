@@ -29,7 +29,8 @@ layer that names a value wins, for that value only. The format stays `KEY="value
   second bracket, because a loader from before it stops on a first bracket it doesn't know.
 - **An address has no default.** Without one the project is "not set up on this PC" and nothing starts.
 - **A broken file stops everything:** a line that can't be read, a value of the wrong kind, a `$NAME` that nothing sets, or
-  two entries for one checkout. No command then uses any layer. The tick starts nothing and alarms once per reason, until
+  two entries for one checkout. A time zone this PC can't load counts too. It is checked by the setting's name, not as a kind
+  in the list, because an engine from before that kind would refuse the main branch's whole list. No command then uses any layer. The tick starts nothing and alarms once per reason, until
   the settings can be read again.
 - **`lease`, `log-run`, `log-error`, `pause` and `resume` read no setting,** so a run that is going can finish.
 - **`path` names the project,** not the folder's name: a command compares it with the main checkout that all worktrees share.

@@ -126,6 +126,7 @@ class InitTest(unittest.TestCase):
 		self.assertEqual(before, self.state())
 		s = self.r.settings()
 		self.assertEqual([], [*s.left_over, *(name for x in s.layers for name in (*x.unknown, *x.ignored))])
+		self.assertEqual([], settings.check(self.entry / "config.sh", self.r.factory))
 
 	def test_a_checkout_without_the_old_files_that_are_still_on_the_main_branch_is_refused(self):
 		self.old()
