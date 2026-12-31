@@ -17,10 +17,16 @@ The plugin never opens a file under `<state>/` and never re-derives an engine ru
   does not answer or the install is fresh), pause, last tick, stations. Schema: `engine/spec/factory-status-v1.schema.json`.
 - `factory pause` / `factory resume`: the only writers of `nhip/paused` besides a person. The panel hides
   Pause in `stations` mode, where the file has no effect.
-- `factory stations check <file>`: the panel saves `stations.tsv` only after it passes.
+- `factory settings --json`: which file each of the panel's two tabs opens and saves (`files.pc`, `files.stations`), and what is
+  broken. It prints this with exit 1 when the settings are broken, so that the panel can open the file for repair (#269).
+- `factory settings check <file>`, `factory stations check <file>`: the panel saves `config.sh` and `stations.tsv` only after it passes.
 
 Allowed direct reads, for install detection only: whether `factory/bin/` exists, `factory/.factory-version`, and
-`FACTORY_LINE` in `config.sh` for a factory not installed by Bot Factory.
+`FACTORY_LINE` in `config.sh` for a factory not installed by Bot Factory. Without an entry on the PC (`files.pc` is null) the
+config tab opens `factory/config.sh`, when `files.project` does not name `.factory/`.
+
+For Go live the panel also looks which project files are in the folder and asks git whether the main branch has them: `factory/`,
+`config.sh`, `project.env` and `roles/*.md` in `.factory/`, the issue template and `tools/dev/verify.sh`. It reads none of them (#269).
 
 Version skew: an engine older than the panel answers a command it lacks with exit 2 and its general usage; the panel
 then says "factory/ is older than this panel" and how to update it. A `schema` other than 1 means "update the plugin".
