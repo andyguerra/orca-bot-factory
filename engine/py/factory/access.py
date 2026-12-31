@@ -4,7 +4,7 @@ sign-in works. While either fails, no station is dispatched and no slot is used 
 day, and a Needs you flag on the scheduler's bot, which closes when access is back.
 
 The tick writes the flag itself: Orca gives a bot automation's precheck the identity of the bot's Home Chat since v1.4.323
-(src/main/automations/dispatch/bot-automation-precheck-env.ts in github.com/stablyai/orca), tried live on 2026-12-27.
+(src/main/automations/dispatch/bot-automation-precheck-env.ts in github.com/stablyai/orca).
 """
 from __future__ import annotations
 
@@ -174,6 +174,6 @@ def _back(t: Tick, path: Path, rec: Record | None) -> None:
 	if rec and ended:
 		t.log("github", "access-back", f"down since {t.fmt(rec['since'])}")
 	if rec and (ended or rec["flag"]) and not _try(t, "closing the Needs you flag", t.d.flag.down, say=ended) and rec["flag"]:
-		t.put(FILE, json.dumps({**rec, "fails": 0, "told": ""}))  # a later tick tries again
+		t.put(FILE, json.dumps({**rec, "fails": 0, "told": ""}))
 		return
 	path.unlink(missing_ok=True)
