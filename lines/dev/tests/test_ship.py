@@ -485,7 +485,7 @@ class GateAndMergeTest(ShipCase):
 		(row,) = [r for r in self.rig.runs() if r["result"] == "item-not-closed"]
 		self.assertIn("no Needs you flag, the item could not move to needs-human", row["note"])
 
-	def test_only_approved_PRs_are_looked_at_oldest_first(self):
+	def test_only_approved_PRs_are_looked_at_oldest_first_within_one_priority(self):
 		self.pr(A, comments=[*passed(A)], number=9)
 		self.pr(B, comments=[*passed(B)], number=4)
 		self.gh.add_pr(number=5, labels=["factory:qa"], sha=C)

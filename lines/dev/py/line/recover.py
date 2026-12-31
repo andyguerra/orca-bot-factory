@@ -6,7 +6,8 @@ sent-back PRs each time. The tick skips a station's precheck while its lease exi
 released by `factory lease done`, by its TTL, or by the tick once the run's chat is over and quiet (`lease-ended`, tick.py).
 
 Only under the Nhịp scheduler (FACTORY_SCHEDULER=nhip): without leases the quiet time would be the only evidence. The
-builder is gone when all of these hold; anything that cannot be read leaves the issue as it is:
+builder is gone when all of these hold; anything that cannot be read leaves the issue as it is, except a
+lease file, which then counts as no lease (`lease.read`):
 - the factory claimed it: the run log has a `claimed` line for it from the lane's station, and that claim has not already
   ended in a PR or a recovery (an issue moved to `building` by a person is never touched);
 - no lease of the lane's stations exists (a station whose run is live holds one; without the Nhịp scheduler there is none);

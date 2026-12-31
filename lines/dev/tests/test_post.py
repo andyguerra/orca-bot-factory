@@ -1,4 +1,4 @@
-"""post (what the navigator, architect and medic write to the tracker) over the GitHub fake: it files or comments
+"""post (post.py) over the GitHub fake: it files or comments
 the record, and refuses one without its `Needs:` line, writing nothing (#47)."""
 from __future__ import annotations
 

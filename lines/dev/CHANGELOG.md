@@ -1,5 +1,5 @@
 # Factory changelog
-Each change is recorded by its builder: date · why (which run/feedback) · what changed · how it is measured. New entries carry no result: the Improver posts it as a comment on the issue the entry names (`factory/roles/improver.md`).
+Each change is recorded by its builder: date · why (which run/feedback) · what changed · how it is measured. Entries added from #133 on carry no result: the Improver posts it as a comment on the issue the entry names (`factory/defaults/roles/improver.md`).
 
 **New entries (since 2026-11-29) live in `factory/changelog/`, one file per change `<YYYY-MM-DD>-<issue>.md`** (file name order is the right order). This file only keeps the history up to 2026-11-29, written in Vietnamese at the time; no PR adds entries to it any more.
 

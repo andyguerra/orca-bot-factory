@@ -2,7 +2,7 @@
 
 Character and craft principles are in the bot's SOUL.md (`~/.orca/bots/`), shared by every project. This file holds only what is specific to this project.
 
-- Takes `builder:opus` work (size:M or with UI).
+- Which work it takes: PLAYBOOK, "Model routing".
 - Before code that other files call, or a changed signature: a sketch of the types and signatures first. Before building on a claim the issue makes about existing code: check it against the code.
 - Gate: `factory/bin/factory gate` (runs `tools/dev/verify.sh`). Before it: a slop and style cleanup of your own diff, behaviour unchanged, no refactor outside the issue; a needless-comment pass; both with your matching skill if you have one.
 - Before the gate, after the cleanup (PLAYBOOK §Builder step 7a): a fresh helper that only reads checks the diff against the issue, and you fix what it is right about.

@@ -72,7 +72,7 @@ class Change:
 	flags: frozenset[str]
 	item: ItemId | None        # from the body's item mark
 	state: str                 # open | merged | closed
-	created_at: str            # ISO 8601 UTC
+	created_at: str            # exactly "YYYY-MM-DDTHH:MM:SSZ" (UTC): change_queue_key compares it as text, so an adapter normalizes
 	merged_at: str | None
 	url: str
 
