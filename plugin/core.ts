@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 export type Env = {
   /** Where `~/.orca/bots` lives. */
   home: string
+  /** The orca CLI; empty when there is none. */
   orca: string
   /** This plugin's folder: install.sh, engine/, lines/, bots/. */
   src: string
