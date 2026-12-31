@@ -33,8 +33,8 @@ def copy_env() -> dict[str, str]:
 
 
 def _git(folder: Path, *args: str, stdin: bytes | IO[bytes] = b"", env: dict[str, str] | None = None) -> bytes:
-	source = {"input": stdin} if isinstance(stdin, bytes) else {"stdin": stdin}
-	r = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, env=env, **source)
+	given, source = (stdin, None) if isinstance(stdin, bytes) else (None, stdin)
+	r = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, env=env, check=False, input=given, stdin=source)
 	if r.returncode != 0:
 		raise Failed(f"git {' '.join(args)} exited {r.returncode}")
 	return r.stdout
@@ -65,7 +65,7 @@ def _changes(gitdir: Path, commits: str) -> dict[bytes, list[tuple[bytes, bytes 
 	return by_commit
 
 
-def _write_commit(out: IO[bytes], ref: str, message: bytes, files: list[tuple[bytes, bytes]], parent: str = "") -> None:
+def write_commit(out: IO[bytes], ref: str, message: bytes, files: list[tuple[bytes, bytes]], parent: str = "") -> None:
 	out.write(f"commit {ref}\ncommitter factory <factory> 0 +0000\ndata {len(message)}\n".encode() + message + b"\n")
 	if parent:
 		out.write(f"from {parent}\n".encode())
@@ -82,13 +82,16 @@ def copy(gitdir: Path, commits: str, own: Path) -> Path | None:
 	stream = own / "decoded.import"
 	with open(stream, "wb") as out, subprocess.Popen(["git", "-C", str(gitdir), "cat-file", "--batch"], stdin=subprocess.PIPE,
 			stdout=subprocess.PIPE) as blobs:
+		ask, answer = blobs.stdin, blobs.stdout
+		assert ask and answer
+
 		def read(blob: bytes) -> bytes:
-			blobs.stdin.write(blob + b"\n")
-			blobs.stdin.flush()
-			head = blobs.stdout.readline().split()
+			ask.write(blob + b"\n")
+			ask.flush()
+			head = answer.readline().split()
 			if len(head) != 3:  # "<id> missing"
 				raise Failed("git cat-file could not read a file of the branch")
-			return blobs.stdout.read(int(head[2]) + 1)[:-1]
+			return answer.read(int(head[2]) + 1)[:-1]
 
 		for commit, changes in _changes(gitdir, commits).items():
 			files: dict[tuple[str, int], tuple[list, list]] = {}
@@ -102,8 +105,8 @@ def copy(gitdir: Path, commits: str, own: Path) -> Path | None:
 					if was is not None:
 						before.append((path, was[start:].decode(codec, "replace").encode()))
 			for before, after in files.values():
-				_write_commit(out, f"refs/old/{count}", b"", before)
-				_write_commit(out, f"refs/new/{count}", commit, after, parent=f"refs/old/{count}")
+				write_commit(out, f"refs/old/{count}", b"", before)
+				write_commit(out, f"refs/new/{count}", commit, after, parent=f"refs/old/{count}")
 				count += 1
 	if not count:
 		return None
