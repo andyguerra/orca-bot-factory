@@ -301,7 +301,7 @@ class GitHubTracker(_Repo):
 		"""The Project's Status column follows the stage. Optional, so a failure here never fails the stage change."""
 		b = self.s.board
 		option = b.options.get(stage) if b else None
-		if not option or not issue.get("node_id"):
+		if not b or not option or not issue.get("node_id"):
 			return
 		add = "mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}"
 		edit = ("mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,"
@@ -380,7 +380,7 @@ class GitHubForge(_Repo):
 		stages, flags = self._split(p)
 		body = p.get("body") or ""
 		state = "merged" if p.get("merged_at") else p["state"]
-		return Change(ChangeId(str(p["number"])), p["title"], body, p["head"]["ref"], p["head"]["sha"], stages, flags,
+		return Change(ChangeId(str(p["number"])), p["title"], body, p["head"]["ref"], p["base"]["ref"], p["head"]["sha"], stages, flags,
 			item_in(body), state, p["created_at"], p.get("merged_at"), p["html_url"])
 
 	@reads
@@ -419,6 +419,18 @@ class GitHubForge(_Repo):
 				if i["repository"]["nameWithOwner"] == repo["nameWithOwner"]]
 		except (AttributeError, KeyError, TypeError) as e:
 			raise ApiError(f"could not read the issues #{id} closes: unexpected answer") from e
+
+	@reads
+	def files(self, id, sha: str) -> list[str]:
+		"""GitHub lists at most 3000 files and says nothing when there are more, so the list has to be as long as the pull request says.
+		That is read after the list: a HEAD that is still `sha` then was `sha` for the list too."""
+		rows = self.c.all(f"{self.base}/pulls/{id}/files?per_page=100")
+		p = self.c.json("GET", f"{self.base}/pulls/{id}")
+		if p["head"]["sha"] != sha:
+			raise ApiError(f"the HEAD of #{id} moved while its files were read")
+		if len(rows) != p["changed_files"]:
+			raise ApiError(f"GitHub listed {len(rows)} of the {p['changed_files']} files #{id} changes")
+		return [name for r in rows for name in (r.get("previous_filename"), r["filename"]) if name]
 
 	@reads
 	def merged_since(self, since: str) -> list[Change]:
@@ -485,7 +497,7 @@ class GitHubForge(_Repo):
 		names = (protection.get("required_status_checks") or {}).get("contexts") or []
 		results: dict[str, list[CheckState]] = {n: [] for n in names}
 		for check in self._rollup(id, sha):
-			name = check.get("name") or check.get("context")
+			name = check.get("name") or check["context"]
 			if name in results or check["isRequired"]:
 				results.setdefault(name, []).append(_check_state(check))
 		worst = (CheckState.FAILURE, CheckState.PENDING, CheckState.SUCCESS)
@@ -516,9 +528,11 @@ class GitHubForge(_Repo):
 				raise ApiError(f"could not read the checks of #{id}: unexpected answer") from e
 
 	@merges
-	def merge(self, id, expected_sha: str) -> MergeResult:
-		"""Squash-merge only `expected_sha`: GitHub answers 409 when the head moved and 405 when it cannot merge it. Then delete the branch."""
+	def merge(self, id, expected_sha: str, base: str) -> MergeResult:
+		"""Squash-merge only `expected_sha`, and only into `base`, which GitHub cannot check itself: it answers 409 when the head moved and 405 when it cannot merge it. Then delete the branch."""
 		pr = self.c.json("GET", f"{self.base}/pulls/{id}")
+		if pr["base"]["ref"] != base:
+			return MergeResult.REFUSED
 		r = self.c.call("PUT", f"{self.base}/pulls/{id}/merge", {"merge_method": "squash", "sha": expected_sha})
 		if r.status == 409:
 			return MergeResult.HEAD_MOVED

@@ -67,6 +67,7 @@ class Change:
 	title: str
 	body: str
 	branch: str
+	base: str                  # the branch it goes into
 	head_sha: str
 	stages: frozenset[str]
 	flags: frozenset[str]
@@ -96,7 +97,7 @@ class CheckState(str, Enum):
 class MergeResult(str, Enum):
 	MERGED = "merged"
 	HEAD_MOVED = "head-moved"  # the change's HEAD is no longer the commit that was checked
-	REFUSED = "refused"        # conflict, branch protection, or any other refusal
+	REFUSED = "refused"        # another target branch, conflict, branch protection, or any other refusal
 
 
 def queue_key(item: Item) -> tuple:
@@ -174,6 +175,8 @@ class Forge(Protocol):
 	def query(self, stage: str | None = None, flags: Iterable[str] = ()) -> list[Change]: ...  # open, oldest created first (ties: id)
 	def find_open(self, branch: str) -> Change | None: ...
 	def closes(self, id: ChangeId) -> list[str]: ...            # issues of its repository the forge closes on merge; raises Unverified
+	# Every path the change adds, edits, deletes or renames (old and new name) at HEAD `sha`; raises Unverified, also for a list cut short.
+	def files(self, id: ChangeId, sha: str) -> list[str]: ...
 	def merged_since(self, since: str) -> list[Change]: ...
 	def with_flag(self, flag: str) -> list[Change]: ...         # open or merged (not closed unmerged), any age
 	def open(self, branch: str, base: str, title: str, body: str, item: ItemId, flags: Iterable[str]) -> ChangeId: ...
@@ -187,5 +190,5 @@ class Forge(Protocol):
 	def check(self, sha: str) -> CheckState: ...
 	# Every check the forge requires before `base` takes this commit of the change; one with no result yet is PENDING. Raises Unverified.
 	def required_checks(self, id: ChangeId, sha: str, base: str) -> Mapping[str, CheckState]: ...
-	def merge(self, id: ChangeId, expected_sha: str) -> MergeResult: ...  # squash, then delete the branch
+	def merge(self, id: ChangeId, expected_sha: str, base: str) -> MergeResult: ...  # only into `base`; squash, then delete the branch
 	def fetch_ref(self, id: ChangeId) -> str: ...               # the git ref `git fetch origin <ref>` brings the HEAD with

@@ -4,14 +4,15 @@ and goes through the gate first (#243). It never merges any other change.
 
 The approved commit is the one QA's last `pass` verdict names, when review's last `pass` names it too, or names a commit it
 only adds clean merges of the base to (`carried`) (#158); for a change labeled `qa:skip`, the one review's names. Setting
-`approved` by hand cannot merge a HEAD that has no such verdicts. The merge itself is pinned to the commit that was checked:
-if the HEAD moves midway, nothing merges.
+`approved` by hand cannot merge a HEAD that has no such verdicts, nor a change to protected files without the owner's own
+approval of that commit (protected.py). The merge itself is pinned to the commit that was checked:
+if the HEAD moves midway, nothing merges. A change that goes into another branch than the base is not merged either (#387).
 
 Each look at a change (`Ship._look`) reads everything again and leads to one step. All the next run needs is on the forge, so a run
 that was killed, a base that moved during the gate and a fresh start are one path.
 
-A merge the Medic can unblock (a conflict, a gate or required check that failed) stays at `approved`: its run-log line wakes the Medic and
-the next run tries again. The MAX_TRIES-th block in a row goes to the Navigator's bot (#353); the owner is alerted only when
+A merge the Medic can unblock (a conflict, a gate or required check that failed, another target branch) stays at `approved`: its
+run-log line wakes the Medic and the next run tries again. The MAX_TRIES-th block in a row goes to the Navigator's bot (#353); the owner is alerted only when
 that message cannot be sent, and of a gate or check that hangs for a whole run, which would hold up the changes behind it.
 """
 from __future__ import annotations
@@ -27,11 +28,11 @@ from typing import Callable, MutableMapping
 from factory import host, lease, notify, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import (ITEM_MARK, Change, CheckState, Comment, Forge, MergeResult, Refused, Tracker, Unverified,
-	Verdict, branch_item, verdicts_in)
+from factory.ports import (ITEM_MARK, Change, ChangeId, CheckState, Comment, Forge, ItemId, MergeResult, Refused, Tracker,
+	Unverified, Verdict, branch_item, verdicts_in)
 from factory.script_station import STOP_ENV
 
-from . import combination, gate
+from . import combination, gate, protected
 from .next_pr import in_queue_order
 from .verdict import STAGED, WITH_NAVIGATOR
 
@@ -42,13 +43,14 @@ RETRIED = {  # the blocks the Medic can solve, by their run-log result, in words
 	"blocked:merge": "it conflicts with the base branch, or GitHub refused the merge",
 	"blocked:gate-not-green": "the gate is not green on it together with the newest base",
 	"blocked:check-failed": "a check that the base branch requires failed",
+	"blocked:wrong-base": "it does not go into the base branch",
 }
 WAIT = 15            # seconds between two looks at a change that waits for the forge
 REFUSED_FOR = 600    # seconds the forge may refuse the same merge before it counts as blocked
 MARGIN = 120         # seconds ship stops before its supervisor would kill it, which counts as a failure
 SECRET = "the secret scan stopped it"
 NO_STOP_TIME = 3600  # seconds a run may take when nothing says when it is stopped
-TOO_SLOW = "Either something hangs, or the time limit of `shipper` in FACTORY_LEASE_TTL (factory/config.sh) is too short for this project"
+TOO_SLOW = "Either something hangs, or the time limit of `shipper` in the setting FACTORY_LEASE_TTL is too short for this project"
 
 
 def last_pass(verdicts: list[Verdict], station: str) -> str:
@@ -182,6 +184,7 @@ def _tell_navigator(ctx: Context, tracker: Tracker, change: Change, comments: li
 class Seen:
 	"""What one look at a change read."""
 	change: Change
+	item: ItemId  # the one its merge closes
 	comments: list[Comment]
 	main: str  # the base's newest commit
 
@@ -221,14 +224,14 @@ class Ship:
 		self._longest = 0.0                # the longest a change took from its gate's start to its end
 		self._gate_began: float | None = None
 
-	def ship(self, id: str) -> str:
+	def ship(self, id: ChangeId) -> str:
 		"""Take one approved change as far as it goes. Returns its line of output: `PR=<id> MERGED`, or `BLOCKED <why>`,
 		`WAITING <why>` (it stays at `approved` for the next run) or `LEFT <why>`."""
 		first = None                # whether this wait, or the gate whose push began it, is the run's first slow step; None before either
 		refused, since = "", 0.0
 		try:
 			while True:
-				step = self._look(id)
+				step: str | Wait | Gate | None = self._look(id)
 				if isinstance(step, Gate):
 					step = self._gate(step)
 				if step is None:
@@ -257,20 +260,25 @@ class Ship:
 		finally:
 			self._end_gate()
 
-	def _look(self, id: str) -> str | Wait | Gate:
+	def _look(self, id: ChangeId) -> str | Wait | Gate:
 		"""Read the change, the base, the approval and the checks, and decide the one next step; a str ends the change's turn."""
 		ctx, forge = self.ctx, self.forge
 		change = forge.get(id)
 		if change.state != "open" or change.stages != {"approved"}:
 			return f"PR={id} LEFT no longer open and only at approved"
-		wrong = self._closes_the_wrong_item(change)
-		if wrong:
+		if change.base != self.base:
+			return self._wrong_base(change)
+		item, wrong = self._item_to_close(change)
+		if item is None:
 			return wrong
 		sha = change.head_sha
-		seen = Seen(change, forge.comments(id), combination.newest_base(ctx))
+		seen = Seen(change, item, forge.comments(id), combination.newest_base(ctx))
 		approved = approved_sha(ctx, forge, change, seen.comments)
 		if approved != sha and not carried(ctx, forge, change, approved, sha):
-			return self._back_to_review(change, approved)
+			return self._back_to_review(change, item, approved)
+		held = self._waits_for_owner(seen, approved)
+		if held:
+			return held
 		if host.git(ctx.repo_root, "cat-file", "-e", f"{sha}^{{commit}}").returncode:
 			host.git(ctx.repo_root, "fetch", "-q", "origin", forge.fetch_ref(id))
 		if not combination.holds(ctx, sha, seen.main):
@@ -285,8 +293,18 @@ class Ship:
 			return self._gate_failed(seen, _failed_tests(combination.failure_log(ctx, sha)))
 		return self._required(seen) or self._merge(seen, approved)
 
-	def _closes_the_wrong_item(self, change: Change) -> str:
-		"""The change's line of output when its merge would close another item than its branch names, or none; "" when it is right."""
+	def _wrong_base(self, change: Change) -> str:
+		"""The gate tests a change with the base, and the forge would merge it into another branch."""
+		comments = self.forge.comments(change.id)
+		text = (f"not merged: this PR goes into {_code(change.base)}, not {_code(self.base)}. Put it right with "
+			f"`gh pr edit {change.id} -R {self.ctx.cfg.get('FACTORY_REPO')} --base {self.base}`; the next run of ship goes on by itself.")
+		if not any(c.trusted and c.body.strip() == text for c in comments):  # not `_say_once`, which says it again when the base moves
+			self.forge.comment(change.id, text)
+		_blocked(self.ctx, self.tracker, self.forge, change, comments, "blocked:wrong-base", f"goes into {change.base}, not {self.base}")
+		return f"PR={change.id} BLOCKED wrong base"
+
+	def _item_to_close(self, change: Change) -> tuple[ItemId | None, str]:
+		"""(the item its branch names, ""), or (None, the change's line of output) when its merge would close another item, or none."""
 		ctx, forge, id, ref = self.ctx, self.forge, change.id, f"pr#{change.id}"
 		named = branch_item(change.branch)
 		fix = ("Send it to rework: open-pr writes the description again" if named
@@ -296,13 +314,13 @@ class Ship:
 			forge.set_stage(id, "needs-human")
 			runlog.append(ctx, "shipper", ref, "blocked:no-item-mark")
 			notify.needs_human(ctx, ref, id, f"PR has no factory:item mark; the item would be orphaned. {fix}", link=own_link, title=own_title)
-			return f"PR={id} BLOCKED no item mark"
-		if named != change.item:  # the branch names the item; a mark that names another would close the wrong one
+			return None, f"PR={id} BLOCKED no item mark"
+		if named is None or named != change.item:  # the branch names the item; a mark that names another would close the wrong one
 			forge.set_stage(id, "needs-human")
 			runlog.append(ctx, "shipper", ref, "blocked:item-mismatch")
 			notify.needs_human(ctx, ref, id, f"PR's item mark names {change.item} but its branch {change.branch} names {named or 'no item'}; "
 				f"not merged, so the wrong item is not closed. {fix}", link=own_link, title=own_title)
-			return f"PR={id} BLOCKED item mark is not the branch's item"
+			return None, f"PR={id} BLOCKED item mark is not the branch's item"
 		others = [n for n in forge.closes(id) if n != named]
 		if others:  # a closing word in the body, or an issue linked in the sidebar
 			forge.set_stage(id, "needs-human")
@@ -310,13 +328,32 @@ class Ship:
 			notify.needs_human(ctx, ref, id, f"merging this PR would also close {', '.join('#' + n for n in others)}, not only its item {named}; "
 				"not merged, so no other issue is closed. Send it to rework: reword the summary, or unlink the issue in the PR's sidebar",
 				link=own_link, title=own_title)
-			return f"PR={id} BLOCKED merge would close another issue"
-		return ""
+			return None, f"PR={id} BLOCKED merge would close another issue"
+		return named, ""
 
-	def _back_to_review(self, change: Change, approved: str) -> str:
+	def _waits_for_owner(self, seen: Seen, approved: str) -> str | Wait:
+		"""The change's line of output when only the owner can approve it and has not approved this commit; "" when it may go on."""
+		change = seen.change
+		why = protected.why_held(self.ctx, self.forge, change)
+		if not why:
+			return ""
+		try:
+			if protected.owner_approved(change, approved):
+				return ""
+		except Unverified as e:  # the owner may have approved it: asking again would be wrong, and so would merging
+			self.troubles.append(f"PR #{change.id} needs the owner's approval, which could not be read: {e}")
+			return self._waiting(change.id, f"the owner's approval could not be read: {e}")
+		if self.forge.get(change.id).head_sha != change.head_sha:  # GitHub may show the old HEAD for a while after ship's own push
+			return Wait(seen, "got a new HEAD while its files were read")
+		self.forge.set_stage(change.id, "needs-human")
+		runlog.append(self.ctx, "shipper", f"pr#{change.id}", "blocked:protected", "0", why)
+		protected.ask_owner(self.ctx, self.forge, change, approved, why)
+		return f"PR={change.id} BLOCKED only the owner can approve it"
+
+	def _back_to_review(self, change: Change, item: ItemId, approved: str) -> str:
 		"""Not counted as a `changes` round: the change just goes back to review to approve this HEAD."""
 		id, sha = change.id, change.head_sha
-		_to_review(self.tracker, self.forge, change)
+		_to_review(self.tracker, self.forge, id, item)
 		shown = _twelve(approved) or "(none: no SHA found in the verdict, or review and QA passed different commits)"
 		self.forge.comment(id, f"→ **review**: current HEAD {_twelve(sha)} differs from the approved commit {shown}; "
 			"not merged, this HEAD needs review/QA again.")
@@ -342,10 +379,10 @@ class Ship:
 			if not any(c.trusted and c.body.strip() == stands for c in seen.comments):  # once per commit: a blocked PR comes by again
 				forge.comment(id, stands)
 				runlog.append(ctx, "shipper", f"pr#{id}", "carried", "0", f"approved {_twelve(approved)} → HEAD {_twelve(sha)} (clean merge of {self.base})")
-		if forge.merge(id, sha) != MergeResult.MERGED:  # only the commit that passed the gate: if the HEAD moved, the base stays as it was
+		if forge.merge(id, sha, self.base) != MergeResult.MERGED:  # only the commit that passed the gate: if the HEAD moved, the base stays as it was
 			return Wait(seen, "could not be merged (conflict?)", refused=f"{sha} {seen.main}")
 		runlog.append(ctx, "shipper", f"pr#{id}", "merged", "0", self._difference(sha))
-		_close(ctx, self.tracker, seen.change)
+		_close(ctx, self.tracker, seen.change, seen.item)
 		return f"PR={id} MERGED"
 
 	def _gate(self, step: Gate) -> str | Wait | None:
@@ -371,7 +408,9 @@ class Ship:
 			if combination.tip(ctx, change.branch) == head:
 				raise combination.Trouble(str(e)) from e
 			return None  # someone moved the branch meanwhile, and git refused
-		if done.result in ("pass", "fail:verify"):
+		except host.GitError as e:
+			raise combination.Trouble(str(e)) from e
+		if done.result in ("pass", "fail:verify", "fail:settings"):
 			return None
 		if done.result == "stopped" and first:
 			return self._block(change, "blocked:gate-timeout", "gate timeout", f"the gate on PR #{id} did not finish in a whole run of ship. {TOO_SLOW}")
@@ -416,7 +455,7 @@ class Ship:
 
 	def _not_in_a_chat(self, id: str, why: str) -> str:
 		self.troubles.append("a chat cuts a run this long off, so ship tests and waits for nothing here: give the `ship` row of "
-			"factory/stations.tsv the chain `script:-` and the task `ship`")
+			"the station table the chain `script:-` and the task `ship`")
 		return self._waiting(id, why)
 
 	def _difference(self, sha: str) -> str:
@@ -441,26 +480,26 @@ def _failed_tests(log: Path | None) -> str:
 	return f"{shown}{more} (log `{log.name}`)" if names else f"its output names no test in a form ship knows, see the log `{log.name}`"
 
 
-def _close(ctx: Context, tracker: Tracker, change: Change) -> None:
+def _close(ctx: Context, tracker: Tracker, change: Change, item_id: ItemId) -> None:
 	"""Close the merged change's item: GitHub does it only through `Closes #N`, and a tracker like Jira never does."""
 	try:
-		tracker.close(change.item)
+		tracker.close(item_id)
 	except (Refused, Unverified) as e:
 		note, flag = str(e), {}
 		try:
-			item = tracker.get(change.item)
+			item = tracker.get(item_id)
 			tracker.set_stage(item.id, "needs-human")  # #41 lowers a flag only when work leaves needs-human
 			flag = {"link": item.url, "title": f"#{item.id}: {item.title}"}
 		except (Refused, Unverified) as unmoved:
 			note += f"; no Needs you flag, the item could not move to needs-human: {unmoved}"
-		runlog.append(ctx, "shipper", f"issue#{change.item}", "item-not-closed", "0", note)  # the PR is done; its item waits
-		why = f"PR #{change.id} merged, but its item {change.item} could not be closed: {e}"
-		notify.needs_human(ctx, f"issue#{change.item}", change.item, why, **flag)
+		runlog.append(ctx, "shipper", f"issue#{item_id}", "item-not-closed", "0", note)  # the PR is done; its item waits
+		why = f"PR #{change.id} merged, but its item {item_id} could not be closed: {e}"
+		notify.needs_human(ctx, f"issue#{item_id}", item_id, why, **flag)
 
 
-def _to_review(tracker: Tracker, forge: Forge, change: Change) -> None:
-	forge.set_stage(change.id, "review")
-	tracker.set_stage(change.item, "review")
+def _to_review(tracker: Tracker, forge: Forge, id: ChangeId, item_id: ItemId) -> None:
+	forge.set_stage(id, "review")
+	tracker.set_stage(item_id, "review")
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str], env: MutableMapping[str, str] = os.environ,

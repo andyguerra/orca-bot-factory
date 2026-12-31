@@ -11,9 +11,9 @@ recovery can take that claim back.
 Rules                 on main?    issue
  pause                yes         a paused scheduler starts nothing
  same-commit          yes         #158  a verdict counts only for the commit that was read
- stale-run-stops      no          #167  a run whose lease is not the station's current one ends at the start
+ stale-run-stops      yes         #167  a run whose lease is not the station's current one ends at the start
  return-resets-ages   yes         #228  after the PC was off, ages count again from the return
- question-is-alive    no          #151  a chat that waits on a question is alive
+ question-is-alive    yes         #151  a chat that waits on a question is alive
  loser-writes-nothing no          #229  a run whose station another run holds writes nothing
  recover-sent-back    no          #239  recovery also covers a sent-back PR, and looks each time
  recovery-asks-orca   no          #150  recovery leaves the claim of a chat that Orca calls live
@@ -101,7 +101,7 @@ Takeable ==
 
 ClaimLockFree == \A r \in Runs : run[r].pc /= "claiming"
 
-(* What Orca says of a run's chat: orca.chat_idle_since. A chat that waits on a question has no state, read as over. *)
+(* What Orca says of a run's chat: orca.chat_idle_since. Without the rule, a chat that waits on a question is read as over. *)
 Over(r) ==
 	\/ At(r, "over")
 	\/ At(r, "background") /\ run[r].idle >= Quiet
@@ -230,7 +230,7 @@ Mine(r) == lease[run[r].s].run = r
 MarkStarted(r, age) == lease' = [lease EXCEPT ![run[r].s] =
 	[run |-> r, started |-> TRUE, age |-> IF On("limit-from-start") THEN 0 ELSE age]]
 
-(* workspace.start: lease.start reads the lease. Today a run whose lease is not its own goes on. *)
+(* workspace.start: lease.start reads the lease. Without the rule, a run whose lease is not its own goes on. *)
 RunStarts(r) ==
 	/\ At(r, "fired")
 	/\ UNCHANGED <<calm, tick, job>>
@@ -276,7 +276,7 @@ RunEndsClaim(r) ==
 RunAsks(r) == ~On("question-is-alive") /\ ~calm /\ At(r, "work") /\ UNCHANGED <<calm, lease, tick, job>> /\ Go(r, "question")
 OwnerAnswers(r) == At(r, "question") /\ UNCHANGED <<calm, lease, tick, job>> /\ Go(r, "work")
 
-(* engine/RUN.md, "Keep your turn until the result": its turn ends while a background command goes on. *)
+(* engine/RUN.md, "Not finished until the result": its turn ends while a background command goes on. *)
 RunWaits(r) == ~calm /\ At(r, "work") /\ UNCHANGED <<calm, lease, tick, job>> /\ Go(r, "background")
 CommandEnds(r) ==
 	/\ At(r, "background")

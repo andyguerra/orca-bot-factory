@@ -237,6 +237,10 @@ class StationsCheckTest(unittest.TestCase):
 		(problem,) = self.check((row + "status\n").replace("script:-", "script:-,opus:opus"))
 		self.assertIn("a script station's chain is exactly script:-", problem)
 
+	def test_refuses_a_table_without_stations(self):
+		(problem,) = self.check("# none\n")
+		self.assertIn("lists no station", problem)
+
 	def test_names_a_malformed_effort_cell(self):
 		rows = TABLE.splitlines()
 		good = rows[1].replace("\thigh\t", "\tmedium,rework:high\t")

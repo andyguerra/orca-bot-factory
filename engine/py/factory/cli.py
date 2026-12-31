@@ -5,7 +5,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -22,7 +21,6 @@ FACTORY_DIR = Path(__file__).resolve().parent.parent.parent  # <repo>/factory: p
 
 USAGE = """usage: factory <command> [arguments]
   cleanup [<worktree>...]                           remove finished bot-* worktrees (none given: sweep the old ones)
-  config-set <KEY> <value>                          set a value in factory/config.sh
   has-improve                                       exit 0 when the Improver has feedback or an incident to look at (its precheck)
   has-orca-news                                     exit 0 when Orca has a new desktop release or new upstream commits (the weekly Improver's precheck)
   improver-mark [begin]                             begin: record the Improver run's start; without it: make that the mark has-improve reads
@@ -38,7 +36,8 @@ USAGE = """usage: factory <command> [arguments]
   resume                                            resume the Nhịp scheduler after pause
   run-script <key>:<at> <minutes> <command>...      the scheduler's own: run a script station's command, log a failure, release its lease
   settings [<project>] [--json|--shell]             each setting's value and where it comes from; --shell: lines a script can eval
-  settings check <file>                             check a config.sh: exit 1 with one "line N: problem" per line
+  settings check <file>                             check a config.sh, as the PC's when it is in a project's folder there: exit 1 with one problem per line
+  settings init                                     write this project's entry on this PC; from the old files in factory/, also print its .factory/
   setup-bots                                        create or update the Orca automation that runs the scheduler (FACTORY_SCHEDULER)
   stage issue|pr <id> <stage> [reason]              move an item or a change to a stage; the reason is commented and logged
   start <station> [<key>:<at>]                      make this run's worktree; print WORKTREE=<path> and the brief
@@ -80,20 +79,6 @@ def _log_run(args: list[str]) -> int:
 	return 0
 
 
-def _config_set(args: list[str]) -> int:
-	"""Replace the value of KEY="..." in factory/config.sh (install.sh fills in a fresh config with it)."""
-	if len(args) != 2:
-		raise Usage("config-set <KEY> <value>")
-	key, value = args
-	p = FACTORY_DIR / "config.sh"
-	text = p.read_text(encoding="utf-8")
-	new, n = re.subn(rf'^{re.escape(key)}="[^"]*"', lambda _: f'{key}="{value}"', text, count=1, flags=re.M)
-	if n == 0:
-		raise Usage(f'config-set: no line {key}="..." in {p}')
-	p.write_text(new, encoding="utf-8", newline="\n")
-	return 0
-
-
 def _lease(args: list[str]) -> int:
 	"""lease start <key>:<at> marks this run's lease started; lease done <key>:<at> releases it (RUN.md steps 1 and 5)."""
 	if len(args) != 2 or args[0] not in ("start", "done"):
@@ -119,8 +104,7 @@ def _tick(args: list[str]) -> int:
 	try:
 		at = context.place(FACTORY_DIR)
 		try:
-			ctx = context.with_settings(at)
-			ctx.cfg.require_addresses()
+			ctx = tick.load(at)
 		except ConfigError as e:
 			print(f"factory: nothing starts: {e}", file=sys.stderr)
 			return tick.settings_broken(at, str(e))
@@ -259,7 +243,7 @@ def _test(args: list[str]) -> int:
 	return testrun.run(FACTORY_DIR / "tests", args[0] if args else "test_*.py")
 
 
-COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "has-improve": _ported(has_improve),
+COMMANDS = {"cleanup": _cleanup, "has-improve": _ported(has_improve),
 	"has-orca-news": _has_orca_news, "improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
 	"log-error": _log_error, "log-run": _log_run, "notify": notify.run, "pause": _pause(False),
 	"raise-owed": _ported(owed), "resume": _pause(True), "run-script": _run_script, "settings": _settings, "setup-bots": _setup_bots,

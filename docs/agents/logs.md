@@ -9,12 +9,13 @@ the PR's HEAD), `review pr#<n> picked` (a review run took it), `reviewer - joins
 `reviewer join-unknown` (a conflict, `main` or its checks could not be read: reviewed as usual). `<state>/review-queue.lock` is held while a PR is picked or moved.
 
 The empty `runs.jsonl.lock`, `errors.log.lock` and `error.log.lock` beside three of these logs are what writers lock while they append (#19).
-The empty `<state>/gate-<workspace>.lock` is what a gate, or `factory escalate`, holds while it runs there; its modified time is when the last one started (#196, #323).
+The empty `<state>/gate-<workspace>.lock` is what a gate, or `factory escalate`, holds while it runs there; its modified time is when the last one started (#196, #323). `factory cleanup` holds it while it deletes that workspace (#138).
 `<state>/ship.lock` is what `factory ship` holds while it runs, and `<repo>-wt/factory-ship/<pr>-<time>/`, beside the main checkout, the folder its gate runs in, removed after the gate or by the next ship (#243).
 
 Ship's results in the run log (station `shipper`): `merged`, `carried`, `waiting` (the PR stays at `approved`, the note says why) and
 `blocked:<why>`. Those of the test with the newest `main`: `blocked:merge` (a conflict, or GitHub refused for 10 minutes), `blocked:gate-not-green`,
-`blocked:gate-timeout`, `blocked:check-failed` and `blocked:check-stuck` (a check that GitHub requires). After `merge`, `gate-not-green` and `check-failed`
+`blocked:gate-timeout`, `blocked:check-failed` and `blocked:check-stuck` (a check that GitHub requires).
+`blocked:wrong-base`: the PR goes into another branch than `FACTORY_BASE` (#387). After `merge`, `gate-not-green`, `check-failed` and `wrong-base`
 the PR stays at `approved` and the note says why; the 6th in a row is `stuck:navigator` (`stuck` when that bot could not be told).
 
 | What | Where | Clock |

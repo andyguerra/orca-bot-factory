@@ -9,7 +9,9 @@ lines=("$@"); [ ${#lines[@]} -gt 0 ] || for d in "$here"/lines/*/; do lines+=("$
 fail=0
 for line in "${lines[@]}"; do
 	tmp="$(mktemp -d)"
-	git -C "$tmp" init -q
+	export FACTORY_HOME="$tmp/home"   # install.sh writes the owner's settings there, never to the real folder
+	git -C "$tmp" init -q && git -C "$tmp" remote add origin https://github.com/acme/app.git
+	git -C "$tmp" update-ref refs/remotes/origin/main "$(git -C "$tmp" -c user.name=t -c user.email=t@t commit-tree -m base "$(git -C "$tmp" mktree </dev/null)")"
 	"$here/install.sh" --line "$line" "$tmp" >/dev/null || { echo "FAIL install $line"; fail=1; continue; }
 	if [ "$line" = dev ]; then
 		if out="$(python "$here/tools/dev/check_instructions.py" "$tmp" 2>&1)"; then echo "ok   bots' instructions ($out)"
@@ -30,10 +32,21 @@ for line in "${lines[@]}"; do
 		elif echo mine >"$template"; "$here/install.sh" --line "$line" --force "$tmp" >/dev/null && [ "$(cat "$template")" = mine ]; then echo "ok   $line/issue template"
 		else echo "FAIL $line/issue template: a second install changed the project's copy"; fail=1; fi
 	fi
-	echo stale >"$tmp/factory/defaults/config.sh"; echo "# mine" >>"$tmp/factory/config.sh"
-	if "$here/install.sh" --line "$line" "$tmp" >/dev/null && cmp -s "$here/lines/$line/config.sh" "$tmp/factory/defaults/config.sh" &&
-		[ "$(tail -1 "$tmp/factory/config.sh")" = "# mine" ]; then echo "ok   $line/defaults"
-	else echo "FAIL $line/defaults: an update must replace factory/defaults and keep factory/config.sh"; fail=1; fi
+	entry=("$FACTORY_HOME"/projects/*/)
+	if [ -z "$(cd "$tmp/factory" && ls -d config.sh stations.tsv project.env roles 2>/dev/null)" ] && [ -f "$tmp/.factory/config.sh" ] &&
+		shown="$("$tmp/factory/bin/factory" settings)" && ! grep -qE '^(Unknown|Ignored|Left over)' <<<"$shown" &&
+		grep -qE '^FACTORY_REPO +acme/app  \[pc ' <<<"$shown" && [ ${#entry[@]} = 1 ]; then echo "ok   $line/new project"
+	else echo "FAIL $line/new project: the program goes in factory/, the owner's settings on the PC, the project's in .factory/, and factory settings reads them"; fail=1; fi
+	echo stale >"$tmp/factory/defaults/config.sh"; echo "# mine" | tee -a "$tmp/.factory/config.sh" >>"${entry[0]}config.sh"
+	if "$here/install.sh" --line "$line" --force "$tmp" >/dev/null && cmp -s "$here/lines/$line/config.sh" "$tmp/factory/defaults/config.sh" &&
+		[ "$(tail -qn1 "$tmp/.factory/config.sh" "${entry[0]}config.sh")" = $'# mine\n# mine' ]; then echo "ok   $line/defaults"
+	else echo "FAIL $line/defaults: an update must replace factory/defaults and keep the project's and the owner's settings"; fail=1; fi
+	# A project that still has the old files: an update leaves them alone, also with --force, and writes no entry.
+	rm -rf "$FACTORY_HOME" "$tmp/.factory"; mkdir "$tmp/factory/roles"
+	for name in config.sh stations.tsv project.env roles/qa.md; do echo "# mine" >"$tmp/factory/$name"; done
+	if "$here/install.sh" --line "$line" --force "$tmp" >"$tmp/out" && grep -q 'docs/INSTALL.md' "$tmp/out" && [ ! -e "$FACTORY_HOME" ] && [ ! -e "$tmp/.factory" ] &&
+		[ "$(cd "$tmp/factory" && cat config.sh stations.tsv project.env roles/*)" = "$(printf '# mine\n%.0s' 1 2 3 4)" ]; then echo "ok   $line/old files"
+	else echo "FAIL $line/old files: an update must leave them alone and say how to move"; fail=1; fi
 	rm -rf "$tmp"
 done
 exit "$fail"

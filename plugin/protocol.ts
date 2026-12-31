@@ -1,5 +1,5 @@
 // The panel <-> worker contract, declared once: plugin/panel.tsx and plugin/worker.ts both read it.
-import type { BotState, Check, Editable, Job, JobKind, Live, RepoInfo } from './core'
+import type { BotState, Check, Editable, Job, JobKind, Live, OpenFile, RepoInfo } from './core'
 export {}
 
 export type Overview = {
@@ -17,7 +17,7 @@ declare module 'orca' {
     /** Everything the panel shows for one repository (or none yet). */
     'overview.get': { input: { repo: string }; output: Overview }
     'checks.get': { output: { checks: Check[] } }
-    'file.get': { input: { repo: string; name: Editable }; output: { text: string | null } }
+    'file.get': { input: { repo: string; name: Editable }; output: OpenFile }
     'file.save': { input: { repo: string; name: Editable; text: string }; output: { ok: boolean; problems: string[] } }
     /** Starts install.sh, `factory test`, setup-github.sh or `factory setup-bots`; progress comes as `job.changed`. */
     'job.start': { input: { repo: string; kind: JobKind; line?: string }; output: Job }

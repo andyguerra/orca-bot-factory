@@ -10,6 +10,18 @@ import type { Env } from './core'
 export const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const git = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, stdio: 'pipe' }).toString().trim()
 
+/** What an install from before .factory/ left in a project. Run it before the installer, which then only updates the program. */
+export const addOldFiles = (repo: string) => {
+  const factory = path.join(repo, 'factory')
+  fs.mkdirSync(factory)
+  fs.copyFileSync(path.join(SRC, 'lines', 'dev', 'stations.tsv'), path.join(factory, 'stations.tsv'))
+  const addresses = { REPO: 'acme/app', OWNER: 'acme', BASE: 'main', MAIN_CHECKOUT: repo.replace(/\\/g, '/') }
+  let config = fs.readFileSync(path.join(SRC, 'lines', 'dev', 'config.sh'), 'utf8')
+  for (const [name, value] of Object.entries(addresses)) config = config.replace(`\nFACTORY_${name}=""`, `\nFACTORY_${name}="${value}"`)
+  fs.writeFileSync(path.join(factory, 'config.sh'), config)
+  fs.writeFileSync(path.join(factory, '.factory-version'), 'engine old\nline dev\n')
+}
+
 export function makeMachine(): { env: Env; repo: string; root: string } {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bf-')))
   const repo = path.join(root, 'app')

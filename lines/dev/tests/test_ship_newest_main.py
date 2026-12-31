@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 import test_ship
-from factory import context, host
+from factory import config, context, host
 from factory.errors import Die
 from factory.ports import MergeResult, Unverified
 from line import combination, gate, has_medic, ship, worktree
@@ -26,12 +26,15 @@ def setUpModule():
 	moved = h.commit("moved", "main moved", {"m.txt": "m\n"})
 	no_p = h.commit("no_p", "main has a new test", {"checks/no_p": "! [ -e p.txt ]\n"})
 	later = h.commit("no_p_later", "main moved with the new test", {"m.txt": "m\n"}, no_p)
+	settings = [s for s in (test_ship.RIG.root / config.LIST).read_text(encoding="utf-8").splitlines(True) if not s.startswith("FACTORY_APP=")]
 	marks = {"P": p, "MOVED": moved, "NO_P": no_p, "NO_P_LATER": later,
 		"FIXED": h.commit("fixed", "main takes the test back", {"checks/no_p": "true\n"}, later),
 		"EXTRA": h.commit("extra", "more work", {"p.txt": "p\nmore\n"}, p),
 		"Q": h.commit("q", "a PR that needs the first one", {"q.txt": "q\n", "checks/needs_p": "[ -e p.txt ]\n"}),
 		"AGAIN": h.commit("again", "main moved again", {"n.txt": "n\n"}, moved),
 		"CLASH": h.commit("clash", "main has its own p.txt", {"p.txt": "other\n"}),
+		"SETS": h.commit("sets", "a PR that uses a setting", {".factory/config.sh": 'FACTORY_APP="x"\n'}),
+		"RETIRED": h.commit("retired", "main retires the setting", {config.LIST: "".join(settings)}),
 		"SLOW": h.commit("slow", "main has a slow test", {"checks/slow": "sleep 3\n"})}
 	MADE.update({name: sha for sha, name in zip(map(h.write(test_ship.RIG).get, marks.values()), marks)})
 
@@ -89,7 +92,7 @@ class CombinationTest(NewestMainCase):
 		with mock.patch.object(self.rig.forge, "merge", wraps=self.rig.forge.merge) as merge:
 			self.assertEqual("PR=7 MERGED", self.only())
 		(tested,) = self.gated
-		merge.assert_called_once_with("7", tested)
+		merge.assert_called_once_with("7", tested, "main")
 		self.assertEqual([MADE["P"], MADE["MOVED"]], self.parents(tested))
 		self.assertEqual([("pr#7", "carried"), ("pr#7", "merged")], self.results())
 		self.assertEqual([], self.review_comments())
@@ -290,6 +293,26 @@ class FaultTest(NewestMainCase):
 		self.assertEqual("PR=8 MERGED", second)
 		self.stays_approved()
 
+	def test_settings_that_only_the_merge_with_main_breaks(self):
+		self.pr(MADE["SETS"], comments=passed(MADE["SETS"]))
+		self.second(test_ship.A)
+		self.main("RETIRED")
+		self.assertEqual(["PR=7 BLOCKED gate", "PR=8 MERGED"], self.ship())
+		self.stays_approved()
+		self.assertIn("`settings files` (log `gate-", self.last_comment())
+		self.assertNotIn("FACTORY_APP", self.last_comment())
+
+	def test_settings_that_git_cannot_read(self):
+		self.first()
+		self.second(test_ship.A)
+		self.main("MOVED")
+		with mock.patch.object(config, "check_commit", side_effect=[host.GitError("no memory"), []]):
+			waiting, second = self.ship(code=1)
+		self.assertEqual("PR=7 WAITING not tested: no memory", waiting)
+		self.assertEqual("PR=8 MERGED", second)
+		self.stays_approved()
+		self.assertEqual("PR=7 MERGED", self.only())
+
 	def test_a_main_that_cannot_be_read_merges_nothing(self):
 		self.first()
 		self.patch(host, "fetch_base", mock.Mock(side_effect=host.GitError("no network")))
@@ -311,7 +334,7 @@ class FaultTest(NewestMainCase):
 		merged, waiting = self.ship(code=1)
 		self.assertEqual("PR=7 MERGED", merged)
 		self.assertRegex(waiting, "^PR=8 WAITING ")
-		self.assertIn("`ship` row of factory/stations.tsv", self.printed)
+		self.assertIn("`ship` row of the station table", self.printed)
 		self.assertEqual([], self.gated)
 
 	def test_in_a_chat_ship_does_not_wait_for_a_check(self):
@@ -506,7 +529,7 @@ class RequiredCheckTest(NewestMainCase):
 
 	def test_one_refusal_at_the_end_of_a_long_wait_does_not_block_the_PR(self):
 		self.first()
-		self.patch(self.rig.forge, "merge", lambda id, sha: MergeResult.REFUSED)
+		self.patch(self.rig.forge, "merge", lambda id, sha, base: MergeResult.REFUSED)
 
 		def nap(seconds, real=self.sleep):
 			real(seconds)

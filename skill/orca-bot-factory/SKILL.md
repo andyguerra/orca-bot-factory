@@ -7,8 +7,8 @@ description: Set up, run and fix an Orca Bot Factory, a team of Orca bots that w
 
 A factory has two parts, installed into a repository as `factory/`:
 
-- **The engine** (shared by every line): Nhịp, one Orca automation every 5 minutes that reads `factory/stations.tsv`
-  and dispatches each station's run. It also handles leases (one run per station at a time), model fallback when a
+- **The engine** (shared by every line): Nhịp, one Orca automation every 5 minutes that reads the
+  station table and dispatches each station's run. It also handles leases (one run per station at a time), model fallback when a
   model hits its limit, prechecks that spend no model tokens when there is no work, the run log, and
   `factory start`, which makes a run's worktree and prints only what a station needs to read (with `factory cleanup`
   to remove it afterwards).
@@ -25,39 +25,42 @@ The factory needs Python 3. On Windows, read "Windows" in the source's `docs/INS
 1. Get the source: `git clone https://github.com/andyguerra/orca-bot-factory ~/orca-bot-factory`. If the folder is
    already there, check that `git -C ~/orca-bot-factory remote get-url origin` names that repository, then run
    `git -C ~/orca-bot-factory pull`.
-2. `~/orca-bot-factory/install.sh --line dev <repo>`. It fills `FACTORY_REPO`, `FACTORY_OWNER`, `FACTORY_BASE` and
-   `FACTORY_MAIN_CHECKOUT` in a new `factory/config.sh`.
-3. Go through `factory/config.sh` with the owner. Ask about `FACTORY_TZ` (the time zone of the schedule),
-   `FACTORY_CHAT_LANGUAGE`, and, for dev, `FACTORY_SHARED_TARGET`: `target` for Rust, empty otherwise.
-4. Go through `factory/stations.tsv` with the owner: which bot runs each station, which models (the `chain`
+2. `~/orca-bot-factory/install.sh --line dev <repo>`. The program goes in `factory/`, the project's settings in
+   `.factory/`, and the owner's in a folder on this PC (`~/.orca-bot-factory/projects/<name>/`), which it prints. The
+   repository, its owner, the base branch and the checkout's folder are filled in there from git.
+3. Go through the settings with the owner (`factory/bin/factory settings` shows them all; `factory/defaults/config.sh` explains them).
+   In `config.sh` in the owner's folder, ask about `FACTORY_TZ` (the time zone of the schedule),
+   `FACTORY_CHAT_LANGUAGE`; in `.factory/config.sh`, for dev, `FACTORY_SHARED_TARGET`: `target` for Rust, empty otherwise.
+4. Go through `stations.tsv` in the owner's folder with them: which bot runs each station, which models (the `chain`
    column, `label:model` in order of preference), and the hours. Remove the `codex:` entries if Codex is not
    signed in. Remove the stations they do not want.
 5. Dev line only: the repo's base branch needs `tools/dev/verify.sh` (build and test, non-zero on failure; `factory gate` runs it
    instead of CI) and an `AGENTS.md` at the root. `install.sh` creates `.github/ISSUE_TEMPLATE/factory.md` when missing;
-   commit it with `factory/`.
+   commit it with `factory/` and `.factory/`.
 6. Run the tests: `factory/bin/factory test`, then `for t in factory/tests/*-test.sh; do bash "$t" >/dev/null || echo "FAILED $t"; done`.
 7. `gh auth refresh -s project && factory/bin/setup-github.sh`. Dev line: then `factory/bin/factory setup-gitleaks`, once per
    clone; `factory gate` stops without it.
 8. Bots: every bot named in `stations.tsv` must exist in Orca (`orca bot list`). The owner creates missing ones;
    their souls are in `~/orca-bot-factory/bots/<name>/SOUL.md`. Never press Create or approve anything for the owner.
-9. Commit `factory/` (dev line: also `.github/ISSUE_TEMPLATE/factory.md`) to the base branch and push. Station runs work
+9. Commit `factory/` and `.factory/` (dev line: also `.github/ISSUE_TEMPLATE/factory.md` and `tools/dev/verify.sh`) to the base branch and push. Station runs work
    in fresh worktrees of `origin/<base>`.
 10. `factory/bin/factory setup-bots`, then `orca automations list` shows `<project> · Nhịp`.
 
-Update later with the same `install.sh` command. It replaces scripts and tests, and keeps `config.sh` and the
-line's files, unless the owner asks for `--force`.
+Update later with the same `install.sh` command. It replaces scripts and tests, and keeps the playbook unless the owner
+asks for `--force`. No update touches the settings. A project that still has them in `factory/`: "Move an existing project" in the
+source's `docs/INSTALL.md`.
 
 ## Change a station
 
-Edit the station's row in `factory/stations.tsv`. The columns are separated by tabs:
-`key bot name chain effort cron grace precheck section task`.
+Edit the station's row in the owner's `stations.tsv` (`factory/bin/factory settings` names the file). The columns are separated by tabs:
+`key bot name chain effort cron grace precheck section task`. A cell `=` takes the program's value.
 
 - `precheck` is a script in `factory/bin`, or `factory <command> [arguments]` (for example `factory next-pr qa`). Exit 0 means there is work.
 - `chain` is the models in order of preference, or `script:-` for a station with no model: its `task` is then the `factory` command to run, with its
   arguments, `effort` is `-`, and its output goes to `nhip/<key>.log`. Only the Nhịp scheduler runs one.
 - `section` picks the role notes and the `brief.tsv` row.
 
-Commit the change, then rerun `factory/bin/factory setup-bots`. A new section also needs a row in
+Check it with `factory/bin/factory stations check <file>`, then rerun `factory/bin/factory setup-bots`. A new section also needs a row in
 `factory/brief.tsv` and a `## <Section>` in `PLAYBOOK.md`.
 
 ## Pause, resume, see what happened

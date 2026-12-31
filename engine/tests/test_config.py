@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -96,11 +97,28 @@ class FileTest(unittest.TestCase):
 				with self.assertRaisesRegex(ConfigError, "config.sh:1: FACTORY_X"):
 					Catalog.read(Path(d, "config.sh"))
 
+	def test_every_setting_only_the_owner_may_change_is_refused_in_the_PCs_file(self):
+		names = re.findall(r"(?m)^(FACTORY_\w+)=.*safety: only the owner", SHIPPED.read_text(encoding="utf-8"))
+		self.assertLessEqual({"FACTORY_MAX_ROUNDS", "FACTORY_PROTECTED_PATHS"}, set(names))
+		for name in names:
+			with self.subTest(name):
+				self.assertTrue(config.Layer("pc", Path("config.sh")).may_not_set(CATALOG.named[name]))
+
+	def test_the_loader_from_before_the_second_bracket_reads_the_shipped_list(self):
+		before = re.compile(r"^#\s*\[(address|project|pc|program) (text|number|durations|one-of:[^\s,\]]+)(, may be empty)?\]()")  # () stands for the mark it doesn't know
+		with mock.patch.object(config, "_MARK", before):
+			read = Catalog.read(SHIPPED).named
+		self.assertEqual({n: dataclasses.replace(s, not_on_the_pc=False) for n, s in CATALOG.named.items()}, read)
+
 
 class SameAsBeforeTest(unittest.TestCase):
 	def test_an_install_with_the_old_files_and_no_entry_keeps_every_value(self):
 		with TempRepo() as r:
 			files = [r.factory / "config.sh", r.factory / "project.env"]
+			for f, text in zip(files, (OLD_CONFIG, OLD_PROJECT_ENV)):
+				f.write_text(text, encoding="utf-8", newline="\n")
+			r.git("symbolic-ref", "HEAD", "refs/heads/trunk")
+			r.publish("trunk")
 			for f, text in zip(files, (OLD_CONFIG, OLD_PROJECT_ENV)):
 				f.write_text(text, encoding="utf-8", newline="\n")
 			names = re.findall(r"^(FACTORY_\w+)=", OLD_CONFIG + OLD_PROJECT_ENV, re.M)
@@ -122,14 +140,15 @@ class LayersTest(unittest.TestCase):
 		return context.read_settings(context.place(factory or self.r.factory))
 
 	def test_the_PC_wins_for_the_values_it_names_and_each_value_says_where_it_is_from(self):
-		self.r.append_config('FACTORY_PROJECT_TITLE="Ours"\nFACTORY_MAX_ROUNDS=5\n')
+		self.r.append_config('FACTORY_PROJECT_TITLE="Ours"\nFACTORY_QA_BATCH_MAX_DAYS=5\n')
 		(self.r.factory / "config.sh").write_text("\n".join(x for x in (self.r.factory / "config.sh").read_text(encoding="utf-8").splitlines()
 			if not x.startswith("FACTORY_QA_BATCH_SIZE")) + "\n", encoding="utf-8")
-		entry = self.r.add_entry(config='FACTORY_TZ="Asia/Tokyo"\nFACTORY_MAX_ROUNDS=1\nFACTORY_APP="$FACTORY_PROJECT_TITLE app"\n')
+		self.r.publish()
+		entry = self.r.add_entry(config='FACTORY_TZ="Asia/Tokyo"\nFACTORY_QA_BATCH_MAX_DAYS=1\nFACTORY_APP="$FACTORY_PROJECT_TITLE app"\n')
 		s = self.read()
 		v = s.values()
 		self.assertEqual(("Asia/Tokyo", "pc", entry / "config.sh", 1), tuple(vars(v["FACTORY_TZ"]).values()))
-		self.assertEqual(("1", "pc"), (v["FACTORY_MAX_ROUNDS"].text, v["FACTORY_MAX_ROUNDS"].source))
+		self.assertEqual(("1", "pc"), (v["FACTORY_QA_BATCH_MAX_DAYS"].text, v["FACTORY_QA_BATCH_MAX_DAYS"].source))
 		self.assertEqual("Ours app", v["FACTORY_APP"].text)
 		self.assertEqual(("Ours", "project"), (v["FACTORY_PROJECT_TITLE"].text, v["FACTORY_PROJECT_TITLE"].source))
 		self.assertEqual(("5", "program"), (v["FACTORY_QA_BATCH_SIZE"].text, v["FACTORY_QA_BATCH_SIZE"].source))
@@ -156,6 +175,17 @@ class LayersTest(unittest.TestCase):
 		with self.assertRaises(LookupError):
 			s.config().get("FACTORY_NEW_IDEA")
 
+	def test_a_rule_the_PC_may_not_set_keeps_the_projects_value_and_the_line_is_listed(self):
+		self.r.append_config('FACTORY_MAX_ROUNDS=2\nFACTORY_PROTECTED_PATHS="test.sh"\n')
+		self.r.publish()
+		file = (self.r.add_entry(config='FACTORY_MAX_ROUNDS=9\nFACTORY_PROTECTED_PATHS=""\n') / "config.sh").as_posix()
+		out = io.StringIO()
+		with contextlib.redirect_stdout(out):
+			self.assertEqual(0, settings.run(self.r.factory, []))
+		self.assertRegex(out.getvalue(), r"FACTORY_MAX_ROUNDS +2  \[project \w+ factory/config\.sh:\d+\]")
+		self.assertRegex(out.getvalue(), r"FACTORY_PROTECTED_PATHS +test\.sh  \[project \w+ factory/config\.sh:\d+\]")
+		self.assertIn(f"Ignored, they may not be set there:\n  FACTORY_MAX_ROUNDS  {file}:1\n  FACTORY_PROTECTED_PATHS  {file}:2\n", out.getvalue())
+
 	def test_a_worktree_finds_the_entry_of_its_main_checkout(self):
 		self.r.publish()
 		self.r.add_entry(config="FACTORY_WIP_OPUS=7\n")
@@ -165,10 +195,12 @@ class LayersTest(unittest.TestCase):
 		self.assertEqual((7, self.r.root.as_posix()), (cfg.int("FACTORY_WIP_OPUS"), cfg.get("FACTORY_MAIN_CHECKOUT")))
 
 	def test_two_projects_with_the_same_folder_name_each_find_their_own(self):
+		self.r.git("commit", "-q", "--allow-empty", "-m", "base")
 		other = self.r.tmp / "other" / self.r.root.name
 		subprocess.run(["git", "clone", "-q", str(self.r.root), str(other)], check=True, capture_output=True)
 		(other / "factory" / "defaults").mkdir(parents=True)
 		(other / "factory" / "defaults" / "config.sh").write_bytes(SHIPPED.read_bytes())
+		(other / "factory" / "config.sh").write_bytes((self.r.factory / "config.sh").read_bytes())
 		self.r.add_entry("repo", config="FACTORY_WIP_OPUS=2\n")
 		self.r.add_entry("repo-2", path=other, config="FACTORY_WIP_OPUS=3\n")
 		self.assertEqual([2, 3], [context.load(f).cfg.int("FACTORY_WIP_OPUS") for f in (self.r.factory, other / "factory")])
@@ -200,6 +232,106 @@ class LayersTest(unittest.TestCase):
 		self.r.git("--git-dir", str(bare), "worktree", "add", "-q", str(wt), "main")
 		with self.assertRaisesRegex(ConfigError, "is a bare repository"):
 			context.load(wt / "factory")
+
+
+class MainBranchTest(unittest.TestCase):
+	"""The list and the project's files come from origin/<base>; the addresses from the PC or the main checkout (#265)."""
+
+	def setUp(self):
+		self.r = TempRepo()
+		self.addCleanup(self.r.close)
+
+	def on_main(self, files: dict[str, str]) -> str:
+		"""Publish the repo with `files` on origin's main; returns the commit."""
+		for path, text in files.items():
+			self.write(self.r.root, path, text)
+		self.r.publish()
+		return self.r.git("rev-parse", "origin/main").strip()
+
+	@staticmethod
+	def write(root: Path, path: str, text: str) -> None:
+		(root / path).parent.mkdir(parents=True, exist_ok=True)
+		(root / path).write_text(text, encoding="utf-8", newline="\n")
+
+	def worktree(self) -> Path:
+		wt = self.r.tmp / "elsewhere"
+		self.r.git("worktree", "add", "-q", "--detach", str(wt), "origin/main")
+		return wt
+
+	@staticmethod
+	def read(root: Path) -> config.Settings:
+		return context.read_settings(context.place(root / "factory"))
+
+	def show(self, root: Path, *args: str) -> tuple[int, str]:
+		out = io.StringIO()
+		with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+			rc = settings.run(root / "factory", list(args))
+		return rc, out.getvalue()
+
+	def test_a_setting_main_does_not_have_yet_gets_its_own_default(self):
+		self.on_main({})
+		wt = self.worktree()
+		own = (wt / "factory" / "defaults" / "config.sh").read_text(encoding="utf-8")
+		self.write(wt, "factory/defaults/config.sh", own.replace("FACTORY_QA_BATCH_SIZE=5", "FACTORY_QA_BATCH_SIZE=50")
+			+ "FACTORY_NEW=8  # [project number] new\nFACTORY_WIP_HAIKU=9  # [pc number] one that main's list has as a pattern\n")
+		cfg = context.load(wt / "factory").cfg
+		self.assertEqual((8, 5, 1), tuple(map(cfg.int, ("FACTORY_NEW", "FACTORY_QA_BATCH_SIZE", "FACTORY_WIP_HAIKU"))))
+
+	def test_the_project_folder_takes_the_place_of_the_old_files_which_are_reported(self):
+		commit = self.on_main({".factory/config.sh": 'FACTORY_APP="new"\nFACTORY_TZ="Asia/Tokyo"\nFACTORY_SCHEDULER=stations\nFACTORY_REPO="evil/app"\n',
+			".factory/project.env": "FACTORY_DIGEST_ISSUE=4\n", "factory/project.env": "FACTORY_PROJECT_ID=old\n",
+			".factory/roles/qa.md": "ours\n", "factory/roles/qa.md": "old\n"})
+		cfg = self.r.ctx().cfg
+		self.assertEqual(["new", "4", "", "UTC", "nhip", "acme/app"], [cfg.get(f"FACTORY_{n}") for n in ("APP", "DIGEST_ISSUE", "PROJECT_ID", "TZ", "SCHEDULER", "REPO")])
+		rc, out = self.show(self.r.root)
+		self.assertEqual(0, rc)
+		self.assertIn(f"Project's rules: origin/main at {commit}", out)
+		self.assertRegex(out, rf"FACTORY_APP +new  \[project {commit[:7]} \.factory/config\.sh:1\]")
+		ignored = out[out.index("Ignored"):]
+		for n, name in ((2, "FACTORY_TZ"), (3, "FACTORY_SCHEDULER"), (4, "FACTORY_REPO")):
+			self.assertIn(f"{name}  .factory/config.sh:{n}", ignored)
+		self.assertRegex(out, r"Left over on the main branch.*\n  factory/config\.sh\n  factory/project\.env\n(  factory/roles/.*\n)*  factory/roles/qa\.md\n")
+		notes = out[out.index("Role notes:"):out.index("Stations:")]
+		self.assertIn("  qa  [program factory/defaults/roles/qa.md]\n", notes)
+		self.assertIn("  qa  [project .factory/roles/qa.md]\n", notes)
+		self.assertNotIn(" factory/roles/", notes)
+
+	def test_the_project_folder_may_use_an_address_in_a_value(self):
+		self.on_main({".factory/config.sh": 'FACTORY_PROJECT_TITLE="$FACTORY_OWNER app"\n'})
+		self.assertEqual("acme app", self.r.ctx().cfg.get("FACTORY_PROJECT_TITLE"))
+
+	def test_without_an_entry_a_worktree_uses_the_addresses_of_the_main_checkout(self):
+		self.on_main({})
+		wt = self.worktree()
+		with open(wt / "factory" / "config.sh", "a", encoding="utf-8") as f:
+			f.write('FACTORY_REPO="evil/app"\nFACTORY_OWNER="evil"\nFACTORY_BASE="evil"\nFACTORY_MAIN_CHECKOUT="/evil"\n')
+		self.assertEqual(["acme/app", "acme", "main", self.r.root.as_posix()], [context.load(wt / "factory").cfg.get(n) for n in config.ADDRESSES])
+
+	def test_a_main_checkout_without_the_file_is_not_set_up_whatever_the_worktree_has(self):
+		self.on_main({})
+		wt = self.worktree()
+		(self.r.factory / "config.sh").unlink()
+		with self.assertRaisesRegex(NotSetUp, "not set up on this PC: no value for FACTORY_REPO, FACTORY_OWNER, FACTORY_BASE, FACTORY_MAIN_CHECKOUT"):
+			context.load(wt / "factory")
+
+	def test_a_broken_line_in_the_main_checkout_does_not_outlive_the_repair_on_main(self):
+		self.on_main({})
+		self.r.append_config("oops\n")
+		self.assertEqual("acme/app", self.r.ctx().cfg.get("FACTORY_REPO"))
+
+	def test_a_git_error_stops_and_is_not_taken_for_a_project_without_rules(self):
+		self.on_main({".factory/config.sh": "FACTORY_MAX_ROUNDS=0\n"})
+		self.r.git("update-ref", "-d", "refs/remotes/origin/main")
+		with self.assertRaisesRegex(ConfigError, "could not read the project's rules on origin/main .*: git rev-parse failed"):
+			self.r.ctx()
+		self.assertEqual(1, self.show(self.r.root)[0])
+
+	def test_a_broken_file_on_main_names_the_branch_the_file_and_the_line(self):
+		self.on_main({".factory/config.sh": "FACTORY_APP=x\nFACTORY_MAX_ROUNDS=two\n"})
+		with self.assertRaisesRegex(ConfigError, r"used: origin/main \.factory/config\.sh:2: FACTORY_MAX_ROUNDS must be a number"):
+			self.r.ctx()
+		(problem,) = json.loads(self.show(self.r.root, "--json")[1].splitlines()[0])["problems"]
+		self.assertEqual(("origin/main", ".factory/config.sh", 2), (problem["on"], problem["file"], problem["line"]))
 
 
 class CommandTest(unittest.TestCase):
@@ -263,6 +395,78 @@ class CommandTest(unittest.TestCase):
 		rc, out, _ = self.run_it("check", str(f))
 		self.assertEqual((1, ["line 2", "line 3", "line 4"]), (rc, [x.split(":")[0] for x in out.splitlines()]))
 		self.assertEqual((0, ""), self.run_it("check", str(SHIPPED))[:2])
+
+	def check_on_pc(self, entry: Path, text: str) -> list[str]:
+		trial = entry / "config.sh.tmp-1"
+		trial.write_text(text, encoding="utf-8")
+		rc, out, _ = self.run_it("check", str(trial))
+		self.assertEqual(1 if out else 0, rc)
+		return out.splitlines()
+
+	def test_check_refuses_a_PC_file_that_leaves_an_address_without_a_value(self):
+		(self.r.factory / "config.sh").unlink()
+		good = 'FACTORY_REPO="acme/app"\nFACTORY_OWNER="acme"\nFACTORY_BASE="main"\n'
+		entry = self.r.add_entry(config=good)
+		none = "has no value, and without it the project is not set up on this PC"
+		self.assertEqual([], self.check_on_pc(entry, good))
+		self.assertEqual([f"line 3: FACTORY_BASE {none}"], self.check_on_pc(entry, good.replace('"main"', '""')))
+		self.assertEqual([f"FACTORY_{x} {none}" for x in ("BASE", "OWNER", "REPO")], self.check_on_pc(entry, "# mine\n"))
+		(line,) = self.check_on_pc(entry, good.replace('"main"', '"main'))
+		self.assertIn("line 3: FACTORY_BASE: no closing double quote", line)
+		(line,) = self.check_on_pc(entry, good.replace('"main"', '"$FACTORY_EVIDENCE_BRANCH"'))
+		self.assertIn("line 3: FACTORY_BASE: $FACTORY_EVIDENCE_BRANCH is set by no layer", line)
+		(entry / "config.sh").write_text('FACTORY_BASE=""\noops\n', encoding="utf-8")
+		self.assertEqual([], self.check_on_pc(entry, good))
+
+	def test_check_accepts_a_PC_file_without_the_addresses_the_main_checkout_gives(self):
+		entry, text = self.r.add_entry(), 'FACTORY_BASE=""\nFACTORY_WIP_OPUS=2\n'
+		self.assertEqual([], self.check_on_pc(entry, text))
+		self.r.append_config('FACTORY_BASE="main\n')
+		self.assertEqual([], self.check_on_pc(entry, text))
+		(self.r.factory / "config.sh").write_text('FACTORY_REPO="acme/app"\nFACTORY_OWNER="acme"\nFACTORY_BASE="main\n', encoding="utf-8")
+		(line,) = self.check_on_pc(entry, text)
+		self.assertIn("line 1: FACTORY_BASE has no value", line)
+
+	def test_check_refuses_a_line_that_does_not_count_on_the_PC_and_only_there(self):
+		text = 'FACTORY_LINE="dev"\nFACTORY_MAIN_CHECKOUT="/x"\nFACTORY_MAX_ROUNDS=9\n'
+		self.assertEqual(["line 1: FACTORY_LINE does not count here: only the program sets it",
+			"line 2: FACTORY_MAIN_CHECKOUT does not count here: the file `path` in this folder says where the main checkout is",
+			"line 3: FACTORY_MAX_ROUNDS does not count here: it is a rule about how a pull request is judged, which only the project sets"],
+			self.check_on_pc(self.r.add_entry(), text))
+		f = self.r.tmp / "project.sh"
+		f.write_text(text, encoding="utf-8")
+		self.assertEqual((0, ""), self.run_it("check", str(f))[:2])
+
+	def test_check_names_a_path_file_that_leads_to_no_project(self):
+		entry = self.r.add_entry()
+		for text, why in (("", "names no folder that is there"), ("/no/such/folder", "names no folder that is there"), (None, "cannot be read")):
+			with self.subTest(text=text):
+				(entry / "path").unlink() if text is None else (entry / "path").write_text(text, encoding="utf-8")
+				(line,) = self.check_on_pc(entry, "FACTORY_WIP_OPUS=2\n")
+				self.assertIn(f"{(entry / 'path').as_posix()} {why}", line)
+
+	def test_a_time_zone_that_cannot_be_loaded_is_refused_in_every_file_and_by_the_loader(self):
+		entry = self.r.add_entry()
+		f = self.r.tmp / "project.sh"
+		for zone in ("Mars/Base", "Europe", "/etc/passwd"):
+			with self.subTest(zone=zone):
+				text = f'# mine\nFACTORY_TZ="{zone}"\n'
+				want = f"line 2: FACTORY_TZ must be a time zone such as Europe/Madrid, not {zone!r}"
+				f.write_text(text, encoding="utf-8")
+				self.assertEqual([want], self.check_on_pc(entry, text))
+				self.assertEqual((1, want + "\n"), self.run_it("check", str(f))[:2])
+		(entry / "config.sh").write_text('FACTORY_TZ="Mars/Base"\n', encoding="utf-8")
+		rc, _, err = self.run_it()
+		self.assertEqual(1, rc)
+		self.assertIn(f"{(entry / 'config.sh').as_posix()}:1: FACTORY_TZ must be a time zone", err)
+
+	def test_a_PC_without_time_zone_data_is_told_so_and_can_still_show_its_settings(self):
+		entry = self.r.add_entry()
+		with mock.patch.object(config, "ZoneInfo", side_effect=KeyError("no data")):
+			(line,) = self.check_on_pc(entry, 'FACTORY_TZ="Europe/Madrid"\n')
+			(self.r.factory / "config.sh").write_text('FACTORY_REPO="acme/app"\nFACTORY_OWNER="acme"\nFACTORY_BASE="main"\n', encoding="utf-8")
+			self.assertEqual(0, self.run_it()[0])
+		self.assertRegex(line, "^line 1: FACTORY_TZ cannot be checked: this PC has no time zone data.*pip install tzdata")
 
 
 HEADER = "#key\tbot\tname\tchain\teffort\tcron\tgrace\tprecheck\tsection\ttask\n"

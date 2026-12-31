@@ -344,7 +344,7 @@ class RoundsTest(VerdictCase):
 		self.assertEqual([0], [r["rounds"] for r in self.results("changes")])
 
 	def config(self, **values: str) -> None:
-		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, **values))
+		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, FACTORY_BASE="main", **values))
 
 	def test_the_second_send_back_stops_the_PR_and_tells_the_Navigator_not_the_owner(self):
 		self.pr("factory:review", "builder:opus")
@@ -657,6 +657,27 @@ class MouseReleaseTest(VerdictCase):
 		self.assertEqual([], self.results("released"))
 
 
+class OtherBaseTest(VerdictCase):
+	"""#387: a verdict is on what the PR brings to the main branch, so a PR into another branch gets none."""
+
+	def test_it_is_refused_with_both_names_and_the_way_out_and_nothing_is_written(self):
+		self.pr("factory:review", "builder:sonnet")
+		self.gh.items[7]["base"] = "release"
+		for result in ("pass", "changes"):
+			with self.subTest(result):
+				self.assertEqual(1, self.give("review", result)[0])
+				self.assertIn("'release', not 'main'", self.why)
+				self.assertIn(f"gh pr edit 7 -R {self.rig.settings.repo} --base main", self.why)
+		self.assertEqual([], self.gh.called("POST") + self.gh.called("DELETE"))
+		self.assertEqual([], self.rig.runs())
+		self.assertEqual("builder:sonnet,factory:review", self.labels(7))
+
+	def test_a_verdict_reads_the_PR_once(self):
+		self.pr("factory:qa")
+		self.assertEqual(0, self.give("qa", "changes")[0], self.why)
+		self.assertEqual(1, sum(path.endswith("/pulls/7") for method, path in self.gh.calls if method == "GET"))
+
+
 class ReviewedShaTest(VerdictCase):
 	"""#158: review and QA pass the commit they read when the run started; a verdict covers only that commit."""
 
@@ -822,6 +843,74 @@ class QaAlreadyPassedTest(VerdictCase):
 		self.gh.add_comment(7, mark("qa", "pass", self.gh.new_sha()))
 		self.give("review", "pass")
 		self.assertEqual("factory:qa", self.labels(7))
+
+
+class ProtectedTest(VerdictCase):
+	"""#160: a pass that would approve a PR with protected files leaves it to the owner."""
+	PATHS = "tools/dev/verify.sh test.sh .github/"
+
+	def last_pass(self, *files, paths: str = PATHS, station: str = "qa") -> str:
+		"""QA's pass on a PR with these files; returns the commit."""
+		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, FACTORY_BASE="main", FACTORY_PROTECTED_PATHS=paths))
+		head = self.pr(f"factory:{station}")
+		self.gh.items[7]["files"] = [f if isinstance(f, dict) else {"filename": f} for f in files]
+		self.assertEqual(0, self.give(station, "pass")[0], self.why)
+		return head
+
+	def assert_held(self, why: str) -> None:
+		self.assertEqual("factory:needs-human", self.labels(7))
+		((_, reason),) = self.rig.alerts
+		self.assertIn(why, reason)
+		self.assertIn(why, self.gh.comments(7)[-1])
+
+	def test_a_listed_file_or_folder_waits_for_the_owner_with_the_files_named(self):
+		head = self.last_pass("a.py", ".github/workflows/verify.yml", "test.sh")
+		self.assert_held("it changes protected files: `.github/workflows/verify.yml`, `test.sh`.")
+		self.assertNotIn("a.py", self.gh.comments(7)[-1])
+		self.assertEqual([f"May PR #7 be merged as it was checked at {head[:12]}?"], self.rig.asks)
+		self.assertEqual([("https://github.com/acme/app/pull/7", "PR #7: PR 7")], self.rig.flags)
+		(got,) = verdicts_in(self.rig.forge.comments("7"))
+		self.assertEqual(("pass", head), (got.result, got.sha))
+		self.assertEqual([("qa", "pass"), ("stage", "needs-human")], [(r["station"], r["result"]) for r in self.rig.runs()])
+
+	def test_a_file_that_only_looks_like_a_listed_one_is_approved_as_before(self):
+		self.last_pass("lines/dev/tests/digest-test.sh", "docs/test.sh", ".github-notes/a.md")
+		self.assertEqual(("factory:approved", []), (self.labels(7), self.rig.alerts))
+
+	def test_a_protected_file_that_was_renamed_away_or_written_in_other_letters_counts(self):
+		for file in ({"filename": "old.sh", "previous_filename": "test.sh"}, "Test.sh"):
+			with self.subTest(file):
+				self.setUp()
+				self.last_pass(file)
+				self.assertEqual("factory:needs-human", self.labels(7))
+
+	def test_a_file_list_that_cannot_be_read_waits_for_the_owner(self):
+		self.enterContext(mock.patch("line.protected.time.sleep"))
+		self.gh.fail("GET", "/pulls/7/files")
+		self.last_pass("a.py")
+		self.assert_held("the list of files it changes could not be read")
+
+	def test_one_failed_read_of_the_files_does_not_ask_the_owner(self):
+		self.enterContext(mock.patch("line.protected.time.sleep"))
+		self.gh.fail("GET", "/pulls/7/files", times=1)
+		self.last_pass("a.py")
+		self.assertEqual(("factory:approved", []), (self.labels(7), self.rig.alerts))
+
+	def test_an_empty_setting_holds_nothing_and_reads_no_list(self):
+		self.gh.fail("GET", "/pulls/7/files")
+		self.last_pass("test.sh", paths="")
+		self.assertEqual("factory:approved", self.labels(7))
+
+	def test_a_review_pass_is_not_the_last_one(self):
+		self.last_pass("test.sh", station="review")
+		self.assertEqual(("factory:qa", []), (self.labels(7), self.rig.alerts))
+
+	def test_a_commit_the_owner_approved_is_not_asked_about_again(self):
+		head = self.last_pass("test.sh")
+		self.rig.answers = {self.rig.asks[0]: ["Approve"]}
+		self.gh.items[7]["labels"] = ["factory:review"]
+		self.assertEqual(0, self.give("review", "pass", sha=head)[0], self.why)
+		self.assertEqual("factory:approved", self.labels(7))
 
 
 class UsageTest(VerdictCase):
