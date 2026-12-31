@@ -28,7 +28,6 @@ EXCEPTIONS = {
 	"docs/reviews/": "must not exist: the PLAYBOOK forbids committing review evidence there",
 	"docs/site/content/docs/": "in Orca's repo, stablyai/orca",
 	"factory/checks": "the name of a commit status, not a file (FACTORY_STATUS_CONTEXT)",
-	"project.env": "in an install with a board: setup-github.sh writes it",
 }
 
 
