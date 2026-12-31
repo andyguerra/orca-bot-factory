@@ -17,8 +17,10 @@ from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from factory import cli, host, lease, script_station, setup_bots, stations, tick
-from factory.orca import Orca
+from factory import awake, cli, github, host, lease, limits, orca, script_station, setup_bots, stations, tick, workspace
+from factory.config import CannotFetch, ConfigError
+from factory.errors import Die
+from factory.orca import ChatState, Orca
 from factorytest import TempRepo
 from fakes import FakeOrca
 
@@ -79,6 +81,7 @@ class Rig:
 	def deps(self, when: str, **over) -> tick.Deps:
 		d = tick.Deps(orca=self.orca, now=at(when), table=self.table_path, precheck=self._precheck,
 			machine_slot=self._machine_slot, fable_limited=lambda: self.fable, codex_limited=lambda: self.codex,
+			refresh=lambda: self.ctx,
 			start_script=lambda tok, minutes, words: script_station.start(self.ctx, tok, minutes, words), monotonic=lambda: 0.0)
 		return dataclasses.replace(d, **over)
 
@@ -250,24 +253,71 @@ class DispatchTest(TickCase):
 		self.assertEqual(("claude", "opus"), (r.created(1)["agent"], r.created(1)["model"]))
 
 
+def orca_saying(read, show=None, *, active: int = 5000, listed: str = "chat-1") -> Orca:
+	"""An Orca (1.4.323) that answers for chat `chat-1`. `read`: its turn state, None for none. `show`: the states of the places
+	it is open in, the one updated last at the end. Either can be an error code, as `!<code>`, or an exception to raise. The bot's
+	chat list has `listed`, last active at `active` (milliseconds)."""
+	def run(*args: str, **kw) -> subprocess.CompletedProcess:
+		said = {"read": read, "show": show}.get(args[1])
+		if isinstance(said, Exception):
+			raise said
+		if isinstance(said, str) and said.startswith("!"):
+			return subprocess.CompletedProcess(args, 1, json.dumps({"ok": False, "error": {"code": said[1:], "message": "no"}}), "")
+		result = {"orcaSessionId": "chat-1", "kind": "chat"}
+		if args[1] == "read":
+			result |= {"entries": [], **({"state": said} if said else {})}
+		elif args[1] == "show":
+			result["places"] = [{"state": s, "updatedAt": i} for i, s in enumerate(said)]
+		else:
+			result = {"chats": [{"id": "chat-0", "lastActivityAt": 9000}, {"id": listed, "lastActivityAt": active}]}
+		return subprocess.CompletedProcess(args, 0, json.dumps({"result": result}), "")
+	orca = Orca("orca")
+	orca.run = run
+	return orca
+
+
+class ChatStateTest(unittest.TestCase):
+	"""Orca.chat_state: one test for each line of the rule in #151."""
+
+	def check(self, want: ChatState, *cases: tuple) -> None:
+		for case in cases:
+			with self.subTest(case=case):
+				self.assertIs(want, orca_saying(*case).chat_state("chat-1"))
+
+	def test_a_turn_that_runs_or_waits_on_a_person_is_live(self):
+		self.check(ChatState.LIVE, ("working",), ("blocked",), ("waiting",))
+
+	def test_a_turn_that_is_done_has_ended(self):
+		self.check(ChatState.ENDED, ("done",))
+
+	def test_without_a_turn_state_one_live_place_is_enough(self):
+		self.check(ChatState.LIVE, (None, ["working"]), (None, ["blocked"]), (None, ["waiting"]))
+		self.check(ChatState.LIVE, (None, ["working", "done"]))  # only the place updated earlier is working
+
+	def test_without_a_turn_state_a_chat_open_nowhere_or_only_done_has_ended(self):
+		self.check(ChatState.ENDED, (None, []), (None, ["done"]), (None, ["done", "done"]))
+
+	def test_a_chat_orca_does_not_know_is_told_apart(self):
+		self.check(ChatState.UNKNOWN_CHAT, ("!agent_unknown",), (None, "!agent_unknown"))
+
+	def test_a_failed_late_or_unreadable_answer_is_no_answer(self):
+		late = subprocess.TimeoutExpired("orca", 15)
+		self.check(ChatState.NO_ANSWER, ("!agent_unavailable",), (late,), (OSError("no orca"),), ("resting",),
+			(None, "!agent_unavailable"), (None, late), (None, ["done", "resting"]))
+
+
 class ChatIdleTest(unittest.TestCase):
-	"""Orca.chat_idle_since over the answers Orca 1.4.309 gives (times in milliseconds)."""
+	"""Orca.chat_idle_since: the last activity (in seconds) of a chat that has ended, and None for any other."""
 
-	def idle(self, state: str | None, *, chat: str = "c1", code: int = 0) -> float | None:
-		answers = {"agent": {"orcaSessionId": "c1", "kind": "chat", "entries": [], **({"state": state} if state else {})},
-			"bot": {"chats": [{"id": "c0", "lastActivityAt": 9000}, {"id": chat, "lastActivityAt": 5000}]}}
-		orca = Orca("orca")
-		orca.run = lambda *a, **kw: subprocess.CompletedProcess(a, code, json.dumps({"result": answers[a[0]]}), "")
-		return orca.chat_idle_since("Dinesh", "c1")
+	def test_only_a_chat_that_has_ended_is_idle(self):
+		self.assertEqual(5.0, orca_saying("done").chat_idle_since("Dinesh", "chat-1"))
+		self.assertEqual(5.0, orca_saying(None, []).chat_idle_since("Dinesh", "chat-1"), "no turn state, and open nowhere")
+		self.assertIsNone(orca_saying(None, ["waiting"]).chat_idle_since("Dinesh", "chat-1"), "no turn state: it waits on a question")
+		for code in "!agent_unknown", "!agent_unavailable":
+			self.assertIsNone(orca_saying(code).chat_idle_since("Dinesh", "chat-1"), code)
 
-	def test_a_chat_is_idle_only_when_no_turn_of_it_runs(self):
-		self.assertEqual([None, None, None], [self.idle(s) for s in ("working", "blocked", "waiting")])
-		self.assertEqual(5.0, self.idle("done"))
-		self.assertEqual(5.0, self.idle(None), "its process died in the middle of a turn")
-
-	def test_an_unknown_chat_or_a_failed_read_is_no_answer(self):
-		self.assertIsNone(self.idle("done", chat="c2"))
-		self.assertIsNone(self.idle("done", code=1))
+	def test_a_chat_missing_from_the_bots_list_is_no_answer(self):
+		self.assertIsNone(orca_saying("done", listed="chat-2").chat_idle_since("Dinesh", "chat-1"))
 
 
 class LeaseTest(TickCase):
@@ -327,6 +377,24 @@ class LeaseTest(TickCase):
 		r = self.r
 		self.started("qa", "2026-11-30 09:00")
 		r.orca.idle_since = {("Big Head", "chat-1"): at("2026-11-30 09:17")}
+		r.tick("2026-11-30 10:02")
+		self.assertTrue(r.has_lease("qa"))
+		r.tick("2026-11-30 10:03")
+		self.assertEqual((1, 1), (len(r.runs("lease-ended")), r.creates()))
+
+	def test_a_run_waiting_on_an_unanswered_question_keeps_its_lease(self):
+		"""#151: Orca gives such a chat no turn state, and shows it waiting where it is open"""
+		r = self.r
+		self.started("qa", "2026-11-30 09:00")
+		r.orca.chat_idle_since = orca_saying(None, ["waiting"], active=at("2026-11-30 09:01") * 1000).chat_idle_since
+		r.tick("2026-11-30 10:03")
+		self.assertEqual((True, [], 0), (r.has_lease("qa"), r.runs("lease-ended"), r.creates()))
+
+	def test_a_run_whose_chat_has_no_state_and_is_open_nowhere_is_released_after_45_quiet_minutes(self):
+		"""#151, #56"""
+		r = self.r
+		self.started("qa", "2026-11-30 09:00")
+		r.orca.chat_idle_since = orca_saying(None, [], active=at("2026-11-30 09:17") * 1000).chat_idle_since
 		r.tick("2026-11-30 10:02")
 		self.assertTrue(r.has_lease("qa"))
 		r.tick("2026-11-30 10:03")
@@ -661,6 +729,34 @@ class CreateFailsTest(TickCase):
 		self.assertEqual(2, r.creates())
 
 
+class CreateTimesOutTest(unittest.TestCase):
+	"""#167: Orca made the run although its create gave no id, so the next tick dispatches the station again."""
+
+	def test_only_the_run_that_holds_the_lease_works(self):
+		r = Rig()
+		self.addCleanup(r.close)
+		r.repo.publish()
+		r.repo.append_config(f'FACTORY_MAIN_CHECKOUT="{r.repo.root.as_posix()}"\n')
+		r.table(QA)
+		r.setslot("qa", "2026-11-30 09:45")
+		r.orca.fail_create = True
+		r.tick("2026-11-30 10:01")
+		r.orca.fail_create = False
+		r.tick("2026-11-30 10:06")
+		first, second = (re.search(r"Lease: (\S+:\d+)", c["prompt"])[1] for c in r.orca.created)
+
+		def start(token: str) -> Path:
+			return workspace.start(r.repo.ctx(), "qa", token, out=io.StringIO(), err=io.StringIO(), orca=r.orca)
+		with self.assertRaises(Die):
+			start(first)
+		self.assertEqual([], r.orca.worktrees)
+		self.assertTrue(start(second).is_dir())
+		self.assertIn("started", lease.read(r.state, "qa"))
+
+	def test_a_run_starts_only_after_its_create_has_answered_or_timed_out(self):
+		self.assertGreater(tick.START_DELAY, orca.CALL_TIMEOUT)
+
+
 class HasMedicTest(TickCase):
 	"""has-medic (the Medic's precheck, a command of the dev line) reads error.log, so its lines must start with the time the tick wrote."""
 
@@ -710,6 +806,18 @@ class AlarmTest(TickCase):
 	def test_first_tick_is_no_alarm(self):
 		"""first tick (no begin yet): no alarm"""
 		self.assertEqual(1, self.r.tick("2026-11-30 10:00"))
+
+	def test_a_limit_check_that_fails_leaves_its_reason_and_the_model_counts_as_usable(self):
+		def broken():
+			raise PermissionError("session.jsonl")
+		r = self.r
+		r.table("a|Dinesh|A|codex:codex|high|*/10 * * * *|10|pre-yes.sh|builder-opus|-")
+		r.setslot("a", "2026-11-30 09:50")
+		r.tick("2026-11-30 10:01", codex_limited=broken)
+		self.assertEqual(1, r.creates())
+		self.assertIn("could not check the limit of codex, taken as usable: PermissionError: session.jsonl",
+			(r.ctx.logs / "errors.log").read_text(encoding="utf-8"))
+		self.assertEqual("", r.error_log())  # a line there would start the Medic
 
 	def test_station_that_crashes_alarms_and_the_next_one_still_runs(self):
 		r = self.r
@@ -767,10 +875,13 @@ class AlarmTest(TickCase):
 	def test_environment_still_sets_the_clock_table_and_orca(self):
 		"""TICK_NOW, FACTORY_STATIONS, ORCA, SLOT and TICK_BUDGET are honored"""
 		r = self.r
-		d = tick.real_deps(r.ctx, {"TICK_NOW": "1234", "FACTORY_STATIONS": "x.tsv", "ORCA": "my-orca", "SLOT": "my-slot", "TICK_BUDGET": "7"})
+		d = tick.real_deps(r.ctx, cli.main, {"TICK_NOW": "1234", "FACTORY_STATIONS": "x.tsv", "ORCA": "my-orca", "SLOT": "my-slot", "TICK_BUDGET": "7"})
 		self.assertEqual((1234, Path("x.tsv"), "my-orca", 7.0), (d.now, d.table, d.orca.exe, d.budget))
 		self.assertTrue(d.machine_slot())  # no such slot.sh: nothing gates the machine
-		self.assertEqual(r.ctx.factory_dir / "stations.tsv", tick.real_deps(r.ctx, {}).table)
+		self.assertEqual(r.ctx.factory_dir / "stations.tsv", tick.real_deps(r.ctx, cli.main, {}).table)
+		entry = r.repo.add_entry(stations=HEADER + QA.replace("|", "\t") + "\n")
+		self.addCleanup(shutil.rmtree, entry)
+		self.assertEqual(entry / "stations.tsv", tick.real_deps(r.repo.ctx(), cli.main, {}).table)
 
 
 	def test_a_factory_command_precheck_runs_in_this_process_and_prints_nothing(self):
@@ -779,16 +890,87 @@ class AlarmTest(TickCase):
 			print("oldest PR: 7")
 			return 0 if argv == ["next-pr", "qa"] else 1
 		out = io.StringIO()
-		with mock.patch("factory.cli.main", side_effect=main), contextlib.redirect_stdout(out):
-			self.assertEqual("oldest PR: 7\n", tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "qa"]))
-			self.assertIsNone(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "review"]))
+		with contextlib.redirect_stdout(out):
+			self.assertEqual("oldest PR: 7\n", tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "qa"], main))
+			self.assertIsNone(tick.run_precheck(self.r.ctx.factory_dir / "bin", ["factory", "next-pr", "review"], main))
 		self.assertEqual("", out.getvalue())
+
+	def test_factory_tick_runs_its_factory_prechecks_in_this_process_with_one_github_token(self):
+		r, ran, asked, real = Rig(), [], [], subprocess.run
+		self.addCleanup(r.close)
+		r.repo.publish()  # the tick fetches the main branch before it starts anything
+		r.table(*(f"{key}|Big Head|QA|opus:opus|high|*/15 * * * *|10|factory probe {key}|qa|-" for key in ("one", "two")))
+
+		def probe(args):
+			ran.append((*args, os.getpid(), github.default_token()))
+			return 1
+
+		def run(cmd, *args, **kw):
+			if cmd[0] != "gh":
+				return real(cmd, *args, **kw)
+			asked.append(cmd)
+			return subprocess.CompletedProcess(cmd, 0, "a-token\n", "")
+		env = {"TICK_NOW": str(at("2026-11-30 10:03")), "FACTORY_STATIONS": str(r.table_path), "ORCA": "no-orca", "GH_TOKEN": "", "GITHUB_TOKEN": ""}
+		with mock.patch.dict(os.environ, env), mock.patch.object(cli, "FACTORY_DIR", r.ctx.factory_dir), \
+				mock.patch.dict(cli.COMMANDS, {"probe": probe}), mock.patch.object(github, "_gh_token", []), \
+				mock.patch.object(subprocess, "run", run), mock.patch.object(limits, "fable_limited", return_value=(False, "")), \
+				mock.patch.object(limits, "codex_limited", return_value=(False, "")):
+			self.assertEqual(1, cli.main(["tick"]))
+		self.assertEqual([("one", os.getpid(), "a-token"), ("two", os.getpid(), "a-token")], ran)
+		self.assertEqual(1, len(asked))
 
 	def test_a_script_precheck_hands_back_what_it_prints(self):
 		with tempfile.TemporaryDirectory() as d:
 			Path(d, "pre.sh").write_text('echo rework; exit "$1"\n', encoding="utf-8", newline="\n")
-			self.assertEqual("rework\n", tick.run_precheck(Path(d), ["pre.sh", "0"]))
-			self.assertIsNone(tick.run_precheck(Path(d), ["pre.sh", "1"]))
+			self.assertEqual("rework\n", tick.run_precheck(Path(d), ["pre.sh", "0"], cli.main))
+			self.assertIsNone(tick.run_precheck(Path(d), ["pre.sh", "1"], cli.main))
+
+
+class ProgramValueTest(TickCase):
+	"""#266: a `=` cell takes the program's value; a row whose key the program's table does not have starts nothing."""
+
+	def test_a_command_the_program_renames_runs_under_its_new_name(self):
+		r = self.r
+		program = r.ctx.program_table
+		shipped = program.read_bytes()
+		self.addCleanup(program.write_bytes, shipped)
+		r.table("s|Laurie|=|script:-|-|*/15 * * * *|=|=|=|=")
+		started = []
+		for when, command in (("2026-11-30 10:03", "ship"), ("2026-11-30 10:18", "ship-it")):
+			program.write_text(HEADER + f"s\tx\tS\tscript:-\t-\t0 0 1 1 *\t10\t-\tshipper\t{command}\n", encoding="utf-8")
+			r.tick(when, start_script=lambda tok, minutes, words: started.append(words))
+			(r.N / "s.lease").unlink()
+		self.assertEqual([["ship"], ["ship-it"]], started)
+
+	def test_a_run_of_a_dropped_station_keeps_the_longest_lease_limit(self):
+		r = self.r
+		r.table("gone|Dinesh|=|opus:opus|high|0 0 1 1 *|=|=|=|=")
+		r.lease("gone", "2026-11-30 10:00", "opus", started=True)
+		r.tick("2026-11-30 13:55")
+		self.assertTrue(r.has_lease("gone"))
+		r.tick("2026-11-30 14:05")
+		self.assertFalse(r.has_lease("gone"))
+
+	def test_it_alarms_once_and_the_others_go_on(self):
+		r = self.r
+		r.table(QA, QA.replace("qa|", "gone|", 1).replace("|QA|", "|=|"))
+		r.setslot("qa", "2026-11-30 09:45")
+		self.assertEqual(0, r.tick("2026-11-30 10:03"))
+		self.assertEqual((1, "Big Head"), (r.creates(), r.created(1)["bot"]))
+		self.assertEqual(1, r.tick("2026-11-30 12:03"))
+		self.assertEqual(1, r.error_log().count("station gone does not start"))
+		r.table(QA)
+		r.tick("2026-11-30 12:08")
+		r.table(QA, QA.replace("qa|", "gone|", 1).replace("|QA|", "|=|"))
+		self.assertEqual(0, r.tick("2026-11-30 14:03"))
+		self.assertEqual(2, r.error_log().count("station gone does not start"))
+
+	def test_it_waits_until_the_tick_may_alarm(self):
+		r = self.r
+		r.table(QA.replace("qa|", "gone|", 1).replace("|QA|", "|=|"))
+		(r.N / "alarm-last").write_text(f"{at('2026-11-30 09:30')}\n")
+		self.assertEqual((1, ""), (r.tick("2026-11-30 10:03"), r.error_log()))
+		self.assertEqual(0, r.tick("2026-11-30 10:33"))
 
 
 class SeedTest(TickCase):
@@ -921,10 +1103,10 @@ class WrapperTest(unittest.TestCase):
 			self.assertEqual(0, run_shell(setup_bots.precheck_command(str(r.factory / "khong-co"))))
 
 	def test_a_failure_before_the_state_folder_alarms_at_most_once_an_hour(self):
-		"""A tick that cannot even read its config has no state folder to keep its alarm hour in; it still alarms (0) once,
+		"""A tick outside a git repository has no state folder to keep its alarm hour in; it still alarms (0) once,
 		then stays quiet (1) for an hour, so a broken install does not start a model run every 5 minutes."""
 		with TempRepo() as r:
-			r.append_config("FACTORY_BROKEN=\"no closing quote\n")
+			(r.root / ".git").rename(r.root / "not-git")
 			env = {**os.environ, "TEMP": str(r.tmp), "TMP": str(r.tmp), "TMPDIR": str(r.tmp)}
 			codes = []
 			for when in ("2026-11-30 10:00", "2026-11-30 10:05", "2026-11-30 10:59", "2026-11-30 11:00"):
@@ -932,6 +1114,125 @@ class WrapperTest(unittest.TestCase):
 				self.assertIn(b"tick failed", p.stderr)
 				codes.append(p.returncode)
 			self.assertEqual([0, 1, 1, 0], codes)
+
+
+class BrokenSettingsTest(unittest.TestCase):
+	def setUp(self):
+		self.r = TempRepo()
+		self.addCleanup(self.r.close)
+		self.entry = self.r.add_entry()
+		self.N = self.r.ctx().state_dir / "nhip"
+		(self.r.factory / "stations.tsv").write_text(HEADER, encoding="utf-8")
+
+	def ticks(self, *when: str) -> list[int]:
+		return [self.r.run_factory("tick", env={**os.environ, "TICK_NOW": str(at(w))}).returncode for w in when]
+
+	def pc(self, text: str) -> None:
+		(self.entry / "config.sh").write_text(text, encoding="utf-8")
+
+	def errors(self) -> list[str]:
+		f = self.N / "error.log"
+		return f.read_text(encoding="utf-8").splitlines() if f.is_file() else []
+
+	def test_one_alarm_and_one_line_per_reason_until_the_settings_can_be_read(self):
+		self.pc('FACTORY_WIP_OPUS="two"\n')
+		self.assertEqual([0, 1, 1], self.ticks("2026-11-30 10:00", "2026-11-30 10:05", "2026-11-30 12:00"))
+		(line,) = self.errors()
+		self.assertIn(f"{(self.entry / 'config.sh').as_posix()}:1: FACTORY_WIP_OPUS must be a number", line)
+		self.assertFalse((self.N / "last").exists())
+		self.pc('FACTORY_TZ="open\n')
+		self.assertEqual([0, 1], self.ticks("2026-11-30 12:05", "2026-11-30 12:10"))
+		self.assertEqual(2, len(self.errors()))
+		self.pc("")
+		self.assertEqual([1], self.ticks("2026-11-30 12:15"))
+		self.pc('FACTORY_WIP_OPUS="two"\n')
+		self.assertEqual([0], self.ticks("2026-11-30 12:20"))
+
+	def test_broken_settings_are_not_taken_for_a_computer_that_was_off(self):
+		self.ticks("2026-11-30 10:00")
+		self.pc('FACTORY_WIP_OPUS="two"\n')
+		self.ticks("2026-11-30 10:10", "2026-11-30 10:20")
+		self.assertEqual(0, awake.back(self.N.parent, at("2026-11-30 10:20")))
+
+	def test_a_missing_address_is_not_set_up_and_starts_nothing(self):
+		(self.r.factory / "config.sh").write_text("", encoding="utf-8")
+		self.assertEqual([0, 1], self.ticks("2026-11-30 10:00", "2026-11-30 10:05"))
+		self.assertIn("not set up on this PC: no value for FACTORY_REPO, FACTORY_OWNER, FACTORY_BASE", self.errors()[0])
+
+
+	def test_a_repair_merged_on_main_reaches_a_tick_that_stopped_at_the_broken_file(self):
+		main = self.r.root / ".factory" / "config.sh"
+		main.parent.mkdir()
+		main.write_text("FACTORY_MAX_ROUNDS=two\n", encoding="utf-8")
+		self.r.publish()
+		self.assertEqual([0, 1], self.ticks("2026-11-30 10:00", "2026-11-30 10:05"))
+		(line,) = self.errors()
+		self.assertIn("origin/main .factory/config.sh:1: FACTORY_MAX_ROUNDS must be a number", line)
+		main.write_text("FACTORY_MAX_ROUNDS=2\n", encoding="utf-8")
+		self.r.git("add", ".factory")
+		self.r.git("commit", "-qm", "repair")
+		self.r.git("push", "-q", "origin", "main")
+		self.r.git("update-ref", "refs/remotes/origin/main", "main~1")  # merged on GitHub: only a fetch brings it
+		self.assertEqual([1], self.ticks("2026-11-30 10:10"))
+		self.assertEqual((1, True), (len(self.errors()), (self.N / "last").exists()))
+
+
+class OfflineTest(TickCase):
+	"""The main branch cannot be fetched: nothing starts, the slot stays, one alarm after 30 minutes (#265)."""
+	EVERY_HOUR = "a|Dinesh|A|opus:opus|high|0 * * * *|55|pre-yes.sh|builder-opus|-"
+
+	def setUp(self):
+		super().setUp()
+		self.r.table(self.EVERY_HOUR)
+		self.r.setslot("a", "2026-11-30 09:00")
+		self.fetches = 0
+
+	def offline(self):
+		self.fetches += 1
+		raise CannotFetch("could not fetch origin/main")
+
+	def ticks(self, *times: str, refresh=None) -> list[int]:
+		return [self.r.tick(f"2026-11-30 {t}", refresh=refresh or self.offline) for t in times]
+
+	def test_the_slot_waits_and_the_owner_hears_once_after_30_minutes(self):
+		r = self.r
+		self.assertEqual([1] * 6, self.ticks("10:00", "10:05", "10:10", "10:15", "10:20", "10:25"))
+		self.assertEqual("", r.error_log())
+		self.assertEqual([0, 1, 1], self.ticks("10:30", "10:35", "10:40"))
+		(line,) = r.error_log().splitlines()
+		self.assertIn("alarm: nothing starts since 30/11 10:00: could not fetch origin/main", line)
+		self.assertEqual((0, at("2026-11-30 09:00"), []), (r.creates(), r.slot("a"), r.prechecks))
+		self.assertEqual([1], self.ticks("10:45", refresh=lambda: r.ctx))
+		self.assertEqual((1, at("2026-11-30 10:00")), (r.creates(), r.slot("a")))
+
+	def test_a_fetch_that_works_ends_the_row_of_failures(self):
+		self.ticks("10:00")
+		self.ticks("10:05", refresh=lambda: self.r.ctx)
+		(self.r.N / "a.lease").unlink()
+		self.assertEqual([1], self.ticks("11:00"))
+		self.assertEqual("", self.r.error_log())
+
+	def test_nothing_due_fetches_nothing(self):
+		self.r.setslot("a", "2026-11-30 10:00")
+		self.ticks("10:05")
+		self.assertEqual(0, self.fetches)
+
+	def test_one_fetch_serves_every_station_of_a_tick(self):
+		self.r.table(self.EVERY_HOUR, self.EVERY_HOUR.replace("a|", "b|", 1))
+		self.r.setslot("b", "2026-11-30 09:00")
+		self.ticks("10:00")
+		self.assertEqual(1, self.fetches)
+
+	def test_broken_settings_just_fetched_start_nothing_and_are_told_once(self):
+		def broken():
+			raise ConfigError("the settings cannot be used: origin/main .factory/config.sh:1: bad")
+		self.r.setslot("a", "2026-11-30 08:00")
+		self.ticks("09:50")
+		self.assertTrue((self.r.N / "fetch-failed").exists())
+		self.r.setslot("a", "2026-11-30 09:00")
+		self.assertEqual([0, 1], self.ticks("10:00", "10:05", refresh=broken))
+		self.assertFalse((self.r.N / "fetch-failed").exists())
+		self.assertEqual((0, at("2026-11-30 09:00"), 1), (self.r.creates(), self.r.slot("a"), len(self.r.error_log().splitlines())))
 
 
 class EffortTest(TickCase):

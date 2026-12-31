@@ -18,11 +18,22 @@ export type Env = {
   src: string
 }
 
+/** Orca starts the worker in its own install folder (Orca's src/main/plugins/workers/parent-process/plugin-host-process.ts),
+ *  and Windows looks in the current folder before PATH, so a bare `orca` there is the app, Orca.exe. */
+function windowsOrca(): string {
+  const isCurrentFolder = (d: string) => path.relative(process.cwd(), d) === ''
+  const onPath = (process.env.PATH ?? '').split(path.delimiter)
+    .filter((d) => !isCurrentFolder(d))
+    .map((d) => path.resolve(d, 'orca.exe'))
+    .find((f) => fs.existsSync(f))
+  return onPath ?? path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'orca', 'resources', 'bin', 'orca.exe')
+}
+
 export function defaultEnv(): Env {
   const app = '/Applications/Orca.app/Contents/Resources/bin/orca'
   return {
     home: process.env.BOT_FACTORY_HOME || os.homedir(),
-    orca: process.env.ORCA || (fs.existsSync(app) ? app : 'orca'),
+    orca: process.env.ORCA || (WIN ? windowsOrca() : fs.existsSync(app) ? app : 'orca'),
     src: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
   }
 }
@@ -81,6 +92,8 @@ function factory(env: Env, repo: string, ...args: string[]) {
 
 /** An engine older than this panel answers a command it lacks with its general usage (exit 2). */
 const older = (r: { code: number; out: string }) => r.code === 2 && r.out.includes('usage: factory <command>')
+const updateIt = (repo: string) =>
+  `factory/ is older than this panel: ${fs.existsSync(path.join(repo, 'factory', '.factory-version')) ? 'run Install to update it' : 'update factory/ by hand'}.`
 
 // ---------- the repository ----------
 
@@ -95,15 +108,76 @@ export type RepoInfo = {
   installed: { engine: string; line: string; managed: boolean } | null
   /** Files the dev line needs in the repo, missing ones listed. */
   missing: string[]
-  /** What station runs need on origin/<base>: factory/, and the dev line's issue template when the repo has it. */
-  toCommit: string[]
-  /** toCommit has changes not committed, or is not on origin/<base> yet. */
-  uncommitted: boolean
-  notPushed: boolean
+  /** Why Go live waits: what station runs need and origin/<base> does not have. Null when nothing is in the way. */
+  hold: string | null
+  /** Commits and pushes the files `hold` names that are in the folder; null when there are none. */
+  commitCommand: string | null
+}
+
+const VERIFY = 'tools/dev/verify.sh'
+const TEMPLATE = '.github/ISSUE_TEMPLATE/factory.md'
+
+/** The files in .factory/ that the factory reads: PROJECT_FILES and MOVED_ROLES in engine/py/factory/config.py. */
+function rulesIn(repo: string): string[] {
+  let notes: string[] = []
+  try {
+    // A note counts only under a station's name. Any other name is left out of the command the owner pastes, which quotes none.
+    notes = fs.readdirSync(path.join(repo, '.factory', 'roles')).filter((f) => /^\w[\w.-]*\.md$/.test(f))
+  } catch {
+    /* no role notes */
+  }
+  return ['config.sh', 'project.env', ...notes.map((f) => `roles/${f}`)].map((f) => `.factory/${f}`).filter((f) => fs.existsSync(path.join(repo, f)))
+}
+
+/** Asks git what origin/<base> has: `git status` alone says nothing about a file an ignore rule covers. */
+async function goLiveHold(repo: string, base: string | null, installed: { line: string; managed: boolean }): Promise<Pick<RepoInfo, 'hold' | 'commitCommand'>> {
+  const inFolder = (f: string) => fs.existsSync(path.join(repo, f))
+  const dev = installed.line === 'dev'
+  const compared = ['factory', ...rulesIn(repo), ...(dev && inFolder(TEMPLATE) ? [TEMPLATE] : [])]
+  const needed = [...compared, ...(dev ? [VERIFY] : [])]
+  const probe = (f: string) => (f !== 'factory' ? f : installed.managed ? 'factory/.factory-version' : 'factory/bin/lib.sh')
+  const onBase = base ? (await run('git', ['-C', repo, 'ls-tree', '-z', '--name-only', `origin/${base}`, ...needed.map(probe)])).stdout.split('\0') : []
+  const differs = await Promise.all(compared.map(async (f) => {
+    const [status, diff] = await Promise.all([
+      run('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=normal', '--', f]),
+      run('git', ['-C', repo, 'diff', '--quiet', `origin/${base}`, 'HEAD', '--', f])
+    ])
+    if (status.out || !diff.code) return status.out ? 'here' : ''
+    const ours = await run('git', ['-C', repo, 'diff', '--quiet', `origin/${base}...HEAD`, '--', f]) // since the two parted
+    return ours.code ? 'here' : 'there'
+  }))
+  const behind = compared.filter((f, i) => differs[i] === 'there')
+  const absent = needed.filter((f) => !onBase.includes(probe(f)) && !behind.includes(f))
+  const changed = compared.filter((f, i) => differs[i] === 'here' && !absent.includes(f))
+  if (!absent.length && !changed.length && !behind.length) return { hold: null, commitCommand: null }
+
+  const main = base ? `origin/${base}` : 'The main branch on GitHub'
+  const toWrite = absent.filter((f) => !inFolder(f))
+  const toCommit = [...absent, ...changed].filter(inFolder)
+  const hold = [
+    absent.length ? `${main} does not have ${absent.join(', ')}.` : '',
+    changed.length ? `Changes in ${changed.join(', ')} are not on ${main}.` : '',
+    behind.length ? `${behind.join(', ')} changed on ${main}: pull first.` : '',
+    toWrite.length ? `Write ${toWrite.join(', ')} first: it is not in the folder either.` : '',
+    toCommit.length ? `Commit and push ${toCommit.join(', ')}.` : ''
+  ].filter(Boolean).join(' ')
+  if (!toCommit.length) return { hold, commitCommand: null }
+  // On Windows forward slashes in double quotes read the same in PowerShell, cmd.exe and Git Bash.
+  const at = `git -C ${WIN ? `"${repo.replace(/\\/g, '/')}"` : q(repo)}`
+  const files = toCommit.filter((f) => f !== 'factory')
+  return {
+    hold,
+    commitCommand: [
+      ...(toCommit.includes('factory') ? [`${at} add factory`] : []),
+      ...(files.length ? [`${at} add -f ${files.join(' ')}`] : []), // -f: an ignore rule may cover them
+      `${at} commit -m "Add the bot factory"`,
+      `${at} push`
+    ].join('\n')
+  }
 }
 
 export async function repoInfo(repo: string): Promise<RepoInfo> {
-  const info: RepoInfo = { path: repo, ok: false, name: path.basename(repo), slug: null, base: null, installed: null, missing: [], toCommit: ['factory'], uncommitted: false, notPushed: false }
+  const info: RepoInfo = { path: repo, ok: false, name: path.basename(repo), slug: null, base: null, installed: null, missing: [], hold: null, commitCommand: null }
   if (!repo || !path.isAbsolute(repo) || !fs.existsSync(repo)) return { ...info, problem: 'No such folder.' }
   const top = await run('git', ['-C', repo, 'rev-parse', '--show-toplevel'])
   if (top.code) return { ...info, problem: 'Not a git repository.' }
@@ -121,25 +195,14 @@ export async function repoInfo(repo: string): Promise<RepoInfo> {
       }
   const ver = read(path.join(repo, 'factory', '.factory-version'))
   if (ver) {
-    const v = Object.fromEntries(ver.trim().split('\n').map((l) => l.split(' ') as [string, string]))
+    const v = Object.fromEntries(ver.trim().split(/\r?\n/).map((l) => l.split(' ') as [string, string]))
     info.installed = { engine: v.engine ?? '?', line: v.line ?? '?', managed: true }
   } else if (fs.existsSync(path.join(repo, 'factory', 'bin', 'lib.sh'))) {
     const line = /^FACTORY_LINE="?(\w+)"?/m.exec(read(path.join(repo, 'factory', 'config.sh')) ?? '')
     info.installed = { engine: 'its own copy', line: line ? line[1] : '?', managed: false }
   }
-  if (info.installed?.line === 'dev') {
-    const template = '.github/ISSUE_TEMPLATE/factory.md'
-    info.missing = ['tools/dev/verify.sh', 'AGENTS.md', template].filter((f) => !fs.existsSync(path.join(repo, f)))
-    if (!info.missing.includes(template)) info.toCommit.push(template)
-  }
-  if (info.installed) {
-    info.uncommitted = Boolean((await run('git', ['-C', repo, 'status', '--porcelain', '--', ...info.toCommit])).out)
-    if (info.base) {
-      const onBase = await run('git', ['-C', repo, 'cat-file', '-e', `origin/${info.base}:factory/config.sh`])
-      const diff = await run('git', ['-C', repo, 'diff', '--quiet', `origin/${info.base}`, 'HEAD', '--', ...info.toCommit])
-      info.notPushed = onBase.code !== 0 || diff.code !== 0
-    }
-  }
+  if (info.installed?.line === 'dev') info.missing = [VERIFY, 'AGENTS.md', TEMPLATE].filter((f) => !fs.existsSync(path.join(repo, f)))
+  if (info.installed) Object.assign(info, await goLiveHold(repo, info.base, info.installed))
   info.ok = Boolean(info.slug)
   if (!info.slug) info.problem = 'The repository needs a GitHub remote named origin.'
   return info
@@ -148,6 +211,17 @@ export async function repoInfo(repo: string): Promise<RepoInfo> {
 // ---------- what this machine has ----------
 
 export type Check = { id: string; label: string; ok: boolean; detail: string; fix?: string; optional?: boolean }
+
+export function orcaProblem(orca: string, r: { out: string; stdout: string }): string {
+  try {
+    const answer: unknown = JSON.parse(r.stdout)
+    if (isObj(answer) && isObj(answer.error) && typeof answer.error.message === 'string') return answer.error.message
+  } catch {
+    /* no JSON answer */
+  }
+  const said = r.out.split(/\r?\n/)
+  return said.find((l) => /error/i.test(l)) || said[0] || `${orca} did not start or did not answer`
+}
 
 export async function checks(env: Env): Promise<Check[]> {
   const has = async (cmd: string, args: string[]) => run(cmd, args)
@@ -171,7 +245,7 @@ export async function checks(env: Env): Promise<Check[]> {
     { id: 'jq', label: 'jq', ok: !jq.code, detail: jq.code ? 'not found' : first(jq.out), fix: fix.jq },
     { id: 'git', label: 'git', ok: !git.code, detail: git.code ? 'not found' : first(git.out), fix: fix.git },
     { id: 'python3', label: 'Python 3', ok: !py.code, detail: py.code ? 'not found' : first(py.out), fix: fix.py },
-    { id: 'orca', label: 'Orca CLI', ok: !orca.code, detail: orca.code ? 'cannot reach Orca' : env.orca, fix: fix.orca },
+    { id: 'orca', label: 'Orca CLI', ok: !orca.code, detail: orca.code ? `cannot reach Orca: ${orcaProblem(env.orca, orca).slice(0, 200)}` : env.orca, fix: fix.orca },
     { id: 'claude', label: 'Claude Code', ok: !claude.code, detail: claude.code ? 'not found' : first(claude.out), fix: 'Install Claude Code and sign in', optional: true },
     { id: 'codex', label: 'Codex', ok: !codex.code, detail: codex.code ? 'not found (remove codex: models from stations.tsv)' : first(codex.out), optional: true }
   ]
@@ -190,25 +264,67 @@ export function lines(env: Env): string[] {
 export const EDITABLE = ['config.sh', 'stations.tsv'] as const
 export type Editable = (typeof EDITABLE)[number]
 
-export function readFactoryFile(repo: string, name: Editable): string | null {
-  return read(path.join(repo, 'factory', name))
+type Place = { file: string; pc: boolean; problems: string[] }
+export type OpenFile = {
+  text: string | null
+  file: string | null
+  pc: boolean
+  problems: string[]
 }
 
-/** Writes the whole file at once; a station table only after `factory stations check` accepts it. */
-export async function writeFactoryFile(env: Env, repo: string, name: Editable, text: string): Promise<{ ok: boolean; problems: string[] }> {
+/** Reads what `factory settings --json` printed (schema 1), which it also prints when the settings are broken. */
+export function parsePlace(text: string, repo: string, name: Editable): Place | { problem: string } {
+  let s: unknown
+  try {
+    s = JSON.parse(text)
+  } catch {
+    return { problem: `factory settings printed no JSON: ${text.slice(0, 300)}` }
+  }
+  if (isObj(s) && typeof s.schema === 'number' && s.schema > 1) return { problem: 'factory/ is newer than this panel: update the plugin.' }
+  const files = isObj(s) && s.schema === 1 && isObj(s.files) ? s.files : {}
+  const { pc, stations } = files
+  if (!isObj(s) || typeof stations !== 'string' || (pc !== null && typeof pc !== 'string') || !Array.isArray(s.problems))
+    return { problem: `factory settings printed an answer this panel cannot read: ${text.slice(0, 300)}` }
+  const problems = s.problems.filter(isObj).map((p) => `${p.on ? `${p.on} ` : ''}${p.file ? `${p.file}${p.line ? `:${p.line}` : ''}: ` : ''}${p.problem}`)
+  const moved = Array.isArray(files.project) && files.project.some((f) => String(f).startsWith('.factory/'))
+  if (name === 'config.sh' && pc === null && moved)
+    return { problem: ["This PC has no settings of its own for this project. The project's rules are in .factory/ on the main branch and change through a pull request.", ...problems].join('\n') }
+  if (name === 'config.sh') return { file: pc ?? path.join(repo, 'factory', name), pc: pc !== null, problems }
+  return { file: stations, pc: pc !== null && path.dirname(stations) === path.dirname(pc), problems }
+}
+
+async function placeOf(env: Env, repo: string, name: Editable): Promise<Place | { problem: string }> {
+  const r = await factory(env, repo, 'settings', '--json')
+  if (older(r)) return { problem: updateIt(repo) }
+  return r.stdout.trim() ? parsePlace(r.stdout, repo, name) : { problem: r.out || `factory settings failed (${r.code})` }
+}
+
+export async function readFactoryFile(env: Env, repo: string, name: Editable): Promise<OpenFile> {
+  const at = await placeOf(env, repo, name)
+  if ('problem' in at) return { text: null, file: null, pc: false, problems: [at.problem] }
+  if (at.pc && !fs.existsSync(at.file)) return { ...at, text: '' }
+  if (!at.pc && !EDITABLE.some((f) => fs.existsSync(path.join(repo, 'factory', f))))
+    return { text: null, file: null, pc: false, problems: ['This PC has no settings for this project yet. Press Update in step 2, or run factory/bin/factory settings init.', ...at.problems] }
+  const text = read(at.file)
+  return { ...at, text, problems: text === null ? [`${at.file} cannot be read`, ...at.problems] : at.problems }
+}
+
+/** Writes the whole file at once, only after the engine's own check accepts it. `opened`: the file the text was read from. */
+export async function writeFactoryFile(env: Env, repo: string, name: Editable, text: string, opened?: string): Promise<{ ok: boolean; problems: string[] }> {
   if (!EDITABLE.includes(name)) return { ok: false, problems: ['not an editable file'] }
-  const f = path.join(repo, 'factory', name)
-  if (!fs.existsSync(f)) return { ok: false, problems: ['install the factory first'] }
+  const at = await placeOf(env, repo, name)
+  if ('problem' in at) return { ok: false, problems: [at.problem] }
+  const f = at.file
+  if (opened && opened !== f) return { ok: false, problems: [`${name} is now ${f}, and this text is from ${opened}: open the tab again`] }
+  if (!at.pc && !fs.existsSync(f)) return { ok: false, problems: [`${f} does not exist`] }
   // A temp file of its own for each save, so saves that overlap never check or install each other's text.
   const tmp = `${f}.tmp-${randomUUID()}`
   fs.writeFileSync(tmp, text.endsWith('\n') ? text : text + '\n')
-  if (name === 'stations.tsv') {
-    const r = await factory(env, repo, 'stations', 'check', tmp)
-    if (r.code) {
-      fs.rmSync(tmp, { force: true })
-      if (older(r)) return { ok: false, problems: ['factory/ is older than this panel and cannot check the table: update factory/ first'] }
-      return { ok: false, problems: r.code === 1 && r.stdout.trim() ? r.stdout.trim().split('\n') : [r.out || `factory stations check failed (${r.code})`] }
-    }
+  const checker = name === 'stations.tsv' ? 'stations' : 'settings'
+  const r = await factory(env, repo, checker, 'check', tmp)
+  if (r.code) {
+    fs.rmSync(tmp, { force: true })
+    return { ok: false, problems: r.code === 1 && r.stdout.trim() ? r.stdout.trim().split('\n') : [r.out || `factory ${checker} check failed (${r.code})`] }
   }
   fs.renameSync(tmp, f)
   return { ok: true, problems: [] }
@@ -251,6 +367,8 @@ export function orcaBots(env: Env): Map<string, string> {
   return out
 }
 
+const sameText = (a: string, b: string | null) => a.replace(/\r\n/g, '\n') === b?.replace(/\r\n/g, '\n')
+
 /** `stations` is the repository's station table as `factory status` reports it. */
 export function botStates(env: Env, stations: { key: string; bot: string }[] = []): BotState[] {
   const have = orcaBots(env)
@@ -260,7 +378,7 @@ export function botStates(env: Env, stations: { key: string; bot: string }[] = [
     const home = have.get(b.name.toLowerCase()) ?? null
     const mine = read(path.join(env.src, 'bots', b.folder, 'SOUL.md'))
     const theirs = home ? read(path.join(home, 'SOUL.md')) : null
-    return { ...b, home, soul: theirs === null ? 'none' : theirs === mine ? 'factory' : 'other', stations: byBot.get(b.name.toLowerCase()) ?? [] }
+    return { ...b, home, soul: theirs === null ? 'none' : sameText(theirs, mine) ? 'factory' : 'other', stations: byBot.get(b.name.toLowerCase()) ?? [] }
   })
 }
 
@@ -270,7 +388,9 @@ const q = (s: string) => `"${s.replace(/(["\\$`])/g, '\\$1')}"`
 export function botPrompt(env: Env, names?: string[]): string {
   const want = botStates(env).filter((b) => !b.home && (!names || names.includes(b.name)))
   if (!want.length) return ''
-  const cmds = want.map((b) => `${env.orca} bot create --offer --name ${q(b.name)} --purpose ${q(b.purpose)}`)
+  // On Windows a full path pasted into a chat breaks in Bash (backslashes); a bot's own shell finds orca on PATH
+  // (Orca's src/main/cli/launchers/orca-cli-child-path.ts).
+  const cmds = want.map((b) => `${WIN ? 'orca' : env.orca} bot create --offer --name ${q(b.name)} --purpose ${q(b.purpose)}`)
   return [
     `Please offer me these ${want.length} bots for my Orca Bot Factory team, one card each, by running these commands exactly as written. Do not change the names. Then stop; I will press Create bot on each card.`,
     '',
@@ -334,8 +454,7 @@ export type Live =
 
 export async function live(env: Env, repo: string): Promise<Live> {
   const r = await factory(env, repo, 'status', '--json')
-  if (older(r))
-    return { ok: false, problem: `factory/ is older than this panel: ${fs.existsSync(path.join(repo, 'factory', '.factory-version')) ? 'run Install to update it' : 'update factory/ by hand'}.` }
+  if (older(r)) return { ok: false, problem: updateIt(repo) }
   if (r.code) return { ok: false, problem: r.out || `factory status failed (${r.code})` }
   return parseStatus(r.stdout)
 }

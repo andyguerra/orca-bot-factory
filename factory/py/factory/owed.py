@@ -18,7 +18,7 @@ from .ports import ChangeId, Forge, ItemId, Tracker, Unverified
 
 LATE = 3600           # seconds the Medic has to raise it
 ASK_AGAIN = 24 * 3600 # seconds between two alarm runs for the same flag
-FIELDS = {"ref", "link", "title", "reason", "at"}  # what `owe` writes
+FIELDS = {"ref", "link", "title", "reason", "at"}  # what `owe` has always written; a flag from before `ask` has none
 ALARM = "owed flag:"   # marks the tick's error.log line for it, which is no work for the Medic
 
 
@@ -42,9 +42,9 @@ def _remove(ctx: Context, p: Path) -> None:
 		ctx.log_error(f"owed flag {p} could not be removed: {e}")
 
 
-def owe(ctx: Context, ref: str, link: str, title: str, reason: str) -> None:
+def owe(ctx: Context, ref: str, link: str, title: str, reason: str, ask: str = "") -> None:
 	"""Keep the flag for the work at `link`. `ref` (pr#<id> or issue#<id>) is what moved to needs-human."""
-	_write(ctx, {"ref": ref, "link": link, "title": title, "reason": reason, "at": int(time.time())})
+	_write(ctx, {"ref": ref, "link": link, "title": title, "reason": reason, "ask": ask, "at": int(time.time())})
 
 
 def drop(ctx: Context, link: str) -> None:
@@ -96,7 +96,7 @@ def pay(ctx: Context, tracker: Tracker, forge: Forge, orca: orcas.Orca | None = 
 			except Unverified as e:
 				print(f"still owed: {f['link']}: could not read {f['ref']}: {e}")
 				continue
-			if waits and not orcas.raise_needs_you(orca or orcas.Orca(), f["link"], f["title"], f["reason"]):
+			if waits and not orcas.raise_needs_you(orca or orcas.Orca(), f["link"], f["title"], f["reason"], f.get("ask", "")):
 				print(f"still owed: {f['link']}")
 				continue
 			drop(ctx, f["link"])
