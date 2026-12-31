@@ -372,7 +372,6 @@ class CommandTest(unittest.TestCase):
 		self.assertEqual((0, ""), self.run_it("check", str(SHIPPED))[:2])
 
 	def check_on_pc(self, entry: Path, text: str) -> list[str]:
-		"""As the panel does: the trial copy is beside the config.sh that counts."""
 		trial = entry / "config.sh.tmp-1"
 		trial.write_text(text, encoding="utf-8")
 		rc, out, _ = self.run_it("check", str(trial))
@@ -389,7 +388,7 @@ class CommandTest(unittest.TestCase):
 		self.assertEqual([f"FACTORY_{x} {none}" for x in ("BASE", "OWNER", "REPO")], self.check_on_pc(entry, "# mine\n"))
 		(line,) = self.check_on_pc(entry, good.replace('"main"', '"main'))
 		self.assertIn("line 3: FACTORY_BASE: no closing double quote", line)
-		(line,) = self.check_on_pc(entry, good.replace('"main"', '"$FACTORY_EVIDENCE_BRANCH"'))  # set, but not where the addresses are read
+		(line,) = self.check_on_pc(entry, good.replace('"main"', '"$FACTORY_EVIDENCE_BRANCH"'))
 		self.assertIn("line 3: FACTORY_BASE: $FACTORY_EVIDENCE_BRANCH is set by no layer", line)
 		(entry / "config.sh").write_text('FACTORY_BASE=""\noops\n', encoding="utf-8")
 		self.assertEqual([], self.check_on_pc(entry, good))
@@ -398,7 +397,7 @@ class CommandTest(unittest.TestCase):
 		entry, text = self.r.add_entry(), 'FACTORY_BASE=""\nFACTORY_WIP_OPUS=2\n'
 		self.assertEqual([], self.check_on_pc(entry, text))
 		self.r.append_config('FACTORY_BASE="main\n')
-		self.assertEqual([], self.check_on_pc(entry, text))  # the line before it still gives the address
+		self.assertEqual([], self.check_on_pc(entry, text))
 		(self.r.factory / "config.sh").write_text('FACTORY_REPO="acme/app"\nFACTORY_OWNER="acme"\nFACTORY_BASE="main\n', encoding="utf-8")
 		(line,) = self.check_on_pc(entry, text)
 		self.assertIn("line 1: FACTORY_BASE has no value", line)
@@ -440,7 +439,7 @@ class CommandTest(unittest.TestCase):
 		with mock.patch.object(config, "ZoneInfo", side_effect=KeyError("no data")):
 			(line,) = self.check_on_pc(entry, 'FACTORY_TZ="Europe/Madrid"\n')
 			(self.r.factory / "config.sh").write_text('FACTORY_REPO="acme/app"\nFACTORY_OWNER="acme"\nFACTORY_BASE="main"\n', encoding="utf-8")
-			self.assertEqual(0, self.run_it()[0])  # nothing names a zone: the program's default stops no command
+			self.assertEqual(0, self.run_it()[0])
 		self.assertRegex(line, "^line 1: FACTORY_TZ cannot be checked: this PC has no time zone data.*pip install tzdata")
 
 

@@ -231,8 +231,7 @@ def _loads(zone: str) -> bool:
 
 
 def _zone_problem(name: str, value: str) -> str:
-	"""Why the scheduler cannot use this time zone. By name, not a kind in the list: an engine from before it would refuse the
-	main branch's whole list. The program's default is not checked, so a PC without the data can still read its settings."""
+	"""Why the scheduler cannot use this time zone."""
 	if name != "FACTORY_TZ" or _loads(value):
 		return ""
 	if _loads("UTC"):
