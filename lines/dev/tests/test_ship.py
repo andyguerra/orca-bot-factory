@@ -294,6 +294,56 @@ class ApprovedHeadTest(ShipCase):
 		self.assertEqual({"factory:review"}, self.labels(3))
 
 
+class ProtectedTest(ShipCase):
+	"""#160: a PR with protected files merges only once the owner approved the commit that passed, however it got to approved."""
+
+	def protected(self, head: str) -> str:
+		"""An approved PR that changes a protected file; returns the question the owner is asked about it."""
+		self.pr(head, comments=passed(head), files=["tools/dev/verify.sh"])
+		return f"May PR #7 be merged as it was checked at {head[:12]}?"
+
+	def test_a_PR_somebody_else_moved_to_approved_is_stopped_and_the_owner_asked(self):
+		ask = self.protected(A)
+		self.assertEqual("PR=7 BLOCKED only the owner can approve it", self.only())
+		self.assertFalse(self.merged())
+		self.assertEqual({"factory:needs-human"}, self.labels())
+		self.assertEqual([ask], self.rig.asks)
+		self.assertIn("`tools/dev/verify.sh`", self.gh.comments(7)[-1])
+		self.assertEqual([("pr#7", "blocked:protected")], self.results())
+
+	def test_a_PR_the_owner_approved_merges_on_the_commit_that_passed(self):
+		self.rig.answers = {self.protected(A): ["Send it back", "Approve"]}
+		with mock.patch.object(self.rig.forge, "merge", wraps=self.rig.forge.merge) as merge:
+			self.assertEqual("PR=7 MERGED", self.only())
+		merge.assert_called_once_with("7", A)
+
+	def test_the_owner_s_last_answer_counts(self):
+		self.rig.answers = {self.protected(A): ["Approve", "Send it back"]}
+		self.assertEqual("PR=7 BLOCKED only the owner can approve it", self.only())
+
+	def test_an_approval_of_an_earlier_commit_does_not_cover_a_later_one(self):
+		self.rig.answers = {self.protected(B).replace(B[:12], A[:12]): ["Approve"]}
+		self.assertEqual("PR=7 BLOCKED only the owner can approve it", self.only())
+
+	def test_a_HEAD_that_moves_while_its_files_are_read_is_looked_at_again_not_asked_about(self):
+		self.enterContext(mock.patch("line.protected.time.sleep"))
+		self.pr(A, comments=passed(A))
+		real = self.rig.forge.files
+
+		def racing(id, sha):
+			self.origin.move("factory/3-work", B)
+			return real(id, sha)
+		self.patch(self.rig.forge, "files", racing)
+		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
+		self.assertEqual([], self.rig.asks)
+
+	def test_an_approval_that_cannot_be_read_neither_merges_nor_asks_again(self):
+		self.protected(A)
+		self.rig.answers = None
+		self.assertIn("PR=7 WAITING the owner's approval could not be read", self.only(1))
+		self.assertEqual((False, {"factory:approved"}, []), (self.merged(), self.labels(), self.rig.asks))
+
+
 class DecidingStationTest(ShipCase):
 	def test_a_qa_skip_PR_merges_on_the_review_pass(self):
 		"""(c) qa:skip PR: SHA from review pass, merge when it equals HEAD"""
@@ -778,6 +828,11 @@ class CarriedTest(ShipCase):
 			"(merged by git, no hand edits): the approval stands; only the gate must be green on this HEAD.", comment)
 		(carried,) = [r for r in self.rig.runs() if r["result"] == "carried"]
 		self.assertEqual(f"approved {self.P[:12]} → HEAD {self.MG[:12]} (clean merge of main)", carried["note"])
+
+	def test_the_owner_s_approval_of_protected_files_stands_after_a_clean_main_merge(self):
+		self.pr(self.MG, comments=passed(self.P), files=["test.sh", "tools/dev/verify.sh"])
+		self.rig.answers = {f"May PR #7 be merged as it was checked at {self.P[:12]}?": ["Approve"]}
+		self.assertEqual("PR=7 MERGED", self.only())
 
 	def test_a_blocked_carried_HEAD_is_commented_and_logged_once(self):
 		"""#353: a blocked PR stays at approved, so ship meets the same HEAD at every run."""
