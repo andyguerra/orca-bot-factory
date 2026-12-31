@@ -27,8 +27,8 @@ from typing import Callable, MutableMapping
 from factory import host, lease, notify, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import (ITEM_MARK, Change, CheckState, Comment, Forge, MergeResult, Refused, Tracker, Unverified,
-	Verdict, branch_item, verdicts_in)
+from factory.ports import (ITEM_MARK, Change, ChangeId, CheckState, Comment, Forge, ItemId, MergeResult, Refused, Tracker,
+	Unverified, Verdict, branch_item, verdicts_in)
 from factory.script_station import STOP_ENV
 
 from . import combination, gate
@@ -48,7 +48,7 @@ REFUSED_FOR = 600    # seconds the forge may refuse the same merge before it cou
 MARGIN = 120         # seconds ship stops before its supervisor would kill it, which counts as a failure
 SECRET = "the secret scan stopped it"
 NO_STOP_TIME = 3600  # seconds a run may take when nothing says when it is stopped
-TOO_SLOW = "Either something hangs, or the time limit of `shipper` in FACTORY_LEASE_TTL (factory/config.sh) is too short for this project"
+TOO_SLOW = "Either something hangs, or the time limit of `shipper` in the setting FACTORY_LEASE_TTL is too short for this project"
 
 
 def last_pass(verdicts: list[Verdict], station: str) -> str:
@@ -182,6 +182,7 @@ def _tell_navigator(ctx: Context, tracker: Tracker, change: Change, comments: li
 class Seen:
 	"""What one look at a change read."""
 	change: Change
+	item: ItemId  # the one its merge closes
 	comments: list[Comment]
 	main: str  # the base's newest commit
 
@@ -221,14 +222,14 @@ class Ship:
 		self._longest = 0.0                # the longest a change took from its gate's start to its end
 		self._gate_began: float | None = None
 
-	def ship(self, id: str) -> str:
+	def ship(self, id: ChangeId) -> str:
 		"""Take one approved change as far as it goes. Returns its line of output: `PR=<id> MERGED`, or `BLOCKED <why>`,
 		`WAITING <why>` (it stays at `approved` for the next run) or `LEFT <why>`."""
 		first = None                # whether this wait, or the gate whose push began it, is the run's first slow step; None before either
 		refused, since = "", 0.0
 		try:
 			while True:
-				step = self._look(id)
+				step: str | Wait | Gate | None = self._look(id)
 				if isinstance(step, Gate):
 					step = self._gate(step)
 				if step is None:
@@ -257,20 +258,20 @@ class Ship:
 		finally:
 			self._end_gate()
 
-	def _look(self, id: str) -> str | Wait | Gate:
+	def _look(self, id: ChangeId) -> str | Wait | Gate:
 		"""Read the change, the base, the approval and the checks, and decide the one next step; a str ends the change's turn."""
 		ctx, forge = self.ctx, self.forge
 		change = forge.get(id)
 		if change.state != "open" or change.stages != {"approved"}:
 			return f"PR={id} LEFT no longer open and only at approved"
-		wrong = self._closes_the_wrong_item(change)
-		if wrong:
+		item, wrong = self._item_to_close(change)
+		if item is None:
 			return wrong
 		sha = change.head_sha
-		seen = Seen(change, forge.comments(id), combination.newest_base(ctx))
+		seen = Seen(change, item, forge.comments(id), combination.newest_base(ctx))
 		approved = approved_sha(ctx, forge, change, seen.comments)
 		if approved != sha and not carried(ctx, forge, change, approved, sha):
-			return self._back_to_review(change, approved)
+			return self._back_to_review(change, item, approved)
 		if host.git(ctx.repo_root, "cat-file", "-e", f"{sha}^{{commit}}").returncode:
 			host.git(ctx.repo_root, "fetch", "-q", "origin", forge.fetch_ref(id))
 		if not combination.holds(ctx, sha, seen.main):
@@ -285,8 +286,8 @@ class Ship:
 			return self._gate_failed(seen, _failed_tests(combination.failure_log(ctx, sha)))
 		return self._required(seen) or self._merge(seen, approved)
 
-	def _closes_the_wrong_item(self, change: Change) -> str:
-		"""The change's line of output when its merge would close another item than its branch names, or none; "" when it is right."""
+	def _item_to_close(self, change: Change) -> tuple[ItemId | None, str]:
+		"""(the item its branch names, ""), or (None, the change's line of output) when its merge would close another item, or none."""
 		ctx, forge, id, ref = self.ctx, self.forge, change.id, f"pr#{change.id}"
 		named = branch_item(change.branch)
 		fix = ("Send it to rework: open-pr writes the description again" if named
@@ -296,13 +297,13 @@ class Ship:
 			forge.set_stage(id, "needs-human")
 			runlog.append(ctx, "shipper", ref, "blocked:no-item-mark")
 			notify.needs_human(ctx, ref, id, f"PR has no factory:item mark; the item would be orphaned. {fix}", link=own_link, title=own_title)
-			return f"PR={id} BLOCKED no item mark"
-		if named != change.item:  # the branch names the item; a mark that names another would close the wrong one
+			return None, f"PR={id} BLOCKED no item mark"
+		if named is None or named != change.item:  # the branch names the item; a mark that names another would close the wrong one
 			forge.set_stage(id, "needs-human")
 			runlog.append(ctx, "shipper", ref, "blocked:item-mismatch")
 			notify.needs_human(ctx, ref, id, f"PR's item mark names {change.item} but its branch {change.branch} names {named or 'no item'}; "
 				f"not merged, so the wrong item is not closed. {fix}", link=own_link, title=own_title)
-			return f"PR={id} BLOCKED item mark is not the branch's item"
+			return None, f"PR={id} BLOCKED item mark is not the branch's item"
 		others = [n for n in forge.closes(id) if n != named]
 		if others:  # a closing word in the body, or an issue linked in the sidebar
 			forge.set_stage(id, "needs-human")
@@ -310,13 +311,13 @@ class Ship:
 			notify.needs_human(ctx, ref, id, f"merging this PR would also close {', '.join('#' + n for n in others)}, not only its item {named}; "
 				"not merged, so no other issue is closed. Send it to rework: reword the summary, or unlink the issue in the PR's sidebar",
 				link=own_link, title=own_title)
-			return f"PR={id} BLOCKED merge would close another issue"
-		return ""
+			return None, f"PR={id} BLOCKED merge would close another issue"
+		return named, ""
 
-	def _back_to_review(self, change: Change, approved: str) -> str:
+	def _back_to_review(self, change: Change, item: ItemId, approved: str) -> str:
 		"""Not counted as a `changes` round: the change just goes back to review to approve this HEAD."""
 		id, sha = change.id, change.head_sha
-		_to_review(self.tracker, self.forge, change)
+		_to_review(self.tracker, self.forge, id, item)
 		shown = _twelve(approved) or "(none: no SHA found in the verdict, or review and QA passed different commits)"
 		self.forge.comment(id, f"→ **review**: current HEAD {_twelve(sha)} differs from the approved commit {shown}; "
 			"not merged, this HEAD needs review/QA again.")
@@ -345,7 +346,7 @@ class Ship:
 		if forge.merge(id, sha) != MergeResult.MERGED:  # only the commit that passed the gate: if the HEAD moved, the base stays as it was
 			return Wait(seen, "could not be merged (conflict?)", refused=f"{sha} {seen.main}")
 		runlog.append(ctx, "shipper", f"pr#{id}", "merged", "0", self._difference(sha))
-		_close(ctx, self.tracker, seen.change)
+		_close(ctx, self.tracker, seen.change, seen.item)
 		return f"PR={id} MERGED"
 
 	def _gate(self, step: Gate) -> str | Wait | None:
@@ -418,7 +419,7 @@ class Ship:
 
 	def _not_in_a_chat(self, id: str, why: str) -> str:
 		self.troubles.append("a chat cuts a run this long off, so ship tests and waits for nothing here: give the `ship` row of "
-			"factory/stations.tsv the chain `script:-` and the task `ship`")
+			"the station table the chain `script:-` and the task `ship`")
 		return self._waiting(id, why)
 
 	def _difference(self, sha: str) -> str:
@@ -443,26 +444,26 @@ def _failed_tests(log: Path | None) -> str:
 	return f"{shown}{more} (log `{log.name}`)" if names else f"its output names no test in a form ship knows, see the log `{log.name}`"
 
 
-def _close(ctx: Context, tracker: Tracker, change: Change) -> None:
+def _close(ctx: Context, tracker: Tracker, change: Change, item_id: ItemId) -> None:
 	"""Close the merged change's item: GitHub does it only through `Closes #N`, and a tracker like Jira never does."""
 	try:
-		tracker.close(change.item)
+		tracker.close(item_id)
 	except (Refused, Unverified) as e:
 		note, flag = str(e), {}
 		try:
-			item = tracker.get(change.item)
+			item = tracker.get(item_id)
 			tracker.set_stage(item.id, "needs-human")  # #41 lowers a flag only when work leaves needs-human
 			flag = {"link": item.url, "title": f"#{item.id}: {item.title}"}
 		except (Refused, Unverified) as unmoved:
 			note += f"; no Needs you flag, the item could not move to needs-human: {unmoved}"
-		runlog.append(ctx, "shipper", f"issue#{change.item}", "item-not-closed", "0", note)  # the PR is done; its item waits
-		why = f"PR #{change.id} merged, but its item {change.item} could not be closed: {e}"
-		notify.needs_human(ctx, f"issue#{change.item}", change.item, why, **flag)
+		runlog.append(ctx, "shipper", f"issue#{item_id}", "item-not-closed", "0", note)  # the PR is done; its item waits
+		why = f"PR #{change.id} merged, but its item {item_id} could not be closed: {e}"
+		notify.needs_human(ctx, f"issue#{item_id}", item_id, why, **flag)
 
 
-def _to_review(tracker: Tracker, forge: Forge, change: Change) -> None:
-	forge.set_stage(change.id, "review")
-	tracker.set_stage(change.item, "review")
+def _to_review(tracker: Tracker, forge: Forge, id: ChangeId, item_id: ItemId) -> None:
+	forge.set_stage(id, "review")
+	tracker.set_stage(item_id, "review")
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str], env: MutableMapping[str, str] = os.environ,

@@ -276,7 +276,7 @@ RunEndsClaim(r) ==
 RunAsks(r) == ~On("question-is-alive") /\ ~calm /\ At(r, "work") /\ UNCHANGED <<calm, lease, tick, job>> /\ Go(r, "question")
 OwnerAnswers(r) == At(r, "question") /\ UNCHANGED <<calm, lease, tick, job>> /\ Go(r, "work")
 
-(* engine/RUN.md, "Keep your turn until the result": its turn ends while a background command goes on. *)
+(* engine/RUN.md, "Not finished until the result": its turn ends while a background command goes on. *)
 RunWaits(r) == ~calm /\ At(r, "work") /\ UNCHANGED <<calm, lease, tick, job>> /\ Go(r, "background")
 CommandEnds(r) ==
 	/\ At(r, "background")

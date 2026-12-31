@@ -1,7 +1,9 @@
 """The design checks of the factory's own Python code (engine/py and lines/*/py), run by verify.sh:
 
 - Ruff, with the rules in pyproject.toml.
-- Exceptions to a rule can only shrink: no rule has more of them than main had where the branch left it.
+- mypy, for the types (type_checks.py), in strict mode for the modules on the list in pyproject.toml. The list only grows, and
+  a new module has to be on it.
+- Exceptions to a rule, and mypy's ignores, can only shrink: no rule has more of them than main had where the branch left it.
 - The layers stay apart (apart()): the engine, the lines, and one module each for GitHub and Orca.
 
 Usage: python -I design_checks.py <main's ref>
@@ -9,6 +11,7 @@ Usage: python -I design_checks.py <main's ref>
 from __future__ import annotations
 
 import ast
+import contextlib
 import io
 import json
 import os
@@ -24,7 +27,9 @@ from pathlib import Path
 from typing import Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import setup_mypy
 import setup_ruff
+import type_checks
 
 SETTINGS = "pyproject.toml"
 NO_FILE_EXCEPTIONS = ("--no-respect-gitignore", "--config", "lint.per-file-ignores={}", "--config", "exclude=[]",
@@ -110,16 +115,23 @@ def git(repo: Path, *args: str) -> bytes:
 	return r.stdout
 
 
+@contextlib.contextmanager
+def fork_tree(repo: Path, base: str) -> Iterator[Path]:
+	fork = git(repo, "merge-base", base, "HEAD").decode().strip()
+	settings = [SETTINGS] if git(repo, "ls-tree", fork, SETTINGS) else []
+	with tempfile.TemporaryDirectory() as tmp:
+		with tarfile.open(fileobj=io.BytesIO(git(repo, "archive", fork, *settings, "engine", "lines"))) as t:
+			t.extractall(tmp, filter="data")
+		yield Path(tmp)
+
+
 def allowed(ruff: Path, repo: Path, base: str) -> dict[str, int]:
 	"""How many exceptions each rule may have: main's number, for the rules main has on. The others have no limit yet."""
-	fork = git(repo, "merge-base", base, "HEAD").decode().strip()
-	if not git(repo, "ls-tree", fork, SETTINGS):
-		return {}
-	with tempfile.TemporaryDirectory() as tmp:
-		with tarfile.open(fileobj=io.BytesIO(git(repo, "archive", fork, SETTINGS, "engine", "lines"))) as t:
-			t.extractall(tmp, filter="data")
-		had = exceptions(ruff, Path(tmp))
-		return {rule: len(had.get(rule, ())) for rule in rules_on(ruff, Path(tmp))}
+	with fork_tree(repo, base) as was:
+		if not (was / SETTINGS).is_file():
+			return {}
+		had = exceptions(ruff, was)
+		return {rule: len(had.get(rule, ())) for rule in rules_on(ruff, was)}
 
 
 def grown(now: dict[str, list[str]], limit: dict[str, int]) -> list[str]:
@@ -289,12 +301,56 @@ def check_ruff(repo: Path, base: str, ruff: Path) -> int:
 	return 1 if more else 0
 
 
-def main(repo: Path, base: str) -> int:
-	ruff = setup_ruff.path(repo)
-	if not ruff.is_file():
-		print(f"Ruff {setup_ruff.VERSION} is not installed: run `{setup_ruff.SETUP}`")
+def module_names(tree: Path) -> set[str]:
+	return {name for root in roots(tree) for name in modules(root)}
+
+
+def unlisted(repo: Path, strict: set[str], was: Path) -> list[str]:
+	"""What is wrong with the strict list, against the one main had. An entry `line.x` is for the x of every line."""
+	try:
+		had = type_checks.strict_modules(was)
+	except ValueError as e:
+		raise Unreadable(str(e)) from e
+	now, old = module_names(repo), module_names(was)
+	return [f"{name}: taken off the strict list in {SETTINGS}, which only grows: put it back" for name in sorted(had & now - strict)] + [
+		f"{name}: a new module: add it to the list of strict modules in {SETTINGS}" for name in sorted(now - old - strict)] + [
+		f"{name}: on the strict list in {SETTINGS}, but there is no such module" for name in sorted(strict - now)]
+
+
+def check_types(repo: Path, base: str, mypy: Path) -> int:
+	try:
+		strict = type_checks.strict_modules(repo)
+	except ValueError as e:
+		print(e)
 		return 1
-	return check(repo, base, ruff)
+	found = type_checks.errors(mypy, repo) or type_checks.malformed(repo)
+	if not found:
+		now = type_checks.ignores(repo)
+		try:
+			with fork_tree(repo, base) as was:
+				had = type_checks.ignores(was)
+				found = unlisted(repo, strict, was)
+			found += grown(now, {code: len(had.get(code, ())) for code in now})
+		except Unreadable as e:
+			found = [f"cannot compare the ignores and the strict list with {base}: {e}"]
+	print("\n".join(found), end="\n" if found else "")
+	return 1 if found else 0
+
+
+def main(repo: Path, base: str) -> int:
+	ruff, mypy = setup_ruff.path(repo), setup_mypy.path(repo)
+	failed = False
+	if ruff.is_file():
+		failed |= check(repo, base, ruff) != 0
+	else:
+		print(f"Ruff {setup_ruff.VERSION} is not installed: run `{setup_ruff.SETUP}`")
+		failed = True
+	if mypy.is_dir():
+		failed |= check_types(repo, base, mypy) != 0
+	else:
+		print(f"the pinned mypy is not installed: run `{setup_mypy.SETUP}`")
+		failed = True
+	return 1 if failed else 0
 
 
 if __name__ == "__main__":

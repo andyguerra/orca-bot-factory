@@ -31,7 +31,6 @@ from .context import Context, Place
 from .orca import Orca, last_run_at
 
 _NO_WAIT = 9999999999  # sorts after any real wait: a station that never waited goes after the ones that did
-_UNREAD = object()
 FETCH_LIMIT = 20  # seconds
 OFFLINE_ALARM = 30 * 60  # seconds the main branch could not be fetched before the owner hears of it
 CHAT_QUIET = 45 * 60  # seconds; longer than the 30 minutes Orca itself waits for a run's background work (bot-run-results.ts)
@@ -390,7 +389,8 @@ class Tick:
 		(awake.py, #228): a run cannot start, work or end while it is off. Orca resumes the chats it cut when it launches
 		(src/main/runtime/agent-session/lifecycle/structured-agent-session-launch-continuation.ts in github.com/stablyai/orca);
 		whether that is before or after the first tick is not confirmed, and the rule holds in either order."""
-		listing = _UNREAD  # id -> lastRunAt from automations list, read once; None means the read failed (no release under rule c)
+		listing: dict[str, str] | None = None  # id -> lastRunAt from automations list, read once; None means the read failed (no release under rule c)
+		listing_read = False
 		for f in sorted(self.N.glob("*.lease")):
 			key = f.name[:-len(".lease")]
 			d = lease.read(self.ctx.state_dir, key)
@@ -411,7 +411,8 @@ class Tick:
 			if ran > ttl * 60:
 				why = "ttl"
 			elif not started and ran > 300:
-				if listing is _UNREAD:
+				if not listing_read:
+					listing_read = True
 					raw = self.d.orca.automations()
 					listing = last_run_at(raw) if raw is not None else None
 				if listing is None:

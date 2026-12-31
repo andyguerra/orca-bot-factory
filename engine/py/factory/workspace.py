@@ -17,8 +17,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import TextIO
 
-from . import brief, cleanup, host, lease, stations
-from .context import Context
+from . import brief, cleanup, config, host, lease, settings, stations
+from .context import Context, read_settings
 from .errors import Die
 from .orca import Orca
 
@@ -86,8 +86,8 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 	out, err = out or sys.stdout, err or sys.stderr
 	if not _STATION.match(station):
 		raise Die(f"invalid station: {station}")
-	main, base = ctx.cfg.get("FACTORY_MAIN_CHECKOUT"), ctx.cfg.get("FACTORY_BASE")
-	main = Path(host.native_path(main))
+	checkout, base = ctx.cfg.get("FACTORY_MAIN_CHECKOUT"), ctx.cfg.get("FACTORY_BASE")
+	main = Path(host.native_path(checkout))
 	orca = orca or Orca()
 
 	session = os.environ.get(lease.SESSION_ENV, "")
@@ -97,7 +97,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 		except OSError as e:
 			print(f"factory: warning: could not record this chat's lease: {e}", file=err)
 
-	def mark_lease(ws: str) -> None:
+	def mark_lease(token: str, ws: str) -> None:
 		try:
 			lease.start(ctx.state_dir, lease.Token.parse(token), session=session, ws=ws)
 		except (lease.BadToken, OSError) as e:
@@ -105,7 +105,7 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 
 	name = stations.run_name(station, now or datetime.now().astimezone())
 	if token:
-		mark_lease(name)
+		mark_lease(token, name)
 
 	# Clean old worktrees before the fetch (a full disk breaks the fetch too). A failed cleanup warns and goes on: it must
 	# not fail the run, so any error stops here, not only the one it reports through its exit code.
@@ -119,6 +119,8 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 		ctx.log_error(f"factory start: cleanup failed ({why})")
 
 	host.git(main, "fetch", "-q", "origin", check=True)
+	after_fetch = read_settings(ctx)
+	values, (notes, _) = settings.shell(after_fetch), config.role_notes(after_fetch, station)
 	try:
 		path, why = orca.create_worktree(repo=main.as_posix(), base=f"origin/{base}",
 			name=name, comment=_comment(station))
@@ -130,11 +132,11 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 		raise Die(f"orca worktree create failed: {why}")
 	worktree = Path(host.native_path(path))
 	if token and worktree.name != name:
-		mark_lease(worktree.name)
+		mark_lease(token, worktree.name)
 	_share_build_folder(ctx, main, station, worktree, err)
 
 	out.write(f"WORKTREE={worktree.as_posix()}\n")
 	out.flush()
-	out.write(brief.build(worktree / "factory", station))
+	out.write(brief.build(worktree / "factory", station, values, notes))
 	out.flush()
 	return worktree

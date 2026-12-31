@@ -334,7 +334,7 @@ class FaultTest(NewestMainCase):
 		merged, waiting = self.ship(code=1)
 		self.assertEqual("PR=7 MERGED", merged)
 		self.assertRegex(waiting, "^PR=8 WAITING ")
-		self.assertIn("`ship` row of factory/stations.tsv", self.printed)
+		self.assertIn("`ship` row of the station table", self.printed)
 		self.assertEqual([], self.gated)
 
 	def test_in_a_chat_ship_does_not_wait_for_a_check(self):
