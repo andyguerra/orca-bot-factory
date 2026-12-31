@@ -4,9 +4,10 @@
 #   kind  text | number | durations ("<glob>=<minutes> ...") | one-of:a|b. An empty value counts only where the default is
 #         empty or the line says "may be empty"; elsewhere it leaves the value of the layer below.
 # A commented line with <LANE> or <STAGE> in its name stands for every name of that form. A name that is not here is unknown:
-# `factory settings` shows it and nothing uses it. Project values: factory/config.sh and factory/project.env. The owner's:
+# `factory settings` shows it and nothing uses it. Project values: .factory/config.sh and .factory/project.env, or until those
+# exist factory/config.sh and factory/project.env, always as the main branch has them: an edit counts once it is merged. The owner's:
 # ~/.orca-bot-factory/projects/<name>/config.sh, beside a file `path` that holds the main checkout's folder. The last one wins.
-FACTORY_REPO=""            # [address text] the GitHub repository, owner/name; install.sh fills in the four addresses
+FACTORY_REPO=""            # [address text] the GitHub repository, owner/name; `factory settings init` fills in the four addresses
 FACTORY_OWNER=""           # [address text] the GitHub account whose issues the factory trusts
 FACTORY_BASE=""            # [address text] the branch changes are made against
 FACTORY_MAIN_CHECKOUT=""   # [address text] the main checkout's folder; in the owner's folder the file `path` says it instead
@@ -14,7 +15,8 @@ FACTORY_STATUS_CONTEXT="factory/checks"   # [project text] the commit status the
 FACTORY_PROJECT_TITLE="App · Product Factory"   # [project text] the title of the GitHub board and the digest issue
 FACTORY_TRACKER="github"   # [project one-of:github] where issues and pull requests live
 FACTORY_MAX_ROUNDS=1          # [project number] a PR sent back more often than this stops and goes to the Navigator; safety: only the owner may raise it
-FACTORY_NAVIGATOR_BOT="Monica"     # [pc text] the Orca bot that hears about such a PR and gets the bots' proposals; when it can't be told, the owner is asked
+FACTORY_PROTECTED_PATHS="tools/dev/verify.sh .github/ factory/config.sh factory/project.env factory/defaults/config.sh .factory/"   # [project text, may be empty] files and folders (ending in /) that decide whether a PR is good enough: only the owner can approve a PR that changes one; empty = off; safety: only the owner may change it
+FACTORY_NAVIGATOR_BOT="Monica"     # [pc text] the Orca bot that hears about a PR sent back too often and gets the bots' proposals; when it can't be told, the owner is asked
 FACTORY_WIP_OPUS=1            # [pc number] issues the opus lane builds at once
 FACTORY_WIP_SONNET=1          # [pc number] issues the sonnet lane builds at once
 # FACTORY_WIP_<LANE>=1        # [pc number] the same for any other builder lane
@@ -41,7 +43,7 @@ FACTORY_LEASE_TTL="builder-*=240 reviewer=120 qa=120"   # [project durations, ma
 FACTORY_SHARED_TARGET="target"                      # [project text, may be empty] per-station shared build folder (Rust); empty = none
 FACTORY_CHAT_LANGUAGE="English"                     # [pc text] the language of the end-of-run summary sent to the owner's chat
 
-# --- The GitHub board and the digest issue: setup-github.sh writes these to factory/project.env ---
+# --- The GitHub board and the digest issue: setup-github.sh writes these to .factory/project.env ---
 FACTORY_PROJECT_NUMBER=""     # [project text] the board's number
 FACTORY_PROJECT_ID=""         # [project text] the board's id; empty = no board
 FACTORY_STATUS_FIELD_ID=""    # [project text] the id of its Stage field

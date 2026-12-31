@@ -126,6 +126,7 @@ class InitTest(unittest.TestCase):
 		self.assertEqual(before, self.state())
 		s = self.r.settings()
 		self.assertEqual([], [*s.left_over, *(name for x in s.layers for name in (*x.unknown, *x.ignored))])
+		self.assertEqual([], settings.check(self.entry / "config.sh", self.r.factory))
 
 	def test_a_checkout_without_the_old_files_that_are_still_on_the_main_branch_is_refused(self):
 		self.old()
@@ -166,6 +167,10 @@ class InitTest(unittest.TestCase):
 					self.r.append_config(line)
 					self.push("odd")
 					self.refused(why)
+
+	def test_a_rule_the_PC_may_not_set_is_not_moved_there(self):
+		self.old(f'FACTORY_PROTECTED_PATHS="{self.r.root.as_posix()}/test.sh"\n')
+		self.refused("nothing written: these would not stay the same: FACTORY_PROTECTED_PATHS: ")
 
 	def test_a_broken_old_file_is_named_with_its_line_and_nothing_is_written(self):
 		self.old("oops\n")

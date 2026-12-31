@@ -82,6 +82,10 @@ class VerdictTest(RulesCase):
 		self.rig.git("checkout", "-q", "-B", "factory/12-work", "main~1")
 		self.assertIn("VERDICT=changes ROUNDS=2", self.sent_back_twice())
 
+	def test_a_limit_in_the_PCs_file_does_not_count(self):
+		self.branch("work.txt", "work\n")
+		self.rig.repo.append_pc(f"{ROUNDS}=9\n")
+		self.assertIn("VERDICT=stuck ROUNDS=2", self.sent_back_twice())
 
 	def test_every_file_that_can_change_the_protected_list_is_on_it_in_a_new_install(self):
 		paths = self.rig.ctx.cfg.get("FACTORY_PROTECTED_PATHS").split()
@@ -92,6 +96,16 @@ class VerdictTest(RulesCase):
 	def test_a_pull_request_that_takes_a_file_off_the_protected_list(self):
 		self.on_main("factory/config.sh", self.file("factory/config.sh") + 'FACTORY_PROTECTED_PATHS="factory/config.sh"\n')
 		self.branch("factory/config.sh", self.file("factory/config.sh") + 'FACTORY_PROTECTED_PATHS=""\n')
+		self.assert_waits_for_the_owner()
+
+	def test_a_protected_list_in_the_PCs_file_does_not_count(self):
+		self.on_main("factory/config.sh", self.file("factory/config.sh") + 'FACTORY_PROTECTED_PATHS="factory/config.sh"\n')
+		self.branch("factory/config.sh", self.file("factory/config.sh") + "# work\n")
+		self.rig.repo.append_pc('FACTORY_PROTECTED_PATHS=""\n')
+		self.assert_waits_for_the_owner()
+
+	def assert_waits_for_the_owner(self) -> None:
+		"""QA's pass, the last one, on a pull request that changes factory/config.sh."""
 		gh = self.rig.gh
 		gh.add_issue(number=12, labels=["factory:qa"])
 		gh.add_pr(number=7, labels=["factory:qa"], body="Closes #12", branch="factory/12-work", files=["factory/config.sh"])

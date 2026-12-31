@@ -20,6 +20,7 @@ The plugin never opens a file under `<state>/` and never re-derives an engine ru
 - `factory settings --json`: which file each of the panel's two tabs opens and saves (`files.pc`, `files.stations`), and what is
   broken. It prints this with exit 1 when the settings are broken, so that the panel can open the file for repair (#269).
 - `factory settings check <file>`, `factory stations check <file>`: the panel saves `config.sh` and `stations.tsv` only after it passes.
+  `settings check` takes a file in a project's folder on the PC as the PC's file, so the panel puts its trial copy there.
 
 Allowed direct reads, for install detection only: whether `factory/bin/` exists, `factory/.factory-version`, and
 `FACTORY_LINE` in `config.sh` for a factory not installed by Bot Factory. Without an entry on the PC (`files.pc` is null) the

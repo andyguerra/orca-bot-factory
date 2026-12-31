@@ -1,6 +1,6 @@
 """The brief: exactly what a station run needs to read, instead of the whole PLAYBOOK.md (the model re-reads everything
-already printed on every call): RUN.md (+ the line's RUN-line.md), config.sh, the role notes, and the station's PLAYBOOK
-sections. Which sections, and whether AGENTS.md is printed, comes from the line's factory/brief.tsv:
+already printed on every call): RUN.md (+ the line's RUN-line.md), the combined settings, the station's role notes of every
+layer, and its PLAYBOOK sections. Which sections, and whether AGENTS.md is printed, comes from the line's factory/brief.tsv:
     <station glob><TAB><regex of "## " headings><TAB><1 = print AGENTS.md, 0 = not>   (first matching row wins)
 """
 from __future__ import annotations
@@ -9,9 +9,11 @@ import fnmatch
 import re
 from pathlib import Path
 
+from .config import RoleNote
 from .errors import Die
 
 DEFAULT_HEADINGS = "^## Stages"
+WHOSE = {"program": "the program's notes", "project": "the project's notes, from the main branch", "pc": "the owner's notes on this PC"}
 
 
 def _read(p: Path) -> str:
@@ -51,17 +53,18 @@ def row_for(brief_tsv: str, station: str) -> tuple[str, bool]:
 	return DEFAULT_HEADINGS, True
 
 
-def build(factory_dir: Path, station: str) -> str:
-	"""The text `factory start` prints after the WORKTREE line, read from the run's own worktree (factory_dir is its factory/)."""
+def build(factory_dir: Path, station: str, settings: str, notes: list[RoleNote]) -> str:
+	"""The text `factory start` prints after the WORKTREE line, read from the run's own worktree (factory_dir is its factory/),
+	but for `settings` (NAME=value lines) and `notes` (the station's, lowest layer first), which have layers."""
 	root = factory_dir.parent
 	tsv = _optional(factory_dir / "brief.tsv")
 	headings, agents = row_for(tsv, station) if tsv is not None else (DEFAULT_HEADINGS, True)
 	out = "===== factory/RUN.md\n" + _read(factory_dir / "RUN.md")
 	if (run_line := _optional(factory_dir / "RUN-line.md")) is not None:
 		out += "\n===== factory/RUN-line.md\n" + run_line
-	out += "\n===== factory/config.sh\n" + _read(factory_dir / "config.sh")
-	if (role := _optional(factory_dir / "roles" / f"{station}.md")) is not None:
-		out += f"\n===== factory/roles/{station}.md\n" + role
+	out += "\n===== The settings, all layers combined (factory/defaults/config.sh says what each one does)\n" + settings
+	for note in notes:
+		out += f"\n===== {note.file.as_posix()} ({WHOSE[note.source]})\n" + note.text
 	out += f"\n===== factory/PLAYBOOK.md (only the sections of station {station})\n" + sections(_read(factory_dir / "PLAYBOOK.md"), headings)
 	agents_md = _optional(root / "AGENTS.md")
 	if agents and agents_md is not None:

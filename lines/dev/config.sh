@@ -3,10 +3,13 @@
 #   home  address: where the project is, no default | project: a rule of the project | pc: the owner's wish | program: fixed
 #   kind  text | number | durations ("<glob>=<minutes> ...") | one-of:a|b. An empty value counts only where the default is
 #         empty or the line says "may be empty"; elsewhere it leaves the value of the layer below.
+#   [not on the pc], a second bracket after those: the owner's file on the PC may not set it. A new setting gets it when a looser
+#         value would let a pull request go on without the owner's or the Navigator's decision.
 # A commented line with <LANE> or <STAGE> in its name stands for every name of that form. A name that is not here is unknown:
 # `factory settings` shows it and nothing uses it. Project values: .factory/config.sh and .factory/project.env, or until those
 # exist factory/config.sh and factory/project.env, always as the main branch has them: an edit counts once it is merged. The owner's:
-# ~/.orca-bot-factory/projects/<name>/config.sh, beside a file `path` that holds the main checkout's folder. The last one wins.
+# ~/.orca-bot-factory/projects/<name>/config.sh, beside a file `path` that holds the main checkout's folder. The last one wins,
+# except that a line there for a setting marked [not on the pc] is ignored.
 FACTORY_REPO=""            # [address text] the GitHub repository, owner/name; `factory settings init` fills in the four addresses
 FACTORY_OWNER=""           # [address text] the GitHub account whose issues the factory trusts
 FACTORY_BASE=""            # [address text] the branch changes are made against
@@ -14,8 +17,8 @@ FACTORY_MAIN_CHECKOUT=""   # [address text] the main checkout's folder; in the o
 FACTORY_STATUS_CONTEXT="factory/checks"   # [project text] the commit status the gate writes
 FACTORY_PROJECT_TITLE="App · Product Factory"   # [project text] the title of the GitHub board and the digest issue
 FACTORY_TRACKER="github"   # [project one-of:github] where issues and pull requests live
-FACTORY_MAX_ROUNDS=1          # [project number] a PR sent back more often than this stops and goes to the Navigator; safety: only the owner may raise it
-FACTORY_PROTECTED_PATHS="tools/dev/verify.sh .github/ factory/config.sh factory/project.env factory/defaults/config.sh .factory/"   # [project text, may be empty] files and folders (ending in /) that decide whether a PR is good enough: only the owner can approve a PR that changes one; empty = off; safety: only the owner may change it
+FACTORY_MAX_ROUNDS=1          # [project number] [not on the pc] a PR sent back more often than this stops and goes to the Navigator; safety: only the owner may raise it
+FACTORY_PROTECTED_PATHS="tools/dev/verify.sh .github/ factory/config.sh factory/project.env factory/defaults/config.sh .factory/"   # [project text, may be empty] [not on the pc] files and folders (ending in /) that decide whether a PR is good enough: only the owner can approve a PR that changes one; empty = off; safety: only the owner may change it
 FACTORY_NAVIGATOR_BOT="Monica"     # [pc text] the Orca bot that hears about a PR sent back too often and gets the bots' proposals; when it can't be told, the owner is asked
 FACTORY_WIP_OPUS=1            # [pc number] issues the opus lane builds at once
 FACTORY_WIP_SONNET=1          # [pc number] issues the sonnet lane builds at once
