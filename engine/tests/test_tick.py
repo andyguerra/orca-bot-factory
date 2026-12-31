@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from factory import awake, cli, github, host, lease, limits, script_station, setup_bots, stations, tick
 from factory.config import CannotFetch, ConfigError
-from factory.orca import Orca
+from factory.orca import ChatState, Orca
 from factorytest import TempRepo
 from fakes import FakeOrca
 
@@ -252,24 +252,71 @@ class DispatchTest(TickCase):
 		self.assertEqual(("claude", "opus"), (r.created(1)["agent"], r.created(1)["model"]))
 
 
+def orca_saying(read, show=None, *, active: int = 5000, listed: str = "chat-1") -> Orca:
+	"""An Orca (1.4.323) that answers for chat `chat-1`. `read`: its turn state, None for none. `show`: the states of the places
+	it is open in, the one updated last at the end. Either can be an error code, as `!<code>`, or an exception to raise. The bot's
+	chat list has `listed`, last active at `active` (milliseconds)."""
+	def run(*args: str, **kw) -> subprocess.CompletedProcess:
+		said = {"read": read, "show": show}.get(args[1])
+		if isinstance(said, Exception):
+			raise said
+		if isinstance(said, str) and said.startswith("!"):
+			return subprocess.CompletedProcess(args, 1, json.dumps({"ok": False, "error": {"code": said[1:], "message": "no"}}), "")
+		result = {"orcaSessionId": "chat-1", "kind": "chat"}
+		if args[1] == "read":
+			result |= {"entries": [], **({"state": said} if said else {})}
+		elif args[1] == "show":
+			result["places"] = [{"state": s, "updatedAt": i} for i, s in enumerate(said)]
+		else:
+			result = {"chats": [{"id": "chat-0", "lastActivityAt": 9000}, {"id": listed, "lastActivityAt": active}]}
+		return subprocess.CompletedProcess(args, 0, json.dumps({"result": result}), "")
+	orca = Orca("orca")
+	orca.run = run
+	return orca
+
+
+class ChatStateTest(unittest.TestCase):
+	"""Orca.chat_state: one test for each line of the rule in #151."""
+
+	def check(self, want: ChatState, *cases: tuple) -> None:
+		for case in cases:
+			with self.subTest(case=case):
+				self.assertIs(want, orca_saying(*case).chat_state("chat-1"))
+
+	def test_a_turn_that_runs_or_waits_on_a_person_is_live(self):
+		self.check(ChatState.LIVE, ("working",), ("blocked",), ("waiting",))
+
+	def test_a_turn_that_is_done_has_ended(self):
+		self.check(ChatState.ENDED, ("done",))
+
+	def test_without_a_turn_state_one_live_place_is_enough(self):
+		self.check(ChatState.LIVE, (None, ["working"]), (None, ["blocked"]), (None, ["waiting"]))
+		self.check(ChatState.LIVE, (None, ["working", "done"]))  # only the place updated earlier is working
+
+	def test_without_a_turn_state_a_chat_open_nowhere_or_only_done_has_ended(self):
+		self.check(ChatState.ENDED, (None, []), (None, ["done"]), (None, ["done", "done"]))
+
+	def test_a_chat_orca_does_not_know_is_told_apart(self):
+		self.check(ChatState.UNKNOWN_CHAT, ("!agent_unknown",), (None, "!agent_unknown"))
+
+	def test_a_failed_late_or_unreadable_answer_is_no_answer(self):
+		late = subprocess.TimeoutExpired("orca", 15)
+		self.check(ChatState.NO_ANSWER, ("!agent_unavailable",), (late,), (OSError("no orca"),), ("resting",),
+			(None, "!agent_unavailable"), (None, late), (None, ["done", "resting"]))
+
+
 class ChatIdleTest(unittest.TestCase):
-	"""Orca.chat_idle_since over the answers Orca 1.4.309 gives (times in milliseconds)."""
+	"""Orca.chat_idle_since: the last activity (in seconds) of a chat that has ended, and None for any other."""
 
-	def idle(self, state: str | None, *, chat: str = "c1", code: int = 0) -> float | None:
-		answers = {"agent": {"orcaSessionId": "c1", "kind": "chat", "entries": [], **({"state": state} if state else {})},
-			"bot": {"chats": [{"id": "c0", "lastActivityAt": 9000}, {"id": chat, "lastActivityAt": 5000}]}}
-		orca = Orca("orca")
-		orca.run = lambda *a, **kw: subprocess.CompletedProcess(a, code, json.dumps({"result": answers[a[0]]}), "")
-		return orca.chat_idle_since("Dinesh", "c1")
+	def test_only_a_chat_that_has_ended_is_idle(self):
+		self.assertEqual(5.0, orca_saying("done").chat_idle_since("Dinesh", "chat-1"))
+		self.assertEqual(5.0, orca_saying(None, []).chat_idle_since("Dinesh", "chat-1"), "no turn state, and open nowhere")
+		self.assertIsNone(orca_saying(None, ["waiting"]).chat_idle_since("Dinesh", "chat-1"), "no turn state: it waits on a question")
+		for code in "!agent_unknown", "!agent_unavailable":
+			self.assertIsNone(orca_saying(code).chat_idle_since("Dinesh", "chat-1"), code)
 
-	def test_a_chat_is_idle_only_when_no_turn_of_it_runs(self):
-		self.assertEqual([None, None, None], [self.idle(s) for s in ("working", "blocked", "waiting")])
-		self.assertEqual(5.0, self.idle("done"))
-		self.assertEqual(5.0, self.idle(None), "its process died in the middle of a turn")
-
-	def test_an_unknown_chat_or_a_failed_read_is_no_answer(self):
-		self.assertIsNone(self.idle("done", chat="c2"))
-		self.assertIsNone(self.idle("done", code=1))
+	def test_a_chat_missing_from_the_bots_list_is_no_answer(self):
+		self.assertIsNone(orca_saying("done", listed="chat-2").chat_idle_since("Dinesh", "chat-1"))
 
 
 class LeaseTest(TickCase):
@@ -329,6 +376,24 @@ class LeaseTest(TickCase):
 		r = self.r
 		self.started("qa", "2026-11-30 09:00")
 		r.orca.idle_since = {("Big Head", "chat-1"): at("2026-11-30 09:17")}
+		r.tick("2026-11-30 10:02")
+		self.assertTrue(r.has_lease("qa"))
+		r.tick("2026-11-30 10:03")
+		self.assertEqual((1, 1), (len(r.runs("lease-ended")), r.creates()))
+
+	def test_a_run_waiting_on_an_unanswered_question_keeps_its_lease(self):
+		"""#151: Orca gives such a chat no turn state, and shows it waiting where it is open"""
+		r = self.r
+		self.started("qa", "2026-11-30 09:00")
+		r.orca.chat_idle_since = orca_saying(None, ["waiting"], active=at("2026-11-30 09:01") * 1000).chat_idle_since
+		r.tick("2026-11-30 10:03")
+		self.assertEqual((True, [], 0), (r.has_lease("qa"), r.runs("lease-ended"), r.creates()))
+
+	def test_a_run_whose_chat_has_no_state_and_is_open_nowhere_is_released_after_45_quiet_minutes(self):
+		"""#151, #56"""
+		r = self.r
+		self.started("qa", "2026-11-30 09:00")
+		r.orca.chat_idle_since = orca_saying(None, [], active=at("2026-11-30 09:17") * 1000).chat_idle_since
 		r.tick("2026-11-30 10:02")
 		self.assertTrue(r.has_lease("qa"))
 		r.tick("2026-11-30 10:03")
