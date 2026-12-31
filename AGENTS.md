@@ -4,7 +4,7 @@ This repo is the factory itself: the engine (`engine/`), the dev line (`lines/de
 
 - Test from a fresh install, not from the source tree: `install.sh <empty git repo>`, then `factory/bin/factory test` there. The tests need an installed `factory/`.
 - The design and the current plans are in `docs/design/`.
-- The factory builds itself. `factory/` here is an install of this repo's own dev line, and its bots work issues on `main`. Change `engine/`, `lines/` and `bots/`, never `factory/`, except this install's own settings, which are still there until #271 moves them to `.factory/` and the owner's PC (`factory settings` shows where each one is). After a change merges, refresh the install with `sh install.sh --force .` and commit the result. The gate runs `tools/dev/verify.sh`, which is `test.sh`.
+- The factory builds itself. `factory/` here is an install of this repo's own dev line, and its bots work issues on `main`. Change `engine/`, `lines/` and `bots/`, never `factory/`. This install's own settings are in `.factory/` and on the owner's PC (`factory settings` shows where each one is). After a change merges, refresh the install with `sh install.sh --force .` and commit the result. The gate runs `tools/dev/verify.sh`, which is `test.sh`.
 
 ## Rules and what enforces them
 
