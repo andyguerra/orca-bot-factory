@@ -9,11 +9,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import Enum, IntEnum
-from typing import Iterable, NewType, Protocol
+from typing import Iterable, Mapping, NewType, Protocol
 
 ItemId = NewType("ItemId", str)
 ChangeId = NewType("ChangeId", str)
 
+STAGE_PREFIX = "factory:"
 ITEM_MARK = re.compile(r"<!-- factory:item=([A-Za-z0-9_-]+) -->")
 CLOSES = re.compile(r"\b(?:closes|fixes|resolves)\s+#(\d+)", re.IGNORECASE)
 DEPENDS_LINE = re.compile(r"depends on|phụ thuộc", re.IGNORECASE)  # "Phụ thuộc" is what older issues say
@@ -184,5 +185,7 @@ class Forge(Protocol):
 	def comments(self, id: ChangeId) -> list[Comment]: ...                # raises Unverified
 	def set_check(self, sha: str, state: CheckState, description: str) -> None: ...
 	def check(self, sha: str) -> CheckState: ...
+	# Every check the forge requires before `base` takes this commit of the change; one with no result yet is PENDING. Raises Unverified.
+	def required_checks(self, id: ChangeId, sha: str, base: str) -> Mapping[str, CheckState]: ...
 	def merge(self, id: ChangeId, expected_sha: str) -> MergeResult: ...  # squash, then delete the branch
 	def fetch_ref(self, id: ChangeId) -> str: ...               # the git ref `git fetch origin <ref>` brings the HEAD with

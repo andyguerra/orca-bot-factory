@@ -12,7 +12,8 @@ from factory.errors import Die
 
 def top() -> Path:
 	"""The root of the checkout the command was run in."""
-	r = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+	r = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+		check=False)
 	if r.returncode != 0:
 		raise Die("run this from inside the build worktree (not a git checkout)")
 	return Path(r.stdout.strip())
@@ -20,10 +21,7 @@ def top() -> Path:
 
 def base(ctx: Context) -> str:
 	"""The branch changes are made against (FACTORY_BASE)."""
-	name = ctx.cfg.get("FACTORY_BASE")
-	if not name:
-		raise Die("FACTORY_BASE in factory/config.sh is empty")
-	return name
+	return ctx.cfg.get("FACTORY_BASE")
 
 
 def branch(repo: Path) -> str:
