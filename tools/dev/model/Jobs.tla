@@ -11,7 +11,7 @@ recovery can take that claim back.
 Rules                 on main?    issue
  pause                yes         a paused scheduler starts nothing
  same-commit          yes         #158  a verdict counts only for the commit that was read
- stale-run-stops      no          #167  a run whose lease is not the station's current one ends at the start
+ stale-run-stops      yes         #167  a run whose lease is not the station's current one ends at the start
  return-resets-ages   yes         #228  after the PC was off, ages count again from the return
  question-is-alive    yes         #151  a chat that waits on a question is alive
  loser-writes-nothing no          #229  a run whose station another run holds writes nothing
@@ -230,7 +230,7 @@ Mine(r) == lease[run[r].s].run = r
 MarkStarted(r, age) == lease' = [lease EXCEPT ![run[r].s] =
 	[run |-> r, started |-> TRUE, age |-> IF On("limit-from-start") THEN 0 ELSE age]]
 
-(* workspace.start: lease.start reads the lease. Today a run whose lease is not its own goes on. *)
+(* workspace.start: lease.start reads the lease. Without the rule, a run whose lease is not its own goes on. *)
 RunStarts(r) ==
 	/\ At(r, "fired")
 	/\ UNCHANGED <<calm, tick, job>>
