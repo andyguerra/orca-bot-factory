@@ -12,15 +12,14 @@ import { fileURLToPath } from 'node:url'
 export type Env = {
   /** Where `~/.orca/bots` lives. */
   home: string
-  /** The orca CLI; empty when Orca did not name it (Windows). */
   orca: string
   /** This plugin's folder: install.sh, engine/, lines/, bots/. */
   src: string
 }
 
 /** Orca names its command program in ORCA_CLI_COMMAND, except in a development build (Orca's
- *  src/main/plugins/workers/parent-process/plugin-worker-env.ts, v1.4.324). Without it there is none on Windows:
- *  the worker starts in Orca's own folder, where a bare `orca` is the app, Orca.exe. */
+ *  src/main/plugins/workers/parent-process/plugin-worker-env.ts, v1.4.324). On Windows `orca` is then empty, never a bare
+ *  `orca`: Windows looks in the current folder before PATH, and that can be the app's (plugin-host-process.ts beside it). */
 export function defaultEnv(win = WIN): Env {
   return {
     home: process.env.BOT_FACTORY_HOME || os.homedir(),
@@ -288,7 +287,7 @@ export function botPrompt(env: Env, names?: string[]): string {
   if (!want.length) return ''
   // On Windows a full path pasted into a chat breaks in Bash (backslashes); a bot's own shell finds orca on PATH
   // (Orca's src/main/cli/launchers/orca-cli-child-path.ts).
-  const cmds = want.map((b) => `${WIN ? 'orca' : env.orca} bot create --offer --name ${q(b.name)} --purpose ${q(b.purpose)}`)
+  const cmds = want.map((b) => `${WIN ? 'orca' : q(env.orca)} bot create --offer --name ${q(b.name)} --purpose ${q(b.purpose)}`)
   return [
     `Please offer me these ${want.length} bots for my Orca Bot Factory team, one card each, by running these commands exactly as written. Do not change the names. Then stop; I will press Create bot on each card.`,
     '',
