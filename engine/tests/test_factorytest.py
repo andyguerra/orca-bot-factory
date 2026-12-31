@@ -1,4 +1,5 @@
-"""The test rig itself: a temp repo starts from the line's shipped settings (#9) and catches a launcher started without its code (#60)."""
+"""The test rig itself: a temp repo starts from the line's shipped settings (#9), leaves out the owner's project.env
+(#146) and catches a launcher started without its code (#60)."""
 from __future__ import annotations
 
 import shutil
@@ -26,6 +27,16 @@ class OwnerEditsTest(unittest.TestCase):
 				table = (repo.factory / "stations.tsv").read_text(encoding="utf-8")
 		self.assertEqual("main", base)
 		self.assertIn("build-opus\t", table)
+
+	def test_a_temp_repo_ignores_the_owners_board_and_digest_issue(self):
+		with tempfile.TemporaryDirectory() as d:
+			installed = Path(d) / "factory"
+			shutil.copytree(FACTORY_DIR, installed, ignore=shutil.ignore_patterns("__pycache__"))
+			(installed / "project.env").write_text("FACTORY_PROJECT_ID=owner-board\nFACTORY_DIGEST_ISSUE=987654\n", encoding="utf-8")
+			with mock.patch.object(factorytest, "FACTORY_DIR", installed), factorytest.TempRepo() as repo:
+				cfg = repo.ctx().cfg
+		self.assertNotEqual("owner-board", cfg.get("FACTORY_PROJECT_ID"))
+		self.assertNotEqual("987654", cfg.get("FACTORY_DIGEST_ISSUE"))
 
 
 class LauncherWithoutCodeTest(unittest.TestCase):
