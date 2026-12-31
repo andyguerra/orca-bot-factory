@@ -6,13 +6,13 @@ The approved commit is the one QA's last `pass` verdict names, when review's las
 only adds clean merges of the base to (`carried`) (#158); for a change labeled `qa:skip`, the one review's names. Setting
 `approved` by hand cannot merge a HEAD that has no such verdicts, nor a change to protected files without the owner's own
 approval of that commit (protected.py). The merge itself is pinned to the commit that was checked:
-if the HEAD moves midway, nothing merges.
+if the HEAD moves midway, nothing merges. A change that goes into another branch than the base is not merged either (#387).
 
 Each look at a change (`Ship._look`) reads everything again and leads to one step. All the next run needs is on the forge, so a run
 that was killed, a base that moved during the gate and a fresh start are one path.
 
-A merge the Medic can unblock (a conflict, a gate or required check that failed) stays at `approved`: its run-log line wakes the Medic and
-the next run tries again. The MAX_TRIES-th block in a row goes to the Navigator's bot (#353); the owner is alerted only when
+A merge the Medic can unblock (a conflict, a gate or required check that failed, another target branch) stays at `approved`: its
+run-log line wakes the Medic and the next run tries again. The MAX_TRIES-th block in a row goes to the Navigator's bot (#353); the owner is alerted only when
 that message cannot be sent, and of a gate or check that hangs for a whole run, which would hold up the changes behind it.
 """
 from __future__ import annotations
@@ -43,6 +43,7 @@ RETRIED = {  # the blocks the Medic can solve, by their run-log result, in words
 	"blocked:merge": "it conflicts with the base branch, or GitHub refused the merge",
 	"blocked:gate-not-green": "the gate is not green on it together with the newest base",
 	"blocked:check-failed": "a check that the base branch requires failed",
+	"blocked:wrong-base": "it does not go into the base branch",
 }
 WAIT = 15            # seconds between two looks at a change that waits for the forge
 REFUSED_FOR = 600    # seconds the forge may refuse the same merge before it counts as blocked
@@ -265,6 +266,8 @@ class Ship:
 		change = forge.get(id)
 		if change.state != "open" or change.stages != {"approved"}:
 			return f"PR={id} LEFT no longer open and only at approved"
+		if change.base != self.base:
+			return self._wrong_base(change)
 		item, wrong = self._item_to_close(change)
 		if item is None:
 			return wrong
@@ -289,6 +292,16 @@ class Ship:
 		if state == CheckState.FAILURE:
 			return self._gate_failed(seen, _failed_tests(combination.failure_log(ctx, sha)))
 		return self._required(seen) or self._merge(seen, approved)
+
+	def _wrong_base(self, change: Change) -> str:
+		"""The gate tests a change with the base, and the forge would merge it into another branch."""
+		comments = self.forge.comments(change.id)
+		text = (f"not merged: this PR goes into {_code(change.base)}, not {_code(self.base)}. Put it right with "
+			f"`gh pr edit {change.id} -R {self.ctx.cfg.get('FACTORY_REPO')} --base {self.base}`; the next run of ship goes on by itself.")
+		if not any(c.trusted and c.body.strip() == text for c in comments):  # not `_say_once`, which says it again when the base moves
+			self.forge.comment(change.id, text)
+		_blocked(self.ctx, self.tracker, self.forge, change, comments, "blocked:wrong-base", f"goes into {change.base}, not {self.base}")
+		return f"PR={change.id} BLOCKED wrong base"
 
 	def _item_to_close(self, change: Change) -> tuple[ItemId | None, str]:
 		"""(the item its branch names, ""), or (None, the change's line of output) when its merge would close another item, or none."""
@@ -366,7 +379,7 @@ class Ship:
 			if not any(c.trusted and c.body.strip() == stands for c in seen.comments):  # once per commit: a blocked PR comes by again
 				forge.comment(id, stands)
 				runlog.append(ctx, "shipper", f"pr#{id}", "carried", "0", f"approved {_twelve(approved)} → HEAD {_twelve(sha)} (clean merge of {self.base})")
-		if forge.merge(id, sha) != MergeResult.MERGED:  # only the commit that passed the gate: if the HEAD moved, the base stays as it was
+		if forge.merge(id, sha, self.base) != MergeResult.MERGED:  # only the commit that passed the gate: if the HEAD moved, the base stays as it was
 			return Wait(seen, "could not be merged (conflict?)", refused=f"{sha} {seen.main}")
 		runlog.append(ctx, "shipper", f"pr#{id}", "merged", "0", self._difference(sha))
 		_close(ctx, self.tracker, seen.change, seen.item)
