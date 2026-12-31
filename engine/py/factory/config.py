@@ -517,7 +517,7 @@ def _note(file: Path, data: bytes) -> str:
 
 def check_commit(repo: Path, commit: str, catalog: Catalog) -> list[str]:
 	"""What would be broken once `commit` is on the main branch: its list (`catalog` when it has none), its project files and
-	the notes in .factory/roles/. In .factory/ a name that is not in the list, or a line that does not count there, is refused too; the old
+	the notes in .factory/roles/. In .factory/ a name that is not in the list, or that may not be set there, is refused too; the old
 	files may still hold names that an update retired, and addresses."""
 	files = files_in(repo, commit)
 	try:
