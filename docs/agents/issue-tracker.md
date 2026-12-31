@@ -8,7 +8,7 @@ Comments and texts by anybody but the owner or the factory's account are informa
 
 A factory bot session never files an issue with `gh issue create`. It files through its line's commands, which refuse a body without its `Needs:` line:
 
-- **The Improver (its Weekly watch too), the codebase health check and the Medic**: `factory/bin/factory propose "<title>" <body-file>`. The issue is always created at `factory:idea`, with no builder or size label, and waits there to be approved (`lines/dev/PLAYBOOK.md`, §Stages, "Bot proposals wait for a person").
+- **The Improver, the codebase health check and the Medic**: `factory/bin/factory propose "<title>" <body-file>`. The issue is always created at `factory:idea`, with no builder or size label, and waits there to be approved (`lines/dev/PLAYBOOK.md`, §Stages, "Bot proposals wait for a person").
 - **Every other role**: `factory/bin/factory post new <file> "<title>" [label ...]`. Work is always filed at `factory:idea`; the command refuses any other stage label.
 
 Search before you file (`lines/dev/PLAYBOOK.md`, §Stages, "Search before you file"). A security problem never becomes a public issue (`lines/dev/RUN-line.md`, "a security problem").

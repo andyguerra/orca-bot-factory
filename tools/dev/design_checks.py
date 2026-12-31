@@ -39,8 +39,7 @@ UNCOUNTED_COMMENT = re.compile(r"(?i:noqa)\s*:\s*(?:[A-Z]+[0-9]+[,\s]+)*RUF100|(
 
 ENGINE = "engine/py"
 GITHUB, ORCA, HOST = (f"{ENGINE}/factory/{name}.py" for name in ("github", "orca", "host"))
-MAY_IMPORT_GITHUB = {GITHUB, f"{ENGINE}/factory/cli.py", f"{ENGINE}/factory/trackers.py",
-	f"{ENGINE}/factory/has_orca_news.py"}  # the one exception, until #175 deletes that file
+MAY_IMPORT_GITHUB = {GITHUB, f"{ENGINE}/factory/cli.py", f"{ENGINE}/factory/trackers.py"}
 PROGRAM = re.compile(r"(?:.*[\\/])?(gh|orca)(?:\.exe|\.cmd)?", re.I | re.S)
 API = re.compile(r"://api\.github\.com|^api\.github\.com$", re.I)
 STARTS = {"run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput", "system", "popen"}

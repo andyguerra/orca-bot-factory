@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, owed, runlog, script_station, settings, setup_bots, stage, status, testrun, tick, workspace
+from . import cleanup, context, has_improve, host, improver_mark, label, lease, limits, notify, owed, runlog, script_station, settings, setup_bots, stage, status, testrun, tick, workspace
 from .config import ConfigError
 from .errors import Die, Usage
 from .orca import Orca
@@ -22,7 +22,6 @@ FACTORY_DIR = Path(__file__).resolve().parent.parent.parent  # <repo>/factory: p
 USAGE = """usage: factory <command> [arguments]
   cleanup [<worktree>...]                           remove finished bot-* worktrees (none given: sweep the old ones)
   has-improve                                       exit 0 when the Improver has feedback or an incident to look at (its precheck)
-  has-orca-news                                     exit 0 when Orca has a new desktop release or new upstream commits (the weekly Improver's precheck)
   improver-mark [begin]                             begin: record the Improver run's start; without it: make that the mark has-improve reads
   label [pr] <id> +label -label ...                 add and remove labels on an item (pr: on a change); stage changes go through stage
   lane <chain> <model> [precheck command...]        run the precheck when it is this model's turn along the chain (exit 1: not its turn)
@@ -228,11 +227,6 @@ def _ported(module):
 	return command
 
 
-def _has_orca_news(args: list[str]) -> int:
-	from . import github
-	return has_orca_news.run(context.load(FACTORY_DIR), github.Client(), args)
-
-
 def _improver_mark(args: list[str]) -> int:
 	return improver_mark.run(context.load(FACTORY_DIR), args)
 
@@ -244,7 +238,7 @@ def _test(args: list[str]) -> int:
 
 
 COMMANDS = {"cleanup": _cleanup, "has-improve": _ported(has_improve),
-	"has-orca-news": _has_orca_news, "improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
+	"improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
 	"log-error": _log_error, "log-run": _log_run, "notify": notify.run, "pause": _pause(False),
 	"raise-owed": _ported(owed), "resume": _pause(True), "run-script": _run_script, "settings": _settings, "setup-bots": _setup_bots,
 	"stage": _ported(stage), "start": _start, "stations": _stations, "status": _status, "test": _test, "tick": _tick}
