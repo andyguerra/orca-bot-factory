@@ -15,7 +15,8 @@ FACTORY_STATUS_CONTEXT="factory/checks"   # [project text] the commit status the
 FACTORY_PROJECT_TITLE="App · Product Factory"   # [project text] the title of the GitHub board and the digest issue
 FACTORY_TRACKER="github"   # [project one-of:github] where issues and pull requests live
 FACTORY_MAX_ROUNDS=1          # [project number] a PR sent back more often than this stops and goes to the Navigator; safety: only the owner may raise it
-FACTORY_NAVIGATOR_BOT="Monica"     # [pc text] the Orca bot that hears about such a PR and gets the bots' proposals; when it can't be told, the owner is asked
+FACTORY_PROTECTED_PATHS="tools/dev/verify.sh .github/ factory/config.sh factory/project.env factory/defaults/config.sh .factory/"   # [project text, may be empty] files and folders (ending in /) that decide whether a PR is good enough: only the owner can approve a PR that changes one; empty = off; safety: only the owner may change it
+FACTORY_NAVIGATOR_BOT="Monica"     # [pc text] the Orca bot that hears about a PR sent back too often and gets the bots' proposals; when it can't be told, the owner is asked
 FACTORY_WIP_OPUS=1            # [pc number] issues the opus lane builds at once
 FACTORY_WIP_SONNET=1          # [pc number] issues the sonnet lane builds at once
 # FACTORY_WIP_<LANE>=1        # [pc number] the same for any other builder lane
