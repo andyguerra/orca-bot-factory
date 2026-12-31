@@ -57,16 +57,17 @@ steps, for a repository Orca already knows.
 
 1. **This machine**: gh (signed in), jq, git, Python 3, the Orca CLI, Claude Code or Codex.
 2. **Install**: runs `install.sh` for the line you pick, and lists what the dev line still needs.
-3. **Configure and test**: edit `config.sh` and `stations.tsv` in place (the station
-   table is checked before it is saved), then run every factory test.
+3. **Configure and test**: edit `config.sh` and `stations.tsv` in place, the PC's own files when it has them,
+   else the ones in `factory/` (each is checked before it is saved), then run every factory test.
 4. **The bot team**: which of the nine bots Orca has, and which still need their factory soul. Orca
    lets only you create bots, so the panel gives you a prompt to paste into any bot's chat: it offers
    one card per missing bot, and you press **Create bot** on each. **Apply souls** then writes each
    bot's SOUL.md (the old one is kept as SOUL.orig.md).
 5. **GitHub**: `setup-github.sh` (labels, board, digest issue). For the dev line, also run
    `factory/bin/factory setup-gitleaks` in a terminal, once per clone: the panel does not run it.
-6. **Go live**: once `factory/` and `.github/ISSUE_TEMPLATE/factory.md` are committed and pushed,
-   `factory setup-bots` creates the one Nhịp automation. **Pause** and **Resume** stop and restart dispatching.
+6. **Go live**: once `factory/`, `.factory/` (when the project has it), `.github/ISSUE_TEMPLATE/factory.md` and
+   `tools/dev/verify.sh` are on the main branch, `factory setup-bots` creates the one Nhịp automation.
+   **Pause** and **Resume** stop and restart dispatching.
 
 ```sh
 orca plugin install andyguerra/orca-bot-factory      # then again with --approve <fingerprint>

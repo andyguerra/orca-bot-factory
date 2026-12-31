@@ -1,5 +1,5 @@
-"""gate: the machine gate (instead of CI). Scan for secrets, push the branch, run the base branch's tools/dev/verify.sh on the
-branch's files, and write the commit status `factory/checks` through the forge. Only this command writes that status.
+"""gate: the machine gate (instead of CI). Scan for secrets, push the branch, refuse it when its own settings are broken, run the base
+branch's tools/dev/verify.sh on the branch's files, and write the commit status `factory/checks` through the forge. Only this command writes that status.
 
 The secret scan runs BEFORE the first push, so no Git object leaves the machine while in doubt; a scanner error also stops it.
 It reads the lines each commit adds to files, then the commits' own text and the names of the files and folders they add.
@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import contextlib
 import io
-import itertools
 import json
 import os
 import re
@@ -25,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import BinaryIO, Iterable, Iterator
 
-from factory import host, runlog
+from factory import cleanup, config, host, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import CheckState, Forge, Refused, Tracker, Unverified
@@ -34,6 +33,7 @@ from . import decoded, gitleaks, worktree
 
 VERIFY = "tools/dev/verify.sh"
 VERIFY_LINE = f"== {VERIFY} from "  # opens the log line before VERIFY's own output
+SETTINGS_FAILED = "FAIL settings files"  # opens what the log says about the branch's broken settings, in the form of combination.FAILED_STEP
 KEEP_FAIL_LOGS = 20
 STOP_WAIT = 30  # seconds a stopped VERIFY has to end
 # Git prints each file's own lines and whole path whatever attributes, drivers and settings this machine's git config holds, and a
@@ -117,7 +117,7 @@ class PushFailed(Die):
 @dataclass(frozen=True)
 class Outcome:
 	"""True only for a commit that was pushed and, when the gate ran, passed."""
-	result: str  # pushed, pass, stopped (the time ran out), or fail: with secret, scanner, verify-source, moved, verify or workspace-gone
+	result: str  # pushed, pass, stopped (the time ran out), or fail: with secret, scanner, verify-source, moved, settings, verify or workspace-gone
 	log: Path
 	commits: frozenset[str] = frozenset()  # fail:secret: the commits the findings are in
 
@@ -346,13 +346,14 @@ def _scan(binary: str, gitdir: Path, commits: tuple[str, ...], keys: tuple[str, 
 
 def _new_log(ctx: Context, sha: str) -> Path:
 	"""An empty log no other run writes to: gate-<sha12>.log, then gate-<sha12>-2.log and so on for more runs on the commit."""
-	for n in itertools.count(1):
+	n = 1
+	while True:
 		log = ctx.logs / (f"gate-{sha[:12]}.log" if n == 1 else f"gate-{sha[:12]}-{n}.log")
 		try:
 			log.touch(exist_ok=False)
 			return log
 		except FileExistsError:
-			pass
+			n += 1
 
 
 def keep_fail_log(ctx: Context, log: Path) -> Path:
@@ -374,8 +375,9 @@ def _stop_before_push(ctx: Context, sha: str, log: Path, why: str, commits: Iter
 
 
 @_stored_history()
-def _base_script(repo: Path, base: str, sha: str) -> tuple[bytes, str, str]:
-	"""VERIFY as origin/<base> has it, the log line that names its commit, and a note when `sha` changes the script ("" when not)."""
+def _base_script(repo: Path, base: str, sha: str) -> tuple[bytes, str, str, str]:
+	"""VERIFY as origin/<base> has it, the log line that names its commit, a note when `sha` changes the script ("" when not), and
+	one for a failed run when the base has changed it since `sha` last had the base ("" when not, or when git cannot tell)."""
 	try:
 		commit, script = host.read_base(repo, base, VERIFY)
 	except host.GitError as e:
@@ -384,9 +386,20 @@ def _base_script(repo: Path, base: str, sha: str) -> tuple[bytes, str, str]:
 		raise NoScript(f"origin/{base} has no {VERIFY}: it has to be merged there first")
 	if b"BASH_SOURCE" in script:  # empty in _run_script, so a script that reads it can pass with no check run
 		raise NoScript(f"{VERIFY} on origin/{base} names BASH_SOURCE, which is empty in the gate: it has to use $0")
-	changed = host.git(repo, "diff", "--quiet", f"{commit}...{sha}", "--", VERIFY).returncode == 1
-	note = f"this branch changes {VERIFY}: the change takes effect only after it merges\n" if changed else ""
-	return script, f"{VERIFY_LINE}origin/{base} at {commit}\n", note
+
+	def changed(since: str, by: str) -> bool:
+		return host.git(repo, "diff", "--quiet", f"{since}...{by}", "--", VERIFY).returncode == 1
+	note = f"this branch changes {VERIFY}: the change takes effect only after it merges\n" if changed(commit, sha) else ""
+	behind = (f"{base}'s {VERIFY} has changed since this branch last had {base}: merge origin/{base} into the branch, then run the "
+		"gate again\n") if changed(sha, commit) else ""
+	return script, f"{VERIFY_LINE}origin/{base} at {commit}\n", note, behind
+
+
+@_stored_history()
+def broken_settings(ctx: Context, repo: Path, sha: str) -> list[str]:
+	"""What is wrong with the settings files as `sha` has them, one "<file>:<line>: <problem>" each. Raises GitError when git
+	cannot read them."""
+	return config.check_commit(repo, sha, ctx.cfg.catalog)
 
 
 def _run_script(script: bytes, repo: Path, out: BinaryIO, stop: float | None) -> int | None:
@@ -458,7 +471,7 @@ def scan_and_push(ctx: Context, repo: Path, base: str, branch: str, sha: str, lo
 @contextlib.contextmanager
 def alone_in(ctx: Context, repo: Path) -> Iterator[None]:
 	"""Hold the workspace `repo` for the block, as a gate does while it runs. Refuses while another process holds it."""
-	running = ctx.state_dir / f"gate-{repo.name}.lock"
+	running = cleanup.gate_lock(ctx, repo)
 	with host.lock(running) as held:
 		if not held:
 			since = datetime.fromtimestamp(running.stat().st_mtime, timezone.utc)
@@ -503,13 +516,13 @@ def _fail_moved(ctx: Context, sha: str, log: Path) -> Outcome:
 
 def run_on(ctx: Context, forge: Forge, repo: Path, branch: str, over: str = "", limit: float | None = None) -> Outcome:
 	"""The gate on the HEAD of `repo`, which is pushed to `branch` (`over`: see scan_and_push) and may be detached. VERIFY is
-	stopped `limit` seconds from now; the status then stays pending."""
+	stopped `limit` seconds from now; the status then stays pending. Raises GitError when git cannot read the settings files."""
 	stop = None if limit is None else time.monotonic() + limit
 	base, sha = worktree.base(ctx), worktree.head(repo)
 	log = _new_log(ctx, sha)
 	print(f"GATE=started {sha[:12]} LOG={log.as_posix()}", flush=True)
 	try:
-		script, source, note = _base_script(repo, base, sha)
+		script, source, note, behind = _base_script(repo, base, sha)
 	except NoScript as e:
 		log.write_text(f"{e}. The branch's own copy is never run instead.\n", encoding="utf-8", newline="\n")
 		return _stop_before_push(ctx, sha, log, "verify-source")
@@ -518,6 +531,10 @@ def run_on(ctx: Context, forge: Forge, repo: Path, branch: str, over: str = "", 
 		return pushed
 	if _moved(repo, sha):
 		return _fail_moved(ctx, sha, log)
+	if wrong := broken_settings(ctx, repo, sha):  # after the scan: it quotes the branch's lines
+		with open(log, "ab") as out:
+			out.write("\n".join([SETTINGS_FAILED, "== this branch's own settings are broken; merged, they would stop every command, a repair's gate too", *wrong, ""]).encode())
+		return _failed(ctx, forge, sha, log, "settings")
 	try:
 		already_passed = forge.check(sha) == CheckState.SUCCESS
 	except Unverified as e:
@@ -552,12 +569,20 @@ def run_on(ctx: Context, forge: Forge, repo: Path, branch: str, over: str = "", 
 		print(f"GATE=fail:workspace-gone LOG={kept.as_posix()}")
 		_tail(log)
 		return Outcome("fail:workspace-gone", kept)
+	if behind:
+		own_line = "" if log.read_bytes().endswith(b"\n") else "\n"
+		with open(log, "ab") as out:
+			out.write(f"{own_line}{behind}".encode())
+	return _failed(ctx, forge, sha, log, "verify", note + behind)
+
+
+def _failed(ctx: Context, forge: Forge, sha: str, log: Path, why: str, note: str = "") -> Outcome:
 	kept = keep_fail_log(ctx, log)
-	_post(forge, sha, CheckState.FAILURE, f"failed: verify · log {kept.name}")
-	runlog.append(ctx, "gate", sha, "fail:verify", "0", kept.as_posix())
-	print(f"GATE=fail:verify LOG={kept.as_posix()}\n{note}", end="")
+	_post(forge, sha, CheckState.FAILURE, f"failed: {why} · log {kept.name}")
+	runlog.append(ctx, "gate", sha, f"fail:{why}", "0", kept.as_posix())
+	print(f"GATE=fail:{why} LOG={kept.as_posix()}\n{note}", end="")
 	_tail(log)
-	return Outcome("fail:verify", kept)
+	return Outcome(f"fail:{why}", kept)
 
 
 def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
