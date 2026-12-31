@@ -16,7 +16,6 @@ module = [
 	"factory.context",
 	"factory.errors",
 	"factory.has_improve",
-	"factory.has_orca_news",
 	"factory.improver_mark",
 	"factory.label",
 	"factory.settings_init",
