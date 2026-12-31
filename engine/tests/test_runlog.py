@@ -29,6 +29,7 @@ builder-opus|recovered|pr#1|build released build
 builder-opus|recovered-pr|issue#1|build info review
 builder-opus|wip-full|-|build skipped -
 builder-opus|ws-warning|-|build info -
+builder-opus|lease-lost|build-opus|build skipped -
 builder-opus|review-full|-|build skipped -
 reviewer|priority-error|-|review failed -
 reviewer|join-unknown|pr#1|review failed review

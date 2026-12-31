@@ -9,8 +9,9 @@ from pathlib import Path
 from unittest import mock
 
 import line
+from factory import config
 from factory.errors import Die
-from line import gate
+from line import gate, protected
 from linerig import BuilderRig
 
 ROUNDS = "FACTORY_MAX_ROUNDS"
@@ -80,6 +81,24 @@ class VerdictTest(RulesCase):
 		self.on_main("factory/config.sh", self.file("factory/config.sh") + f"{ROUNDS}=2\n")
 		self.rig.git("checkout", "-q", "-B", "factory/12-work", "main~1")
 		self.assertIn("VERDICT=changes ROUNDS=2", self.sent_back_twice())
+
+
+	def test_every_file_that_can_change_the_protected_list_is_on_it_in_a_new_install(self):
+		paths = self.rig.ctx.cfg.get("FACTORY_PROTECTED_PATHS").split()
+		for file in (config.LIST, *(f"factory/{name}" for name in config.PROJECT_FILES), *(config.MOVED + name for name in config.PROJECT_FILES)):
+			with self.subTest(file):
+				self.assertTrue(any(protected._covers(p, file) for p in paths))
+
+	def test_a_pull_request_that_takes_a_file_off_the_protected_list(self):
+		self.on_main("factory/config.sh", self.file("factory/config.sh") + 'FACTORY_PROTECTED_PATHS="factory/config.sh"\n')
+		self.branch("factory/config.sh", self.file("factory/config.sh") + 'FACTORY_PROTECTED_PATHS=""\n')
+		gh = self.rig.gh
+		gh.add_issue(number=12, labels=["factory:qa"])
+		gh.add_pr(number=7, labels=["factory:qa"], body="Closes #12", branch="factory/12-work", files=["factory/config.sh"])
+		report = self.rig.repo.tmp / "report.md"
+		report.write_text("Good.\n\nNeeds: real use → by hand\n", encoding="utf-8")
+		self.assertIn("VERDICT=pass", self.run_it("verdict", "7", "qa", "pass", str(report), gh.items[7]["head_sha"])[1])
+		self.assertEqual({"factory:needs-human"}, gh.labels(7))
 
 
 class NoNetworkTest(RulesCase):

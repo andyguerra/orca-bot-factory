@@ -36,7 +36,7 @@ USAGE = """usage: factory <command> [arguments]
   resume                                            resume the Nhịp scheduler after pause
   run-script <key>:<at> <minutes> <command>...      the scheduler's own: run a script station's command, log a failure, release its lease
   settings [<project>] [--json|--shell]             each setting's value and where it comes from; --shell: lines a script can eval
-  settings check <file>                             check a config.sh: exit 1 with one "line N: problem" per line
+  settings check <file>                             check a config.sh, as the PC's when it is in a project's folder there: exit 1 with one problem per line
   settings init                                     write this project's entry on this PC; from the old files in factory/, also print its .factory/
   setup-bots                                        create or update the Orca automation that runs the scheduler (FACTORY_SCHEDULER)
   stage issue|pr <id> <stage> [reason]              move an item or a change to a stage; the reason is commented and logged

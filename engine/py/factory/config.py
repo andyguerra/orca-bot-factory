@@ -1,6 +1,6 @@
 """The factory's settings: one loader for every command and script (docs/adr/0002-settings-in-three-layers.md).
 
-Three layers, the last one that names a value wins, for that value only:
+Three layers, the last one that names a value wins, for that value only (the PC may not name one marked [not on the pc]):
   program  factory/defaults/config.sh, the list of all settings with each one's default, home and kind
   project  .factory/config.sh, then .factory/project.env; until .factory/ is on the main branch, the same files in factory/
   PC       <home>/projects/<name>/config.sh, in the entry whose file `path` names this repository's main checkout
@@ -28,6 +28,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterator, Mapping
+from zoneinfo import ZoneInfo
 
 from . import host, stations
 from .errors import Die
@@ -42,7 +43,7 @@ MOVED = ".factory/"
 OLD_CONFIG = "factory/config.sh"
 PROJECT_FILES = ("config.sh", "project.env")
 PROGRAM_ROLES, MOVED_ROLES, OLD_ROLES = "factory/defaults/roles/", f"{MOVED}roles/", "factory/roles/"
-_MARK = re.compile(r"^#\s*\[(address|project|pc|program) (text|number|durations|one-of:[^\s,\]]+)(, may be empty)?\]")
+_MARK = re.compile(r"^#\s*\[(address|project|pc|program) (text|number|durations|one-of:[^\s,\]]+)(, may be empty)?\](?: \[(not on the pc)\])?")
 
 
 class ConfigError(Die):
@@ -109,6 +110,7 @@ class Setting:
 	home: str
 	kind: str
 	may_be_empty: bool
+	not_on_the_pc: bool = False
 
 	def problem(self, value: str) -> str:
 		"""Why `value` is not of this setting's kind; "" when it is."""
@@ -159,7 +161,7 @@ class Catalog:
 			mark = _MARK.match(comment)
 			if not mark:
 				raise ConfigError(f"{file}:{n}: {m[1]} has no [home kind] in its comment")
-			s = Setting(m[1], default, mark[1], mark[2], bool(mark[3]) or (not default and mark[1] != "address"))
+			s = Setting(m[1], default, mark[1], mark[2], bool(mark[3]) or (not default and mark[1] != "address"), bool(mark[4]))
 			if why := s.problem(default):
 				raise ConfigError(f"{file}:{n}: {m[1]} {why}")
 			settings.append(s)
@@ -197,15 +199,25 @@ class Layer:
 	values: dict[str, tuple[str, int]] = field(default_factory=dict)  # name -> value, line
 	unknown: dict[str, int] = field(default_factory=dict)             # name -> line: not in the list
 	ignored: dict[str, int] = field(default_factory=dict)             # name -> line: may not be set in this layer
+	why_ignored: dict[str, str] = field(default_factory=dict)         # name -> why it is in `ignored`
+	empty: dict[str, int] = field(default_factory=dict)               # name -> line: an empty value that does not count
 	problems: list[Problem] = field(default_factory=list)
 
 	def wrong(self, line: int | None, text: str, name: str = "") -> None:
 		self.problems.append(Problem(self.file, line, text, name, self.on))
 
-	def may_not_set(self, setting: Setting) -> bool:
-		if self.source == "pc":
-			return setting.home == "program" or setting.name == "FACTORY_MAIN_CHECKOUT"
-		return self.moved and (setting.home in ("program", "address") or setting.name in ONLY_ON_THE_PC)
+	def may_not_set(self, setting: Setting) -> str:
+		"""Why a line for `setting` does not count in this layer; "" when it does."""
+		pc = self.source == "pc"
+		if setting.home == "program" and (pc or self.moved):
+			return "only the program sets it"
+		if pc and setting.name == "FACTORY_MAIN_CHECKOUT":
+			return "the file `path` in this folder says where the main checkout is"
+		if pc and setting.not_on_the_pc:
+			return "it is a rule about how a pull request is judged, which only the project sets"
+		if self.moved and (setting.home == "address" or setting.name in ONLY_ON_THE_PC):
+			return "it belongs on the PC"
+		return ""
 
 
 def read_layer(source: str, path: Path, catalog: Catalog, below: dict[str, str], moved: bool = False) -> Layer:
@@ -218,6 +230,23 @@ def read_layer(source: str, path: Path, catalog: Catalog, below: dict[str, str],
 	except OSError as e:
 		layer.wrong(None, f"cannot be read ({e})")
 		return layer
+
+
+def _loads(zone: str) -> bool:
+	try:
+		ZoneInfo(zone)
+	except (KeyError, ValueError, OSError):  # OSError: a folder of zones, such as "Europe"
+		return False
+	return True
+
+
+def _zone_problem(name: str, value: str) -> str:
+	"""Why the scheduler cannot use this time zone."""
+	if name != "FACTORY_TZ" or _loads(value):
+		return ""
+	if _loads("UTC"):
+		return f"must be a time zone such as Europe/Madrid, not {value!r}"
+	return f"cannot be checked: this PC has no time zone data, which {value!r} needs too (on Windows run: py -3 -m pip install tzdata)"
 
 
 def fill(layer: Layer, data: bytes, catalog: Catalog, below: dict[str, str]) -> Layer:
@@ -246,14 +275,15 @@ def fill(layer: Layer, data: bytes, catalog: Catalog, below: dict[str, str]) -> 
 			layer.unknown[name] = n
 			below[name] = value  # a helper that a later line may use, as in bash
 			continue
-		if layer.may_not_set(setting):
-			layer.ignored[name] = n
+		if why := layer.may_not_set(setting):
+			layer.ignored[name], layer.why_ignored[name] = n, why
 			continue
 		if not value and not setting.may_be_empty:  # as if this file did not name it, whatever an earlier line says
 			layer.values.pop(name, None)
+			layer.empty[name] = n
 			below[name] = lower.get(name, "")
 			continue
-		if why := setting.problem(value):
+		if why := setting.problem(value) or _zone_problem(name, value):
 			layer.wrong(n, f"{name} {why}", name)
 			continue
 		layer.values[name] = (value, n)
@@ -355,14 +385,15 @@ class Settings:
 		return cfg
 
 
-def read_addresses(checkout: Path, entry: Path | None) -> tuple[dict[str, Value], list[Problem]]:
+def read_addresses(checkout: Path, entry: Path | None, own: Path | None = None) -> tuple[dict[str, Value], list[Problem]]:
 	"""Where the project is, which has to be known before any of its files on the main branch can be read: from the PC's entry,
-	and what that lacks from factory/config.sh in the main checkout, never in the workspace a command runs in."""
+	and what that lacks from factory/config.sh in the main checkout, never in the workspace a command runs in. `own`: read this
+	file in place of the entry's config.sh."""
 	below: dict[str, str] = {}
 	addresses, layers = Catalog([Setting(name, "", "address", "text", False) for name in ADDRESSES]), []
 	layers.append(read_layer("main checkout", checkout / OLD_CONFIG, addresses, below))
 	if entry:
-		layers.append(read_layer("pc", entry / "config.sh", addresses, below))
+		layers.append(read_layer("pc", own or entry / "config.sh", addresses, below))
 	found = {name: Value(text, x.source, x.file, line) for x in layers for name, (text, line) in x.values.items()}
 	if entry:
 		found["FACTORY_MAIN_CHECKOUT"] = Value(path_of(entry), "pc", entry / "path", None)
@@ -486,7 +517,8 @@ def _note(file: Path, data: bytes) -> str:
 
 def check_commit(repo: Path, commit: str, catalog: Catalog) -> list[str]:
 	"""What would be broken once `commit` is on the main branch: its list (`catalog` when it has none), its project files and
-	the notes in .factory/roles/. In .factory/ a name that is not in the list is refused too; the old files may still hold names that an update retired."""
+	the notes in .factory/roles/. In .factory/ a name that is not in the list, or that may not be set there, is refused too; the old
+	files may still hold names that an update retired, and addresses."""
 	files = files_in(repo, commit)
 	try:
 		catalog = Catalog.parse(files[LIST], LIST) if LIST in files else catalog
@@ -496,8 +528,12 @@ def check_commit(repo: Path, commit: str, catalog: Catalog) -> list[str]:
 	except ConfigError as e:
 		return [str(e)]
 	layers = project_layers(files, "", catalog, {name: s.default for name, s in catalog.named.items()})
-	return [str(p) for layer in layers for p in layer.problems] + [f"{layer.file.as_posix()}:{n}: {name} is not a setting"
-		for layer in layers if layer.moved for name, n in layer.unknown.items()]
+	found = [str(p) for layer in layers for p in layer.problems]
+	for layer in layers:
+		if layer.moved:
+			found += [f"{layer.file.as_posix()}:{n}: {name} is not a setting" for name, n in layer.unknown.items()]
+			found += [f"{layer.file.as_posix()}:{n}: {name} does not count here: {layer.why_ignored[name]}; remove the line" for name, n in layer.ignored.items()]
+	return found
 
 
 class Config:

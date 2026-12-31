@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -82,6 +83,10 @@ class VerdictTest(RulesCase):
 		self.rig.git("checkout", "-q", "-B", "factory/12-work", "main~1")
 		self.assertIn("VERDICT=changes ROUNDS=2", self.sent_back_twice())
 
+	def test_a_limit_in_the_PCs_file_does_not_count(self):
+		self.branch("work.txt", "work\n")
+		self.rig.repo.append_pc(f"{ROUNDS}=9\n")
+		self.assertIn("VERDICT=stuck ROUNDS=2", self.sent_back_twice())
 
 	def test_every_file_that_can_change_the_protected_list_is_on_it_in_a_new_install(self):
 		paths = self.rig.ctx.cfg.get("FACTORY_PROTECTED_PATHS").split()
@@ -92,6 +97,16 @@ class VerdictTest(RulesCase):
 	def test_a_pull_request_that_takes_a_file_off_the_protected_list(self):
 		self.on_main("factory/config.sh", self.file("factory/config.sh") + 'FACTORY_PROTECTED_PATHS="factory/config.sh"\n')
 		self.branch("factory/config.sh", self.file("factory/config.sh") + 'FACTORY_PROTECTED_PATHS=""\n')
+		self.assert_waits_for_the_owner()
+
+	def test_a_protected_list_in_the_PCs_file_does_not_count(self):
+		self.on_main("factory/config.sh", self.file("factory/config.sh") + 'FACTORY_PROTECTED_PATHS="factory/config.sh"\n')
+		self.branch("factory/config.sh", self.file("factory/config.sh") + "# work\n")
+		self.rig.repo.append_pc('FACTORY_PROTECTED_PATHS=""\n')
+		self.assert_waits_for_the_owner()
+
+	def assert_waits_for_the_owner(self) -> None:
+		"""QA's pass, the last one, on a pull request that changes factory/config.sh."""
 		gh = self.rig.gh
 		gh.add_issue(number=12, labels=["factory:qa"])
 		gh.add_pr(number=7, labels=["factory:qa"], body="Closes #12", branch="factory/12-work", files=["factory/config.sh"])
@@ -133,6 +148,26 @@ class GateTest(RulesCase):
 		self.assertIn(f".factory/config.sh:2: {ROUNDS} must be a number", out)
 		self.assertIn(".factory/config.sh:3: FACTORY_OOPS is not a setting", out)
 
+	def test_a_branch_with_a_line_that_would_not_count_is_refused_with_the_reason(self):
+		self.rig.fresh_branch("factory/12-work")
+		self.rig.write(".factory/config.sh", 'FACTORY_APP="x"\nFACTORY_TZ="UTC"\nFACTORY_REPO="acme/app"\n')
+		self.rig.commit(".factory/project.env", "FACTORY_LINE=dev\n")
+		out = self.refused()
+		for where, why in ((".factory/config.sh:2: FACTORY_TZ", "it belongs on the PC"), (".factory/config.sh:3: FACTORY_REPO", "it belongs on the PC"),
+				(".factory/project.env:1: FACTORY_LINE", "only the program sets it")):
+			self.assertIn(f"{where} does not count here: {why}; remove the line\n", out)
+		self.assertNotIn("FACTORY_APP", out)
+
+	def test_a_branch_whose_list_makes_a_line_of_main_stop_counting_is_refused(self):
+		self.on_main(".factory/config.sh", "FACTORY_QA_BATCH_SIZE=7\n")
+		self.rig.git("fetch", "-q", "origin")
+		path = "factory/defaults/config.sh"
+		text = self.file(path)
+		self.branch(path, re.sub(r"(?m)^(FACTORY_QA_BATCH_SIZE=.*)\[project number\]", r"\1[program number]", text))
+		self.assertNotEqual(text, self.file(path))
+		self.assertEqual([path], self.rig.git("diff", "--name-only", "origin/main", "HEAD").split())
+		self.assertIn(".factory/config.sh:1: FACTORY_QA_BATCH_SIZE does not count here: only the program sets it; remove the line\n", self.refused())
+
 	def test_a_branch_with_a_role_note_that_cannot_be_read_is_refused(self):
 		self.branch(".factory/roles/qa.md", "fine\n")
 		(self.rig.root / ".factory" / "roles" / "medic.md").write_bytes(b"caf\xe9\n")
@@ -162,7 +197,7 @@ class GateTest(RulesCase):
 	def test_a_branch_that_adds_a_setting_and_uses_it_passes(self):
 		path = "factory/defaults/config.sh"
 		self.rig.fresh_branch("factory/12-work")
-		self.rig.write(".factory/config.sh", 'FACTORY_NEW=2\nFACTORY_TZ="UTC"\n')
+		self.rig.write(".factory/config.sh", "FACTORY_NEW=2\n")
 		self.rig.commit(path, f"{self.file(path)}FACTORY_NEW=1  # [project number] new\n")
 		self.assertIn("GATE=pass", self.gate()[1])
 
