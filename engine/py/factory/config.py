@@ -28,6 +28,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterator, Mapping
+from zoneinfo import ZoneInfo
 
 from . import host, stations
 from .errors import Die
@@ -197,6 +198,7 @@ class Layer:
 	values: dict[str, tuple[str, int]] = field(default_factory=dict)  # name -> value, line
 	unknown: dict[str, int] = field(default_factory=dict)             # name -> line: not in the list
 	ignored: dict[str, int] = field(default_factory=dict)             # name -> line: may not be set in this layer
+	empty: dict[str, int] = field(default_factory=dict)               # name -> line: an empty value that does not count
 	problems: list[Problem] = field(default_factory=list)
 
 	def wrong(self, line: int | None, text: str, name: str = "") -> None:
@@ -218,6 +220,24 @@ def read_layer(source: str, path: Path, catalog: Catalog, below: dict[str, str],
 	except OSError as e:
 		layer.wrong(None, f"cannot be read ({e})")
 		return layer
+
+
+def _loads(zone: str) -> bool:
+	try:
+		ZoneInfo(zone)
+	except (KeyError, ValueError, OSError):  # OSError: a folder of zones, such as "Europe"
+		return False
+	return True
+
+
+def _zone_problem(name: str, value: str) -> str:
+	"""Why the scheduler cannot use this time zone. By name, not a kind in the list: an engine from before it would refuse the
+	main branch's whole list. The program's default is not checked, so a PC without the data can still read its settings."""
+	if name != "FACTORY_TZ" or _loads(value):
+		return ""
+	if _loads("UTC"):
+		return f"must be a time zone such as Europe/Madrid, not {value!r}"
+	return f"cannot be checked: this PC has no time zone data, which {value!r} needs too (on Windows run: py -3 -m pip install tzdata)"
 
 
 def fill(layer: Layer, data: bytes, catalog: Catalog, below: dict[str, str]) -> Layer:
@@ -251,9 +271,10 @@ def fill(layer: Layer, data: bytes, catalog: Catalog, below: dict[str, str]) -> 
 			continue
 		if not value and not setting.may_be_empty:  # as if this file did not name it, whatever an earlier line says
 			layer.values.pop(name, None)
+			layer.empty[name] = n
 			below[name] = lower.get(name, "")
 			continue
-		if why := setting.problem(value):
+		if why := setting.problem(value) or _zone_problem(name, value):
 			layer.wrong(n, f"{name} {why}", name)
 			continue
 		layer.values[name] = (value, n)
@@ -355,14 +376,15 @@ class Settings:
 		return cfg
 
 
-def read_addresses(checkout: Path, entry: Path | None) -> tuple[dict[str, Value], list[Problem]]:
+def read_addresses(checkout: Path, entry: Path | None, own: Path | None = None) -> tuple[dict[str, Value], list[Problem]]:
 	"""Where the project is, which has to be known before any of its files on the main branch can be read: from the PC's entry,
-	and what that lacks from factory/config.sh in the main checkout, never in the workspace a command runs in."""
+	and what that lacks from factory/config.sh in the main checkout, never in the workspace a command runs in. `own`: read this
+	file in place of the entry's config.sh."""
 	below: dict[str, str] = {}
 	addresses, layers = Catalog([Setting(name, "", "address", "text", False) for name in ADDRESSES]), []
 	layers.append(read_layer("main checkout", checkout / OLD_CONFIG, addresses, below))
 	if entry:
-		layers.append(read_layer("pc", entry / "config.sh", addresses, below))
+		layers.append(read_layer("pc", own or entry / "config.sh", addresses, below))
 	found = {name: Value(text, x.source, x.file, line) for x in layers for name, (text, line) in x.values.items()}
 	if entry:
 		found["FACTORY_MAIN_CHECKOUT"] = Value(path_of(entry), "pc", entry / "path", None)

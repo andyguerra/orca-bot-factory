@@ -24,7 +24,7 @@ layer that names a value wins, for that value only. The format stays `KEY="value
   shows it and nothing uses it. The home is where a setting is normally set: a project may name a PC setting as its
   standard, and the PC may replace any project setting.
 - **An address has no default.** Without one the project is "not set up on this PC" and nothing starts.
-- **A broken file stops everything:** a line that can't be read, a value of the wrong kind, a `$NAME` that nothing sets, or
+- **A broken file stops everything:** a line that can't be read, a value of the wrong kind (also a time zone this PC cannot load), a `$NAME` that nothing sets, or
   two entries for one checkout. No command then uses any layer. The tick starts nothing and alarms once per reason, until
   the settings can be read again.
 - **`lease`, `log-run`, `log-error`, `pause` and `resume` read no setting,** so a run that is going can finish.
