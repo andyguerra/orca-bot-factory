@@ -119,6 +119,19 @@ def pstack_hook_off(bots: Path, names: set[str], say: Callable[[str], None]) -> 
 		say(f"pstack hook off for {name}")
 
 
+def _existing(orca: Orca) -> dict[str, object]:
+	"""Orca's list of automations. No list is not an empty one: going on without it would make second copies (#166)."""
+	why = ""
+	try:
+		listing = orca.automations()
+	except OSError as e:
+		listing, why = None, f" ({e})"
+	result = listing.get("result") if listing else None
+	if listing is None or not isinstance(result, dict) or not isinstance(result.get("automations"), list):
+		raise SetupError(f"Orca did not give the list of automations{why}, so nothing was changed: run setup-bots again")
+	return listing
+
+
 def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str], None] = print,  # noqa: C901 older than the limit (#177)
 		slot: Path | None = None, bots: Path | None = None) -> None:
 	"""Set up the Nhịp automation, or the older one-automation-per-station schedule. `seed` is Tick.seed. Either way,
@@ -134,7 +147,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 	table = loaded.stations
 	for d in loaded.dropped:
 		say(f"{d.why}; if Orca still has an automation of its own for it, remove it there")
-	existing = orca.automations() or {}
+	existing = _existing(orca)
 	# The machine-wide gate (~/.orca/bin/slot.sh): spaces out run starts, blocks when the machine is overloaded.
 	# Stations mode: an intraday job that misses its time is skipped (grace 10 minutes); daily/weekly jobs catch up and wait their turn (--wait).
 	slot = slot or Path.home() / ".orca" / "bin" / "slot.sh"

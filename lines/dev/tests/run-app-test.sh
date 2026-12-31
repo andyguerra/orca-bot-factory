@@ -4,7 +4,7 @@
 set -uo pipefail
 src="$(cd "$(dirname "$0")/.." && pwd -P)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-repo="$tmp/repo"; git init -q "$repo" && cp -R "$src" "$repo/factory"
+repo="$tmp/repo"; git init -q "$repo" && cp -R "$src" "$repo/factory" && rm -f "$repo/factory/project.env"
 state="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/factory"
 gh() { :; }; export -f gh
 # A main branch without the factory, as before an install is committed: the settings are the checkout's own.

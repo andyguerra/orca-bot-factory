@@ -14,7 +14,7 @@ from pathlib import Path
 from factory import host, runlog
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import Forge, ItemId, Tracker, branch_item
+from factory.ports import ChangeId, Forge, ItemId, Tracker, branch_item
 
 from . import gate, worktree
 from . import lane as lanes
@@ -80,8 +80,8 @@ def _escalate(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, why: s
 	tracker.set_flags(item.id, add=ESCALATED, remove=["builder:sonnet"])
 	if pr:
 		size = lanes.size_of(item.flags)
-		forge.set_flags(pr, add=[*ESCALATED, *([size] if size else [])], remove=["builder:sonnet"])
-		forge.set_stage(pr, "rework")
+		forge.set_flags(ChangeId(pr), add=[*ESCALATED, *([size] if size else [])], remove=["builder:sonnet"])
+		forge.set_stage(ChangeId(pr), "rework")
 		tracker.set_stage(item.id, "building")
 	else:
 		tracker.set_stage(item.id, "ready")

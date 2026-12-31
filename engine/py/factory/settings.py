@@ -10,6 +10,7 @@ nothing on stdout and exits 1, so that a script never goes on with half of them.
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -33,13 +34,44 @@ def _project(name: str) -> Path:
 	return factory
 
 
+def _entry_of(file: Path) -> Path | None:
+	"""The project's folder on this PC that `file` is in; None for a file anywhere else."""
+	folder = Path(os.path.abspath(file)).parent
+	try:
+		return folder if os.path.samefile(folder.parent, config.home() / "projects") else None
+	except OSError:
+		return None
+
+
+def _on_the_pc(layer: config.Layer, entry: Path) -> list[tuple[int, str]]:
+	"""What else would stop the factory, or not count, with `layer` as the config.sh of `entry`: (line or 0, problem)."""
+	found = [(n, f"{name} does not count here: {layer.why_ignored[name]}") for name, n in layer.ignored.items()]
+	path = (entry / "path").as_posix()
+	try:
+		checkout = config.path_of(entry)
+	except (OSError, ValueError) as e:
+		return found + [(0, f"{path} cannot be read, so nothing says which project this file is for ({e})")]
+	if not os.path.isdir(checkout):
+		return found + [(0, f"{path} names no folder that is there: {checkout!r}")]
+	addresses, problems = config.read_addresses(Path(checkout), entry, layer.file)
+	own = [p for p in problems if p.file == layer.file and p not in layer.problems]
+	found += [(p.line or 0, p.text) for p in own]
+	named = {p.name for p in layer.problems + own}
+	return found + [(layer.empty.get(name, 0), f"{name} has no value, and without it the project is not set up on this PC")
+		for name in config.ADDRESSES if name not in addresses and name not in named]
+
+
 def check(file: Path, factory_dir: Path) -> list[str]:
-	"""What is wrong with a config.sh, one "line N: problem" each. A name that is not in the list is refused too."""
+	"""What is wrong with a config.sh, one "line N: problem" each. A name that is not in the list is refused too. A file in a
+	project's folder on this PC is checked as the PC's, any other as the project's."""
 	catalog = config.Catalog.read(factory_dir / "defaults" / "config.sh")
 	if not file.is_file():
 		raise Die(f"cannot read {file.as_posix()}: no such file")
-	layer = config.read_layer("project", file, catalog, {name: s.default for name, s in catalog.named.items()})
+	entry = _entry_of(file)
+	layer = config.read_layer("pc" if entry else "project", file, catalog, {name: s.default for name, s in catalog.named.items()})
 	found = [(p.line or 0, p.text) for p in layer.problems] + [(n, f"{name} is not a setting") for name, n in layer.unknown.items()]
+	if entry:
+		found += _on_the_pc(layer, entry)
 	return [f"line {n}: {text}" if n else text for n, text in sorted(found)]
 
 
@@ -75,7 +107,7 @@ def as_json(s: config.Settings, notes: list[config.RoleNote], old_notes: list[st
 			"pc": (s.entry / "config.sh").as_posix() if s.entry else None, "stations": s.stations.as_posix()},
 		"settings": listed, **_table(s), "roles": [{"station": n.station, "source": n.source, "file": n.file.as_posix()} for n in notes],
 		"unknown": where("unknown"), "ignored": where("ignored"), "left_over": s.left_over + old_notes,
-		"problems": [{"file": p.file.as_posix() if p.file else None, "line": p.line, "problem": p.text} for p in _problems(s)]}
+		"problems": [{"file": p.file.as_posix() if p.file else None, "line": p.line, "problem": p.text, "on": p.on or None} for p in _problems(s)]}
 
 
 def _problems(s: config.Settings) -> list[config.Problem]:

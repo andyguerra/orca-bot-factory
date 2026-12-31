@@ -301,7 +301,7 @@ class GitHubTracker(_Repo):
 		"""The Project's Status column follows the stage. Optional, so a failure here never fails the stage change."""
 		b = self.s.board
 		option = b.options.get(stage) if b else None
-		if not option or not issue.get("node_id"):
+		if not b or not option or not issue.get("node_id"):
 			return
 		add = "mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}"
 		edit = ("mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,"
@@ -421,6 +421,18 @@ class GitHubForge(_Repo):
 			raise ApiError(f"could not read the issues #{id} closes: unexpected answer") from e
 
 	@reads
+	def files(self, id, sha: str) -> list[str]:
+		"""GitHub lists at most 3000 files and says nothing when there are more, so the list has to be as long as the pull request says.
+		That is read after the list: a HEAD that is still `sha` then was `sha` for the list too."""
+		rows = self.c.all(f"{self.base}/pulls/{id}/files?per_page=100")
+		p = self.c.json("GET", f"{self.base}/pulls/{id}")
+		if p["head"]["sha"] != sha:
+			raise ApiError(f"the HEAD of #{id} moved while its files were read")
+		if len(rows) != p["changed_files"]:
+			raise ApiError(f"GitHub listed {len(rows)} of the {p['changed_files']} files #{id} changes")
+		return [name for r in rows for name in (r.get("previous_filename"), r["filename"]) if name]
+
+	@reads
 	def merged_since(self, since: str) -> list[Change]:
 		"""Merged after `since` (ISO 8601 UTC). Closed changes come newest-updated first, so the walk stops at the first older page."""
 		out = []
@@ -485,7 +497,7 @@ class GitHubForge(_Repo):
 		names = (protection.get("required_status_checks") or {}).get("contexts") or []
 		results: dict[str, list[CheckState]] = {n: [] for n in names}
 		for check in self._rollup(id, sha):
-			name = check.get("name") or check.get("context")
+			name = check.get("name") or check["context"]
 			if name in results or check["isRequired"]:
 				results.setdefault(name, []).append(_check_state(check))
 		worst = (CheckState.FAILURE, CheckState.PENDING, CheckState.SUCCESS)

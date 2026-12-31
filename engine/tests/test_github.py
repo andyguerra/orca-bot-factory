@@ -66,6 +66,26 @@ class PaginationTest(GitHubCase):
 			client.all("repos/acme/app/issues")
 
 
+class FilesTest(GitHubCase):
+	def files(self, *files, sha: str = "") -> list[str]:
+		n = self.gh.add_pr(files=files)
+		return self.forge.files(str(n), sha or self.gh.items[n]["head_sha"])
+
+	def test_every_page_and_both_names_of_a_renamed_file(self):
+		self.gh.page_size = 1
+		self.assertEqual(["a", "old", "new"], self.files("a", {"filename": "new", "previous_filename": "old", "status": "renamed"}))
+
+	def test_a_list_cut_short_is_not_an_answer(self):
+		n = self.gh.add_pr(files=["a", "b"])
+		self.gh.items[n]["files_shown"] = 1
+		with self.assertRaisesRegex(Unverified, "listed 1 of the 2 files"):
+			self.forge.files(str(n), self.gh.items[n]["head_sha"])
+
+	def test_the_files_of_another_HEAD_are_not_an_answer(self):
+		with self.assertRaisesRegex(Unverified, "moved"):
+			self.files("a", sha="f" * 40)
+
+
 class QueryTest(GitHubCase):
 	def test_the_tracker_lists_issues_not_pull_requests_and_only_the_owners(self):
 		"""query: a stranger's issue is not trusted; trusted_only=False sees it; a pull request is not an item"""
