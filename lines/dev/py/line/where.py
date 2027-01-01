@@ -15,7 +15,7 @@ from factory import clock, host, runlog
 from factory.context import Context
 from factory.errors import Usage
 from factory.orca import Orca
-from factory.ports import Change, Forge, Item, ItemId, Tracker, Unverified, branch_item
+from factory.ports import Change, Forge, Item, ItemId, Tracker, Unverified, branch_item, item_of
 
 HISTORY = 15  # run-log lines shown
 CHATS = 5  # chats Orca is asked about
@@ -118,7 +118,7 @@ class Where:
 def _change(forge: Forge, id: str, since: str) -> tuple[Change | None, str]:
 	"""The item's open change, else its latest one merged since `since`; (None, why) when the forge did not answer."""
 	def mine(changes: list[Change]) -> list[Change]:
-		return [c for c in changes if (branch_item(c.branch) or c.item) == id]
+		return [c for c in changes if item_of(c) == id]
 	try:
 		found = mine(forge.query()) or mine(forge.merged_since(since))
 	except Unverified as e:

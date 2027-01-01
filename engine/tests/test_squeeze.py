@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from factory import squeeze
+from factory import host, squeeze
 from factory.errors import Die, Usage
 from factorytest import TempRepo
 
@@ -128,6 +128,16 @@ class SqueezeTest(unittest.TestCase):
 		script.write_text('#!/usr/bin/env bash\necho "ran $1"\nexit 5\n', encoding="utf-8", newline="\n")
 		script.chmod(0o755)
 		self.assertEqual((5, "ran a b\n"), self.squeeze(FakeHaiku(), "--", str(script), "a b"))
+
+	@unittest.skipUnless(host.WINDOWS, "Windows only")
+	def test_a_batch_file_named_by_a_relative_path_runs(self):
+		(self.repo.tmp / "build.cmd").write_bytes(b"@echo ran %1\r\n@exit /b 5\r\n")
+		self.addCleanup(os.chdir, os.getcwd())
+		os.chdir(self.repo.tmp)
+		with mock.patch.dict(os.environ, {"NoDefaultCurrentDirectoryInExePath": "1"}):  # as run.py sets it
+			for name in ("./build.cmd", "./build"):
+				with self.subTest(name=name):
+					self.assertEqual((5, "ran a\r\n"), self.squeeze(FakeHaiku(), "--", name, "a"))
 
 	def test_wrong_arguments_and_a_missing_program(self):
 		for args in (["--"], ["bash"], ["bash", "--"]):

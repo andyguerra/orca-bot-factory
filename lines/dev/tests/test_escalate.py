@@ -62,14 +62,14 @@ class EscalateTest(unittest.TestCase):
 		self.sent_to_opus(7, "building")
 
 	def test_the_item_gets_a_comment_and_the_run_log_a_line(self):
-		self.gh.add_pr(number=8, labels=["factory:review", "builder:sonnet"], body="Closes #7")
+		self.gh.add_pr(number=8, labels=["factory:review", "builder:sonnet"], branch="factory/7-add-thing", body="Closes #7")
 		self.escalate("8")
 		self.assertEqual([f"⬆️ Escalated from Builder Sonnet to Builder Opus: {WHY}"], self.gh.comments(7))
 		(line,) = [r for r in self.rig.runs() if r["result"] == "escalated"]
 		self.assertEqual(("builder-sonnet", "issue#7", WHY, "handed-off"), (line["station"], line["ref"], line["note"], line["outcome"]))
 
 	def test_run_prints_what_happened(self):
-		self.gh.add_pr(number=8, labels=["factory:review", "builder:sonnet"], body="Closes #7")
+		self.gh.add_pr(number=8, labels=["factory:review", "builder:sonnet"], branch="factory/7-add-thing", body="Closes #7")
 		out = io.StringIO()
 		with contextlib.redirect_stdout(out):
 			rc = escalate.run(self.rig.ctx, self.rig.tracker, self.rig.forge, ["7", WHY, "8"])
@@ -182,7 +182,7 @@ class EscalateTest(unittest.TestCase):
 		self.assertEqual({"factory:building", "builder:sonnet", "size:M"}, self.gh.labels(7))
 
 	def test_a_branch_that_names_another_item_opens_no_PR(self):
-		"""#118: `escalate 7` on factory/3-work would open the PR that closes item 3 on merge"""
+		"""#118: `escalate 7` on factory/3-other would open the PR that closes item 3 on merge"""
 		self.rig.fresh_branch("factory/3-other")
 		self.rig.commit()
 		with self.assertRaises(Die) as caught:
@@ -190,6 +190,33 @@ class EscalateTest(unittest.TestCase):
 		self.assertIn("names item 3, not 7", str(caught.exception))
 		self.assertEqual([], self.gh.called("POST", "pulls"))
 		self.assertEqual({"factory:building", "builder:sonnet", "size:M"}, self.gh.labels(7))
+
+	def assert_refused(self, *says: str, pr: str = "") -> None:
+		with self.assertRaises(Die) as caught:
+			self.escalate(pr)
+		for part in says:
+			self.assertIn(part, str(caught.exception))
+		self.assertEqual([], self.gh.called("POST") + self.gh.called("PATCH") + self.gh.called("DELETE") + self.gh.called("PUT"))
+		self.assertEqual([], self.rig.runs())
+
+	def test_a_PR_whose_branch_names_another_item_changes_nothing(self):
+		"""#193: `escalate 7 "<why>" 8` with PR 8 on item 12's branch moved both items"""
+		self.gh.add_issue(number=12, labels=["factory:review", "builder:sonnet"])
+		self.gh.add_pr(number=8, labels=["factory:review", "builder:sonnet"], branch="factory/12-work", body="Closes #7")
+		self.assert_refused("PR #8", "names item 12, not 7", pr="8")
+
+	def test_a_PR_whose_branch_names_no_item_changes_nothing(self):
+		self.gh.add_pr(number=8, labels=["factory:review", "builder:sonnet"], branch="hotfix-thing", body="Closes #7")
+		self.assert_refused("PR #8", "names no item, not 7", pr="8")
+
+	def test_a_PR_that_cannot_be_read_changes_nothing(self):
+		self.assert_refused("could not read PR #8", pr="8")
+
+	def test_a_checked_out_branch_that_names_no_item_opens_no_PR(self):
+		self.rig.fresh_branch("hotfix-thing", pushed=True)
+		self.rig.commit()
+		self.assert_refused("hotfix-thing names no item, not 7")
+		self.assertFalse(self.rig.remote_has("hotfix-thing"))
 
 	def test_an_empty_branch_sends_the_item_back_to_ready_for_opus(self):
 		self.assertEqual("", self.escalate())
