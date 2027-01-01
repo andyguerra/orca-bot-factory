@@ -21,8 +21,9 @@ goes through `factory cleanup`, which keeps one with uncommitted or unpushed wor
 left half-made (opened, but never moved to a stage) is finished on the next pass.
 
 A sent-back PR is judged by the same rules, from its `claimed-rework` line. It keeps its branch, flags and reviews, and its
-issue stays at `building`, as after a send-back. It is left alone while its open issue is at another stage: a builder that gives
-up moves only the issue, to `needs-human`, and the PR waits at `building` for the answer.
+issue stays at `building`, as after a send-back. It is left alone while its issue is at another stage: a builder that gives
+up moves only the issue, to `needs-human`, and the PR waits at `building` for the answer. The stage of a closed issue, or of a
+pull request the branch names, counts only when it is `needs-human`: a verdict does not move those (#193).
 """
 from __future__ import annotations
 
@@ -260,6 +261,8 @@ def _rework_gone(ctx: Context, tracker: Tracker, lane: str, change: Change, now:
 	if not why or not item:
 		return why
 	found = tracker.get(ItemId(item))
+	if "needs-human" in found.stages:
+		return ""
 	moves_alone = not found.open or found.is_change  # a verdict left it at its stage (#193)
 	return why if moves_alone or "building" in found.stages else ""
 

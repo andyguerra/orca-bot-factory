@@ -379,10 +379,14 @@ class RecoverTest(unittest.TestCase):
 				self.assertEqual(1, len(self.gh.comments(8)))
 
 	def test_a_PR_whose_issue_waits_for_a_person_is_left_alone(self):
-		self.sent_back()
-		self.rig.tracker.set_stage("7", "needs-human")
-		self.assertEqual(0, self.recover_rework())
-		self.assert_untouched()
+		for state in ("open", "closed"):
+			with self.subTest(state):
+				self.setUp()
+				self.sent_back()
+				self.rig.tracker.set_stage("7", "needs-human")
+				self.gh.items[7]["state"] = state
+				self.assertEqual(0, self.recover_rework())
+				self.assert_untouched()
 
 	def test_a_PR_whose_number_is_a_closed_issue_or_a_pull_request_still_goes_back_to_rework(self):
 		"""#193: a verdict leaves those at their stage, so that stage does not say that the PR waits for a person."""
