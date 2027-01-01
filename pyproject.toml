@@ -43,6 +43,7 @@ module = [
 	"line.propose",
 	"line.protected",
 	"line.push",
+	"line.release_folder",
 	"line.still_mine",
 	"line.verdict",
 	"line.ws",

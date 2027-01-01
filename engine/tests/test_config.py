@@ -131,6 +131,13 @@ class SameAsBeforeTest(unittest.TestCase):
 		self.assertGreater(len(CATALOG.named), 20)
 
 
+class PlaceTest(unittest.TestCase):
+	def test_the_state_folder_of_a_repository_whose_path_is_not_ASCII(self):
+		r = TempRepo("répo")
+		self.addCleanup(r.close)
+		self.assertEqual(r.root / ".git" / "factory", context.place(r.factory).state_dir)
+
+
 class LayersTest(unittest.TestCase):
 	def setUp(self):
 		self.r = TempRepo()

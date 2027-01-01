@@ -11,7 +11,8 @@ from factory.errors import Die
 from factory.ports import Refused, Unverified
 
 from . import (cannot_join, changed_tests, claim, comments, digest, escalate, gate, gitleaks, has_liaison, has_medic, has_qa_batch,
-	has_review, has_work, liaison_feed, liaison_post, mouse, next_pr, open_pr, post, propose, push, ship, still_mine, verdict, where)
+	has_review, has_work, liaison_feed, liaison_post, mouse, next_pr, open_pr, post, propose, push, release_folder, ship, still_mine,
+	verdict, where)
 
 USAGE = """dev line:
   cannot-join <pr> <report>                         the PR and main contradict each other: post the report, move the PR and its issue to
@@ -41,6 +42,7 @@ USAGE = """dev line:
   post <item> <file>                                comment the file on an item; both refuse a file without its Needs: line
   propose <title> <body-file>                       file a proposal as a factory:idea issue for the Navigator to check; prints ISSUE=<id>
   push                                              scan the branch for secrets and push it, with no verify.sh and no status: unfinished work
+  release-folder add <commit>|remove                release.sh's own: check the commit out beside the checkout and print the folder; remove it
   setup-gitleaks                                    install the pinned gitleaks the gate runs (SHA-256 checked) in the state folder
   ship                                              merge the approved PRs that passed review and QA, each once the gate is green on it together
                                                     with the newest base (ship merges that in and runs the gate); print PR=<id> lines
@@ -103,6 +105,7 @@ COMMANDS = {
 	"post": _command(post),
 	"propose": _command(propose),
 	"push": _local(push),
+	"release-folder": _local(release_folder),
 	"setup-gitleaks": _local(gitleaks),
 	"ship": _command(ship, judges=True),
 	"still-mine": _command(still_mine),
