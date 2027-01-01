@@ -97,13 +97,13 @@ class FakeGitHub:
 
 	def add_pr(self, title: str = "", labels=(), body: str = "", branch: str | None = None, sha: str | None = None,
 			author: str | None = "acme", state: str = "open", number: int | None = None, mergeable: bool = True,
-			merged_at: str | None = None, closes=(), files=("work.txt",)) -> int:
+			merged_at: str | None = None, closes=(), files=("work.txt",), base: str = "main") -> int:
 		"""`files`: the paths it changes, or GitHub's whole row for one. `closes`: GitHub's list of what the merge closes, whatever the body says: 13, or "acme/other#13" for another repository."""
 		with self._lock:
 			n = self.add_issue(title, labels, body, author, state, number)
 			self.items[n]["title"] = title or f"PR {n}"
 			branch = branch or f"factory/{n}-work"
-			self.items[n].update(pr=True, head_ref=branch, head_sha=sha or self.new_sha(n), mergeable=mergeable, merged_at=merged_at,
+			self.items[n].update(pr=True, base=base, head_ref=branch, head_sha=sha or self.new_sha(n), mergeable=mergeable, merged_at=merged_at,
 				closes=list(closes), files=[f if isinstance(f, dict) else {"filename": f, "status": "modified"} for f in files])
 			if merged_at:
 				self.items[n]["updated_at"] = merged_at  # a merge is the PR's last update
@@ -293,12 +293,11 @@ class FakeGitHub:
 		j = self._issue(it)
 		j.pop("pull_request")
 		j.update(head={"ref": it["head_ref"], "sha": it["head_sha"], "repo": {"full_name": self.repo}},
-			merged_at=it["merged_at"], merged=bool(it["merged_at"]), changed_files=len(it["files"]))
+			base={"ref": it["base"]}, merged_at=it["merged_at"], merged=bool(it["merged_at"]), changed_files=len(it["files"]))
 		return j
 
 	def _open_pr(self, body):
-		n = self.add_pr(body["title"], (), body["body"], body["head"])
-		self.items[n]["base"] = body["base"]
+		n = self.add_pr(body["title"], (), body["body"], body["head"], base=body["base"])
 		return 201, {}, self._pull(self.items[n])
 
 	def _merge(self, it, body):

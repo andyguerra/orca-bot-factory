@@ -54,7 +54,8 @@ layer that names a value wins, for that value only. The format stays `KEY="value
 - **Before an install is committed,** when main has nothing of the factory, `.factory/` in the main checkout counts (or the old
   files there), so that a new project can be set up. A git error is not that case: the command stops.
 - **The gate refuses a branch whose own list or project files are broken,** because after the merge no command would run, a
-  repair's gate included.
+  repair's gate included. In `.factory/` it also refuses a name that is not a setting and one that may not be set there (#397),
+  because nobody is told when such a line is merged; the other commands skip it and go on.
 - **Role notes are printed one after the other** (#267), in the order of the layers, each under a heading that says where it
   comes from. The program's and the project's are read from `origin/<base>`. Until `.factory/` is there, `factory/roles/` takes
   the place of both, and the PC's notes still count. A project with neither has no notes of its own. `factory start` prints the combined settings instead of `config.sh`.

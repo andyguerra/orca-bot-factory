@@ -8,6 +8,7 @@ import contextlib
 import dataclasses
 import functools
 import io
+import json
 import re
 import subprocess
 import unittest
@@ -219,7 +220,7 @@ class ApprovedHeadTest(ShipCase):
 		self.pr(A, comments=[*passed(A)])
 		with mock.patch.object(self.rig.forge, "merge", wraps=self.rig.forge.merge) as merge:
 			self.ship()
-		merge.assert_called_once_with("7", A)
+		merge.assert_called_once_with("7", A, "main")
 
 	def test_a_HEAD_that_changes_midway_is_not_merged(self):
 		"""HEAD changes midway: no merge"""
@@ -232,9 +233,9 @@ class ApprovedHeadTest(ShipCase):
 		"""Right before the merge call, the PR's HEAD becomes `sha`."""
 		real = self.rig.forge.merge
 
-		def racing(id, expected):
+		def racing(id, expected, base):
 			self.origin.move("factory/3-work", sha)
-			return real(id, expected)
+			return real(id, expected, base)
 		patch = mock.patch.object(self.rig.forge, "merge", racing)
 		patch.start()
 		self.addCleanup(patch.stop)
@@ -315,7 +316,7 @@ class ProtectedTest(ShipCase):
 		self.rig.answers = {self.protected(A): ["Send it back", "Approve"]}
 		with mock.patch.object(self.rig.forge, "merge", wraps=self.rig.forge.merge) as merge:
 			self.assertEqual("PR=7 MERGED", self.only())
-		merge.assert_called_once_with("7", A)
+		merge.assert_called_once_with("7", A, "main")
 
 	def test_the_owner_s_last_answer_counts(self):
 		self.rig.answers = {self.protected(A): ["Approve", "Send it back"]}
@@ -484,6 +485,30 @@ class GateAndMergeTest(ShipCase):
 		self.assertEqual([], self.rig.flags)
 		(row,) = [r for r in self.rig.runs() if r["result"] == "item-not-closed"]
 		self.assertIn("no Needs you flag, the item could not move to needs-human", row["note"])
+
+	def test_an_answer_not_understood_after_a_failed_close_still_logs_and_alerts(self):
+		"""#187: the merge is done, so nobody else would hear that the item stayed open"""
+		def no_labels(raw):
+			return json.dumps({k: v for k, v in json.loads(raw).items() if k != "labels"}).encode()
+
+		def cut_off_after_close(raw):
+			return cut_off(raw) if self.gh.called("PATCH", "issues/3") else raw
+
+		for method, path, how, error in (("GET", "issues/3", cut_off_after_close, "Unverified: "),
+				("GET", "issues/3", no_labels, "KeyError: 'labels'"),
+				("POST", "issues/3/labels", not_json, "JSONDecodeError: "),
+				("POST", "issues/3/labels", cut_off, "IncompleteRead: ")):
+			with self.subTest(error):
+				self.setUp()
+				self.pr(A, comments=[*passed(A)])
+				self.gh.fail("PATCH", "issues/3")
+				self.gh.spoil(method, path, how)
+				self.assertEqual("PR=7 MERGED", self.only())
+				self.assertEqual([("pr#7", "merged"), ("issue#3", "item-not-closed")], self.results())
+				self.assertEqual(["3"], [n for n, _ in self.rig.alerts])
+				self.assertEqual([], self.rig.flags)
+				(row,) = [r for r in self.rig.runs() if r["result"] == "item-not-closed"]
+				self.assertIn(f"could not move to needs-human: {error}", row["note"])
 
 	def test_only_approved_PRs_are_looked_at_oldest_first(self):
 		self.pr(A, comments=[*passed(A)], number=9)
@@ -680,6 +705,56 @@ class BlockedMergeTest(ShipCase):
 		self.assertEqual("PR=7 MERGED", self.only())
 
 
+class OtherBaseTest(ShipCase):
+	"""#387: ship tests a PR with the main branch, so it merges none that goes into another one."""
+
+	def test_it_is_not_merged_one_comment_names_both_branches_and_the_next_PR_gets_its_turn(self):
+		self.gh.add_issue(number=5, labels=["factory:approved"])
+		self.pr(A, comments=passed(A), base="release")
+		self.pr(B, comments=passed(B), number=8, branch="factory/5-work", body=NAMED.replace("3", "5"))
+		self.assertEqual(["PR=7 BLOCKED wrong base", "PR=8 MERGED"], self.ship())
+		self.ship()  # main has moved since the first run
+		self.assertFalse(self.merged())
+		self.assertEqual(({"factory:approved"}, "open"), (self.labels(), self.gh.items[3]["state"]))
+		(comment,) = self.gh.comments(7)[2:]
+		self.assertIn("`release`", comment)
+		self.assertIn("`main`", comment)
+		self.assertEqual([], self.gated)
+		self.assertEqual([("pr#7", "blocked:wrong-base")] * 2, [r for r in self.results() if r[0] == "pr#7"])
+
+	def test_the_sixth_run_hands_it_to_the_navigator(self):
+		self.pr(A, comments=passed(A), base="release")
+		for _ in range(6):
+			self.ship()
+		self.assertEqual({"factory:needs-human"}, self.labels())
+		((_, _, body),) = self.rig.handed
+		self.assertIn("Block: blocked:wrong-base", body)
+
+	def test_a_target_that_changes_while_the_gate_runs_is_not_merged(self):
+		self.pr(A, comments=passed(A), gate=False)
+		self.during = lambda: self.gh.items[7].update(base="release")
+		self.assertEqual("PR=7 BLOCKED wrong base", self.only())
+		self.assertEqual([A], self.gated)
+		self.assertFalse(self.merged())
+
+	def test_a_target_that_changes_right_before_the_merge_is_not_merged(self):
+		self.pr(A, comments=passed(A))
+		real = self.rig.forge.merge
+
+		def racing(id, expected, base):
+			self.gh.items[7]["base"] = "release"
+			return real(id, expected, base)
+		with mock.patch.object(self.rig.forge, "merge", racing):
+			self.assertEqual("PR=7 BLOCKED wrong base", self.only())
+		self.assertFalse(self.merged())
+
+	def test_it_merges_by_itself_once_the_target_is_put_right(self):
+		self.pr(A, comments=passed(A), base="release")
+		self.ship()
+		self.gh.items[7]["base"] = "main"
+		self.assertEqual("PR=7 MERGED", self.only())
+
+
 class ItemMarkTest(ShipCase):
 	"""#40: a PR whose body lost the item mark would leave its item open and unmoved after the merge."""
 
@@ -818,7 +893,7 @@ class CarriedTest(ShipCase):
 		"""(e) HEAD = approved + clean main merge: merge, no re-review | ...merges exactly the new HEAD | ...not sent back to review"""
 		with mock.patch.object(self.rig.forge, "merge", wraps=self.rig.forge.merge) as merge:
 			self.assertEqual("PR=7 MERGED", self.decide(self.MG))
-		merge.assert_called_once_with("7", self.MG)
+		merge.assert_called_once_with("7", self.MG, "main")
 		self.assertNotIn("factory:review", self.labels())
 
 	def test_a_carried_approval_is_commented_and_logged(self):

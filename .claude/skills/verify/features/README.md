@@ -19,13 +19,15 @@ Every `factory` command and station step, and how to check it. `verify.sh <step>
 | `has-work`, `claim`, `next-pr`, `still-mine`, `stage` | `verify.sh install station`, over the fake GitHub |
 | `notify` | `verify.sh install notify`: watch for the toast |
 | `has-review`, `cannot-join` | tests (`test_joins.py`, real git conflicts over the fake GitHub); never by hand against the real repo: they move PRs |
-| `label`, `escalate`, `verdict`, `ship`, `open-pr`, `gate`, `push`, `post` | tests (`lines/dev/tests/`); they write to GitHub or push, so no real run |
+| `label`, `escalate`, `verdict`, `ship`, `open-pr`, `gate`, `push`, `post`, `propose` | tests (`lines/dev/tests/`); they write to GitHub or push, so no real run |
+| `setup-gitleaks` | tests; a real run downloads the pinned gitleaks into the state folder |
 | `has-improve`, `has-orca-news`, `improver-mark`, `has-liaison`, `liaison-feed`, `liaison-post`, `digest`, `has-medic`, `has-qa-batch` | tests; by hand on the scratch install, the ones that read GitHub (`has-liaison`, `has-improve`, `has-qa-batch`) fail with HTTP 401: the dummy token, never the owner's. `has-orca-news` exits 0 there with no output; `has-medic` reads only local state and exits 1 there |
 | `lease start/done`, `log-error`, `log-run`, `limited`, `lane`, `mouse` | tests; by hand on the scratch install: `factory lease start verify:1`, then `lease done verify:1` (state lives in `scratch/.git/factory/`) |
 | `tick`, `setup-bots`, `status`, `pause`, `resume` | tests; never `tick`, `setup-bots`, `pause` or `resume` by hand against real Orca: they create, edit or pause the owner's automations (`status` only reads them) |
 | `run-script`, `raise-owed` | tests; by hand on the scratch install: `factory run-script verify:1 1 has-medic` runs nothing without its lease (exit 1), `raise-owed` prints nothing when no flag is owed |
 | `changed-tests` | tests; by hand from a checkout whose `factory/` has it: `factory changed-tests <sha>` only reads git; compare with `git diff --numstat origin/main...<sha>` |
 | `where` | tests; by hand on the scratch install: `factory where 1` only reads, and prints the stage and change as unknown (HTTP 401: the dummy token) |
+| `squeeze` | tests, with a fake in place of Haiku; by hand on the scratch install: `factory squeeze "which tests failed" -- factory/bin/factory test` makes one real Haiku call |
 | `test` | the gate (`tools/dev/verify.sh`) |
 
 ## Station steps

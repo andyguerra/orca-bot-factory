@@ -330,6 +330,65 @@ class StageMovesTest(VerdictCase):
 		self.assertIn("factory:qa", self.gh.labels(12))
 
 
+class BranchItemTest(VerdictCase):
+	"""#193: a hand-made `factory/<n>-…` branch whose number is no open issue."""
+
+	def test_an_item_that_cannot_be_read_writes_nothing_and_logs_why(self):
+		for result in ("pass", "changes", "needs-human", "noship"):
+			with self.subTest(result):
+				self.rig.reset()
+				self.gh = self.rig.gh
+				self.pr("factory:review", branch="factory/2026-12-cleanup", body="Tidies up.")
+				self.assertEqual(1, self.give("review", result)[0])
+				self.assertIn("could not read item 2026", self.why)
+				self.assertEqual(("factory:review", []), (self.labels(7), self.gh.comments(7)))
+				(line,) = self.rig.runs()
+				self.assertEqual(("review", "pr#7", "item-unread", "stale"), tuple(line[k] for k in ("station", "ref", "result", "outcome")))
+				self.assertIn("factory/2026-12-cleanup", line["note"])
+				alerted = [number for number, _ in self.rig.alerts]
+				self.assertEqual(["7"] if result in ("needs-human", "noship") else [], alerted)
+				self.assertEqual([], self.rig.flags)  # the PR did not move to needs-human
+
+	def not_an_item(self) -> list[int]:
+		"""A closed issue and a pull request, whose numbers a branch may name."""
+		self.gh.add_issue(number=20, labels=["factory:approved"], state="closed")
+		self.gh.add_pr(number=21, labels=["factory:approved"], branch="factory/22-other")
+		return [20, 21]
+
+	def test_a_closed_issue_or_a_pull_request_is_no_item(self):
+		for i in (0, 1):
+			for result, stage in (("pass", "qa"), ("changes", "rework"), ("needs-human", "needs-human")):
+				with self.subTest(i=i, result=result):
+					self.rig.reset()
+					self.gh = self.rig.gh
+					n = self.not_an_item()[i]
+					self.pr("factory:review", branch=f"factory/{n}-fix")
+					self.assertEqual(0, self.give("review", result)[0], self.why)
+					self.assertEqual((f"factory:{stage}", "factory:approved"), (self.labels(7), self.labels(n)))
+					own = f"https://github.com/{self.rig.settings.repo}/pull/7"
+					self.assertEqual([own] if result == "needs-human" else [], [link for link, _ in self.rig.flags])
+
+	def test_a_branch_that_names_its_own_PR_moves_it_once(self):
+		self.pr("factory:review", branch="factory/7-fix")
+		self.assertEqual(0, self.give("review", "changes")[0], self.why)
+		self.assertEqual("factory:rework", self.labels(7))
+
+	def test_the_Navigator_is_not_given_a_closed_issue(self):
+		n = self.not_an_item()[0]
+		self.pr("factory:review", branch=f"factory/{n}-fix")
+		self.earlier_changes(1)
+		self.assertEqual(0, self.give("review", "changes")[0], self.why)
+		self.assertNotIn("Issue: ", self.rig.handed[0][2])
+
+	def test_a_flag_raised_before_the_issue_closed_or_after_it_comes_down(self):
+		n = self.not_an_item()[0]
+		self.pr("factory:needs-human", "qa:needs-mouse", "qa:mouse-ok", branch=f"factory/{n}-fix")
+		mouse.claim(self.ctx, self.rig.forge, "7")
+		self.assertEqual(0, self.give("qa", "pass")[0], self.why)
+		web = f"https://github.com/{self.rig.settings.repo}"
+		self.assertEqual([(f"{web}/issues/{n}", "approved"), (f"{web}/pull/7", "approved")], self.rig.lowered)
+
+
 class RoundsTest(VerdictCase):
 	def test_the_first_send_back_is_round_1_and_its_builder_fixes_it(self):
 		self.pr("factory:review", "builder:sonnet")
@@ -344,7 +403,7 @@ class RoundsTest(VerdictCase):
 		self.assertEqual([0], [r["rounds"] for r in self.results("changes")])
 
 	def config(self, **values: str) -> None:
-		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, **values))
+		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, FACTORY_BASE="main", **values))
 
 	def test_the_second_send_back_stops_the_PR_and_tells_the_Navigator_not_the_owner(self):
 		self.pr("factory:review", "builder:opus")
@@ -438,7 +497,8 @@ class RoundsTest(VerdictCase):
 	def test_an_issue_that_fails_to_read_in_any_way_leaves_the_owner_alerted_with_the_PRs_link(self):
 		self.pr("factory:review", "builder:opus")
 		self.earlier_changes(1)
-		with mock.patch.object(self.rig.tracker, "get", side_effect=ValueError("bad JSON")):
+		answers = [self.rig.tracker.get("12"), *[ValueError("bad JSON")] * 2]  # the read before the verdict is written works
+		with mock.patch.object(self.rig.tracker, "get", side_effect=answers):
 			self.not_told("ValueError: bad JSON")
 		self.assertEqual([f"https://github.com/{self.rig.settings.repo}/pull/7"], [link for link, _ in self.rig.flags])
 		self.assertIn("the alert for PR #7 links the PR, its issue could not be read: ValueError: bad JSON",
@@ -657,6 +717,27 @@ class MouseReleaseTest(VerdictCase):
 		self.assertEqual([], self.results("released"))
 
 
+class OtherBaseTest(VerdictCase):
+	"""#387: a verdict is on what the PR brings to the main branch, so a PR into another branch gets none."""
+
+	def test_it_is_refused_with_both_names_and_the_way_out_and_nothing_is_written(self):
+		self.pr("factory:review", "builder:sonnet")
+		self.gh.items[7]["base"] = "release"
+		for result in ("pass", "changes"):
+			with self.subTest(result):
+				self.assertEqual(1, self.give("review", result)[0])
+				self.assertIn("'release', not 'main'", self.why)
+				self.assertIn(f"gh pr edit 7 -R {self.rig.settings.repo} --base main", self.why)
+		self.assertEqual([], self.gh.called("POST") + self.gh.called("DELETE"))
+		self.assertEqual([], self.rig.runs())
+		self.assertEqual("builder:sonnet,factory:review", self.labels(7))
+
+	def test_a_verdict_reads_the_PR_once(self):
+		self.pr("factory:qa")
+		self.assertEqual(0, self.give("qa", "changes")[0], self.why)
+		self.assertEqual(1, sum(path.endswith("/pulls/7") for method, path in self.gh.calls if method == "GET"))
+
+
 class ReviewedShaTest(VerdictCase):
 	"""#158: review and QA pass the commit they read when the run started; a verdict covers only that commit."""
 
@@ -830,7 +911,7 @@ class ProtectedTest(VerdictCase):
 
 	def last_pass(self, *files, paths: str = PATHS, station: str = "qa") -> str:
 		"""QA's pass on a PR with these files; returns the commit."""
-		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, FACTORY_PROTECTED_PATHS=paths))
+		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, FACTORY_BASE="main", FACTORY_PROTECTED_PATHS=paths))
 		head = self.pr(f"factory:{station}")
 		self.gh.items[7]["files"] = [f if isinstance(f, dict) else {"filename": f} for f in files]
 		self.assertEqual(0, self.give(station, "pass")[0], self.why)

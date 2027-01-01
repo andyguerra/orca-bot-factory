@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -147,6 +148,26 @@ class GateTest(RulesCase):
 		self.assertIn(f".factory/config.sh:2: {ROUNDS} must be a number", out)
 		self.assertIn(".factory/config.sh:3: FACTORY_OOPS is not a setting", out)
 
+	def test_a_branch_with_a_line_that_would_not_count_is_refused_with_the_reason(self):
+		self.rig.fresh_branch("factory/12-work")
+		self.rig.write(".factory/config.sh", 'FACTORY_APP="x"\nFACTORY_TZ="UTC"\nFACTORY_REPO="acme/app"\n')
+		self.rig.commit(".factory/project.env", "FACTORY_LINE=dev\n")
+		out = self.refused()
+		for where, why in ((".factory/config.sh:2: FACTORY_TZ", "it belongs on the PC"), (".factory/config.sh:3: FACTORY_REPO", "it belongs on the PC"),
+				(".factory/project.env:1: FACTORY_LINE", "only the program sets it")):
+			self.assertIn(f"{where} does not count here: {why}; remove the line\n", out)
+		self.assertNotIn("FACTORY_APP", out)
+
+	def test_a_branch_whose_list_makes_a_line_of_main_stop_counting_is_refused(self):
+		self.on_main(".factory/config.sh", "FACTORY_QA_BATCH_SIZE=7\n")
+		self.rig.git("fetch", "-q", "origin")
+		path = "factory/defaults/config.sh"
+		text = self.file(path)
+		self.branch(path, re.sub(r"(?m)^(FACTORY_QA_BATCH_SIZE=.*)\[project number\]", r"\1[program number]", text))
+		self.assertNotEqual(text, self.file(path))
+		self.assertEqual([path], self.rig.git("diff", "--name-only", "origin/main", "HEAD").split())
+		self.assertIn(".factory/config.sh:1: FACTORY_QA_BATCH_SIZE does not count here: only the program sets it; remove the line\n", self.refused())
+
 	def test_a_branch_with_a_role_note_that_cannot_be_read_is_refused(self):
 		self.branch(".factory/roles/qa.md", "fine\n")
 		(self.rig.root / ".factory" / "roles" / "medic.md").write_bytes(b"caf\xe9\n")
@@ -176,7 +197,7 @@ class GateTest(RulesCase):
 	def test_a_branch_that_adds_a_setting_and_uses_it_passes(self):
 		path = "factory/defaults/config.sh"
 		self.rig.fresh_branch("factory/12-work")
-		self.rig.write(".factory/config.sh", 'FACTORY_NEW=2\nFACTORY_TZ="UTC"\n')
+		self.rig.write(".factory/config.sh", "FACTORY_NEW=2\n")
 		self.rig.commit(path, f"{self.file(path)}FACTORY_NEW=1  # [project number] new\n")
 		self.assertIn("GATE=pass", self.gate()[1])
 

@@ -14,7 +14,8 @@ The empty `<state>/gate-<workspace>.lock` is what a gate, or `factory escalate`,
 
 Ship's results in the run log (station `shipper`): `merged`, `carried`, `waiting` (the PR stays at `approved`, the note says why) and
 `blocked:<why>`. Those of the test with the newest `main`: `blocked:merge` (a conflict, or GitHub refused for 10 minutes), `blocked:gate-not-green`,
-`blocked:gate-timeout`, `blocked:check-failed` and `blocked:check-stuck` (a check that GitHub requires). After `merge`, `gate-not-green` and `check-failed`
+`blocked:gate-timeout`, `blocked:check-failed` and `blocked:check-stuck` (a check that GitHub requires).
+`blocked:wrong-base`: the PR goes into another branch than `FACTORY_BASE` (#387). After `merge`, `gate-not-green`, `check-failed` and `wrong-base`
 the PR stays at `approved` and the note says why; the 6th in a row is `stuck:navigator` (`stuck` when that bot could not be told).
 
 | What | Where | Clock |
@@ -23,7 +24,9 @@ the PR stays at `approved` and the note says why; the 6th in a row is `stuck:nav
 | Errors the Medic reads | `<state>/logs/errors.log` | UTC, `2026-12-14T15:09:31Z` at the line's start |
 | Gate output | `<state>/logs/gate-<sha12>.log`, and `gate-<sha12>-2.log` and so on for more runs on the commit; a scan by `factory escalate` also takes a number there, and a refused one shows in `factory where` as the gate's result on that commit; a failure is also kept as `<that name>-fail-<time>.log` | UTC in the failure file's name, `20261214T142419Z` |
 | Scheduler (Nhịp) | `<state>/nhip/last` and `<station>.slot`: epoch seconds; `<station>.lease`: JSON, its fields in `engine/py/factory/lease.py`; `chats.jsonl`: the lease each chat's run started with, one JSON line per start; `error.log`: tick errors | UTC: epoch, `2026-12-14T15:09:31Z` in `error.log` |
+| An outage of GitHub access: since when, checks failed, day of the last desktop alert, whether its Needs you flag is up | `<state>/nhip/outage`, there only while it lasts (`engine/py/factory/access.py`); the run log keeps `blocked:remote` or `blocked:auth` and `access-back`, station `nhip`, ref `github` | epoch seconds (UTC); the day is in `FACTORY_TZ` |
 | What a script station's command printed (ship, digest: no chat, no model) | `<state>/nhip/<station>.log`, every run appended after a `--- <time> factory <command>` line; a failure is also a `failed` line of station `nhip` in the run log. Ship prints one `PR=<n>` line per PR (`MERGED`, `BLOCKED`, `WAITING` or `LEFT`, with why), the `GATE=` lines of each gate it ran, and last a `ship:` line for what was not a PR's fault | UTC, `2026-12-24T12:25:00Z` on that line |
+| Long outputs `factory squeeze` shortened, in full, deleted after `KEEP_DAYS` | `<state>/squeeze/<time>-<pid>.txt` (`engine/py/factory/squeeze.py`) | UTC in the file's name, `20261227T142419Z` |
 | Needs you flags no bot's chat has raised yet | `<state>/owed-flags/*.json` (`engine/py/factory/owed.py`) | epoch seconds (UTC) |
 | Issue and PR labels, comments, checks | GitHub (`gh issue view -R <repo>`, `gh pr view`) | UTC |
 | A run's Orca chat (ship and digest have none) | `orca agent show orca_session_id:<id> --json` (state, title, last reply, `updatedAt`), `orca agent read <id>` | epoch milliseconds (UTC) |
