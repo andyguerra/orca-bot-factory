@@ -141,7 +141,10 @@ def settings_broken(at: Place, reason: str) -> int:
 
 
 def settings_read(at: Place) -> None:
-	(at.state_dir / "nhip" / "settings-told").unlink(missing_ok=True)
+	try:
+		host.delete(at.state_dir / "nhip" / "settings-told")
+	except OSError as e:
+		at.log_error(f"settings-told could not be deleted: {e}")
 
 
 def _read_int(p: Path, default: int) -> int:
@@ -171,6 +174,15 @@ class Tick:
 	# --- the files of the state folder ---
 	def put(self, name: str, value: object) -> None:
 		host.write_atomic(self.N / name, f"{value}\n")
+
+	def delete(self, name: str) -> bool:
+		"""Delete a state file; one that cannot be deleted is logged and False, so the other stations still get their turn."""
+		try:
+			host.delete(self.N / name)
+			return True
+		except OSError as e:
+			self.err(f"{name} could not be deleted: {e}")
+			return False
 
 	def err(self, msg: str) -> None:
 		t = datetime.fromtimestamp(self.d.wall(), timezone.utc)
@@ -264,7 +276,7 @@ class Tick:
 				told.touch()
 				self.alarm(f"Nhịp paused for over 24 hours ({paused})")
 			return self.verdict()
-		(N / "paused-told").unlink(missing_ok=True)
+		self.delete("paused-told")
 		# The previous tick started but never finished (hung, or cut by Orca after 120 seconds): alarm. A sleeping machine starts no tick, so no false alarm.
 		b, last = _read_int(N / "begin", 0), _read_int(N / "last", 0)
 		if b > last:
@@ -278,7 +290,7 @@ class Tick:
 			if s > _read_int(N / f"{st.key}.slot", 0):
 				due.append((_read_int(N / f"{st.key}.wait", _NO_WAIT), i, st, s))
 			else:
-				(N / f"{st.key}.wait").unlink(missing_ok=True)
+				self.delete(f"{st.key}.wait")
 		due.sort(key=lambda t: (t[0], t[1]))
 
 		held = bool(due) and access.held(self)
@@ -305,7 +317,7 @@ class Tick:
 				continue
 			if self.now - s > st.grace * 60:
 				self.put(f"{st.key}.slot", s)
-				(N / f"{st.key}.wait").unlink(missing_ok=True)
+				self.delete(f"{st.key}.wait")
 				self.log(st.key, "skip-grace", f"slot {self.fmt(s)}")
 				continue
 			if noslot and not st.script:
@@ -347,7 +359,7 @@ class Tick:
 
 	def _online(self) -> None:
 		for name in ("fetch-failed", "fetch-told"):
-			(self.N / name).unlink(missing_ok=True)
+			self.delete(name)
 
 	def _alarm_dropped(self) -> None:
 		"""Report each station that does not start once, until its row or the program's table changes: every line in error.log
@@ -363,7 +375,7 @@ class Tick:
 		if now:
 			host.write_atomic(told, "".join(f"{why}\n" for why in now))
 		else:
-			told.unlink(missing_ok=True)
+			self.delete(told.name)
 
 	def _alarm_owed_flags(self) -> None:
 		"""A Needs you flag the Medic has not raised in time: the alarm run, a chat of Laurie's, does it (owed.py)."""
@@ -412,16 +424,22 @@ class Tick:
 		listing_read = False
 		for f in sorted(self.N.glob("*.lease")):
 			key = f.name[:-len(".lease")]
-			d = lease.read(self.ctx.state_dir, key)
+			try:
+				d = lease.load(self.ctx.state_dir, key)
+			except OSError as e:
+				self.err(f"lease {key} could not be read, kept: {e}")
+				continue
 			if d is None or d["at"] < 0:
-				if f.is_file():
-					f.unlink(missing_ok=True)
+				if f.is_file() and self.delete(f.name):
 					self.err(f"lease {key} broken, released")
 				continue
 			at, id_, model, started = d["at"], str(d.get("automation_id") or ""), str(d.get("model") or ""), d.get("started")
 			if model == stations.SCRIPT:
-				if self.now - at > 60 and script_station.died(self.ctx.state_dir, lease.Token(key, at)):  # 60 s: it may still be starting
-					self.log(key, "failed", "the run stopped before it finished (killed, or the computer restarted)")
+				try:
+					if self.now - at > 60 and script_station.died(self.ctx.state_dir, lease.Token(key, at)):  # 60 s: it may still be starting
+						self.log(key, "failed", "the run stopped before it finished (killed, or the computer restarted)")
+				except OSError as e:
+					self.err(f"{f.name} could not be deleted: {e}")
 				continue
 			st = self.table.get(key)
 			ttl = self.lease_minutes(key)
@@ -455,18 +473,16 @@ class Tick:
 				idle = self.d.orca.chat_idle_since(st.bot, str(d["session"]))
 				if idle is not None and self.now - idle > CHAT_QUIET:
 					why = "ended"
-			if why:
-				f.unlink(missing_ok=True)
+			if why and self.delete(f.name):
 				self.log(key, f"lease-{why}", f"{model} {id_}" + (f" ({note})" if note else ""))
 
 	# --- one station ---
 	def _dispatch(self, st: stations.Station, s: int, lim: dict[str, bool]) -> str:
 		"""Precheck -> machine slot -> model -> create -> lease -> .slot. Returns "no-slot" when the machine has no slot."""
-		N = self.N
 		report = self.d.precheck(list(st.precheck)) if st.precheck else ""
 		if report is None:  # no work: the slot is used up
 			self.put(f"{st.key}.slot", s)
-			(N / f"{st.key}.wait").unlink(missing_ok=True)
+			self.delete(f"{st.key}.wait")
 			return "ok"
 		if st.script:
 			self._start_script(st, s)
@@ -487,7 +503,7 @@ class Tick:
 			return "ok"
 		lease.write(self.ctx.state_dir, st.key, self.now, s, made.id, link.label)
 		self.put(f"{st.key}.slot", s)
-		(N / f"{st.key}.wait").unlink(missing_ok=True)
+		self.delete(f"{st.key}.wait")
 		self.log(st.key, "dispatched", f"{link.label} {link.model} {made.id} effort={effort}")
 		return "ok"
 

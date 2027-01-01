@@ -783,6 +783,19 @@ class LostLeaseTest(ScenarioTest):
 				self.check_lost("its file cannot be read")
 				self.assertEqual(text, self.lease_file.read_text(encoding="utf-8"))
 
+	def test_a_lease_another_process_keeps_from_being_read(self):
+		lease.write(self.state, "build-opus", 1000, 900, "auto-1", "opus")
+		real = Path.read_text
+
+		def read_text(p, *args, **kw):
+			if p.name == self.lease_file.name:
+				raise PermissionError(13, "in use", str(p))
+			return real(p, *args, **kw)
+
+		with mock.patch.object(lease.host, "WINDOWS", False), mock.patch.object(Path, "read_text", read_text):
+			self.check_lost("its file cannot be read")
+		self.assertNotIn("started", lease.read(self.state, "build-opus"))
+
 	def test_an_argument_that_is_not_a_lease_is_named_and_writes_no_line(self):
 		for token in ("build-opus", "build-opus:x", "Build:1", ""):
 			with self.subTest(token):
