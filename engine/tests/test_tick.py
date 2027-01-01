@@ -567,14 +567,23 @@ class LeaseTest(TickCase):
 				self.assertRegex(r.error_log(), "qa.lease could not be deleted: .*in use")
 				self.assertNotIn("released", r.error_log())
 
-	def test_a_wait_file_that_cannot_be_deleted_does_not_stop_the_tick(self):
-		r = self.r
-		r.table(QA, REVIEW)
-		(r.N / "qa.wait").write_text("1\n", encoding="utf-8")
-		with r.refused("unlink", "qa.wait"):
-			self.assertEqual(1, r.tick("2026-11-30 10:03"))
-		self.assertEqual(2, r.creates())
-		self.assertRegex(r.error_log(), "qa.wait could not be deleted: .*in use")
+	def test_a_state_file_that_cannot_be_deleted_does_not_stop_the_tick(self):
+		for name, text in (("qa.wait", "1\n"), ("fetch-told", ""), ("stations-told", "old\n"),
+				("outage", '{"since": 0, "fails": 1, "told": "", "flag": false}')):
+			with self.subTest(name):
+				r = self.r
+				r.reset()
+				r.table(QA, REVIEW)
+				(r.N / name).write_text(text, encoding="utf-8")
+				with r.refused("unlink", name):
+					self.assertEqual(1, r.tick("2026-11-30 10:03"))
+				self.assertEqual(2, r.creates())
+				self.assertRegex(r.error_log(), f"{name} could not be deleted: .*in use")
+
+	def test_a_settings_mark_that_cannot_be_deleted_does_not_stop_the_tick(self):
+		with self.r.refused("unlink", "settings-told"):
+			tick.settings_read(self.r.repo.ctx())
+		self.assertRegex((self.r.repo.ctx().logs / "errors.log").read_text(encoding="utf-8"), "settings-told could not be deleted: .*in use")
 
 	def test_model_out_of_limit_hands_over_to_the_next(self):
 		"""model out of limit: released | model out of limit: opus takes it"""

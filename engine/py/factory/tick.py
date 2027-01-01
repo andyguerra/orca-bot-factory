@@ -141,7 +141,10 @@ def settings_broken(at: Place, reason: str) -> int:
 
 
 def settings_read(at: Place) -> None:
-	(at.state_dir / "nhip" / "settings-told").unlink(missing_ok=True)
+	try:
+		host.delete(at.state_dir / "nhip" / "settings-told")
+	except OSError as e:
+		at.log_error(f"settings-told could not be deleted: {e}")
 
 
 def _read_int(p: Path, default: int) -> int:
@@ -356,7 +359,7 @@ class Tick:
 
 	def _online(self) -> None:
 		for name in ("fetch-failed", "fetch-told"):
-			(self.N / name).unlink(missing_ok=True)
+			self.delete(name)
 
 	def _alarm_dropped(self) -> None:
 		"""Report each station that does not start once, until its row or the program's table changes: every line in error.log
@@ -372,7 +375,7 @@ class Tick:
 		if now:
 			host.write_atomic(told, "".join(f"{why}\n" for why in now))
 		else:
-			told.unlink(missing_ok=True)
+			self.delete(told.name)
 
 	def _alarm_owed_flags(self) -> None:
 		"""A Needs you flag the Medic has not raised in time: the alarm run, a chat of Laurie's, does it (owed.py)."""
