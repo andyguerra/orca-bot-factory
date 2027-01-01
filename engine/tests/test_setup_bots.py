@@ -63,6 +63,19 @@ class NhipModeTest(SetupCase):
 		self.assertEqual(setup_bots.precheck_command(self.B), c["precheck"])
 		self.assertEqual(["created acme-app · Nhịp"], self.said)
 
+	def test_the_PCs_table_picks_the_bots_and_a_dropped_station_is_said(self):
+		row = "\tMonica\t=\topus:opus\thigh\t5 * * * *\t=\t=\t=\t=\n"
+		entry = self.repo.add_entry(stations=f"digest{row}gone{row}")
+		self.addCleanup(shutil.rmtree, entry)
+		self.orca.listing = {"result": {"automations": [{"id": "o1", "name": "repo · Digest"}, {"id": "o2", "name": "repo · QA"}]}}
+		home = self.bots / "monica"
+		home.mkdir()
+		(home / "bot.json").write_text('{"name": "Monica"}', encoding="utf-8")
+		self.run_setup(self.ctx())
+		self.assertEqual(["o1"], self.orca.removed)  # QA is not in the PC's table
+		self.assertIn("pstack hook off for Monica", self.said)
+		self.assertTrue(any(x.startswith("station gone does not start") for x in self.said), self.said)
+
 	def test_alarm_prompt_names_no_shell_syntax(self):
 		self.run_setup(self.ctx('FACTORY_CHAT_LANGUAGE="Vietnamese"\n'))
 		p = self.orca.created[0]["prompt"]
@@ -108,6 +121,44 @@ class NhipModeTest(SetupCase):
 		self.run_setup(self.ctx('FACTORY_SCHEDULER="stations"\n'))
 		self.assertEqual((["o1"], ["acme-app · Nhịp"]), (self.orca.removed, [c["name"] for c in self.orca.created]))
 		self.assertEqual(1, sum("FACTORY_SCHEDULER=stations is gone" in line for line in self.said))
+
+
+class ListTest(SetupCase):
+	"""No answer from Orca is not an empty list: setup-bots stops before it changes anything (#166)."""
+
+	def test_no_list_from_orca_stops_before_any_change(self):
+		home = self.bots / "laurie"
+		home.mkdir()
+		(home / "bot.json").write_text('{"name": "Laurie"}', encoding="utf-8")
+		nhip = self.repo.ctx().state_dir / "nhip"
+		nhip.mkdir(parents=True, exist_ok=True)
+		for name in ("qa.lease", "qa.slot", "awake"):
+			(nhip / name).write_text("{}")
+			self.addCleanup((nhip / name).unlink, missing_ok=True)
+		before = {f: f.read_text() for f in nhip.iterdir()}
+		not_started = mock.Mock(side_effect=FileNotFoundError("orca"))
+		for answer in (None, {}, {"ok": False, "error": {"message": "no"}}, {"result": {}}, {"result": {"automations": {}}}, not_started):
+			with self.subTest(answer=answer):
+				self.orca, self.said = FakeOrca(), []
+				self.orca.listing = answer
+				if answer is not_started:
+					self.orca.automations = not_started
+				with self.assertRaisesRegex(setup_bots.SetupError, "Orca did not give the list of automations.*run setup-bots again"):
+					self.run_setup(self.ctx())
+				self.assertEqual([], [e for e in self.orca.events if e != ("list",)])
+				self.assertEqual([], self.said)
+				self.assertFalse((home / ".claude").exists())
+				self.assertEqual(before, {f: f.read_text() for f in nhip.iterdir()})
+
+	def test_a_second_run_leaves_one_of_each_name(self):
+		ctx = self.ctx()
+		self.run_setup(ctx)
+		made = [c["name"] for c in self.orca.created]
+		self.assertTrue(made)
+		self.orca.listing = {"result": {"automations": [{"id": f"a{i}", "name": n} for i, n in enumerate(made)]}}
+		self.run_setup(ctx)
+		self.assertEqual(made, [c["name"] for c in self.orca.created])
+		self.assertEqual([f"a{i}" for i in range(len(made))], [id_ for id_, _ in self.orca.edited])
 
 
 class PstackHookTest(SetupCase):
@@ -236,6 +287,13 @@ class OrcaWrapperTest(unittest.TestCase):
 			Orca(exe=sys.executable).run("-c", "import time; time.sleep(30)")
 		self.assertEqual(1, e.exception.timeout)
 		self.assertLess(time.monotonic() - began, 15)
+
+	def test_the_workspaces_of_a_project(self):
+		o = CannedOrca('{"result":{"worktrees":[{"path":"C:/w"}],"truncated":false}}')
+		self.assertEqual([{"path": "C:/w"}], o.list_worktrees("C:/repo"))
+		self.assertEqual([("worktree", "list", "--repo", "path:C:/repo", "--json")], o.calls)
+		self.assertIsNone(CannedOrca("not json").list_worktrees("C:/repo"))
+		self.assertIsNone(HungOrca().list_worktrees("C:/repo"))
 
 	def test_the_latest_run(self):
 		o = CannedOrca('{"result":{"runs":[{"status":"skipped_unavailable","errorCode":"botPaused"}]}}')

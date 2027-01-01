@@ -20,7 +20,7 @@ bash .claude/skills/verify/verify.sh install notify  # notify shows a real toast
 
 Steps always run in the order below, and nothing runs after a failed `install`: a later step would test an older install. One run at a time: a second one fails at once on `$FACTORY_VERIFY_HOME/lock`. Each step prints `ok <step> (...)`, `skip <step> (why)` or `FAIL <step>: <what>` plus a `next:` line saying what to do. The last line names every failed step; exit 1 when any failed. On Windows run it from Git Bash. From PowerShell use Git's bash, `& "$env:ProgramFiles\Git\bin\bash.exe" .claude/skills/verify/verify.sh`: a bare `bash` there is WSL's.
 
-It works in `$FACTORY_VERIFY_HOME` (default `$TMPDIR/factory-verify`): `scratch/` is the repo the line is installed into, with its own bare `origin` in `scratch.git/`. Orca has no command to forget a project: the first `start` registers `scratch/` in Orca and hides it (`orca repo add`, `orca repo hide`), and it stays registered and hidden after that. Each new `FACTORY_VERIFY_HOME` registers one more, so keep the default unless you need a separate one.
+It works in `$FACTORY_VERIFY_HOME` (default `$TMPDIR/factory-verify`): `scratch/` is the repo the line is installed into, with its own bare `origin` in `scratch.git/`. Every `install` starts both afresh, so a clean-up of the Temp folder that took some of their files does no harm. Orca has no command to forget a project: the first `start` registers `scratch/` in Orca and hides it (`orca repo add`, `orca repo hide`), and it stays registered and hidden after that. Each new `FACTORY_VERIFY_HOME` registers one more, so keep the default unless you need a separate one.
 
 ## Doctor
 
@@ -36,7 +36,7 @@ Orca must be running for `start`, `cleanup` and `item`. `item` only works inside
 
 `verify.sh` runs the steps in this order. The feature map (`features/README.md`) says which step checks which command, and how to check the commands it does not run.
 
-- **install**: empties `scratch/` (removing workspaces a failed run left; under `--dry-run` it fails on one instead), runs `install.sh --line dev`, checks the launchers and the usage text, sets `FACTORY_REPO=factory-verify/no-such-repo` and `FACTORY_MAIN_CHECKOUT=<scratch>` with `factory config-set`, runs `factory stations check`, commits and pushes.
+- **install**: removes workspaces a failed run left (under `--dry-run` it fails on one instead), empties `scratch/` and `scratch.git/` and makes both repos anew, runs `install.sh --line dev`, checks the launchers and the usage text, checks that it wrote the owner's settings to `$FACTORY_VERIFY_HOME/owner/projects/scratch/` with the repository `factory-verify/no-such-repo` (the scratch remote's name; git's `insteadOf` sends it to the bare origin beside it), runs `factory stations check` on the table there, sets `FACTORY_QA_BATCH_SIZE` in `.factory/config.sh`, commits and pushes, and reads it all back with `factory settings`.
 - **start**: `factory start verify` in the scratch install. Passes only when it prints `WORKTREE=<path>`, the folder has `factory/`, Orca's record of it (`orca worktree show`) has a comment starting with `verify run`, which `factory start` gives `orca worktree create`, and the brief follows. Orca shows any git worktree of a registered project, so being known is not enough.
 - **cleanup**: `factory cleanup <that path>` from outside it. Passes only when the folder is gone and Orca no longer lists it.
 - **station**: `station.py` runs the installed copy's `factory.cli.main` with the tracker and forge served by the install's `tests/fakegithub.py`: `has-work opus`, `claim opus`, `next-pr review`, `still-mine`, `stage pr <n> rework`, `still-mine` again. It checks exit codes, output and the labels left on the fake.
@@ -51,7 +51,7 @@ What stays fake, and why: GitHub. `trackers.load` has no command-line seam, so `
 
 ## Cleanup
 
-The `cleanup` step removes the workspace `start` made. A run that stopped between them leaves a `bot-verify-*` workspace under Orca's `scratch` project; the next `install` removes it, and `factory cleanup`'s sweep would too. Evidence folders under `runs/` are never removed by the tool; delete old ones by hand. Never remove `scratch/` while Orca runs a workspace of it.
+The `cleanup` step removes the workspace `start` made. A run that stopped between them leaves a `bot-verify-*` workspace under Orca's `scratch` project; the next `install` removes it, or prints a `note install:` line when only its empty folder would not go. If the record of it in `scratch/.git/worktrees/` is gone too, nothing removes it: delete the folder by hand. Evidence folders under `runs/` are never removed by the tool; delete old ones by hand. Never remove `scratch/` while Orca runs a workspace of it.
 
 ## Proving a change breaks it
 

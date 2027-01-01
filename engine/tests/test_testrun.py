@@ -57,6 +57,11 @@ class ReportTest(RunCase):
 		self.assertEqual(["ERROR: test_broken", "FAIL: test_wrong", "FAIL: test_wrong"],
 			[line.partition(" (")[0] for line in lines if line.startswith(("FAIL:", "ERROR:"))])
 
+	def test_no_test_sees_the_owners_folder(self):
+		self.files(a="\tdef test_home(self): self.assertFalse(Path(os.environ['FACTORY_HOME']).exists())\n")
+		with mock.patch.dict(os.environ, {"FACTORY_HOME": str(self.dir)}):
+			self.assertEqual(0, self.run_tests()[0])
+
 	def test_the_last_line_stays_last_whatever_a_test_prints(self):
 		self.files(a=WRONG + "\tdef test_prints(self): print('on stdout'); print('é, no newline', end='')\n")
 		with mock.patch("sys.stdout", io.StringIO()) as stdout:

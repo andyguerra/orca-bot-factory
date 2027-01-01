@@ -11,9 +11,9 @@ recovery can take that claim back.
 Rules                 on main?    issue
  pause                yes         a paused scheduler starts nothing
  same-commit          yes         #158  a verdict counts only for the commit that was read
- stale-run-stops      no          #167  a run whose lease is not the station's current one ends at the start
+ stale-run-stops      yes         #167  a run whose lease is not the station's current one ends at the start
  return-resets-ages   yes         #228  after the PC was off, ages count again from the return
- question-is-alive    no          #151  a chat that waits on a question is alive
+ question-is-alive    yes         #151  a chat that waits on a question is alive
  loser-writes-nothing no          #229  a run whose station another run holds writes nothing
  recover-sent-back    no          #239  recovery also covers a sent-back PR, and looks each time
  recovery-asks-orca   no          #150  recovery leaves the claim of a chat that Orca calls live
@@ -23,6 +23,7 @@ Rules                 on main?    issue
  lease-one-step       no          none  reading a lease and then writing or deleting it is one step
  claim-line-first     no          none  a claim writes its run-log line before it moves the issue
  builder-checks-claim no          none  a builder opens its PR only while the claim is still its own
+ join-skips-picked    yes         #366  the scheduler sends no job to be joined that a run picked, up to the time limit
 
 Mishaps
  lost      the answer to "create" gets lost although the run was made, or Orca refuses to make it
@@ -49,7 +50,8 @@ VARIABLES
 	lease,   \* station -> its lease file
 	tick,    \* the scheduler: its next step, the run it reads or made, `started` as it read it, paused when it began
 	run,     \* what each run does. One that is over and that nothing names any more is used again as a new run
-	job,     \* its stage, round, claim (owner, run-log line, age) and the results written in this round
+	job,     \* its stage, round, claim (owner, run-log line, age) and the results written in this round. For a review, line
+	         \* and age are only the `picked` line of the run log: a note that a run took the job, not a hold on it
 	calm     \* TRUE once nothing more goes wrong: only DeadIsPickedUp needs it, elsewhere it stays FALSE
 
 vars == <<lease, tick, run, job, calm>>
@@ -99,7 +101,7 @@ Takeable ==
 
 ClaimLockFree == \A r \in Runs : run[r].pc /= "claiming"
 
-(* What Orca says of a run's chat: orca.chat_idle_since. A chat that waits on a question has no state, read as over. *)
+(* What Orca says of a run's chat: orca.chat_idle_since. Without the rule, a chat that waits on a question is read as over. *)
 Over(r) ==
 	\/ At(r, "over")
 	\/ At(r, "background") /\ run[r].idle >= Quiet
@@ -173,6 +175,18 @@ Recovers(j) ==
 	/\ UNCHANGED <<calm, lease, tick>>
 	/\ RunsAre(run)
 
+(* Tick._dispatch, the precheck of the review station: has_review.run sends a job that conflicts to be joined. It holds
+review-queue.lock, as a run does while it picks, so this is one step. The builder's work in between is not modelled: the job
+is back at once, as its next round, since its commit is new. *)
+SendsToJoin(j) ==
+	/\ Kind = "review" /\ tick.pc = "idle"
+	/\ \E s \in Stations : lease[s].run = NoRun
+	/\ job[j].stage = "ready" /\ job[j].round = 1
+	/\ On("join-skips-picked") => ~job[j].line \/ job[j].age >= Limit
+	/\ job' = [job EXCEPT ![j] = [Unclaimed EXCEPT !.round = 2]]
+	/\ UNCHANGED <<calm, lease, tick>>
+	/\ RunsAre(run)
+
 (* Tick._dispatch: orca.create, then lease.write. A recovery that cannot read what it needs does not hold it back. *)
 Free == {r \in Runs : At(r, "none") /\ ~Named(r)}
 NextRun == CHOOSE r \in Free : TRUE
@@ -216,7 +230,7 @@ Mine(r) == lease[run[r].s].run = r
 MarkStarted(r, age) == lease' = [lease EXCEPT ![run[r].s] =
 	[run |-> r, started |-> TRUE, age |-> IF On("limit-from-start") THEN 0 ELSE age]]
 
-(* workspace.start: lease.start reads the lease. Today a run whose lease is not its own goes on. *)
+(* workspace.start: lease.start reads the lease. Without the rule, a run whose lease is not its own goes on. *)
 RunStarts(r) ==
 	/\ At(r, "fired")
 	/\ UNCHANGED <<calm, tick, job>>
@@ -245,7 +259,9 @@ RunPicks(r) ==
 		ELSE \E j \in Takeable :
 			/\ run' = [run EXCEPT ![r].pc = IF Kind = "review" THEN "work" ELSE "claiming", ![r].job = j,
 				![r].round = job[j].round]
-			/\ job' = IF Kind = "review" THEN job
+			/\ job' = IF Kind = "review" THEN
+					\* Only a job of the first round can be sent, so only there does the note matter.
+					(IF On("join-skips-picked") /\ job[j].round = 1 THEN [job EXCEPT ![j].line = TRUE, ![j].age = 0] ELSE job)
 				ELSE IF On("claim-line-first") THEN [job EXCEPT ![j].owner = r, ![j].line = TRUE, ![j].age = 0]
 				ELSE [job EXCEPT ![j].owner = r, ![j].stage = "building", ![j].age = 0]
 
@@ -260,7 +276,7 @@ RunEndsClaim(r) ==
 RunAsks(r) == ~On("question-is-alive") /\ ~calm /\ At(r, "work") /\ UNCHANGED <<calm, lease, tick, job>> /\ Go(r, "question")
 OwnerAnswers(r) == At(r, "question") /\ UNCHANGED <<calm, lease, tick, job>> /\ Go(r, "work")
 
-(* engine/RUN.md, "Keep your turn until the result": its turn ends while a background command goes on. *)
+(* engine/RUN.md, "Not finished until the result": its turn ends while a background command goes on. *)
 RunWaits(r) == ~calm /\ At(r, "work") /\ UNCHANGED <<calm, lease, tick, job>> /\ Go(r, "background")
 CommandEnds(r) ==
 	/\ At(r, "background")
@@ -279,7 +295,13 @@ MayWrite(r) ==
 
 Moved(j) == [Closed(j) EXCEPT !.stage = "away"]
 
-RunIsRefused(r) == At(r, "work") /\ ~MayWrite(r) /\ UNCHANGED <<calm, lease, tick, job>> /\ Leaves(r)
+(* A review of an older commit writes `stale-sha`, which ends the note on the job, whichever run picked it. *)
+RunIsRefused(r) ==
+	/\ At(r, "work") /\ ~MayWrite(r)
+	/\ LET j == run[r].job IN
+		job' = IF Kind = "review" /\ job[j].round /= run[r].round THEN [job EXCEPT ![j] = Closed(j)] ELSE job
+	/\ UNCHANGED <<calm, lease, tick>>
+	/\ Leaves(r)
 
 (* verdict.verdict, open_pr.open_pr: check, comment (or PR), new stage. With "cut" the run can die or lose its job on the
 way, else it is one step. The comment counts with the check: from outside, dying between the two is dying before the check,
@@ -330,11 +352,12 @@ events. `up`, the time since a run started, only serves the assumption (b). *)
 
 Older(a) == Min(a + 1, Limit)
 CountsUp(r) == At(r, "start") \/ (~Allowed("late") /\ run[r].pc \in Started)
+Ages(j) == job[j].owner /= NoRun \/ (Kind = "review" /\ job[j].line)
 AgesAre(leaseAge(_), up(_), idle(_), claimAge(_)) ==
 	/\ lease' = [s \in Stations |-> IF lease[s].run = NoRun THEN NoLease ELSE [lease[s] EXCEPT !.age = leaseAge(@)]]
 	/\ run' = [r \in Runs |-> [run[r] EXCEPT !.up = IF CountsUp(r) THEN up(@) ELSE @,
 		!.idle = IF At(r, "background") THEN idle(@) ELSE @]]
-	/\ job' = [j \in Jobs |-> IF job[j].owner = NoRun THEN job[j] ELSE [job[j] EXCEPT !.age = claimAge(@)]]
+	/\ job' = [j \in Jobs |-> IF Ages(j) THEN [job[j] EXCEPT !.age = claimAge(@)] ELSE job[j]]
 
 TimePasses ==
 	/\ Allowed("late") \/ \A r \in Runs : run[r].pc \in Started => run[r].up + 1 < Limit
@@ -357,7 +380,7 @@ PcSleeps ==
 
 TickStep == \/ TickReleases \/ TickWritesLease \/ TickCreates \/ TickIsKilled
 	\/ (\E s \in Stations : TickReadsLease(s) \/ ModelLimited(s) \/ TickAsks(s) \/ AnswerIsLost(s))
-	\/ (\E j \in Jobs : Recovers(j))
+	\/ (\E j \in Jobs : Recovers(j) \/ SendsToJoin(j))
 RunGoesOn(r) == \/ OrcaFires(r) \/ RunStarts(r) \/ RunMarksLease(r) \/ RunPicks(r) \/ RunEndsClaim(r) \/ OwnerAnswers(r)
 	\/ CommandEnds(r) \/ RunIsRefused(r) \/ RunChecks(r) \/ RunMovesStage(r) \/ RunFinishes(r) \/ RunReleases(r)
 RunStep(r) == RunGoesOn(r) \/ OrcaSkips(r) \/ RunAsks(r) \/ RunWaits(r) \/ RunDies(r) \/ RunHangs(r)
@@ -410,6 +433,10 @@ NothingAfterLosing == [][\A r \in Runs : Passes(r) => ~HeldByAnother(r)]_vars
 
 (* 7. No run writes a result for an earlier round. *)
 NoOldResult == [][\A r \in Runs : Passes(r) => job[run[r].job].round = run[r].round]_vars
+
+(* 8. The scheduler sends no job to be joined while a run works on it. *)
+NoJobMovedUnderReview == [][\A j \in Jobs :
+	job[j].stage = "ready" /\ job'[j].round > job[j].round => ~\E r \in Runs : OnJob(r, j)]_vars
 
 (* Not a promise: it must fail, or a model where nothing ever finishes would pass the others. *)
 NoJobEverFinishes == \A j \in Jobs : ~(job[j].stage = "away" /\ job[j].round = 2)

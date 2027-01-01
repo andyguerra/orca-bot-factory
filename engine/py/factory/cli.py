@@ -5,15 +5,14 @@ import hashlib
 import importlib.util
 import json
 import os
-import re
 import sys
 import tempfile
 import time
 import traceback
 from pathlib import Path
 
-from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, owed, runlog, script_station, setup_bots, stage, status, testrun, tick, workspace
-from .config import Config
+from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, owed, runlog, script_station, settings, setup_bots, squeeze, stage, status, testrun, tick, workspace
+from .config import ConfigError
 from .errors import Die, Usage
 from .orca import Orca
 
@@ -21,7 +20,6 @@ FACTORY_DIR = Path(__file__).resolve().parent.parent.parent  # <repo>/factory: p
 
 USAGE = """usage: factory <command> [arguments]
   cleanup [<worktree>...]                           remove finished bot-* worktrees (none given: sweep the old ones)
-  config-set <KEY> <value>                          set a value in factory/config.sh
   has-improve                                       exit 0 when the Improver has feedback or an incident to look at (its precheck)
   has-orca-news                                     exit 0 when Orca has a new desktop release or new upstream commits (the weekly Improver's precheck)
   improver-mark [begin]                             begin: record the Improver run's start; without it: make that the mark has-improve reads
@@ -35,7 +33,11 @@ USAGE = """usage: factory <command> [arguments]
   raise-owed                                        raise the Needs you flags a command outside a bot's chat could not (run from a bot's chat)
   resume                                            resume the Nhịp scheduler after pause
   run-script <key>:<at> <minutes> <command>...      the scheduler's own: run a script station's command, log a failure, release its lease
+  settings [<project>] [--json|--shell]             each setting's value and where it comes from; --shell: lines a script can eval
+  settings check <file>                             check a config.sh, as the PC's when it is in a project's folder there: exit 1 with one problem per line
+  settings init                                     write this project's entry on this PC; from the old files in factory/, also print its .factory/
   setup-bots                                        create or update the Orca automation that runs the scheduler
+  squeeze "<what you need>" [-- <command>...]       run the command (or read stdin); a long output comes back shortened by Haiku, the full text saved
   stage issue|pr <id> <stage> [reason]              move an item or a change to a stage; the reason is commented and logged
   start <station> [<key>:<at>]                      make this run's worktree; print WORKTREE=<path> and the brief
   stations check <file>                             check a station table: exit 1 with one "line N: problem" per line
@@ -65,29 +67,14 @@ def usage() -> str:
 def _log_error(args: list[str]) -> int:
 	if len(args) != 1 or not args[0]:
 		raise Usage("log-error <message>")
-	context.load(FACTORY_DIR).log_error(args[0])
+	context.place(FACTORY_DIR).log_error(args[0])
 	return 0
 
 
 def _log_run(args: list[str]) -> int:
 	if len(args) < 3 or not all(args[:3]):
 		raise Usage("log-run <station> <ref> <result> [rounds] [note]")
-	ctx = context.load(FACTORY_DIR)
-	runlog.append(ctx, args[0], args[1], args[2], args[3] if len(args) > 3 else "0", args[4] if len(args) > 4 else "")
-	return 0
-
-
-def _config_set(args: list[str]) -> int:
-	"""Replace the value of KEY="..." in factory/config.sh (install.sh fills in a fresh config with it)."""
-	if len(args) != 2:
-		raise Usage("config-set <KEY> <value>")
-	key, value = args
-	p = FACTORY_DIR / "config.sh"
-	text = p.read_text(encoding="utf-8")
-	new, n = re.subn(rf'^{re.escape(key)}="[^"]*"', lambda _: f'{key}="{value}"', text, count=1, flags=re.M)
-	if n == 0:
-		raise Usage(f'config-set: no line {key}="..." in {p}')
-	p.write_text(new, encoding="utf-8", newline="\n")
+	runlog.append(context.place(FACTORY_DIR), args[0], args[1], args[2], args[3] if len(args) > 3 else "0", args[4] if len(args) > 4 else "")
 	return 0
 
 
@@ -99,7 +86,7 @@ def _lease(args: list[str]) -> int:
 		tok = lease.Token.parse(args[1])
 	except lease.BadToken as e:
 		raise Die(str(e)) from e
-	state = context.load(FACTORY_DIR).state_dir
+	state = context.place(FACTORY_DIR).state_dir
 	if args[0] == "start":
 		lease.start(state, tok, session=os.environ.get(lease.SESSION_ENV, ""))
 	else:
@@ -109,14 +96,20 @@ def _lease(args: list[str]) -> int:
 
 def _tick(args: list[str]) -> int:
 	"""One tick of the scheduler. The automation's precheck treats exit 1 as normal and 0 as an alarm. A failure before
-	the tick has a state folder (an unreadable config, no git repo) alarms at most once an hour too: its hour is kept in
-	the temp folder, one stamp per factory folder."""
+	the tick has a state folder (no git repo) alarms at most once an hour: its hour is kept in the temp folder, one stamp per
+	factory folder."""
 	if args not in ([], ["--seed"]):
 		raise Usage("tick [--seed]")
 	try:
-		ctx = context.load(FACTORY_DIR)
-		return tick.Tick(ctx, tick.real_deps(ctx)).run(seed=bool(args))
-	except Exception as e:
+		at = context.place(FACTORY_DIR)
+		try:
+			ctx = tick.load(at)
+		except ConfigError as e:
+			print(f"factory: nothing starts: {e}", file=sys.stderr)
+			return tick.settings_broken(at, str(e))
+		tick.settings_read(at)
+		return tick.Tick(ctx, tick.real_deps(ctx, main)).run(seed=bool(args))
+	except Exception as e:  # noqa: BLE001 whatever stopped the tick becomes an alarm
 		print(f"factory: tick failed: {type(e).__name__}: {e}", file=sys.stderr)
 		now = int(os.environ.get("TICK_NOW") or time.time())
 		key = hashlib.sha1(str(FACTORY_DIR).encode()).hexdigest()[:12]
@@ -131,7 +124,7 @@ def _tick(args: list[str]) -> int:
 
 
 def _probe_min() -> int:
-	return Config.load(FACTORY_DIR).int("FACTORY_CODEX_PROBE_MIN", 60)
+	return context.load(FACTORY_DIR).cfg.int("FACTORY_CODEX_PROBE_MIN")
 
 
 def _limited(args: list[str]) -> int:
@@ -148,7 +141,7 @@ def _setup_bots(args: list[str]) -> int:
 		raise Usage("setup-bots")
 	ctx = context.load(FACTORY_DIR)
 	try:
-		setup_bots.run(ctx, Orca(), tick.Tick(ctx, tick.real_deps(ctx)).seed)
+		setup_bots.run(ctx, Orca(), tick.Tick(ctx, tick.real_deps(ctx, main)).seed)
 	except (setup_bots.SetupError, tick.TickError) as e:
 		raise Die(str(e)) from e
 	return 0
@@ -165,7 +158,7 @@ def _pause(resume: bool):
 	def command(args: list[str]) -> int:
 		if args:
 			raise Usage("resume" if resume else "pause")
-		(status.resume if resume else status.pause)(context.load(FACTORY_DIR))
+		(status.resume if resume else status.pause)(context.place(FACTORY_DIR))
 		return 0
 	return command
 
@@ -182,6 +175,10 @@ def _stations(args: list[str]) -> int:
 	return 1 if problems else 0
 
 
+def _settings(args: list[str]) -> int:
+	return settings.run(FACTORY_DIR, args)
+
+
 def _start(args: list[str]) -> int:
 	"""RUN.md step 1: the run's worktree and everything the station must read."""
 	if not 1 <= len(args) <= 2:
@@ -191,13 +188,17 @@ def _start(args: list[str]) -> int:
 	if args[0] == "medic" and owed.flags(ctx):  # its chat can write items; the plain command that owed the flag could not
 		try:
 			_ported(owed)([])
-		except Exception as e:  # the run has its workspace and goes on; the flags stay owed
+		except Exception as e:  # noqa: BLE001 the run has its workspace and goes on; the flags stay owed
 			ctx.log_error(f"factory start: could not raise the owed flags: {type(e).__name__}: {e}")
 	return 0
 
 
 def _run_script(args: list[str]) -> int:
 	return script_station.run(context.load(FACTORY_DIR), _find, args)
+
+
+def _squeeze(args: list[str]) -> int:
+	return squeeze.run(context.load(FACTORY_DIR), args)
 
 
 def _cleanup(args: list[str]) -> int:
@@ -230,10 +231,10 @@ def _test(args: list[str]) -> int:
 	return testrun.run(FACTORY_DIR / "tests", args[0] if args else "test_*.py")
 
 
-COMMANDS = {"cleanup": _cleanup, "config-set": _config_set, "has-improve": _ported(has_improve),
+COMMANDS = {"cleanup": _cleanup, "has-improve": _ported(has_improve),
 	"has-orca-news": _has_orca_news, "improver-mark": _improver_mark, "label": _ported(label), "lease": _lease, "limited": _limited,
 	"log-error": _log_error, "log-run": _log_run, "notify": notify.run, "pause": _pause(False),
-	"raise-owed": _ported(owed), "resume": _pause(True), "run-script": _run_script, "setup-bots": _setup_bots,
+	"raise-owed": _ported(owed), "resume": _pause(True), "run-script": _run_script, "settings": _settings, "setup-bots": _setup_bots, "squeeze": _squeeze,
 	"stage": _ported(stage), "start": _start, "stations": _stations, "status": _status, "test": _test, "tick": _tick}
 
 
@@ -250,11 +251,11 @@ def main(argv: list[str]) -> int:
 	except Die as e:
 		print(f"factory: {e}", file=sys.stderr)
 		return 1
-	except Exception as e:  # the boundary: record it where the Medic looks, then fail
+	except Exception as e:  # noqa: BLE001 the boundary: record it where the Medic looks, then fail
 		msg = f"factory: {argv[0]} failed: {type(e).__name__}: {e}"
 		print(msg, file=sys.stderr)
 		try:
-			context.load(FACTORY_DIR).log_error(f"{msg}\n{traceback.format_exc().rstrip()}")
-		except Exception:
+			context.place(FACTORY_DIR).log_error(f"{msg}\n{traceback.format_exc().rstrip()}")
+		except Exception:  # noqa: BLE001, S110 no log to write to; stderr has the error already
 			pass
 		return 1

@@ -25,7 +25,7 @@ def codex_limited(probe_min: int, root: str | None = None, now: float | None = N
 	def ts(v):
 		try:
 			return datetime.datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
-		except Exception:
+		except (ValueError, AttributeError, OSError, OverflowError):  # not a text, or a date Windows cannot convert
 			return None
 	recs = []  # (time, rate_limits) from every record in the latest sessions
 	for f in files:
@@ -35,7 +35,7 @@ def codex_limited(probe_min: int, root: str | None = None, now: float | None = N
 					continue
 				try:
 					ev = json.loads(line)
-				except Exception:
+				except (ValueError, RecursionError):  # not JSON, or nested too deep to read
 					continue
 				stack = [ev]
 				rl = None
@@ -99,7 +99,7 @@ def fable_limited(probe_min: int, root: str | None = None, now: float | None = N
 					continue
 				try:
 					ev = json.loads(line)
-				except Exception:
+				except (ValueError, RecursionError):  # not JSON, or nested too deep to read
 					continue
 				stack = [ev]
 				rli = None
@@ -116,7 +116,7 @@ def fable_limited(probe_min: int, root: str | None = None, now: float | None = N
 					continue
 				try:
 					at = datetime.datetime.fromisoformat(ev.get("timestamp", "").replace("Z", "+00:00")).timestamp()
-				except Exception:
+				except (ValueError, AttributeError, OSError, OverflowError):  # not a text, or a date Windows cannot convert
 					at = os.path.getmtime(f)
 				until = rli.get("resetsAt") or (at + probe)
 				if best is None or at > best[0]:

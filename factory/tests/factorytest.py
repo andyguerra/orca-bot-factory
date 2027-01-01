@@ -7,10 +7,16 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import windows_exe
 from factory import context, host
 from factory.cli import FACTORY_DIR
+from factory.config import Catalog, Config, Settings
+
+
+def config(**values: str) -> Config:
+	return Config(values, Catalog.read(FACTORY_DIR / "defaults" / "config.sh"))
 
 
 class TempRepo:
@@ -20,9 +26,15 @@ class TempRepo:
 		self._tmp = tempfile.TemporaryDirectory()
 		self.tmp = Path(self._tmp.name).resolve()
 		self.root = self.tmp / name
+		self.home = self.tmp / "home"
+		self._env = mock.patch.dict(os.environ, {"FACTORY_HOME": str(self.home)})
+		self._env.start()
 		self.wt = self.tmp / f"{name}-wt"  # where the run worktrees of this repo live
 		self.root.mkdir()
 		subprocess.run(["git", "init", "-q", "-b", "main", str(self.root)], check=True)
+		# A main branch without the factory, as before an install is committed: the settings are then the main checkout's own.
+		subprocess.run(["git", "-C", str(self.root), "fast-import", "--quiet"], check=True,
+			input=b"commit refs/remotes/origin/main\ncommitter t <t@t> 0 +0000\ndata 0\n\n")
 		# On Windows each file costs about 4 ms to write and delete, so leave out what most tests never read: tests/, changelog/
 		# and py/, which install_code adds for a test that starts the launcher (#60).
 		shutil.copytree(FACTORY_DIR, self.root / "factory", ignore=shutil.ignore_patterns("py", "tests", "changelog"))
@@ -32,6 +44,8 @@ class TempRepo:
 			shipped = FACTORY_DIR / "tests" / f"shipped-{name}"
 			if shipped.is_file():
 				shutil.copyfile(shipped, self.factory / name)
+		self.append_config('FACTORY_REPO="acme/app"\nFACTORY_OWNER="acme"\nFACTORY_BASE="main"\n'
+			f'FACTORY_MAIN_CHECKOUT="{self.root.as_posix()}"\n')
 		# Until install_code, the launcher runs this stub, and close() fails the test: one that expects a failure would pass
 		# without it. The marker's path is absolute because a worktree of this repo gets a copy of the stub.
 		self._stub_ran = self.tmp / "launcher-stub-ran"
@@ -46,6 +60,26 @@ class TempRepo:
 	def append_config(self, text: str) -> None:
 		with open(self.factory / "config.sh", "a", encoding="utf-8", newline="\n") as f:
 			f.write(text)
+
+	def append_pc(self, text: str) -> None:
+		"""The owner's own settings for this repo, which count at once: a line of factory/config.sh counts once it is on origin."""
+		entry = self.home / "projects" / "repo"
+		if not entry.is_dir():
+			self.add_entry()
+		with open(entry / "config.sh", "a", encoding="utf-8", newline="\n") as f:
+			f.write(text)
+
+	def add_entry(self, name: str = "repo", path: Path | None = None, config: str = "", stations: str | None = None) -> Path:
+		entry = self.home / "projects" / name
+		entry.mkdir(parents=True)
+		(entry / "path").write_text(f"{(path or self.root).as_posix()}\n", encoding="utf-8", newline="\n")
+		(entry / "config.sh").write_text(config, encoding="utf-8", newline="\n")
+		if stations is not None:
+			(entry / "stations.tsv").write_text(stations, encoding="utf-8", newline="\n")
+		return entry
+
+	def settings(self) -> Settings:
+		return context.read_settings(context.place(self.factory))
 
 	def ctx(self) -> context.Context:
 		return context.load(self.factory)
@@ -97,6 +131,7 @@ class TempRepo:
 		return subprocess.run([str(launcher), *args], cwd=cwd, env=self.fake_orca_env(env), capture_output=True)
 
 	def close(self) -> None:
+		self._env.stop()
 		stub_ran = self._stub_ran.exists()
 		self._tmp.cleanup()
 		if stub_ran:

@@ -1,14 +1,14 @@
 """Attaches this project's stations to the Orca Bots team (bots are shared by every project; see PLAYBOOK §The bot team).
 
-Stations, schedules, models and prechecks live in factory/stations.tsv. Safe to rerun. It keeps one automation, "<project> · Nhịp"
-on Laurie, whose precheck `factory tick` dispatches each station run (#118), and removes automations per station, which an
-older setup made (#260), named in the table.
+Stations, schedules, models and prechecks live in the station table (stations.py). Safe to rerun. It keeps one automation,
+"<project> · Nhịp" on Laurie, whose precheck `factory tick` dispatches each station run (#118), and removes automations per
+station, which an older setup made (#260), named in the table.
 """
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Callable
+from typing import Callable, TypedDict
 
 from . import host, stations
 from .context import Context
@@ -19,6 +19,18 @@ NHIP_BOT = "Laurie"  # the bot the Nhịp automation runs on
 
 class SetupError(Exception):
 	pass
+
+
+class _Automation(TypedDict):
+	"""What Orca.create and Orca.edit both take."""
+	agent: str
+	model: str
+	effort: str
+	prompt: str
+	timezone: str
+	trigger: str
+	precheck: str
+	grace: int
 
 
 def precheck_command(bin_dir: str, windows: bool = host.WINDOWS) -> str:
@@ -39,7 +51,7 @@ def alarm_prompt(project: str, main: str, state: str, launcher: str, language: s
 		f"flags a scheduled command could not. Then read the last 20 lines of {state}/nhip/error.log if it exists "
 		f"(PowerShell: Get-Content -Tail 20; elsewhere: tail -n 20); if not, report \"the Nhịp precheck could not run\", "
 		f"with the output of `git -C {main} branch --show-current` and the path to {launcher}. "
-		f"Send the owner 3 lines in {language or 'English'}: what happened, since when, what to do. Change nothing else.")
+		f"Send the owner 3 lines in {language}: what happened, since when, what to do. Change nothing else.")
 
 
 def _suffix(label: str) -> str:
@@ -87,6 +99,19 @@ def pstack_hook_off(bots: Path, names: set[str], say: Callable[[str], None]) -> 
 		say(f"pstack hook off for {name}")
 
 
+def _existing(orca: Orca) -> dict[str, object]:
+	"""Orca's list of automations. No list is not an empty one: going on without it would make second copies (#166)."""
+	why = ""
+	try:
+		listing = orca.automations()
+	except OSError as e:
+		listing, why = None, f" ({e})"
+	result = listing.get("result") if listing else None
+	if listing is None or not isinstance(result, dict) or not isinstance(result.get("automations"), list):
+		raise SetupError(f"Orca did not give the list of automations{why}, so nothing was changed: run setup-bots again")
+	return listing
+
+
 def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str], None] = print, bots: Path | None = None) -> None:
 	"""Set up the Nhịp automation. `seed` is Tick.seed. Also turn pstack's session hook off for the station table's bots
 	(homes under `bots`, default ~/.orca/bots)."""
@@ -94,9 +119,12 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 	M = stations.native_main(cfg.get("FACTORY_MAIN_CHECKOUT"))
 	B = f"{M}/factory/bin"
 	P = stations.project_name(M)
-	table = stations.load(ctx.factory_dir / "stations.tsv")
-	existing = orca.automations() or {}
-	if cfg.get("FACTORY_SCHEDULER") == "stations":
+	loaded = ctx.stations()
+	table = loaded.stations
+	for d in loaded.dropped:
+		say(f"{d.why}; if Orca still has an automation of its own for it, remove it there")
+	existing = _existing(orca)
+	if cfg.retired("FACTORY_SCHEDULER") == "stations":
 		say("FACTORY_SCHEDULER=stations is gone (#260): setting up the Nhịp scheduler; remove the setting")
 	pstack_hook_off(bots or Path.home() / ".orca" / "bots", {st.bot for st in table} | {NHIP_BOT}, say)
 
@@ -112,7 +140,7 @@ def run(ctx: Context, orca: Orca, seed: Callable[[], None], say: Callable[[str],
 	name = nhip_name(P)
 	id_ = find_id(existing, name)
 	state = str(ctx.state_dir).replace("\\", "/") if host.WINDOWS else str(ctx.state_dir)
-	args = dict(agent="claude", model="sonnet", effort="low", trigger="*/5 * * * *", timezone=cfg.get("FACTORY_TZ") or "UTC",
+	args = _Automation(agent="claude", model="sonnet", effort="low", trigger="*/5 * * * *", timezone=cfg.get("FACTORY_TZ"),
 		prompt=alarm_prompt(P, M, state, f"{B}/{stations.LAUNCHER}", cfg.get("FACTORY_CHAT_LANGUAGE")),
 		precheck=precheck_command(B), grace=10)
 	if id_:

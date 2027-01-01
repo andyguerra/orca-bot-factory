@@ -36,6 +36,8 @@ class FakeOrca:
 		self.hung_shows: set[str] = set()         # the selectors whose `worktree show` times out
 		self.removed_worktrees: list[str] = []    # the path of each workspace remove_worktree removed
 		self.fail_rm = ""                         # when set, remove_worktree refuses with this message
+		self.in_use = 0                           # how many remove_worktree calls fail because a process works in the folder
+		self.forgotten: list[Path] = []           # the workspaces Orca still lists after git forgot them
 		self.agent_states: dict[str, list[str]] = {}  # workspace path (posix) -> the states of its agents, as `worktree ps` shows them
 		self.labels: list[dict] = []              # the path and fields of each set_worktree call
 		self.fail_set = ""                        # when set, set_worktree refuses with this message
@@ -86,6 +88,12 @@ class FakeOrca:
 			return None
 		return {"id": self.id_of(Path(path)), "path": path, "childWorktreeIds": self.children.get(path, [])}
 
+	def list_worktrees(self, repo: str) -> list[dict] | None:
+		"""Every worktree git lists, and the `forgotten` ones."""
+		out = subprocess.run(["git", "-C", repo, "worktree", "list", "--porcelain"], capture_output=True, text=True).stdout
+		paths = [line[len("worktree "):] for line in out.splitlines() if line.startswith("worktree ")]
+		return [{"path": p} for p in [*paths, *(d.as_posix() for d in self.forgotten)]]
+
 	def agents(self, path: str) -> list[dict] | None:
 		"""The agents of an existing folder, from `agent_states`."""
 		self.events.append(("agents", path))
@@ -96,19 +104,38 @@ class FakeOrca:
 		return self.idle_since.get((bot, session))
 
 	def remove_worktree(self, selector: str) -> str:
-		"""Removes the git worktree at `path:<path>` as Orca does; `fail_rm` is Orca's refusal instead."""
+		"""Removes the git worktree at `path:<path>` as Orca does; `fail_rm` is Orca's refusal instead. An `in_use` one loses
+		its files and git's record, and stays listed with an empty folder."""
 		self.events.append(("rm_worktree", selector))
 		if self.fail_rm:
 			return self.fail_rm
 		path = selector.partition(":")[2]
+		if Path(path) not in self.forgotten:
+			why = self._remove_git_worktree(path)
+			if why:
+				return why
+			if self.in_use:
+				self.in_use -= 1
+				Path(path).mkdir()
+				self.forgotten.append(Path(path))
+				return f"{path} is open in another program. Close that program and delete again."
+		if self.in_use:
+			self.in_use -= 1
+			return f"{path} is no longer a Git worktree and files remain (another process may still be writing to it). Stop any process …"
+		if Path(path) in self.forgotten:
+			self.forgotten.remove(Path(path))
+			if Path(path).exists():
+				Path(path).rmdir()
+		self.removed_worktrees.append(path)
+		return ""
+
+	@staticmethod
+	def _remove_git_worktree(path: str) -> str:
 		common = subprocess.run(["git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"],
 			capture_output=True, text=True).stdout.strip()
 		main = Path(common).parent  # run git from the main checkout: Windows cannot delete the folder git runs in
 		p = subprocess.run(["git", "-C", str(main), "worktree", "remove", "--force", path], capture_output=True, text=True)
-		if p.returncode != 0:
-			return p.stderr.strip()
-		self.removed_worktrees.append(path)
-		return ""
+		return p.stderr.strip() if p.returncode != 0 else ""
 
 	def remove(self, id: str) -> bool:
 		self.events.append(("remove", id))

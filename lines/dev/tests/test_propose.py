@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 
 from factory import orca as orcas
-from factory.config import Config
 from factory.errors import Die, Usage
+from factorytest import config
 from fakegithub import Rig
 from line import propose
 from test_needs_you import FakeItems, quietly
@@ -60,7 +60,7 @@ class ProposeTest(unittest.TestCase):
 		self.assertEqual([(f"issue#{n}", "proposed", "opened")], [(r["ref"], r["result"], r["outcome"]) for r in self.rig.runs()])
 
 	def navigator(self, name: str) -> None:
-		self.ctx = dataclasses.replace(self.ctx, cfg=Config({"FACTORY_REPO": self.rig.settings.repo, "FACTORY_NAVIGATOR_BOT": name}, {}))
+		self.ctx = dataclasses.replace(self.ctx, cfg=config(FACTORY_REPO=self.rig.settings.repo, FACTORY_NAVIGATOR_BOT=name))
 
 	def card(self) -> tuple:
 		"""(bot, title, status) of the one item there is, which links the filed issue."""

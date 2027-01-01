@@ -9,11 +9,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import Enum, IntEnum
-from typing import Iterable, NewType, Protocol
+from typing import Iterable, Mapping, NewType, Protocol
 
 ItemId = NewType("ItemId", str)
 ChangeId = NewType("ChangeId", str)
 
+STAGE_PREFIX = "factory:"
 ITEM_MARK = re.compile(r"<!-- factory:item=([A-Za-z0-9_-]+) -->")
 CLOSES = re.compile(r"\b(?:closes|fixes|resolves)\s+#(\d+)", re.IGNORECASE)
 DEPENDS_LINE = re.compile(r"depends on|phụ thuộc", re.IGNORECASE)  # "Phụ thuộc" is what older issues say
@@ -50,6 +51,7 @@ class Item:
 	url: str
 	created_at: str            # exactly "YYYY-MM-DDTHH:MM:SSZ" (UTC): queue_key compares it as text across trackers, so an adapter normalizes
 	priority: Priority
+	is_change: bool = False    # the tracker numbers changes too, and this id is one (GitHub: a pull request)
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,7 @@ class Change:
 	title: str
 	body: str
 	branch: str
+	base: str                  # the branch it goes into
 	head_sha: str
 	stages: frozenset[str]
 	flags: frozenset[str]
@@ -95,7 +98,7 @@ class CheckState(str, Enum):
 class MergeResult(str, Enum):
 	MERGED = "merged"
 	HEAD_MOVED = "head-moved"  # the change's HEAD is no longer the commit that was checked
-	REFUSED = "refused"        # conflict, branch protection, or any other refusal
+	REFUSED = "refused"        # another target branch, conflict, branch protection, or any other refusal
 
 
 def queue_key(item: Item) -> tuple:
@@ -142,6 +145,11 @@ def branch_item(branch: str) -> ItemId | None:
 	return ItemId(m.group(1)) if m else None
 
 
+def item_of(change: Change) -> ItemId | None:
+	"""The item a change belongs to: the one its branch names, or else the one its body names."""
+	return branch_item(change.branch) or change.item
+
+
 def dependencies_in(body: str, own: str = "") -> list[str]:
 	"""Ids on the body's "Depends on" lines ("#12" or "ABC-7"), once each, in the order written. A mention on any other
 	line is not a dependency, and neither is the item itself."""
@@ -169,10 +177,15 @@ class Tracker(Protocol):
 
 
 class Forge(Protocol):
+	# None when the forge accepts the factory's sign-in; else why not, in its program's words, which may hold a token. It never
+	# prompts, and takes `limit` seconds at most.
+	def sign_in_error(self, limit: float) -> str | None: ...
 	def get(self, id: ChangeId) -> Change: ...                  # raises Unverified
 	def query(self, stage: str | None = None, flags: Iterable[str] = ()) -> list[Change]: ...  # open, oldest created first (ties: id)
 	def find_open(self, branch: str) -> Change | None: ...
 	def closes(self, id: ChangeId) -> list[str]: ...            # issues of its repository the forge closes on merge; raises Unverified
+	# Every path the change adds, edits, deletes or renames (old and new name) at HEAD `sha`; raises Unverified, also for a list cut short.
+	def files(self, id: ChangeId, sha: str) -> list[str]: ...
 	def merged_since(self, since: str) -> list[Change]: ...
 	def with_flag(self, flag: str) -> list[Change]: ...         # open or merged (not closed unmerged), any age
 	def open(self, branch: str, base: str, title: str, body: str, item: ItemId, flags: Iterable[str]) -> ChangeId: ...
@@ -184,5 +197,7 @@ class Forge(Protocol):
 	def comments(self, id: ChangeId) -> list[Comment]: ...                # raises Unverified
 	def set_check(self, sha: str, state: CheckState, description: str) -> None: ...
 	def check(self, sha: str) -> CheckState: ...
-	def merge(self, id: ChangeId, expected_sha: str) -> MergeResult: ...  # squash, then delete the branch
+	# Every check the forge requires before `base` takes this commit of the change; one with no result yet is PENDING. Raises Unverified.
+	def required_checks(self, id: ChangeId, sha: str, base: str) -> Mapping[str, CheckState]: ...
+	def merge(self, id: ChangeId, expected_sha: str, base: str) -> MergeResult: ...  # only into `base`; squash, then delete the branch
 	def fetch_ref(self, id: ChangeId) -> str: ...               # the git ref `git fetch origin <ref>` brings the HEAD with
