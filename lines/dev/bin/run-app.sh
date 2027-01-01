@@ -3,7 +3,7 @@
 # The command is FACTORY_RUN_APP in config.sh. It runs at the worktree's top folder with FACTORY_QA_DIR set and TMPDIR
 # inside it; the command passes them to the app's own settings.
 . "$(dirname "$0")/lib.sh"
-[ -n "${FACTORY_RUN_APP:-}" ] || die "FACTORY_RUN_APP is empty in factory/config.sh: set the command that starts the app"
+[ -n "${FACTORY_RUN_APP:-}" ] || die "FACTORY_RUN_APP is empty: set the command that starts the app in .factory/config.sh"
 tag="${1:-qa}"
 qa="$STATE_DIR/qa/$tag"; mkdir -p "$qa/data" "$qa/tmp" "$qa/shots"
 export FACTORY_QA_DIR="$qa" TMPDIR="$qa/tmp/"

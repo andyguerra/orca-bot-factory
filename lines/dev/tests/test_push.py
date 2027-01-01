@@ -7,9 +7,10 @@ import contextlib
 import io
 import re
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from factory import cleanup
+from factory import cleanup, host
 from factory.cli import FACTORY_DIR
 from factory.errors import Die, Usage
 from fakes import FakeOrca
@@ -181,6 +182,13 @@ class RefusedTest(PushCase):
 		self.commit()
 		(self.ws / "work.txt").write_text("more\n", encoding="utf-8")
 		self.assert_refused("uncommitted changes: nothing pushed")
+
+	def test_a_checkout_whose_changes_git_cannot_list(self):
+		self.commit()
+		index = Path(self.rig.repo.git("rev-parse", "--absolute-git-dir", cwd=self.ws).strip()) / "index"
+		index.write_bytes(b"broken")
+		with self.assertRaisesRegex(host.GitError, "git status failed"):
+			self.push()
 
 	def test_an_argument(self):
 		with self.assertRaises(Usage):

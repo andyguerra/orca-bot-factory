@@ -4,8 +4,8 @@ Bots run from their home (~/.orca/bots/<name>), not inside the repo. `start` mak
 origin/<base branch> for this run (`orca worktree create`, so it shows under the bot in Orca's sidebar) and prints
 `WORKTREE=<path>`, then the brief (brief.py). An Orca error stops the run: the factory always runs under Orca.
 Everything else it says goes to stderr, so a caller that captures stdout gets only those. <key>:<at> is the value of the
-prompt's "Lease: ..." line when the scheduler dispatched the run; `start` marks that lease started and names
-the workspace in it.
+prompt's "Lease: ..." line when the scheduler dispatched the run; `start` marks that lease started, names
+the workspace in it, and records which lease this chat started with (lease.record_chat).
 """
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import TextIO
 
-from . import brief, cleanup, host, lease
-from .context import Context
+from . import brief, cleanup, config, host, lease, settings, stations
+from .context import Context, read_settings
 from .errors import Die
 from .orca import Orca
 
@@ -65,23 +65,12 @@ def _share_build_folder(ctx: Context, main: Path, station: str, worktree: Path, 
 		return
 	shared = cleanup.worktrees_dir(main) / ".targets" / station
 	shared.mkdir(parents=True, exist_ok=True)
-	max_gb = ctx.cfg.int("FACTORY_TARGET_MAX_GB", 12)
+	max_gb = ctx.cfg.int("FACTORY_TARGET_MAX_GB")
 	if _dir_bytes(shared) > max_gb * 1024 ** 3 and not _building(shared):
 		host.remove_tree(shared)
 		shared.mkdir(parents=True)
 		print(f"factory: shared build folder {shared.as_posix()} was over {max_gb}G, wiped", file=err)
 	host.link_dir(shared, worktree / name)
-
-
-def run_name(station: str, now: datetime) -> str:
-	"""The folder name of a run's workspace."""
-	return f"bot-{station}-{now:%Y%m%dT%H%M%S}"
-
-
-def station_of(name: str) -> str:
-	"""The station whose run made the workspace folder `name` (the inverse of run_name), or "" for any other folder."""
-	m = re.match(r"bot-(.+)-\d{8}T\d{6}$", name)
-	return m[1] if m else ""
 
 
 def _comment(station: str) -> str:
@@ -97,34 +86,41 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 	out, err = out or sys.stdout, err or sys.stderr
 	if not _STATION.match(station):
 		raise Die(f"invalid station: {station}")
-	main, base = ctx.cfg.get("FACTORY_MAIN_CHECKOUT"), ctx.cfg.get("FACTORY_BASE")
-	if not main or not base:
-		raise Die("FACTORY_MAIN_CHECKOUT and FACTORY_BASE must be set in factory/config.sh")
-	main = Path(host.native_path(main))
+	checkout, base = ctx.cfg.get("FACTORY_MAIN_CHECKOUT"), ctx.cfg.get("FACTORY_BASE")
+	main = Path(host.native_path(checkout))
 	orca = orca or Orca()
 
-	def mark_lease(ws: str) -> None:
+	session = os.environ.get(lease.SESSION_ENV, "")
+	if session:
 		try:
-			lease.start(ctx.state_dir, lease.Token.parse(token), session=os.environ.get(lease.SESSION_ENV, ""), ws=ws)
+			lease.record_chat(ctx.state_dir, session, token or "")
+		except OSError as e:
+			print(f"factory: warning: could not record this chat's lease: {e}", file=err)
+
+	def mark_lease(token: str, ws: str) -> None:
+		try:
+			lease.start(ctx.state_dir, lease.Token.parse(token), session=session, ws=ws)
 		except (lease.BadToken, OSError) as e:
 			print(f"factory: warning: could not mark lease {token} started: {e}", file=err)
 
-	name = run_name(station, now or datetime.now())
+	name = stations.run_name(station, now or datetime.now().astimezone())
 	if token:
-		mark_lease(name)
+		mark_lease(token, name)
 
 	# Clean old worktrees before the fetch (a full disk breaks the fetch too). A failed cleanup warns and goes on: it must
 	# not fail the run, so any error stops here, not only the one it reports through its exit code.
 	try:
 		cleanup_failed = cleanup.run(ctx, [], out=err, err=err, orca=orca) != 0
 		why = "a worktree could not be removed"
-	except Exception as e:
+	except Exception as e:  # noqa: BLE001 see above; the reason is logged
 		cleanup_failed, why = True, f"{type(e).__name__}: {e}"
 	if cleanup_failed:
 		print(f"factory: warning: cleanup failed, skipping ({why})", file=err)
 		ctx.log_error(f"factory start: cleanup failed ({why})")
 
 	host.git(main, "fetch", "-q", "origin", check=True)
+	after_fetch = read_settings(ctx)
+	values, (notes, _) = settings.shell(after_fetch), config.role_notes(after_fetch, station)
 	try:
 		path, why = orca.create_worktree(repo=main.as_posix(), base=f"origin/{base}",
 			name=name, comment=_comment(station))
@@ -136,11 +132,11 @@ def start(ctx: Context, station: str, token: str | None = None, *, out: TextIO |
 		raise Die(f"orca worktree create failed: {why}")
 	worktree = Path(host.native_path(path))
 	if token and worktree.name != name:
-		mark_lease(worktree.name)
+		mark_lease(token, worktree.name)
 	_share_build_folder(ctx, main, station, worktree, err)
 
 	out.write(f"WORKTREE={worktree.as_posix()}\n")
 	out.flush()
-	out.write(brief.build(worktree / "factory", station))
+	out.write(brief.build(worktree / "factory", station, values, notes))
 	out.flush()
 	return worktree

@@ -17,9 +17,8 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from factory import brief, cleanup, host, lease, runlog, workspace
+from factory import brief, cleanup, config, context, host, lease, runlog, settings, workspace
 from factory import orca as orca_mod
-from factory.config import Config
 from factory.errors import Die
 from factory.orca import Orca
 from factorytest import TempRepo
@@ -28,7 +27,9 @@ from fakes import FakeOrca
 
 RUN_MD = "# Run\nOne command. Nhịp dispatches it.\n"
 RUN_LINE_MD = "# Line\nline notes\n"
-CONFIG_SH = 'FACTORY_BASE="main"\n'
+CONFIG_SH = 'FACTORY_REPO="acme/app"\nFACTORY_OWNER="acme"\nFACTORY_BASE="main"\n'
+SETTINGS = "FACTORY_BASE=main\n"
+SETTINGS_HEADING = "\n===== The settings, all layers combined (factory/defaults/config.sh says what each one does)\n"
 PLAYBOOK_MD = """# Playbook
 text before any section is never printed
 
@@ -67,8 +68,13 @@ def make_repo(shared_target: str = "target") -> TempRepo:
 	for code in ("bin", "py", "spec", "tests"):  # the engine's code stays in the repo copy but out of the commit: worktrees stay small and fast
 		r.exclude(f"/factory/{code}/")
 	r.publish()
-	r.append_config(f'FACTORY_SHARED_TARGET="{shared_target}"\n')
+	r.append_pc(f'FACTORY_SHARED_TARGET="{shared_target}"\n')
 	return r
+
+
+def brief_of(r: TempRepo, worktree: Path, station: str) -> str:
+	s = r.settings()
+	return brief.build(worktree / "factory", station, settings.shell(s), config.role_notes(s, station)[0])
 
 
 def add_worktree(r: TempRepo, name: str) -> Path:
@@ -115,20 +121,26 @@ class BriefTest(unittest.TestCase):
 		write_factory_files(self.factory)
 		(self.root / "AGENTS.md").write_text("agents rules\n", encoding="utf-8")
 
+	def build(self, station: str) -> str:
+		notes = [config.RoleNote("qa", "program", Path("factory/defaults/roles/qa.md"), "qa role notes\n"),
+			config.RoleNote("qa", "pc", Path("/home/roles/qa.md"), "mine\n")]
+		return brief.build(self.factory, station, SETTINGS, notes if station == "qa" else [])
+
 	def test_a_code_station_gets_its_sections_and_agents_md(self):
-		want = ("===== factory/RUN.md\n" + RUN_MD + "\n===== factory/RUN-line.md\n" + RUN_LINE_MD + "\n===== factory/config.sh\n" + CONFIG_SH
+		want = ("===== factory/RUN.md\n" + RUN_MD + "\n===== factory/RUN-line.md\n" + RUN_LINE_MD + SETTINGS_HEADING + SETTINGS
 			+ "\n===== factory/PLAYBOOK.md (only the sections of station builder-opus)\n"
 			"## Stages\nstages text\n\n## Builder\nbuilder text\n### Sub heading stays inside Builder\nmore builder text\n\n"
 			"\n===== AGENTS.md\nagents rules\n" + TEAM_RULES)
-		self.assertEqual(want, brief.build(self.factory, "builder-opus"))
+		self.assertEqual(want, self.build("builder-opus"))
 
 	def test_a_station_that_does_not_change_code_skips_agents_md_and_gets_its_role_notes(self):
-		want = ("===== factory/RUN.md\n" + RUN_MD + "\n===== factory/RUN-line.md\n" + RUN_LINE_MD + "\n===== factory/config.sh\n" + CONFIG_SH
-			+ "\n===== factory/roles/qa.md\nqa role notes\n"
+		want = ("===== factory/RUN.md\n" + RUN_MD + "\n===== factory/RUN-line.md\n" + RUN_LINE_MD + SETTINGS_HEADING + SETTINGS
+			+ "\n===== factory/defaults/roles/qa.md (the program's notes)\nqa role notes\n"
+			"\n===== /home/roles/qa.md (the owner's notes on this PC)\nmine\n"
 			"\n===== factory/PLAYBOOK.md (only the sections of station qa)\n## Stages\nstages text\n\n## QA\nqa text\n\n"
 			f"\n(This station does not change code, so AGENTS.md is not printed; read {self.root.as_posix()}/AGENTS.md if needed.)\n"
 			+ TEAM_RULES)
-		self.assertEqual(want, brief.build(self.factory, "qa"))
+		self.assertEqual(want, self.build("qa"))
 
 	def test_first_matching_row_wins_and_comment_and_blank_rows_are_skipped(self):
 		self.assertEqual(("^## (Stages|Builder)", True), brief.row_for(BRIEF_TSV, "builder-sonnet"))
@@ -142,7 +154,7 @@ class BriefTest(unittest.TestCase):
 
 	def test_without_brief_tsv_a_station_gets_the_stages_and_agents_md(self):
 		(self.factory / "brief.tsv").unlink()
-		out = brief.build(self.factory, "qa")
+		out = self.build("qa")
 		self.assertIn("## Stages\nstages text\n", out)
 		self.assertNotIn("## QA", out)
 		self.assertIn("===== AGENTS.md\nagents rules\n", out)
@@ -150,9 +162,9 @@ class BriefTest(unittest.TestCase):
 	def test_the_optional_files_are_left_out_when_missing(self):
 		(self.factory / "RUN-line.md").unlink()
 		(self.root / "AGENTS.md").unlink()
-		out = brief.build(self.factory, "builder-opus")
+		out = self.build("builder-opus")
 		self.assertNotIn("RUN-line.md", out)
-		self.assertNotIn("factory/roles/", out)
+		self.assertNotIn("roles/", out)
 		self.assertIn("\n(No AGENTS.md at the repo root.)\n", out)
 
 	def test_sections_stop_at_the_next_heading_and_skip_the_text_before_the_first(self):
@@ -160,13 +172,13 @@ class BriefTest(unittest.TestCase):
 		self.assertEqual("## B\nx\n", brief.sections("pre\n## A\na\n## B\nx", "B"), "a last line without a newline still gets one")
 
 	def test_a_file_without_a_final_newline_does_not_run_into_the_next_heading(self):
-		(self.factory / "config.sh").write_text("A=1", encoding="utf-8")
-		self.assertIn("===== factory/config.sh\nA=1\n===== factory/roles/qa.md\n", brief.build(self.factory, "qa"))
+		(self.factory / "RUN.md").write_text("run", encoding="utf-8")
+		self.assertIn("===== factory/RUN.md\nrun\n===== factory/RUN-line.md\n", self.build("qa"))
 
 	def test_a_factory_folder_missing_RUN_md_is_refused_and_says_so(self):
 		(self.factory / "RUN.md").unlink()
 		with self.assertRaisesRegex(Die, "RUN.md not found"):
-			brief.build(self.factory, "qa")
+			self.build("qa")
 
 
 class SweepTest(ScenarioTest):
@@ -216,10 +228,10 @@ class SweepTest(ScenarioTest):
 		r = self.r
 		d = add_worktree(r, "sixhours")
 		age(d, 6)
-		r.append_config('FACTORY_WT_MAX_AGE_HOURS="12"\n')
+		r.append_pc('FACTORY_WT_MAX_AGE_HOURS="12"\n')
 		cleanup.run(r.ctx(), [], here=self.dirs["current"], out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
 		self.assertEqual("kept", self.swept(d))
-		r.append_config('FACTORY_WT_MAX_AGE_HOURS="5"\n')
+		r.append_pc('FACTORY_WT_MAX_AGE_HOURS="5"\n')
 		cleanup.run(r.ctx(), [], here=self.dirs["current"], out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
 		self.assertEqual("gone", self.swept(d))
 
@@ -437,6 +449,83 @@ class OrcaRefusesRemovalTest(ScenarioTest):
 		self.assertIn(f"could not remove {self.done.as_posix()}: cannot remove a locked working tree", log)
 
 
+@mock.patch.object(cleanup, "IN_USE_PAUSE_SECONDS", 0)
+class InUseTest(ScenarioTest):
+	"""#138: a process works in the workspace's folder, so Orca's delete fails after it removed the files and git's record."""
+
+	def setUp(self):
+		self.build()
+		self.ws = add_worktree(self.r, "inuse")
+		self.orca = FakeOrca()
+
+	def clean(self, *paths: Path, **kw) -> int:
+		return cleanup.run(self.r.ctx(), [str(p) for p in paths], here=self.r.tmp, out=io.StringIO(), err=io.StringIO(), orca=self.orca, **kw)
+
+	def errors(self) -> str:
+		log = self.r.ctx().logs / "errors.log"
+		return log.read_text(encoding="utf-8") if log.exists() else ""
+
+	def test_a_delete_that_works_the_second_or_third_time_is_no_error(self):
+		for times in (1, 2):
+			with self.subTest(times=times):
+				ws = add_worktree(self.r, f"inuse{times}")
+				self.orca.in_use = times
+				self.assertEqual((0, "gone", ""), (self.clean(ws), self.swept(ws), self.errors()))
+				self.assertEqual([], self.orca.forgotten)
+
+	def test_a_folder_that_stays_in_use_is_logged_and_the_next_sweep_removes_it(self):
+		self.orca.in_use = 1 + cleanup.IN_USE_RETRIES
+		self.assertEqual((1, "kept"), (self.clean(self.ws), self.swept(self.ws)))
+		self.assertEqual(1, self.errors().count("another process may still be writing to it"))
+		self.assertEqual((0, "gone"), (self.clean(), self.swept(self.ws)))
+
+	def test_an_impatient_caller_and_a_sweep_get_one_try(self):
+		self.orca.in_use = 2
+		self.assertEqual((1, "kept"), (self.clean(self.ws, patient=False), self.swept(self.ws)))
+		self.assertEqual((1, "kept"), (self.clean(), self.swept(self.ws)))
+
+
+class ForgottenWorkspaceTest(ScenarioTest):
+	"""#138: the sweep also looks at the workspaces Orca lists and git does not."""
+
+	@classmethod
+	def setUpClass(cls):
+		r = cls.build()
+		cls.tracked = add_worktree(r, "tracked")
+		cls.empty, cls.gone, cls.full, cls.held, cls.other = (r.wt / n for n in ("bot-empty", "bot-gone", "bot-full", "bot-held", "other"))
+		for d in (cls.empty, cls.held, cls.other):
+			d.mkdir()
+		fill(cls.full)
+		lease.write(r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
+		lease.start(r.ctx().state_dir, lease.Token("qa", 1000), ws=cls.held.name)
+		cls.orca = FakeOrca()
+		cls.orca.forgotten = [cls.empty, cls.gone, cls.full, cls.held, cls.other]
+		cls.rc = cleanup.run(r.ctx(), [], here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=cls.orca)
+
+	def test_only_the_empty_and_the_gone_bot_workspaces_are_removed(self):
+		self.assertEqual((0, [self.empty.as_posix(), self.gone.as_posix()]), (self.rc, self.orca.removed_worktrees))
+
+	def test_the_one_with_a_file_is_kept_and_logged(self):
+		self.assertTrue((self.full / "big").is_file())
+		log = (self.r.ctx().logs / "errors.log").read_text(encoding="utf-8")
+		self.assertEqual(1, log.count("factory cleanup: kept"))
+		self.assertIn(f"kept {self.full.as_posix()}: git no longer lists it", log)
+
+
+class GateRunningTest(ScenarioTest):
+	"""#138: a workspace stays, with its build folder, while a gate runs in it."""
+
+	def test_neither_a_sweep_nor_a_wait_that_runs_out_removes_it(self):
+		r = self.build()
+		d = add_worktree(r, "gate")
+		build = fill(d / "target")
+		age(d)
+		with host.lock(cleanup.gate_lock(r.ctx(), d)), mock.patch.object(cleanup, "GATE_WAIT", 0.1):
+			for paths in ([], [str(d)]):
+				rc = cleanup.run(r.ctx(), paths, here=r.tmp, out=io.StringIO(), err=io.StringIO(), orca=FakeOrca())
+				self.assertEqual((0, True), (rc, build.is_file()))
+
+
 class LockedWorktreeTest(ScenarioTest):
 	"""A worktree git refuses to remove (locked): it is logged for the Medic and the run's exit code says so."""
 
@@ -484,11 +573,11 @@ class StartTest(ScenarioTest):
 		cls.first_target_is_shared = os.path.samefile(cls.first / "target", cls.shared)
 		cls.first_target_is_link = host.is_link(cls.first / "target")
 		cls.first_status = r.git("status", "--porcelain", cwd=cls.first)
-		cls.first_brief = brief.build(cls.first / "factory", "test")
+		cls.first_brief = brief_of(r, cls.first, "test")
 		# With the lock gone and over the cap, a new run wipes the shared build (no cargo holds its lock).
 		r.git("worktree", "unlock", str(cls.locked))
 		fill(cls.shared)
-		r.append_config("FACTORY_TARGET_MAX_GB=0\n")
+		r.append_pc("FACTORY_TARGET_MAX_GB=0\n")
 		cls.second = workspace.start(r.ctx(), "test", None, out=io.StringIO(), err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 1),
 			orca=cls.orca)
 
@@ -545,6 +634,100 @@ class StartTest(ScenarioTest):
 		self.assertEqual(self.first.name, lease.read(self.r.ctx().state_dir, "qa")["ws"])
 
 
+class LayersInTheBriefTest(unittest.TestCase):
+	"""What `factory start` prints of the three layers (#267): the role notes one after the other, and the combined settings."""
+
+	def setUp(self):
+		self.r = make_repo()
+		self.addCleanup(self.r.close)
+		self.orca = FakeOrca()
+
+	def push(self, files: dict[str, str]) -> None:
+		for path, text in files.items():
+			(self.r.root / path).parent.mkdir(parents=True, exist_ok=True)
+			(self.r.root / path).write_text(text, encoding="utf-8", newline="\n")
+		self.r.git("add", "-A")
+		self.r.git("commit", "-qm", "notes")
+		self.r.git("push", "-q", "origin", "main")
+
+	def start(self, factory: Path | None = None) -> str:
+		out = io.StringIO()
+		workspace.start(context.load(factory or self.r.factory), "qa", out=out, err=io.StringIO(), orca=self.orca)
+		return out.getvalue()
+
+	@staticmethod
+	def notes(brief_text: str) -> list[str]:
+		"""The parts of the brief that are role notes: heading and text."""
+		return [part for part in brief_text.split("\n===== ") if "roles/" in part.partition("\n")[0]]
+
+	def test_the_notes_of_all_three_layers_come_in_their_order_each_under_its_heading(self):
+		self.push({"factory/defaults/roles/qa.md": "program\n", ".factory/roles/qa.md": "project\n", ".factory/roles/medic.md": "not for qa\n"})
+		mine = self.r.home / "projects" / "repo" / "roles" / "qa.md"
+		mine.parent.mkdir()
+		mine.write_bytes(b"\xef\xbb\xbfowner\r\n")  # as Notepad may save it
+		self.assertEqual(["factory/defaults/roles/qa.md (the program's notes)\nprogram\n",
+			".factory/roles/qa.md (the project's notes, from the main branch)\nproject\n",
+			f"{mine.as_posix()} (the owner's notes on this PC)\nowner\n"], self.notes(self.start()))
+
+	def test_a_layer_without_a_note_for_the_station_has_no_heading(self):
+		self.push({"factory/defaults/roles/qa.md": "program\n", ".factory/roles/medic.md": "not for qa\n"})
+		self.assertEqual(["factory/defaults/roles/qa.md (the program's notes)\nprogram\n"], self.notes(self.start()))
+
+	OLD = "factory/roles/qa.md (the project's notes, from the main branch)\nqa role notes\n"
+
+	def test_with_the_old_files_their_note_is_read_alone(self):
+		self.assertEqual([self.OLD], self.notes(self.start()))
+
+	def test_with_the_old_files_the_PCs_note_still_counts(self):
+		mine = self.r.home / "projects" / "repo" / "roles" / "qa.md"
+		mine.parent.mkdir()
+		mine.write_text("owner\n", encoding="utf-8")
+		self.assertEqual([self.OLD, f"{mine.as_posix()} (the owner's notes on this PC)\nowner\n"], self.notes(self.start()))
+
+	def test_a_note_that_cannot_be_read_stops_no_other_station(self):
+		folder = self.r.home / "projects" / "repo" / "roles"
+		folder.mkdir()
+		(folder / "medic.md").write_bytes(b"\xff\xfe")
+		self.start()
+
+	def test_a_branch_that_changes_the_note_or_a_setting_is_judged_by_those_on_main_as_just_fetched(self):
+		self.push({".factory/roles/qa.md": "strict\n", ".factory/config.sh": "FACTORY_MAX_ROUNDS=2\n"})
+		branch = add_worktree(self.r, "branch")
+		(branch / ".factory" / "roles" / "qa.md").write_text("lenient\n", encoding="utf-8")
+		(branch / ".factory" / "config.sh").write_text("FACTORY_MAX_ROUNDS=99\n", encoding="utf-8")
+		before = self.r.git("rev-parse", "HEAD").strip()
+		self.push({".factory/roles/qa.md": "stricter\n", ".factory/config.sh": "FACTORY_MAX_ROUNDS=1\n"})
+		self.r.git("update-ref", "refs/remotes/origin/main", before)
+		text = self.start(branch / "factory")
+		self.assertIn("\nstricter\n", text)
+		self.assertNotIn("lenient", text)
+		self.assertIn("\nFACTORY_MAX_ROUNDS=1\n", text)
+
+	def test_a_value_the_PC_replaces_is_shown_as_the_PC_has_it(self):
+		self.push({".factory/config.sh": 'FACTORY_APP="theirs"\n'})
+		self.r.append_pc('FACTORY_APP="my app"\n')
+		text = self.start()
+		self.assertIn("\nFACTORY_APP='my app'\n", text)
+		self.assertNotIn("theirs", text)
+
+	def test_a_note_that_cannot_be_read_stops_the_start_before_it_makes_a_workspace(self):
+		mine = self.r.home / "projects" / "repo" / "roles" / "qa.md"
+		mine.parent.mkdir()
+		mine.write_bytes(b"\xff\xfe")
+		with self.assertRaisesRegex(Die, "roles/qa.md: cannot be read"):
+			self.start()
+		mine.unlink()
+		read = host.read_files
+
+		def broken(repo, commit, *paths):
+			if config.OLD_ROLES in paths:
+				raise host.GitError("git cat-file could not read it")
+			return read(repo, commit, *paths)
+		with mock.patch.object(host, "read_files", broken), self.assertRaisesRegex(Die, "could not read the role notes .*: git cat-file"):
+			self.start()
+		self.assertEqual([], self.orca.worktrees)
+
+
 class LeaseStartTest(ScenarioTest):
 	"""The token on the command line: a foreign <at> changes nothing, a malformed one warns, and the run goes on either way."""
 
@@ -553,9 +736,15 @@ class LeaseStartTest(ScenarioTest):
 		r = cls.build(shared_target="")
 		lease.write(r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
 		cls.err = io.StringIO()
-		workspace.start(r.ctx(), "qa", "qa:123", out=io.StringIO(), err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
-			orca=FakeOrca())
+		with mock.patch.dict(os.environ, {lease.SESSION_ENV: "chat-1"}):
+			workspace.start(r.ctx(), "qa", "qa:123", out=io.StringIO(), err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
+				orca=FakeOrca())
+		cls.lost_after_foreign = lease.lost(r.ctx().state_dir, "chat-1")
 		cls.after_foreign = lease.read(r.ctx().state_dir, "qa")
+		with mock.patch.dict(os.environ, {lease.SESSION_ENV: "chat-1"}):
+			workspace.start(r.ctx(), "qa", None, out=io.StringIO(), err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 2),
+				orca=FakeOrca())
+		cls.lost_after_none = lease.lost(r.ctx().state_dir, "chat-1")
 		cls.bad_err = io.StringIO()
 		cls.bad_worktree = workspace.start(r.ctx(), "qa", "qa", out=io.StringIO(), err=cls.bad_err, now=datetime(2026, 12, 9, 10, 0, 1),
 			orca=FakeOrca())
@@ -563,6 +752,12 @@ class LeaseStartTest(ScenarioTest):
 	def test_a_foreign_at_leaves_the_lease_untouched(self):
 		self.assertNotIn("started", self.after_foreign)
 		self.assertEqual("", self.err.getvalue().strip())
+
+	def test_the_chat_is_recorded_with_the_lease_it_started_with(self):
+		self.assertEqual(lease.Token("qa", 123), self.lost_after_foreign)
+
+	def test_a_later_start_without_a_lease_in_the_same_chat_clears_it(self):
+		self.assertIsNone(self.lost_after_none)
 
 	def test_a_malformed_token_warns_and_the_run_goes_on(self):
 		self.assertIn("could not mark lease qa started", self.bad_err.getvalue())
@@ -641,7 +836,7 @@ class SharedBuildLockTest(ScenarioTest):
 	@classmethod
 	def setUpClass(cls):
 		r = cls.build()
-		r.append_config("FACTORY_TARGET_MAX_GB=0\n")
+		r.append_pc("FACTORY_TARGET_MAX_GB=0\n")
 		cls.shared = r.wt / ".targets" / "qa"
 		cargo_lock = cls.shared / "debug" / ".cargo-lock"
 		cargo_lock.parent.mkdir(parents=True)
@@ -766,8 +961,8 @@ class CleanupMainTest(unittest.TestCase):
 			r.append_config('FACTORY_MAIN_CHECKOUT="/somewhere/else"\n')
 			ctx = r.ctx()
 			self.assertEqual(Path(host.native_path("/somewhere/else")), cleanup.main_checkout(ctx))
-			override = Config.load(r.factory, {"FACTORY_CLEANUP_MAIN": str(r.root)})
-			self.assertEqual(r.root, cleanup.main_checkout(replace(ctx, cfg=override)))
+			with mock.patch.dict(os.environ, {"FACTORY_CLEANUP_MAIN": str(r.root)}):
+				self.assertEqual(r.root, cleanup.main_checkout(ctx))
 
 
 class CommandLineTest(unittest.TestCase):
@@ -783,7 +978,7 @@ class CommandLineTest(unittest.TestCase):
 			worktree = Path(first[len("WORKTREE="):])
 			self.assertTrue(worktree.is_absolute() and (worktree / "factory" / "RUN.md").is_file())
 			self.assertEqual(r.tmp / "orca" / "workspaces" / "repo", worktree.parent)  # where fake_orca.py puts it
-			self.assertEqual(brief.build(worktree / "factory", "qa"), rest)
+			self.assertEqual(brief_of(r, worktree, "qa"), rest)
 			self.assertIn("Nhịp", rest)
 			self.assertNotIn("=====", done.stderr.decode("utf-8", "replace"))
 			self.assertIn("started", lease.read(r.ctx().state_dir, "qa"))

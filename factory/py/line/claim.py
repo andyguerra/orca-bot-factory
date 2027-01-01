@@ -50,7 +50,7 @@ def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
 	with host.lock(ctx.state_dir / f"claim-{lane}.lock", 30) as held:
 		if not held:
 			raise Die(f"another claim for lane {lane} still holds the lock after 30 seconds")
-		sent_back = in_queue_order(tracker, lanes.rework(forge, lane))
+		sent_back = in_queue_order(ctx, station, tracker, lanes.rework(forge, lane))
 		if sent_back:
 			pr = sent_back[0]
 			try:

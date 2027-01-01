@@ -1,5 +1,62 @@
 [tool.ruff.lint]
-select = ["C901", "RUF100"]
+select = ["C901", "RUF100", "F", "B", "PLW1510", "S110", "S112", "BLE001", "DTZ"]
+ignore = ["B905"]  # zip(strict=) needs Python 3.10, and docs/INSTALL.md promises 3.9
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15
+
+# The modules mypy checks in strict mode. The list only grows, and a new module has to be on it (#250).
+[[tool.mypy.overrides]]
+module = [
+	"factory",
+	"factory.access",
+	"factory.awake",
+	"factory.bot_metrics",
+	"factory.brief",
+	"factory.cleanup",
+	"factory.clock",
+	"factory.context",
+	"factory.errors",
+	"factory.has_improve",
+	"factory.has_orca_news",
+	"factory.improver_mark",
+	"factory.label",
+	"factory.settings_init",
+	"factory.setup_bots",
+	"factory.squeeze",
+	"factory.stage",
+	"factory.workspace",
+	"line.cannot_join",
+	"line.claim",
+	"line.comments",
+	"line.escalate",
+	"line.has_liaison",
+	"line.has_medic",
+	"line.has_qa_batch",
+	"line.has_review",
+	"line.has_work",
+	"line.lane",
+	"line.liaison_post",
+	"line.mouse",
+	"line.needs",
+	"line.next_pr",
+	"line.open_pr",
+	"line.post",
+	"line.propose",
+	"line.protected",
+	"line.push",
+	"line.still_mine",
+	"line.verdict",
+	"line.ws",
+]
+check_untyped_defs = true
+disallow_any_generics = true
+disallow_incomplete_defs = true
+disallow_subclassing_any = true
+disallow_untyped_calls = true
+disallow_untyped_decorators = true
+disallow_untyped_defs = true
+extra_checks = true
+implicit_reexport = false
+strict_equality = true
+warn_return_any = true

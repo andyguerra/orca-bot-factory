@@ -23,6 +23,9 @@ RUNNER = Path(__file__).with_name("bot_metrics.mjs")
 REFRESH_TIMEOUT = 75  # seconds: with Orca's 30, under a bot's 2 minutes per command; a first scan of 1 GB of transcripts took 7
 SUMMARY = "summary.json"
 MAX_STATIONS, MAX_IDEAS = 20, 8  # keep the output under 40 lines
+_NO_WINDOW = 0
+if host.WINDOWS:
+	_NO_WINDOW = subprocess.CREATE_NO_WINDOW
 
 
 def plugin_main(orca: Orca, data: Path) -> Path:
@@ -59,10 +62,9 @@ def refresh(main: Path, state: Path, timeout: float) -> None:
 		before = _files(state)
 	except OSError as e:
 		raise Die(f"bot-metrics: cannot read the plugin's files in {state}: {e}") from e
-	hidden = {"creationflags": subprocess.CREATE_NO_WINDOW} if host.WINDOWS else {}
 	try:
 		p = subprocess.run([node, str(RUNNER), str(main)], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-			encoding="utf-8", errors="replace", timeout=timeout, **hidden)
+			encoding="utf-8", errors="replace", timeout=timeout, creationflags=_NO_WINDOW, check=False)
 		if p.returncode == 0:
 			return
 		why = f"the refresh failed: {_line(p.stderr, 300) or f'exit code {p.returncode}'}"

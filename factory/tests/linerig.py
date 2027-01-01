@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 from pathlib import Path
+from unittest import mock
 
+from factory import lease
 from factory.context import Context
 from fakegithub import Rig
 
@@ -14,12 +17,18 @@ def as_run(ctx: Context, name: str = "bot-qa-20260101T000000") -> Context:
 	return dataclasses.replace(ctx, repo_root=ctx.repo_root.parent / name)
 
 
+def in_chat(session: str):
+	"""Commands run in Orca chat `session`; "" is a terminal, outside any chat. The tests may themselves run in a chat."""
+	return mock.patch.dict(os.environ, {lease.SESSION_ENV: session})
+
+
 class BuilderRig(Rig):
-	def __init__(self, verify: str = "exit 0"):
+	def __init__(self, verify: str | None = "exit 0"):
 		super().__init__()
 		self.root = self.repo.root
 		self.remote = self.repo.tmp / "remote.git"
-		self.write("tools/dev/verify.sh", f"#!/bin/sh\n{verify}\n")
+		if verify is not None:
+			self.write("tools/dev/verify.sh", f"#!/bin/sh\n{verify}\n")
 		self.repo.publish()
 
 	def write(self, path: str, text: str | bytes) -> None:
