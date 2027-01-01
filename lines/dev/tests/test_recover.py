@@ -384,6 +384,26 @@ class RecoverTest(unittest.TestCase):
 		self.assertEqual(0, self.recover_rework())
 		self.assert_untouched()
 
+	def test_a_PR_whose_number_is_a_closed_issue_or_a_pull_request_still_goes_back_to_rework(self):
+		"""#193: a verdict leaves those at their stage, so that stage does not say that the PR waits for a person."""
+		for case, change in (("closed", {"open": False}), ("pull request", {"is_change": True})):
+			with self.subTest(case):
+				self.setUp()
+				self.sent_back()
+				self.rig.tracker.set_stage("7", "approved")
+				item = dataclasses.replace(self.rig.tracker.get("7"), **change)
+				with mock.patch.object(self.rig.tracker, "get", return_value=item):
+					self.assertEqual(1, self.recover_rework())
+				self.assertIn("factory:rework", self.gh.labels(8))
+				self.assertIn("factory:approved", self.gh.labels(7))
+
+	def test_the_issue_is_the_one_the_branch_names_not_the_text(self):
+		self.sent_back()
+		self.gh.add_issue(number=12, title="Another", labels=["factory:needs-human"])
+		self.gh.items[8]["body"] = "<!-- factory:item=12 -->"
+		self.assertEqual(1, self.recover_rework())
+		self.assertIn("factory:rework", self.gh.labels(8))
+
 	def test_a_PR_moved_or_closed_while_the_check_waited_for_the_lock_is_left_alone(self):
 		self.sent_back()
 		stale = self.rig.forge.query("building", ["builder:opus"])

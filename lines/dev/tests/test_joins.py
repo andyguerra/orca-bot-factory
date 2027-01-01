@@ -318,7 +318,7 @@ class HasReviewTest(JoinsCase):
 
 class PickedTest(JoinsCase):
 	def test_a_picked_pr_stays_until_its_verdict_or_the_time_limit(self):
-		for since, stage in ((None, "review"), ("stale", "rework"), ("stale-sha", "rework"), ("changes", "rework"), ("lease-lost", "review")):
+		for since, stage in ((None, "review"), ("stale", "rework"), ("stale-sha", "rework"), ("item-unread", "rework"), ("changes", "rework"), ("lease-lost", "review")):
 			with self.subTest(since):
 				self.rig.reset()
 				self.gh = self.rig.gh
