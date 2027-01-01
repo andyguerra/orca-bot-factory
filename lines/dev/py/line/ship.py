@@ -24,7 +24,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, MutableMapping
+from typing import Callable, MutableMapping, TypeVar
 
 from factory import host, lease, notify, runlog
 from factory.context import Context
@@ -37,6 +37,7 @@ from . import combination, gate, protected
 from .next_pr import in_queue_order
 from .verdict import STAGED, WITH_NAVIGATOR
 
+T = TypeVar("T")
 SHA = re.compile(r"[0-9a-f]{40}")
 MAX_CARRY_STEPS = 20
 MAX_TRIES = 6  # about three hours of ship runs
@@ -214,6 +215,10 @@ class Gate:
 	commit: str
 
 
+class Unreadable(Exception):
+	"""The forge did not give the change's details or what it closes. The change is not at fault."""
+
+
 class Ship:
 	"""One run of `factory ship`: its time, and what it has to say at the end."""
 
@@ -229,7 +234,7 @@ class Ship:
 
 	def ship(self, id: ChangeId) -> str:
 		"""Take one approved change as far as it goes. Returns its line of output: `PR=<id> MERGED`, or `BLOCKED <why>`,
-		`WAITING <why>` (it stays at `approved` for the next run) or `LEFT <why>`."""
+		`WAITING <why>` or `SKIPPED <why>` (it stays at `approved` for the next run), or `LEFT <why>`."""
 		first = None                # whether this wait, or the gate whose push began it, is the run's first slow step; None before either
 		refused, since = "", 0.0
 		try:
@@ -260,13 +265,17 @@ class Ship:
 		except combination.Trouble as e:
 			self.troubles.append(f"PR #{id} was not tested: {e}")
 			return self._waiting(id, f"not tested: {e}")
+		except Unreadable as e:
+			self.troubles.append(f"PR #{id} could not be read: {e}")
+			runlog.append(self.ctx, "shipper", f"pr#{id}", "skipped:unreadable", "0", str(e))
+			return f"PR={id} SKIPPED {e}"
 		finally:
 			self._end_gate()
 
 	def _look(self, id: ChangeId) -> str | Wait | Gate:
 		"""Read the change, the base, the approval and the checks, and decide the one next step; a str ends the change's turn."""
 		ctx, forge = self.ctx, self.forge
-		change = forge.get(id)
+		change = _read(forge.get, id)
 		if change.state != "open" or change.stages != {"approved"}:
 			return f"PR={id} LEFT no longer open and only at approved"
 		if change.base != self.base:
@@ -324,7 +333,7 @@ class Ship:
 			notify.needs_human(ctx, ref, id, f"PR's item mark names {change.item} but its branch {change.branch} names {named or 'no item'}; "
 				f"not merged, so the wrong item is not closed. {fix}", link=own_link, title=own_title)
 			return None, f"PR={id} BLOCKED item mark is not the branch's item"
-		others = [n for n in forge.closes(id) if n != named]
+		others = [n for n in _read(forge.closes, id) if n != named]
 		if others:  # a closing word in the body, or an issue linked in the sidebar
 			forge.set_stage(id, "needs-human")
 			runlog.append(ctx, "shipper", ref, "blocked:closes-other")
@@ -346,7 +355,7 @@ class Ship:
 		except Unverified as e:  # the owner may have approved it: asking again would be wrong, and so would merging
 			self.troubles.append(f"PR #{change.id} needs the owner's approval, which could not be read: {e}")
 			return self._waiting(change.id, f"the owner's approval could not be read: {e}")
-		if self.forge.get(change.id).head_sha != change.head_sha:  # GitHub may show the old HEAD for a while after ship's own push
+		if _read(self.forge.get, change.id).head_sha != change.head_sha:  # GitHub may show the old HEAD for a while after ship's own push
 			return Wait(seen, "got a new HEAD while its files were read")
 		self.forge.set_stage(change.id, "needs-human")
 		runlog.append(self.ctx, "shipper", f"pr#{change.id}", "blocked:protected", "0", why)
@@ -467,6 +476,13 @@ class Ship:
 			return ""
 		landed, tested = (host.git(self.ctx.repo_root, "rev-parse", f"{c}^{{tree}}").stdout for c in (f"origin/{self.base}", sha))
 		return "" if landed == tested else f"{self.base} now differs from the tested commit {_twelve(sha)}"
+
+
+def _read(read: Callable[[ChangeId], T], id: ChangeId) -> T:
+	try:
+		return read(id)
+	except Unverified as e:
+		raise Unreadable(str(e)) from e
 
 
 def _code(name: str) -> str:
