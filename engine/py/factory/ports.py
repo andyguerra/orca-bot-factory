@@ -67,6 +67,7 @@ class Change:
 	title: str
 	body: str
 	branch: str
+	base: str                  # the branch it goes into
 	head_sha: str
 	stages: frozenset[str]
 	flags: frozenset[str]
@@ -96,7 +97,7 @@ class CheckState(str, Enum):
 class MergeResult(str, Enum):
 	MERGED = "merged"
 	HEAD_MOVED = "head-moved"  # the change's HEAD is no longer the commit that was checked
-	REFUSED = "refused"        # conflict, branch protection, or any other refusal
+	REFUSED = "refused"        # another target branch, conflict, branch protection, or any other refusal
 
 
 def queue_key(item: Item) -> tuple:
@@ -170,6 +171,9 @@ class Tracker(Protocol):
 
 
 class Forge(Protocol):
+	# None when the forge accepts the factory's sign-in; else why not, in its program's words, which may hold a token. It never
+	# prompts, and takes `limit` seconds at most.
+	def sign_in_error(self, limit: float) -> str | None: ...
 	def get(self, id: ChangeId) -> Change: ...                  # raises Unverified
 	def query(self, stage: str | None = None, flags: Iterable[str] = ()) -> list[Change]: ...  # open, oldest created first (ties: id)
 	def find_open(self, branch: str) -> Change | None: ...
@@ -189,5 +193,5 @@ class Forge(Protocol):
 	def check(self, sha: str) -> CheckState: ...
 	# Every check the forge requires before `base` takes this commit of the change; one with no result yet is PENDING. Raises Unverified.
 	def required_checks(self, id: ChangeId, sha: str, base: str) -> Mapping[str, CheckState]: ...
-	def merge(self, id: ChangeId, expected_sha: str) -> MergeResult: ...  # squash, then delete the branch
+	def merge(self, id: ChangeId, expected_sha: str, base: str) -> MergeResult: ...  # only into `base`; squash, then delete the branch
 	def fetch_ref(self, id: ChangeId) -> str: ...               # the git ref `git fetch origin <ref>` brings the HEAD with

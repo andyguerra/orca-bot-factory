@@ -50,6 +50,8 @@ qa|lease-lost|pr#1|qa skipped qa
 qa-mouse|released|pr#1|qa released -
 shipper|merged|pr#1|ship merged done
 shipper|blocked:merge|pr#1|ship blocked ship
+nhip|blocked:auth|github|schedule blocked -
+nhip|access-back|github|schedule info -
 shipper|blocked:check-failed|pr#1|ship blocked ship
 shipper|blocked:check-stuck|pr#1|ship blocked ship
 shipper|blocked:gate-timeout|pr#1|ship blocked ship
