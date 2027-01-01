@@ -337,6 +337,13 @@ class ProtectedTest(ShipCase):
 		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 		self.assertEqual([], self.rig.asks)
 
+	def test_a_PR_whose_details_cannot_be_read_again_is_skipped_not_asked_about(self):
+		self.protected(A)
+		self.patch(self.rig.forge, "get", mock.Mock(side_effect=[self.rig.forge.get("7"), Unverified("HTTP 503")]))
+		self.assertEqual("PR=7 SKIPPED HTTP 503", self.only(code=1))
+		self.assertIn("ship: PR #7 could not be read: HTTP 503", self.printed)
+		self.assertEqual(({"factory:approved"}, [], [("pr#7", "skipped:unreadable")]), (self.labels(), self.rig.asks, self.results()))
+
 	def test_an_approval_that_cannot_be_read_neither_merges_nor_asks_again(self):
 		self.protected(A)
 		self.rig.answers = None
