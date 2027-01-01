@@ -18,6 +18,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
+from . import host
 from .config import Config
 from .errors import Die
 from .ports import (ITEM_MARK, STAGE_PREFIX, CheckState, ChangeId, Change, Comment, Item, ItemId, MergeResult,
@@ -279,7 +280,8 @@ class GitHubTracker(_Repo):
 		who = _author(i)
 		return Item(ItemId(str(i["number"])), i["title"], i.get("body") or "", stages, flags,
 			bool(who) and who.lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
-			min((PRIORITY_LABELS[f.lower()] for f in flags if f.lower() in PRIORITY_LABELS), default=Priority.NORMAL))
+			min((PRIORITY_LABELS[f.lower()] for f in flags if f.lower() in PRIORITY_LABELS), default=Priority.NORMAL),
+			"pull_request" in i)
 
 	@reads
 	def get(self, id) -> Item:
@@ -375,6 +377,16 @@ def _check_state(check: dict) -> CheckState:
 
 class GitHubForge(_Repo):
 	"""Forge: the repository's pull requests."""
+
+	def sign_in_error(self, limit: float) -> str | None:
+		"""`rate_limit` needs a valid token and costs no request."""
+		try:
+			p = host.run_limited(["gh", "api", "rate_limit", "--silent"], limit, env={**os.environ, "GH_PROMPT_DISABLED": "1"})
+		except subprocess.TimeoutExpired:
+			return f"no answer after {limit:g} seconds"
+		except OSError as e:
+			return f"could not run gh: {e}"
+		return p.stderr if p.returncode else None
 
 	def _change(self, p: dict) -> Change:
 		stages, flags = self._split(p)

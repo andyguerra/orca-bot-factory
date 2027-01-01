@@ -8,6 +8,7 @@ import contextlib
 import dataclasses
 import functools
 import io
+import json
 import re
 import subprocess
 import unittest
@@ -337,6 +338,13 @@ class ProtectedTest(ShipCase):
 		self.assertEqual("PR=7 BLOCKED head not approved", self.only())
 		self.assertEqual([], self.rig.asks)
 
+	def test_a_PR_whose_details_cannot_be_read_again_is_skipped_not_asked_about(self):
+		self.protected(A)
+		self.patch(self.rig.forge, "get", mock.Mock(side_effect=[self.rig.forge.get("7"), Unverified("HTTP 503")]))
+		self.assertEqual("PR=7 SKIPPED HTTP 503", self.only(code=1))
+		self.assertIn("ship: PR #7 could not be read: HTTP 503", self.printed)
+		self.assertEqual(({"factory:approved"}, [], [("pr#7", "skipped:unreadable")]), (self.labels(), self.rig.asks, self.results()))
+
 	def test_an_approval_that_cannot_be_read_neither_merges_nor_asks_again(self):
 		self.protected(A)
 		self.rig.answers = None
@@ -484,6 +492,30 @@ class GateAndMergeTest(ShipCase):
 		self.assertEqual([], self.rig.flags)
 		(row,) = [r for r in self.rig.runs() if r["result"] == "item-not-closed"]
 		self.assertIn("no Needs you flag, the item could not move to needs-human", row["note"])
+
+	def test_an_answer_not_understood_after_a_failed_close_still_logs_and_alerts(self):
+		"""#187: the merge is done, so nobody else would hear that the item stayed open"""
+		def no_labels(raw):
+			return json.dumps({k: v for k, v in json.loads(raw).items() if k != "labels"}).encode()
+
+		def cut_off_after_close(raw):
+			return cut_off(raw) if self.gh.called("PATCH", "issues/3") else raw
+
+		for method, path, how, error in (("GET", "issues/3", cut_off_after_close, "Unverified: "),
+				("GET", "issues/3", no_labels, "KeyError: 'labels'"),
+				("POST", "issues/3/labels", not_json, "JSONDecodeError: "),
+				("POST", "issues/3/labels", cut_off, "IncompleteRead: ")):
+			with self.subTest(error):
+				self.setUp()
+				self.pr(A, comments=[*passed(A)])
+				self.gh.fail("PATCH", "issues/3")
+				self.gh.spoil(method, path, how)
+				self.assertEqual("PR=7 MERGED", self.only())
+				self.assertEqual([("pr#7", "merged"), ("issue#3", "item-not-closed")], self.results())
+				self.assertEqual(["3"], [n for n, _ in self.rig.alerts])
+				self.assertEqual([], self.rig.flags)
+				(row,) = [r for r in self.rig.runs() if r["result"] == "item-not-closed"]
+				self.assertIn(f"could not move to needs-human: {error}", row["note"])
 
 	def test_only_approved_PRs_are_looked_at_oldest_first(self):
 		self.pr(A, comments=[*passed(A)], number=9)
@@ -828,12 +860,37 @@ class ItemMarkTest(ShipCase):
 	def test_without_GitHubs_list_nothing_merges_and_the_PR_stays_approved(self):
 		self.pr(A, comments=[*passed(A)], closes=[3])
 		self.gh.graphql_errors = True
-		with self.assertRaises(Unverified):
-			self.ship()
+		self.ship(code=1)
 		self.assertFalse(self.merged())
-		self.assertEqual(({"factory:approved"}, [], []), (self.labels(), self.results(), self.rig.alerts))
+		self.assertEqual(({"factory:approved"}, [("pr#7", "skipped:unreadable")], []), (self.labels(), self.results(), self.rig.alerts))
 		self.gh.graphql_errors = False
 		self.assertEqual("PR=7 MERGED", self.only())
+
+
+class UnreadableTest(ShipCase):
+	def test_the_next_PR_ships_and_the_unreadable_one_stays_as_it_was(self):
+		for what, method, path in (("closing list", "POST", "graphql"), ("details", "GET", "/pulls/7")):
+			with self.subTest(what):
+				self.setUp()
+				self.gh.add_issue(number=5, labels=["factory:approved"])
+				self.pr(A, comments=passed(A))
+				self.pr(B, comments=passed(B), number=9, branch="factory/5-work", body=NAMED.replace("3", "5"))
+				self.gh.fail(method, path, times=1)
+				skipped, shipped = self.ship(code=1)
+				self.assertRegex(skipped, "^PR=7 SKIPPED .*HTTP 503")
+				self.assertEqual("PR=9 MERGED", shipped)
+				self.assertEqual((False, True), (self.merged(7), self.merged(9)))
+				self.assertEqual(({"factory:approved"}, passed(A), []), (self.labels(7), self.gh.comments(7), self.rig.alerts))
+				self.assertEqual([("pr#7", "skipped:unreadable"), ("pr#9", "merged")], self.results())
+				(row,) = [r for r in self.rig.runs() if r["ref"] == "pr#7"]
+				self.assertIn("HTTP 503", row["note"])
+
+	def test_a_merge_that_may_have_happened_stops_the_run_and_is_not_a_skip(self):
+		self.pr(A, comments=passed(A))
+		self.gh.fail("PUT", "/pulls/7/merge")
+		with self.assertRaisesRegex(Unverified, "may or may not have merged"):
+			self.ship()
+		self.assertEqual([], self.results())
 
 
 class CarriedTest(ShipCase):

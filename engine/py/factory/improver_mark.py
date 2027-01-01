@@ -20,7 +20,7 @@ def run(ctx: Context, args: list[str], now: datetime | None = None) -> int:
 		host.write_atomic(start, clock.stamp(now) + "\n")
 		return 0
 	try:
-		os.replace(start, last)
+		host.retry_held(lambda: os.replace(start, last))
 	except FileNotFoundError:
 		pass
 	return 0

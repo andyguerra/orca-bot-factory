@@ -21,7 +21,7 @@ MOST_JOINS = 2  # since the last review verdict; then the PR is reviewed as it i
 PLACE_LASTS = timedelta(hours=24)  # a join whose builder died gives its place back
 FETCH_TIMEOUT = 20  # seconds; at most three fetches before a PR is taken, and Orca stops the scheduler's precheck at 120
 REVIEWED = {"pass", "changes", "needs-human", "noship", "stuck", WITH_NAVIGATOR}
-DROPPED = {"stale", "stale-sha"}  # a review run let go of its PR without a verdict
+DROPPED = {"stale", "stale-sha", "item-unread"}  # a review run let go of its PR without a verdict
 
 
 def queue_lock(ctx: Context) -> Path:

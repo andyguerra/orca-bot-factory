@@ -33,6 +33,8 @@ FACTORY_EVIDENCE_BRANCH="factory-evidence"   # [project text] orphan branch hold
 FACTORY_QA_BATCH_SIZE=5            # [project number] small user-visible work: with this many PRs queued, QA uses them all for real in one run
 FACTORY_QA_BATCH_MAX_DAYS=3        # [project number] ...or when the oldest queued PR has waited this many days
 FACTORY_CODEX_PROBE_MIN=60       # [pc number] Codex/Fable limited with no reset time: the next tier works this many minutes, then the model gets one trial run
+FACTORY_SQUEEZE_MIN=6000         # [pc number] `factory squeeze`: output up to this many characters is printed unchanged, longer output is shortened by the model below
+FACTORY_SQUEEZE_MODEL="claude-haiku-5-5"   # [pc text] the Claude model `factory squeeze` shortens with
 FACTORY_WT_MAX_AGE_HOURS=3       # [pc number] `factory cleanup` (run by `factory start` at the start of each run) deletes clean, pushed bot-* worktrees older than this many hours
 FACTORY_TARGET_MAX_GB=12          # [pc number] `factory start`: a station's shared Rust build folder (<repo>-wt/.targets/<station>) is deleted for a fresh build past this many GB
 FACTORY_SCHEDULER="nhip"   # [pc one-of:nhip|stations] factory setup-bots: nhip = one automation "<project> · Nhịp" dispatching every station (factory tick, #118); stations = one automation per station (the way back)

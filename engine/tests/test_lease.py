@@ -3,9 +3,19 @@ The cases where the scheduler releases a lease and dispatches a new run are in t
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from factory import lease
+from factory import host, lease
 from factorytest import TempRepo
+
+
+def refuse_first(real, errors: list[OSError]):
+	def call(*args, **kw):
+		if errors:
+			raise errors.pop()
+		return real(*args, **kw)
+	return call
 
 
 class LeaseTest(unittest.TestCase):
@@ -70,6 +80,26 @@ class LeaseTest(unittest.TestCase):
 			self.assertEqual({"bot-qa-1"}, lease.workspaces(st))
 			lease.path(st, "ship").write_text("not json", encoding="utf-8")
 			self.assertIsNone(lease.workspaces(st))
+
+	def test_done_waits_for_a_lease_held_for_a_moment(self):
+		"""Another process refuses the first read and the first delete of the file (#212)."""
+		with TempRepo() as r:
+			st = r.ctx().state_dir
+			lease.write(st, "qa", 1000, 900, "auto-1", "codex")
+			refused = [PermissionError(13, "in use")]
+			with mock.patch.object(host, "WINDOWS", True), \
+					mock.patch.object(Path, "read_text", refuse_first(Path.read_text, list(refused))), \
+					mock.patch.object(Path, "unlink", refuse_first(Path.unlink, list(refused))):
+				self.assertTrue(lease.done(st, lease.Token("qa", 1000)))
+			self.assertFalse(lease.path(st, "qa").exists())
+
+	def test_done_on_a_lease_that_stays_unreadable_does_not_pass_for_released(self):
+		with TempRepo() as r:
+			st = r.ctx().state_dir
+			lease.write(st, "qa", 1000, 900, "auto-1", "codex")
+			with mock.patch.object(host, "WINDOWS", False), \
+					mock.patch.object(Path, "read_text", side_effect=PermissionError(13, "in use")), self.assertRaises(PermissionError):
+				lease.done(st, lease.Token("qa", 1000))
 
 	def test_token_must_be_key_and_number(self):
 		for bad in ("qa", "qa:", "qa:x1", ":12", "Q A:1"):

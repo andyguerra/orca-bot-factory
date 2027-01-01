@@ -8,7 +8,7 @@ at most once an hour. The automation wraps it (setup_bots.precheck_command), so 
 other than 1) also becomes an alarm. Any exception during a tick is written to error.log and becomes an alarm too.
   factory tick --seed   writes .slot = the latest slot for each station that has none (setup-bots calls it when switching
                         to Nhịp, so a job the old schedule just ran is not dispatched again).
-State in <state>/nhip/ (not committed): <key>.slot, <key>.lease, <key>.wait, chats.jsonl (lease.py), last, begin, awake (awake.py), alarm-last, error.log, error.log.lock,
+State in <state>/nhip/ (not committed): <key>.slot, <key>.lease, <key>.wait, chats.jsonl (lease.py), last, begin, awake (awake.py), outage (access.py), alarm-last, error.log, error.log.lock,
 paused, settings-told, stations-told, fetch-failed (since when), fetch-told, tick.lock, and a script station's <key>.log and <key>.run.lock. Tests: engine/tests/test_tick.py runs a Tick in-process with the clock, the table, Orca, the prechecks, the machine
 slot and the limit checks replaced by fakes. In a real run the environment can replace some too: TICK_NOW=<epoch>,
 FACTORY_STATIONS=<table>, ORCA=<orca command>, SLOT=<slot.sh>, TICK_BUDGET=<seconds>.
@@ -25,7 +25,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Mapping
 
-from . import awake, context, host, lease, limits, owed, runlog, script_station, stations
+from . import access, awake, context, host, lease, limits, notify, owed, runlog, script_station, stations, trackers
+from .access import Failure, Flag
 from .config import CannotFetch, ConfigError
 from .context import Context, Place
 from .orca import Orca, last_run_at
@@ -57,6 +58,9 @@ class Deps:
 	codex_limited: Callable[[], bool]
 	refresh: Callable[[], Context]             # fetch the main branch and read the settings again; ConfigError when either fails
 	start_script: Callable[[lease.Token, int, list[str]], object]  # a script station's lease, time limit in minutes and command
+	access: Callable[[], Failure | None]       # None: git reaches origin and the GitHub sign-in works
+	alert: Callable[[str, str], str]           # a desktop alert's title and text -> "", or why it was not shown
+	flag: Flag
 	budget: float = 90                         # seconds; stations not reached wait for the next tick (the precheck has 120)
 	monotonic: Callable[[], float] = time.monotonic
 	wall: Callable[[], float] = time.time      # the real clock: error.log lines and the `--by` time of a one-off run
@@ -89,6 +93,9 @@ def real_deps(ctx: Context, factory: Callable[[list[str]], int], env: Mapping[st
 		codex_limited=lambda: limits.codex_limited(probe)[0],
 		refresh=lambda: _with_addresses(ctx, fetch=True),
 		start_script=lambda tok, minutes, words: script_station.start(ctx, tok, minutes, words),
+		access=lambda: access.check(ctx.repo_root, trackers.load(ctx)[1].sign_in_error, env),
+		alert=lambda title, text: notify.show(title, text, timeout=access.LIMIT),
+		flag=Flag(Orca(env.get("ORCA") or None), f"https://github.com/{ctx.cfg.get('FACTORY_REPO')}"),
 		budget=float(env.get("TICK_BUDGET") or 90),
 	)
 
@@ -134,7 +141,10 @@ def settings_broken(at: Place, reason: str) -> int:
 
 
 def settings_read(at: Place) -> None:
-	(at.state_dir / "nhip" / "settings-told").unlink(missing_ok=True)
+	try:
+		host.delete(at.state_dir / "nhip" / "settings-told")
+	except OSError as e:
+		at.log_error(f"settings-told could not be deleted: {e}")
 
 
 def _read_int(p: Path, default: int) -> int:
@@ -165,6 +175,15 @@ class Tick:
 	def put(self, name: str, value: object) -> None:
 		host.write_atomic(self.N / name, f"{value}\n")
 
+	def delete(self, name: str) -> bool:
+		"""Delete a state file; one that cannot be deleted is logged and False, so the other stations still get their turn."""
+		try:
+			host.delete(self.N / name)
+			return True
+		except OSError as e:
+			self.err(f"{name} could not be deleted: {e}")
+			return False
+
 	def err(self, msg: str) -> None:
 		t = datetime.fromtimestamp(self.d.wall(), timezone.utc)
 		host.append_line(self.N / "error.log", f"{t:%Y-%m-%dT%H:%M:%SZ} {msg}\n")
@@ -172,10 +191,10 @@ class Tick:
 	def _may_alarm(self) -> bool:
 		return self.now - _read_int(self.N / "alarm-last", 0) >= 3600
 
-	def alarm(self, reason: str) -> None:
-		"""Reason -> error.log; this tick becomes an alarm if none was raised in the last hour."""
+	def alarm(self, reason: str, always: bool = False) -> None:
+		"""Reason -> error.log; this tick becomes an alarm if none was raised in the last hour, or `always`."""
 		self.err(f"alarm: {reason}")
-		if self._may_alarm():
+		if always or self._may_alarm():
 			self.put("alarm-last", self.now)
 			self.alarmed = True
 
@@ -257,7 +276,7 @@ class Tick:
 				told.touch()
 				self.alarm(f"Nhịp paused for over 24 hours ({paused})")
 			return self.verdict()
-		(N / "paused-told").unlink(missing_ok=True)
+		self.delete("paused-told")
 		# The previous tick started but never finished (hung, or cut by Orca after 120 seconds): alarm. A sleeping machine starts no tick, so no false alarm.
 		b, last = _read_int(N / "begin", 0), _read_int(N / "last", 0)
 		if b > last:
@@ -271,23 +290,34 @@ class Tick:
 			if s > _read_int(N / f"{st.key}.slot", 0):
 				due.append((_read_int(N / f"{st.key}.wait", _NO_WAIT), i, st, s))
 			else:
-				(N / f"{st.key}.wait").unlink(missing_ok=True)
+				self.delete(f"{st.key}.wait")
 		due.sort(key=lambda t: (t[0], t[1]))
 
+		held = bool(due) and access.held(self)
 		# Model limits: read once per tick, only when a station is due or a lease exists (the rules of `factory lane`).
 		lim = {"fable": False, "codex": False}
 		if due or any(N.glob("*.lease")):
 			lim["fable"] = self._limited("fable", self.d.fable_limited)
 			lim["codex"] = self._limited("codex", self.d.codex_limited)
-		self._release_leases(lim)
+		# A hung git and a hung Orca may have used up an outage's tick: what is left is for its alarm to get out.
+		if not held or (not self.alarmed and self.d.monotonic() - self.start < self.d.budget):
+			self._release_leases(lim)
+		if not held:
+			self._dispatch_due(due, lim)
+			self._alarm_dropped()  # told once, so not while the run that tells it may have no network
+			self._alarm_owed_flags()  # its run reads GitHub
+		self.put("last", self.now)
+		return self.verdict()
 
+	def _dispatch_due(self, due: list[tuple[int, int, stations.Station, int]], lim: dict[str, bool]) -> None:
+		N = self.N
 		noslot, fresh = False, None
 		for _, _, st, s in due:
 			if (N / f"{st.key}.lease").is_file():  # the previous run is still going: no duplicate dispatch, .slot unchanged
 				continue
 			if self.now - s > st.grace * 60:
 				self.put(f"{st.key}.slot", s)
-				(N / f"{st.key}.wait").unlink(missing_ok=True)
+				self.delete(f"{st.key}.wait")
 				self.log(st.key, "skip-grace", f"slot {self.fmt(s)}")
 				continue
 			if noslot and not st.script:
@@ -305,10 +335,6 @@ class Tick:
 				where = traceback.extract_tb(e.__traceback__)[-1]
 				self.err(f"station {st.key}: error {type(e).__name__}: {e} at {Path(where.filename).name}:{where.lineno}")
 				self.alarm(f"station {st.key} failed (code 2)")
-		self._alarm_dropped()
-		self._alarm_owed_flags()
-		self.put("last", self.now)
-		return self.verdict()
 
 	def _refresh(self) -> bool:
 		"""Fetch the main branch, so that what starts now goes by its rules as they are. False when it can't be fetched: nothing
@@ -333,7 +359,7 @@ class Tick:
 
 	def _online(self) -> None:
 		for name in ("fetch-failed", "fetch-told"):
-			(self.N / name).unlink(missing_ok=True)
+			self.delete(name)
 
 	def _alarm_dropped(self) -> None:
 		"""Report each station that does not start once, until its row or the program's table changes: every line in error.log
@@ -349,7 +375,7 @@ class Tick:
 		if now:
 			host.write_atomic(told, "".join(f"{why}\n" for why in now))
 		else:
-			told.unlink(missing_ok=True)
+			self.delete(told.name)
 
 	def _alarm_owed_flags(self) -> None:
 		"""A Needs you flag the Medic has not raised in time: the alarm run, a chat of Laurie's, does it (owed.py)."""
@@ -398,16 +424,22 @@ class Tick:
 		listing_read = False
 		for f in sorted(self.N.glob("*.lease")):
 			key = f.name[:-len(".lease")]
-			d = lease.read(self.ctx.state_dir, key)
+			try:
+				d = lease.load(self.ctx.state_dir, key)
+			except OSError as e:
+				self.err(f"lease {key} could not be read, kept: {e}")
+				continue
 			if d is None or d["at"] < 0:
-				if f.is_file():
-					f.unlink(missing_ok=True)
+				if f.is_file() and self.delete(f.name):
 					self.err(f"lease {key} broken, released")
 				continue
 			at, id_, model, started = d["at"], str(d.get("automation_id") or ""), str(d.get("model") or ""), d.get("started")
 			if model == stations.SCRIPT:
-				if self.now - at > 60 and script_station.died(self.ctx.state_dir, lease.Token(key, at)):  # 60 s: it may still be starting
-					self.log(key, "failed", "the run stopped before it finished (killed, or the computer restarted)")
+				try:
+					if self.now - at > 60 and script_station.died(self.ctx.state_dir, lease.Token(key, at)):  # 60 s: it may still be starting
+						self.log(key, "failed", "the run stopped before it finished (killed, or the computer restarted)")
+				except OSError as e:
+					self.err(f"{f.name} could not be deleted: {e}")
 				continue
 			st = self.table.get(key)
 			ttl = self.lease_minutes(key)
@@ -441,18 +473,16 @@ class Tick:
 				idle = self.d.orca.chat_idle_since(st.bot, str(d["session"]))
 				if idle is not None and self.now - idle > CHAT_QUIET:
 					why = "ended"
-			if why:
-				f.unlink(missing_ok=True)
+			if why and self.delete(f.name):
 				self.log(key, f"lease-{why}", f"{model} {id_}" + (f" ({note})" if note else ""))
 
 	# --- one station ---
 	def _dispatch(self, st: stations.Station, s: int, lim: dict[str, bool]) -> str:
 		"""Precheck -> machine slot -> model -> create -> lease -> .slot. Returns "no-slot" when the machine has no slot."""
-		N = self.N
 		report = self.d.precheck(list(st.precheck)) if st.precheck else ""
 		if report is None:  # no work: the slot is used up
 			self.put(f"{st.key}.slot", s)
-			(N / f"{st.key}.wait").unlink(missing_ok=True)
+			self.delete(f"{st.key}.wait")
 			return "ok"
 		if st.script:
 			self._start_script(st, s)
@@ -473,7 +503,7 @@ class Tick:
 			return "ok"
 		lease.write(self.ctx.state_dir, st.key, self.now, s, made.id, link.label)
 		self.put(f"{st.key}.slot", s)
-		(N / f"{st.key}.wait").unlink(missing_ok=True)
+		self.delete(f"{st.key}.wait")
 		self.log(st.key, "dispatched", f"{link.label} {link.model} {made.id} effort={effort}")
 		return "ok"
 

@@ -51,6 +51,7 @@ class Item:
 	url: str
 	created_at: str            # exactly "YYYY-MM-DDTHH:MM:SSZ" (UTC): queue_key compares it as text across trackers, so an adapter normalizes
 	priority: Priority
+	is_change: bool = False    # the tracker numbers changes too, and this id is one (GitHub: a pull request)
 
 
 @dataclass(frozen=True)
@@ -144,6 +145,11 @@ def branch_item(branch: str) -> ItemId | None:
 	return ItemId(m.group(1)) if m else None
 
 
+def item_of(change: Change) -> ItemId | None:
+	"""The item a change belongs to: the one its branch names, or else the one its body names."""
+	return branch_item(change.branch) or change.item
+
+
 def dependencies_in(body: str, own: str = "") -> list[str]:
 	"""Ids on the body's "Depends on" lines ("#12" or "ABC-7"), once each, in the order written. A mention on any other
 	line is not a dependency, and neither is the item itself."""
@@ -171,6 +177,9 @@ class Tracker(Protocol):
 
 
 class Forge(Protocol):
+	# None when the forge accepts the factory's sign-in; else why not, in its program's words, which may hold a token. It never
+	# prompts, and takes `limit` seconds at most.
+	def sign_in_error(self, limit: float) -> str | None: ...
 	def get(self, id: ChangeId) -> Change: ...                  # raises Unverified
 	def query(self, stage: str | None = None, flags: Iterable[str] = ()) -> list[Change]: ...  # open, oldest created first (ties: id)
 	def find_open(self, branch: str) -> Change | None: ...

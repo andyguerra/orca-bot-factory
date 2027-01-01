@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, owed, runlog, script_station, settings, setup_bots, stage, status, testrun, tick, workspace
+from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, owed, runlog, script_station, settings, setup_bots, squeeze, stage, status, testrun, tick, workspace
 from .config import ConfigError
 from .errors import Die, Usage
 from .orca import Orca
@@ -39,6 +39,7 @@ USAGE = """usage: factory <command> [arguments]
   settings check <file>                             check a config.sh, as the PC's when it is in a project's folder there: exit 1 with one problem per line
   settings init                                     write this project's entry on this PC; from the old files in factory/, also print its .factory/
   setup-bots                                        create or update the Orca automation that runs the scheduler (FACTORY_SCHEDULER)
+  squeeze "<what you need>" [-- <command>...]       run the command (or read stdin); a long output comes back shortened by Haiku, the full text saved
   stage issue|pr <id> <stage> [reason]              move an item or a change to a stage; the reason is commented and logged
   start <station> [<key>:<at>]                      make this run's worktree; print WORKTREE=<path> and the brief
   stations check <file>                             check a station table: exit 1 with one "line N: problem" per line
@@ -213,6 +214,10 @@ def _run_script(args: list[str]) -> int:
 	return script_station.run(context.load(FACTORY_DIR), _find, args)
 
 
+def _squeeze(args: list[str]) -> int:
+	return squeeze.run(context.load(FACTORY_DIR), args)
+
+
 def _cleanup(args: list[str]) -> int:
 	"""RUN.md step 5 (with the run's worktree) and the sweep `start` runs (with none)."""
 	return cleanup.run(context.load(FACTORY_DIR), args)
@@ -246,7 +251,7 @@ def _test(args: list[str]) -> int:
 COMMANDS = {"cleanup": _cleanup, "has-improve": _ported(has_improve),
 	"has-orca-news": _has_orca_news, "improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
 	"log-error": _log_error, "log-run": _log_run, "notify": notify.run, "pause": _pause(False),
-	"raise-owed": _ported(owed), "resume": _pause(True), "run-script": _run_script, "settings": _settings, "setup-bots": _setup_bots,
+	"raise-owed": _ported(owed), "resume": _pause(True), "run-script": _run_script, "settings": _settings, "setup-bots": _setup_bots, "squeeze": _squeeze,
 	"stage": _ported(stage), "start": _start, "stations": _stations, "status": _status, "test": _test, "tick": _tick}
 
 

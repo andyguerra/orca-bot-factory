@@ -9,6 +9,7 @@ max-complexity = 15
 [[tool.mypy.overrides]]
 module = [
 	"factory",
+	"factory.access",
 	"factory.awake",
 	"factory.brief",
 	"factory.cleanup",
@@ -21,6 +22,7 @@ module = [
 	"factory.label",
 	"factory.settings_init",
 	"factory.setup_bots",
+	"factory.squeeze",
 	"factory.stage",
 	"factory.workspace",
 	"line.cannot_join",
