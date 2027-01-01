@@ -15,7 +15,7 @@ from factory import clock, host, runlog
 from factory.context import Context
 from factory.errors import Usage
 from factory.orca import Orca
-from factory.ports import Change, Forge, Item, Tracker, Unverified, branch_item, item_of
+from factory.ports import Change, Forge, Item, ItemId, Tracker, Unverified, branch_item, item_of
 
 HISTORY = 15  # run-log lines shown
 CHATS = 5  # chats Orca is asked about
@@ -126,11 +126,11 @@ def _change(forge: Forge, id: str, since: str) -> tuple[Change | None, str]:
 	return (found[-1] if found else None), ""
 
 
-def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz: tzinfo | None = None) -> Where:
+def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz: tzinfo | None = None) -> Where:  # noqa: C901 older than the limit (#177)
 	w = Where(id)
 	repo = ctx.repo_root
 	try:
-		w.item = tracker.get(id)
+		w.item = tracker.get(ItemId(id))
 	except Unverified as e:
 		item_why = str(e)
 	if w.item:
@@ -157,10 +157,10 @@ def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz
 	w.claim = claim_line(lines, refs)
 
 	if w.claim:
-		c = w.claim
-		ws = f" · in {c['ws']}" if c.get("ws") else " · workspace not logged"
+		claim = w.claim
+		ws = f" · in {claim['ws']}" if claim.get("ws") else " · workspace not logged"
 		later = f" · a later claim on its PR is {unknown(UNREAD)}" if change_why else ""
-		w.facts.append(("claimed", f"{c.get('station')} at {when(c.get('time', ''), tz)} ({c.get('result')}){ws}{later}"))
+		w.facts.append(("claimed", f"{claim.get('station')} at {when(claim.get('time', ''), tz)} ({claim.get('result')}){ws}{later}"))
 	else:
 		on_pr = f"; a claim on its PR is unknown: {UNREAD}" if change_why else ""
 		w.facts.append(("claimed", unknown(f"no claim of {' or '.join(sorted(refs))} in the run log{on_pr}")))
@@ -185,7 +185,7 @@ def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz
 
 	shas, earlier_unread = {w.head} if w.head else set(), False
 	if w.head:
-		branch_commits = host.git(repo, "rev-list", "--max-count=200", w.head, f"^origin/{ctx.cfg.get('FACTORY_BASE') or 'main'}")
+		branch_commits = host.git(repo, "rev-list", "--max-count=200", w.head, f"^origin/{ctx.cfg.get('FACTORY_BASE')}")
 		earlier_unread = branch_commits.returncode != 0
 		shas |= set() if earlier_unread else set(branch_commits.stdout.split())
 	gates = [x for x in lines if x.get("station") == "gate" and x.get("ref") == w.head]
@@ -204,7 +204,7 @@ def gather(ctx: Context, tracker: Tracker, forge: Forge, id: str, orca: Orca, tz
 		except Unverified as e:
 			check = unknown(str(e))
 		stage = ", ".join(sorted(c.stages)) or "no stage"
-		context = ctx.cfg.get("FACTORY_STATUS_CONTEXT") or "factory/checks"
+		context = ctx.cfg.get("FACTORY_STATUS_CONTEXT")
 		w.facts.append(("change", f"#{c.id} {c.state} · {stage} · {context} {check} on {c.head_sha[:12]} · {c.url}"))
 	else:
 		w.facts.append(("change", unknown(change_why) if change_why else "none open, none merged for this item"))

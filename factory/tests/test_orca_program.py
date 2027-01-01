@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from factory import host, status, tick
+from factory import cli, host, status, tick
 from factory.orca import Orca
 from factorytest import TempRepo
 
@@ -69,7 +69,7 @@ class EveryWayInTest(unittest.TestCase):
 		with mock.patch.dict(os.environ, {"PATH": path}):
 			yield "a bare name", Orca("orca.cmd")
 		yield "an argument", Orca(str(self.cmd))
-		yield "the scheduler", tick.real_deps(self.repo.ctx(), {"ORCA": str(self.cmd)}).orca
+		yield "the scheduler", tick.real_deps(self.repo.ctx(), cli.main, {"ORCA": str(self.cmd)}).orca
 
 	def test_the_batch_file_is_refused(self):
 		for way, orca in self.ways_in():

@@ -50,7 +50,7 @@ def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
 	with host.lock(ctx.state_dir / f"claim-{lane}.lock", 30) as held:
 		if not held:
 			raise Die(f"another claim for lane {lane} still holds the lock after 30 seconds")
-		sent_back = in_queue_order(tracker, lanes.rework(forge, lane))
+		sent_back = in_queue_order(ctx, station, tracker, lanes.rework(forge, lane))
 		if sent_back:
 			pr = sent_back[0]
 			try:
@@ -72,7 +72,7 @@ def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
 			raise Die(f"WIP full ({building}/{limit}) for lane {lane}")
 
 		chosen, unknown = None, []
-		for item in lanes.ready(tracker, lane):
+		for item in lanes.ready(ctx, tracker, lane):
 			try:
 				waits = tracker.open_dependencies(item.id)
 			except Unverified:
@@ -86,6 +86,10 @@ def claim(ctx: Context, tracker: Tracker, forge: Forge, lane: str) -> Claim:
 		if chosen is None:
 			raise Die(f"no work for lane {lane}" + (f" (could not verify the dependencies of {' '.join(unknown)})" if unknown else ""))
 
+		label = f"builder:{lane}"
+		others = [f for f in chosen.flags if f.startswith("builder:") and f != label]
+		if others or label not in chosen.flags:  # before the stage: the WIP limit and recovery find a building issue by it
+			tracker.set_flags(chosen.id, add=[label], remove=others)
 		tracker.set_stage(chosen.id, "building")
 		try:
 			tracker.assign_owner(chosen.id)

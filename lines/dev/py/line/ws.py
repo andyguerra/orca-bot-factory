@@ -1,5 +1,5 @@
 """What a run's Orca workspace shows (#68): `<Bot> · #<n> <short title>`, links to the issue and the PR, and the board status
-of the stage the work is at. `factory start` already wrote the station and the chat's session id into its comment.
+of the stage the work is at. `factory start` already wrote the station into its comment.
 
 Only a run's own workspace (the folder `factory start` made) is labelled: the same command run as a precheck or by a person
 in the main checkout changes nothing. Whatever fails here is a warning in the run log, never a failed command.
@@ -9,10 +9,10 @@ from __future__ import annotations
 import contextlib
 import sys
 
-from factory import runlog, stations, workspace
+from factory import runlog, stations
 from factory.context import Context
 from factory.orca import Orca
-from factory.ports import ChangeId, Forge, ItemId, Tracker
+from factory.ports import Change, ChangeId, Forge, Item, ItemId, Tracker
 
 # Board status (DEFAULT_WORKSPACE_STATUSES in src/shared/workspace/status/workspace-status-defaults.ts in
 # github.com/stablyai/orca) for each stage a run labels its work at: claim (building), open-pr and a reviewer's pick
@@ -27,9 +27,9 @@ _TITLE_MAX = 40
 
 
 def _bot(ctx: Context, station: str) -> str:
-	"""The bot that runs `station` (stations.tsv's first row with that section), or the station itself."""
+	"""The bot that runs `station` (the station table's first row with that section), or the station itself."""
 	try:
-		return next((s.bot for s in stations.load(ctx.factory_dir / "stations.tsv") if s.section == station), station)
+		return next((s.bot for s in ctx.stations().stations if s.section == station), station)
 	except (OSError, ValueError):
 		return station
 
@@ -44,7 +44,7 @@ def _name(bot: str, ref: str, title: str) -> str:
 def _label(ctx: Context, tracker: Tracker, forge: Forge, station: str, stage: str, item: str, pr: str,
 		ref: str) -> list[str]:
 	"""Set the name, status and links of the run's workspace; returns what Orca refused."""
-	work = [tracker.get(ItemId(item))] if item else []
+	work: list[Item | Change] = [tracker.get(ItemId(item))] if item else []
 	work += [forge.get(ChangeId(pr))] if pr else []
 	orca, path = Orca(), ctx.repo_root.as_posix()
 	refused = {
@@ -56,13 +56,13 @@ def _label(ctx: Context, tracker: Tracker, forge: Forge, station: str, stage: st
 
 def show(ctx: Context, tracker: Tracker, forge: Forge, stage: str, item: str, pr: str) -> None:
 	"""Label this run's workspace with its work at `stage` (`item`, `pr` or both); nothing outside a run's workspace."""
-	station = workspace.station_of(ctx.repo_root.name)
+	station = stations.station_of(ctx.repo_root.name)
 	if not station:
 		return
 	ref = f"#{item}" if item else f"PR #{pr}"
 	try:
 		warnings = _label(ctx, tracker, forge, station, stage, item, pr, ref)
-	except Exception as e:  # a label must never fail the run
+	except Exception as e:  # noqa: BLE001 a label must never fail the run
 		warnings = [f"{type(e).__name__}: {e}"]
 	with contextlib.suppress(OSError):
 		for why in warnings:

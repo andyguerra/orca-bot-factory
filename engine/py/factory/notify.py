@@ -38,33 +38,44 @@ def call(platform: str, title: str, text: str) -> list[str]:
 	return ["notify-send", "--urgency=critical", "--hint=string:sound-name:message-new-instant", "--", title, escape(text)]
 
 
+def show(title: str, text: str, platform: str = sys.platform, runner=None, timeout: float = 60) -> str:
+	"""Show the alert; "" when it was shown, else why not."""
+	cmd = call(platform, title, text)
+	try:
+		r = (runner or subprocess.run)(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+	except (OSError, subprocess.SubprocessError) as e:
+		return f"no alert shown: {e}"
+	return f"no alert shown: {cmd[0]} exited {r.returncode}: {(r.stderr or r.stdout).strip()}" if r.returncode else ""
+
+
 def run(args: list[str], platform: str = sys.platform, runner=subprocess.run) -> int:
 	if len(args) != 2:
 		raise Usage('notify "<title>" "<text>"')
-	cmd = call(platform, *args)
-	try:
-		r = runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
-	except (OSError, subprocess.SubprocessError) as e:
-		print(f"factory: notify: no alert shown: {e}", file=sys.stderr)
-		return 0
-	if r.returncode:
-		print(f"factory: notify: no alert shown: {cmd[0]} exited {r.returncode}: {(r.stderr or r.stdout).strip()}", file=sys.stderr)
+	why = show(args[0], args[1], platform, runner)
+	if why:
+		print(f"factory: notify: {why}", file=sys.stderr)
 	return 0
 
 
-def needs_human(ctx: Context, ref: str, number: str, reason: str, runner=None, *, link: str = "", title: str = "", orca=None) -> None:
+def needs_human(ctx: Context, ref: str, number: str, reason: str, runner=None, *, link: str = "", title: str = "", ask: str = "",
+		orca=None) -> None:
 	"""The alert for a move of `ref` (pr#<id> or issue#<id>) to needs-human. Every engine move to needs-human sends it
 	itself, so no bot has to remember. With the work's `link`, the calling bot's card in Orca also gets the Needs you flag,
 	which stays until the owner answers (#41); a flag Orca does not take, as from a command outside a bot's chat, is owed
-	(owed.py)."""
+	(owed.py). `ask`: a question on the flag that the owner answers with a button; `owner_answers` reads the answer."""
 	reason = reason or "(no reason given)"
 	run([f"needs-human: #{number}", reason], runner=runner or subprocess.run)
 	if link:
 		title = title or f"#{number}"
-		if orcas.raise_needs_you(orca or orcas.Orca(), link, title, reason):
+		if orcas.raise_needs_you(orca or orcas.Orca(), link, title, reason, ask):
 			owed.drop(ctx, link)
 		else:
-			owed.owe(ctx, ref, link, title, reason)
+			owed.owe(ctx, ref, link, title, reason, ask)
+
+
+def owner_answers(link: str, ask: str, orca=None) -> list[str]:
+	"""The owner's own answers to the question `ask` about the work at `link`, oldest first; raises Unverified."""
+	return (orca or orcas.Orca()).owner_answers(link, ask)
 
 
 def left_needs_human(ctx: Context, link: str, stage: str, orca=None) -> None:
