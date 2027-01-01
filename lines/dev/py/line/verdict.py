@@ -11,10 +11,14 @@ The verdict is a comment that opens with `<!-- factory:<station>:<verdict> sha=<
 verdict covers, so the Shipper merges only the approved commit. Everything that can fail is read before the first write: a
 verdict is never written without its SHA, for a PR that left the station's stage (a PR that waits at `needs-human` for the
 mouse counts as at `qa` for the run holding the mouse for it), for a commit the station did not check, or for a verdict that
-does not exist. A QA verdict, or its refusal as stale, ends that run's hold on the mouse; another run's lock stays.
+does not exist. One for a PR that does not go into the base branch is refused in the same way (#387).
+A run whose station's lease another run holds now is refused too (still_mine.require_lease, #229). A QA
+verdict, or its refusal as stale or for its lease, ends that run's hold on the mouse; another run's lock stays.
 
 A `changes` past FACTORY_MAX_ROUNDS stops the PR at `needs-human` and hands it to the Navigator's bot, not to the owner
 (#236): a PR that keeps coming back often has an unclear issue. The owner is alerted only when that message cannot be sent.
+
+A `pass` that would move the PR to `approved` moves it to `needs-human` when only the owner can approve it (protected.py).
 """
 from __future__ import annotations
 
@@ -27,7 +31,7 @@ from factory.context import Context
 from factory.errors import Die, Usage
 from factory.ports import Change, ChangeId, Forge, ItemId, Refused, Tracker, Unverified, branch_item, verdicts_in
 
-from . import mouse, needs
+from . import mouse, needs, protected, still_mine
 from .mouse import waits_for_mouse
 
 RESULTS = ("pass", "changes", "needs-human", "noship", "needs-mouse")
@@ -47,10 +51,18 @@ def _report(path: str) -> str:
 		return "(no report)"
 
 
-def _stage(tracker: Tracker, forge: Forge, pr: str, item: str | None, pr_stage: str, item_stage: str) -> None:
+def stage_both(tracker: Tracker, forge: Forge, pr: str, item: str | None, pr_stage: str, item_stage: str) -> None:
 	forge.set_stage(ChangeId(pr), pr_stage)
 	if item:
 		tracker.set_stage(ItemId(item), item_stage)
+
+
+def _require_base(ctx: Context, change: Change) -> None:
+	"""A verdict is on what the change brings to the base branch; refuse one for a change that goes into another branch."""
+	base = ctx.cfg.get("FACTORY_BASE")
+	if change.base != base:
+		raise Die(f"PR #{change.id} goes into '{change.base}', not '{base}'. No verdict written. Put it right with "
+			f"`gh pr edit {change.id} -R {ctx.cfg.get('FACTORY_REPO')} --base {base}`, check what the PR changes in '{base}', then give the verdict again.")
 
 
 def _refuse_stale_sha(ctx: Context, forge: Forge, pr: str, station: str, checked: str, head: str) -> NoReturn:
@@ -84,7 +96,16 @@ def _tell_navigator(ctx: Context, tracker: Tracker, forge: Forge, change: Change
 		"What to do: factory/PLAYBOOK.md, Navigator, \"A PR sent back past the round limit\". The owner was not alerted.\n")
 
 
-def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str, result: str, report: str = "",
+def _held(ctx: Context, forge: Forge, change: Change) -> str:
+	"""Why this passed change waits for the owner; "" when it does not, or the owner has approved this commit already."""
+	why = protected.why_held(ctx, forge, change)
+	try:
+		return "" if why and protected.owner_approved(change, change.head_sha) else why
+	except Unverified:
+		return why
+
+
+def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str, result: str, report: str = "",  # noqa: C901 older than the limit (#177)
 		reviewed: str = "") -> tuple[str, int]:
 	"""Give the verdict. Returns the verdict (`stuck` when a send-back passed the round limit) and the rounds so far."""
 	if not re.fullmatch(r"[a-z]+", station):
@@ -93,6 +114,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		raise Die(f"invalid verdict: {result}")
 	if result == "needs-mouse" and station != "qa":
 		raise Die("only QA may give needs-mouse")
+	still_mine.require_lease(ctx, station, pr)
 	if station in CHECKED and not FULL_SHA.fullmatch(reviewed):
 		raise Die(f"a {station} verdict needs the commit the run checked (the PR's HEAD read when the run started) as its "
 			f"5th argument, a full SHA; got '{reviewed}'. No verdict written. Do not read HEAD again now: "
@@ -116,6 +138,7 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		runlog.append(ctx, station, f"pr#{pr}", "stale", "", f"PR is at '{have}', no longer {station}")
 		raise Die(f"PR #{pr} is at '{have or 'no stage'}', no longer {station}: another run already finished it. "
 			"No verdict written; stopping this run.")
+	_require_base(ctx, change)
 	if not FULL_SHA.fullmatch(change.head_sha):
 		raise Die(f"could not read the HEAD of PR #{pr} ('{change.head_sha}'): no verdict written, run again later.")
 	if station in CHECKED and reviewed != change.head_sha:
@@ -129,21 +152,24 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 		mouse.give_back(ctx, pr)
 	given = entry = result  # what the caller is told, and the run log's result
 	note = ""  # the run log's note
+	held = ""  # why a passed PR waits for the owner instead of going to approved
 	alert = ""  # the reason for the owner's alert when the PR moves to needs-human
 	if result == "pass":
 		nxt = NEXT_STAGE.get(station, "approved")
 		qa = [(v.result, v.sha) for v in earlier if v.station == "qa"]
 		if station == "review" and qa[-1:] == [("pass", change.head_sha)]:
 			nxt = "approved"  # QA already passed this commit (ship sent it back for review's): no second QA run
-		_stage(tracker, forge, pr, item, nxt, nxt)
+		if nxt == "approved":
+			held = _held(ctx, forge, change)
+		stage_both(tracker, forge, pr, item, "needs-human" if held else nxt, nxt)
 	elif result == "changes":
-		if rounds > ctx.cfg.int("FACTORY_MAX_ROUNDS", 1):
-			_stage(tracker, forge, pr, item, "needs-human", "needs-human")
+		if rounds > ctx.cfg.int("FACTORY_MAX_ROUNDS"):
+			stage_both(tracker, forge, pr, item, "needs-human", "needs-human")
 			given = "stuck"
-			bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT", "Monica")
+			bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT")
 			try:
 				untold = _tell_navigator(ctx, tracker, forge, change, bot, rounds)
-			except Exception as e:  # the PR is already stopped: whatever failed, the owner hears of it instead
+			except Exception as e:  # noqa: BLE001 the PR is already stopped: whatever failed, the owner hears of it instead
 				untold = f"{type(e).__name__}: {e}"
 			if untold:
 				entry, note = given, f"could not tell {bot}: {untold}"
@@ -151,22 +177,26 @@ def verdict(ctx: Context, tracker: Tracker, forge: Forge, pr: str, station: str,
 			else:
 				entry, note = WITH_NAVIGATOR, f"told {bot}"
 		else:
-			_stage(tracker, forge, pr, item, "rework", "building")
+			stage_both(tracker, forge, pr, item, "rework", "building")
 	else:  # needs-human, noship, needs-mouse
-		_stage(tracker, forge, pr, item, "needs-human", "needs-human")
+		stage_both(tracker, forge, pr, item, "needs-human", "needs-human")
 		alert = f"{station} gave {result} on PR #{pr}"
 		if result == "needs-mouse":
 			forge.set_flags(ChangeId(pr), add=["qa:needs-mouse"])
 	if lent and result != "needs-mouse":
 		forge.set_flags(ChangeId(pr), remove=["qa:needs-mouse"])
 		if not alert:  # the PR no longer waits on the owner: take its Needs you flag down (#41)
-			where = "the Navigator" if entry == WITH_NAVIGATOR else "rework" if result == "changes" else "approved"
+			where = "the Navigator" if entry == WITH_NAVIGATOR else "rework" if result == "changes" else "the owner's approval" if held else "approved"
 			notify.left_needs_human(ctx, notify.work_of(tracker, change)[0], where)
 	runlog.append(ctx, station, f"pr#{pr}", entry, str(before), note)
+	if held:
+		runlog.append(ctx, "stage", f"pr#{pr}", "needs-human", "0", held)
+		protected.ask_owner(ctx, forge, change, change.head_sha, held)
 	if alert:
 		try:
 			link, title = notify.work_of(tracker, change)
-		except Exception:  # the read that kept the message from going out can fail here again
+		except Exception as e:  # noqa: BLE001 the read that kept the message from going out can fail here again
+			ctx.log_error(f"factory verdict: the alert for PR #{pr} links the PR, its issue could not be read: {type(e).__name__}: {e}")
 			link, title = notify.own_work(change)
 		notify.needs_human(ctx, f"pr#{pr}", item or pr, alert, link=link, title=title)
 	return given, rounds

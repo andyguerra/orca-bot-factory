@@ -5,7 +5,7 @@
 ## Sub-features
 
 - `start-workspace` creates an Orca workspace (not a plain git worktree).
-- `start-brief` prints RUN.md, config.sh and the station's PLAYBOOK sections after the `WORKTREE=` line.
+- `start-brief` prints RUN.md, the combined settings, the station's role notes and its PLAYBOOK sections after the `WORKTREE=` line.
 - `cleanup-one` removes a named workspace from disk and from Orca.
 
 ## How to get to it (user POV)
