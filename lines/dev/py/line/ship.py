@@ -18,6 +18,7 @@ that message cannot be sent, and of a gate or check that hangs for a whole run, 
 from __future__ import annotations
 
 import hashlib
+import http.client
 import os
 import re
 import time
@@ -51,6 +52,8 @@ MARGIN = 120         # seconds ship stops before its supervisor would kill it, w
 SECRET = "the secret scan stopped it"
 NO_STOP_TIME = 3600  # seconds a run may take when nothing says when it is stopped
 TOO_SLOW = "Either something hangs, or the time limit of `shipper` in the setting FACTORY_LEASE_TTL is too short for this project"
+# What a tracker's write raises, besides Refused, when the answer is cut off, is not JSON or lacks a field (`writes` in github.py).
+NOT_UNDERSTOOD = (http.client.HTTPException, ValueError, LookupError, TypeError, AttributeError)
 
 
 def last_pass(verdicts: list[Verdict], station: str) -> str:
@@ -490,8 +493,8 @@ def _close(ctx: Context, tracker: Tracker, change: Change, item_id: ItemId) -> N
 			item = tracker.get(item_id)
 			tracker.set_stage(item.id, "needs-human")  # #41 lowers a flag only when work leaves needs-human
 			flag = {"link": item.url, "title": f"#{item.id}: {item.title}"}
-		except (Refused, Unverified) as unmoved:
-			note += f"; no Needs you flag, the item could not move to needs-human: {unmoved}"
+		except (Refused, Unverified, *NOT_UNDERSTOOD) as unmoved:  # the PR is merged: the owner still hears of the open item (#187)
+			note += f"; no Needs you flag, the item could not move to needs-human: {type(unmoved).__name__}: {unmoved}"
 		runlog.append(ctx, "shipper", f"issue#{item_id}", "item-not-closed", "0", note)  # the PR is done; its item waits
 		why = f"PR #{change.id} merged, but its item {item_id} could not be closed: {e}"
 		notify.needs_human(ctx, f"issue#{item_id}", item_id, why, **flag)
