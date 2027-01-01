@@ -4,6 +4,7 @@
 # of the Python code (design_checks.py, which needs the Ruff and mypy that setup_ruff.py and setup_mypy.py install) and their tests, then install every
 # line fresh, run all its tests and check that the bots' instructions name only commands and files that exist (test.sh,
 # #282), then check the verification map against stations.tsv (test_verify_map.py) and test the instructions check itself,
+# then that the nine souls share one section and name no script we lack (test_souls.py),
 # then the model of who holds a job (model/check.py, #251), then the Bot Factory plugin's tests, so a change to the engine
 # cannot break the panel unnoticed.
 cd "$(dirname "$0")/../.." || exit 1
@@ -23,6 +24,8 @@ if out=$(python tools/dev/test_verify_map.py 2>&1); then echo "ok   verification
 else echo "FAIL verification map"; echo "$out"; fail=1; fi
 if out=$(python tools/dev/test_check_instructions.py 2>&1); then echo "ok   tests of the instructions check"
 else echo "FAIL tests of the instructions check"; echo "$out"; fail=1; fi
+if out=$(python tools/dev/test_souls.py 2>&1); then echo "ok   souls"
+else echo "FAIL souls"; echo "$out"; fail=1; fi
 if out=$(python tools/dev/test_job_model.py 2>&1); then echo "ok   job model's own tests"
 else echo "FAIL job model's own tests"; echo "$out"; fail=1; fi
 if out=$(python tools/dev/model/check.py 2>&1); then echo "${out##*$'\n'}"

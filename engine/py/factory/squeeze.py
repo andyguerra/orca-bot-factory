@@ -90,7 +90,8 @@ def _program(command: list[str]) -> list[str]:
 	path = Path(host.native_path(name))
 	if path.is_file() and path.suffix.lower() not in (".exe", ".com", ".cmd", ".bat"):
 		return [host.find_bash(), path.as_posix(), *rest]
-	return [shutil.which(str(path)) or name, *rest]
+	# Path drops the `./` of a name, so such a name goes on as a full path.
+	return [shutil.which(str(path.absolute() if os.path.dirname(name) else path)) or name, *rest]
 
 
 def _run(command: list[str]) -> tuple[bytes, int]:
