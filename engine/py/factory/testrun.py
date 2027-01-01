@@ -26,7 +26,8 @@ def run(tests: Path, pattern: str, stream=None) -> int:
 	"""Runs the tests; the last line names every failed one, so a caller keeping only the tail still knows which (#16)."""
 	stream = stream or sys.stderr
 	files = sorted(n for n in os.listdir(tests) if n.endswith(".py") and fnmatch.fnmatch(n, pattern))
-	waiting, started = list(files), {}
+	waiting = list(files)
+	started: dict[str, subprocess.Popen | OSError] = {}
 	ran, failed = 0, []
 	tmp = Path(tempfile.mkdtemp(prefix="factory-test-"))
 	try:
@@ -40,9 +41,10 @@ def run(tests: Path, pattern: str, stream=None) -> int:
 			ran += file_ran
 			failed += file_failed
 	finally:
-		for p in filter(_running, started.values()):
-			host.kill_tree(p.pid)
-			p.wait()
+		for p in started.values():
+			if not isinstance(p, OSError) and _running(p):
+				host.kill_tree(p.pid)
+				p.wait()
 		shutil.rmtree(tmp, ignore_errors=True)
 	if failed:
 		print(f"factory test: {len(failed)} failed: {', '.join(failed)}", file=stream)
@@ -56,7 +58,8 @@ def _start(tests: Path, name: str, tmp: Path) -> subprocess.Popen | OSError:
 	try:
 		with open(tmp / f"{name}.out", "wb") as out:
 			return subprocess.Popen([sys.executable, "-I", str(RUN_PY), "test", "--file", str(tests), name, str(tmp / f"{name}.json"),
-				str(os.getpid())], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=not host.WINDOWS)
+				str(os.getpid())], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=not host.WINDOWS,
+				env={**os.environ, "FACTORY_HOME": str(tmp / "home")})  # no such folder: no test reads the owner's settings
 	except OSError as e:
 		return e
 
