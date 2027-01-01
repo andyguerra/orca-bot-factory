@@ -12,6 +12,7 @@ import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 from . import clock, host
 from .errors import Die, Usage
@@ -47,7 +48,8 @@ def plugin_main(orca: Orca, data: Path) -> Path:
 		current = (folder / "current").read_text(encoding="utf-8").strip()
 		if not re.fullmatch(r"[0-9a-f]{64}", current) or current != (mine.get("source") or {}).get("contentHash"):
 			raise Die(f"bot-metrics: {folder / 'current'} does not name the version Orca lists; is an update under way?")
-		return folder / current / json.loads((folder / current / "orca-plugin.json").read_text(encoding="utf-8"))["main"]
+		main: str = json.loads((folder / current / "orca-plugin.json").read_text(encoding="utf-8"))["main"]
+		return folder / current / main
 	except (OSError, ValueError, KeyError, TypeError) as e:
 		raise Die(f"bot-metrics: cannot read the installed plugin in {folder}: {type(e).__name__}: {e}") from e
 
@@ -99,25 +101,25 @@ def _line(text: str, limit: int) -> str:
 	return " ".join(text.split())[:limit]
 
 
-def _read(file: Path) -> dict:
+def _read(file: Path) -> dict[str, Any]:
 	d = json.loads(file.read_text(encoding="utf-8"))
 	if not isinstance(d, dict):
 		raise ValueError("not a JSON object")
 	return d
 
 
-def _made(d: dict) -> float:
+def _made(d: dict[str, Any]) -> float:
 	return _number(d, "generatedAt")
 
 
-def _number(d: dict, key: str) -> float:
+def _number(d: dict[str, Any], key: str) -> float:
 	n = d[key]
 	if isinstance(n, bool) or not isinstance(n, (int, float)):
 		raise ValueError(f"{key} is not a number")
 	return n
 
 
-def summary(d: dict) -> str:
+def summary(d: dict[str, Any]) -> str:
 	"""The text to print. KeyError, TypeError, ValueError or AttributeError when the file lacks something it needs."""
 	if d["v"] != 1:
 		raise ValueError(f"version {d['v']!r}, and this command knows version 1")
