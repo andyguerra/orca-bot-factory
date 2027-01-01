@@ -21,13 +21,13 @@ BASES = ("", "factory/", "engine/", "lines/dev/")
 # A path that is right although it is not here -> why. One that ends in / covers what is under it.
 EXCEPTIONS = {
 	"docs/product/": "in the project the factory works on: its goals",
+	".factory/": "in the project the factory works on: its settings and role notes, not all of which this repo has; a revert of #271 keeps this line",
 	"docs/brand/": "in the project the factory works on: its final brand material",
 	"docs/architecture/": "in the project the factory works on: its architecture notes",
 	"docs/handoffs/README.md": "in the project the factory works on, and only read when it has one (PLAYBOOK, Builder step 3)",
 	"docs/reviews/": "must not exist: the PLAYBOOK forbids committing review evidence there",
 	"docs/site/content/docs/": "in Orca's repo, stablyai/orca",
 	"factory/checks": "the name of a commit status, not a file (FACTORY_STATUS_CONTEXT)",
-	"project.env": "in an install with a board: setup-github.sh writes it",
 }
 
 
