@@ -8,6 +8,7 @@ import contextlib
 import dataclasses
 import functools
 import io
+import json
 import re
 import subprocess
 import unittest
@@ -484,6 +485,30 @@ class GateAndMergeTest(ShipCase):
 		self.assertEqual([], self.rig.flags)
 		(row,) = [r for r in self.rig.runs() if r["result"] == "item-not-closed"]
 		self.assertIn("no Needs you flag, the item could not move to needs-human", row["note"])
+
+	def test_an_answer_not_understood_after_a_failed_close_still_logs_and_alerts(self):
+		"""#187: the merge is done, so nobody else would hear that the item stayed open"""
+		def no_labels(raw):
+			return json.dumps({k: v for k, v in json.loads(raw).items() if k != "labels"}).encode()
+
+		def cut_off_after_close(raw):
+			return cut_off(raw) if self.gh.called("PATCH", "issues/3") else raw
+
+		for method, path, how, error in (("GET", "issues/3", cut_off_after_close, "Unverified: "),
+				("GET", "issues/3", no_labels, "KeyError: 'labels'"),
+				("POST", "issues/3/labels", not_json, "JSONDecodeError: "),
+				("POST", "issues/3/labels", cut_off, "IncompleteRead: ")):
+			with self.subTest(error):
+				self.setUp()
+				self.pr(A, comments=[*passed(A)])
+				self.gh.fail("PATCH", "issues/3")
+				self.gh.spoil(method, path, how)
+				self.assertEqual("PR=7 MERGED", self.only())
+				self.assertEqual([("pr#7", "merged"), ("issue#3", "item-not-closed")], self.results())
+				self.assertEqual(["3"], [n for n, _ in self.rig.alerts])
+				self.assertEqual([], self.rig.flags)
+				(row,) = [r for r in self.rig.runs() if r["result"] == "item-not-closed"]
+				self.assertIn(f"could not move to needs-human: {error}", row["note"])
 
 	def test_only_approved_PRs_are_looked_at_oldest_first(self):
 		self.pr(A, comments=[*passed(A)], number=9)
