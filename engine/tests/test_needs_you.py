@@ -15,6 +15,7 @@ from factory.ports import Unverified
 from factorytest import TempRepo
 
 LINK = "https://github.com/acme/app/issues/41"
+EVENTS_PAGE = 50  # the most events one `show` gives: BOT_ITEM_LIMITS.eventsPage in src/shared/bots/items/bot-items.ts, Orca v1.4.326
 
 
 class FakeItems:
@@ -82,7 +83,10 @@ class FakeItems:
 			return self._answer(0, {"item": it})
 		it = next(i for i in self.items if str(i["number"]) == args[3])
 		if cmd == "show":
-			return self._answer(0, {"item": it, "events": it["events"]})
+			after = int(opts.get("--after", "e0").removeprefix("e"))
+			later = [e for e in it["events"] if int(e["id"].removeprefix("e")) > after]
+			page = later[:EVENTS_PAGE]
+			return self._answer(0, {"item": it, "events": page, **({"nextCursor": page[-1]["id"]} if len(later) > EVENTS_PAGE else {})})
 		if it["bot"] != self.me:
 			return self._answer(1, error=f"Item {it['number']} belongs to another bot. Read it, or ask its bot.")
 		if cmd == "set":
@@ -185,6 +189,40 @@ class OwnerAnswerTest(unittest.TestCase):
 		for cmd in ("list", "show"):
 			with self.subTest(cmd):
 				self.fake.fail = {cmd}
+				with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(Unverified):
+					self.answers()
+
+	def remarks(self, count: int) -> None:
+		for _ in range(count):
+			self.fake.event(self.item, "bot", text="a remark")
+
+	def test_an_answer_past_the_first_page_counts_after_the_ones_before_it(self):
+		self.fake.press(self.item, "Approve")
+		self.remarks(2 * EVENTS_PAGE)
+		self.fake.press(self.item, "Send it back")
+		self.assertEqual(["Approve", "Send it back"], self.answers())
+
+	def test_an_item_that_fits_one_page_is_asked_for_once(self):
+		self.fake.press(self.item, "Approve")
+		self.remarks(EVENTS_PAGE - len(self.item["events"]))
+		self.assertEqual(["Approve"], self.answers())
+		self.assertEqual(1, sum(c[:3] == ["bot", "item", "show"] for c in self.fake.calls))
+
+	def test_a_later_page_that_cannot_be_read_hides_the_answers_before_it(self):
+		self.fake.press(self.item, "Approve")
+		self.remarks(EVENTS_PAGE)
+		real = self.fake.run
+		pages = {
+			"refused": self.fake._answer(1, error="refused"),
+			"no events": self.fake._answer(0, {"item": self.item}),
+			"events that are no list": self.fake._answer(0, {"events": {}}),
+			"a cursor that is no event id": self.fake._answer(0, {"events": [], "nextCursor": None}),
+			"a cursor that does not move on": self.fake._answer(0, {"events": [], "nextCursor": f"e{EVENTS_PAGE}"}),
+		}
+		for name, page in pages.items():
+			with self.subTest(name):
+				bad_page_then_a_clean_end = iter([page, self.fake._answer(0, {"events": []})])
+				self.fake.run = lambda *a, **kw: next(bad_page_then_a_clean_end) if "--after" in a else real(*a, **kw)
 				with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(Unverified):
 					self.answers()
 
