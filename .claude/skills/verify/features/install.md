@@ -15,7 +15,7 @@
 
 ## Driving it with verify.sh
 
-Preconditions: none; `install` empties `$FACTORY_VERIFY_HOME/scratch` first.
+Preconditions: none; `install` first makes `scratch/` and `scratch.git/` in `$FACTORY_VERIFY_HOME` anew, whatever state they are in.
 
 - **Install.** Run `bash .claude/skills/verify/verify.sh install`. `ok install (N files under factory/)`; `runs/<id>/install.log` holds each command and its output.
 - **Read back.** `cat "$FACTORY_VERIFY_HOME/owner/projects/scratch/path"` shows the scratch path, and `runs/<id>/settings` where each value comes from.
