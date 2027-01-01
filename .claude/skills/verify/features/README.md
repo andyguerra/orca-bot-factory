@@ -25,6 +25,7 @@ Every `factory` command and station step, and how to check it. `verify.sh <step>
 | `lease start/done`, `log-error`, `log-run`, `limited`, `lane`, `mouse` | tests; by hand on the scratch install: `factory lease start verify:1`, then `lease done verify:1` (state lives in `scratch/.git/factory/`) |
 | `tick`, `setup-bots`, `status`, `pause`, `resume` | tests; never `tick`, `setup-bots`, `pause` or `resume` by hand against real Orca: they create, edit or pause the owner's automations (`status` only reads them) |
 | `run-script`, `raise-owed` | tests; by hand on the scratch install: `factory run-script verify:1 1 has-medic` runs nothing without its lease (exit 1), `raise-owed` prints nothing when no flag is owed |
+| `bot-metrics` | tests, with a made-up plugin; by hand: `factory bot-metrics` with Bot Metrics installed prints the total its panel shows for 7 days, and no window opens |
 | `changed-tests` | tests; by hand from a checkout whose `factory/` has it: `factory changed-tests <sha>` only reads git; compare with `git diff --numstat origin/main...<sha>` |
 | `where` | tests; by hand on the scratch install: `factory where 1` only reads, and prints the stage and change as unknown (HTTP 401: the dummy token) |
 | `squeeze` | tests, with a fake in place of Haiku; by hand on the scratch install: `factory squeeze "which tests failed" -- factory/bin/factory test` makes one real Haiku call |

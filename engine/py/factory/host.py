@@ -69,6 +69,18 @@ def find_orca() -> str:
 	return "/Applications/Orca.app/Contents/Resources/bin/orca"
 
 
+def orca_data_dir() -> Path:
+	"""Orca's data folder, by the rule of getDefaultUserDataPath in src/cli/runtime/profile/metadata.ts
+	(github.com/stablyai/orca)."""
+	if os.environ.get("ORCA_USER_DATA_PATH"):
+		return Path(os.environ["ORCA_USER_DATA_PATH"])
+	if WINDOWS:
+		return Path(os.environ["APPDATA"]) / "orca"
+	if sys.platform == "darwin":
+		return Path.home() / "Library" / "Application Support" / "orca"
+	return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "orca"
+
+
 def orca_program(exe: str) -> str:
 	"""The program to start for the Orca command `exe`. On Windows a batch file stands for the .exe of the same name beside
 	it, where Orca installs one (config/electron-builder.config.cjs in github.com/stablyai/orca), and without one it is
@@ -247,11 +259,11 @@ def delete(path: Path) -> None:
 	retry_held(lambda: path.unlink(missing_ok=True))
 
 
-def write_atomic(path: Path, text: str) -> None:
+def write_atomic(path: Path, text: str | bytes) -> None:
 	"""Write a whole file so a reader never sees half of it: a temporary file, then a rename over the old one."""
 	tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
 	try:
-		tmp.write_text(text, encoding="utf-8", newline="\n")
+		tmp.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
 		retry_held(lambda: os.replace(tmp, path))
 	except OSError:
 		with contextlib.suppress(OSError):

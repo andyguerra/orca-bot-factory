@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, owed, runlog, script_station, settings, setup_bots, squeeze, stage, status, testrun, tick, workspace
+from . import bot_metrics, cleanup, context, has_improve, has_orca_news, host, improver_mark, label, lease, limits, notify, owed, runlog, script_station, settings, setup_bots, squeeze, stage, status, testrun, tick, workspace
 from .config import ConfigError
 from .errors import Die, Usage
 from .orca import Orca
@@ -20,6 +20,7 @@ from .orca import Orca
 FACTORY_DIR = Path(__file__).resolve().parent.parent.parent  # <repo>/factory: py/factory/cli.py → py → factory
 
 USAGE = """usage: factory <command> [arguments]
+  bot-metrics                                       refresh the Bot Metrics plugin's numbers and print them: total, per station, saving ideas
   cleanup [<worktree>...]                           remove finished bot-* worktrees (none given: sweep the old ones)
   has-improve                                       exit 0 when the Improver has feedback or an incident to look at (its precheck)
   has-orca-news                                     exit 0 when Orca has a new desktop release or new upstream commits (the weekly Improver's precheck)
@@ -171,6 +172,10 @@ def _status(args: list[str]) -> int:
 	return 0
 
 
+def _bot_metrics(args: list[str]) -> int:
+	return bot_metrics.run(Orca(), args, Path.home(), host.orca_data_dir())
+
+
 def _pause(resume: bool):
 	def command(args: list[str]) -> int:
 		if args:
@@ -248,7 +253,7 @@ def _test(args: list[str]) -> int:
 	return testrun.run(FACTORY_DIR / "tests", args[0] if args else "test_*.py")
 
 
-COMMANDS = {"cleanup": _cleanup, "has-improve": _ported(has_improve),
+COMMANDS = {"bot-metrics": _bot_metrics, "cleanup": _cleanup, "has-improve": _ported(has_improve),
 	"has-orca-news": _has_orca_news, "improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
 	"log-error": _log_error, "log-run": _log_run, "notify": notify.run, "pause": _pause(False),
 	"raise-owed": _ported(owed), "resume": _pause(True), "run-script": _run_script, "settings": _settings, "setup-bots": _setup_bots, "squeeze": _squeeze,

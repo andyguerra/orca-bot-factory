@@ -11,6 +11,7 @@ module = [
 	"factory",
 	"factory.access",
 	"factory.awake",
+	"factory.bot_metrics",
 	"factory.brief",
 	"factory.cleanup",
 	"factory.clock",
