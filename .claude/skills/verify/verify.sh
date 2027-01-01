@@ -64,26 +64,30 @@ python() { # the interpreter engine/bin/factory picks, in its order: on Windows 
 	esac
 }
 
+empty() { find "$1" -mindepth 1 ! -path "$1/.git" -delete; }   # all but <dir>/.git itself, which Windows can refuse to move or delete (#210)
+
 step_install() {
-	if [ ! -d "$scratch/.git" ]; then
-		mkdir -p "$home"
-		{ git init -q --bare -b main "$scratch.git" && git init -q -b main "$scratch" &&
-			git -C "$scratch" remote add origin "$scratch.git"; } ||
-			{ fail "could not make the scratch repo $scratch" "check that $home is writable, or set FACTORY_VERIFY_HOME"; return; }
-	fi
-	# install.sh reads the repository's name from the remote; git itself goes to the bare origin beside the scratch repo.
-	git -C "$scratch" remote set-url origin https://github.com/factory-verify/no-such-repo.git
-	git -C "$scratch" config "url.$scratch.git.insteadOf" https://github.com/factory-verify/no-such-repo.git
-	rm -rf "$FACTORY_HOME"   # the last run's: this folder is the tool's own, under $home
-	# A workspace a failed run left behind would hold factory/ files open on Windows; remove it before wiping.
-	local wt
-	while read -r wt; do  # git lists the main worktree first: tail skips it
+	# A workspace a failed run left behind would hold factory/ files open on Windows; remove it before wiping. Read from .git's
+	# own files: git lists nothing in a damaged repo. A stale record can name a folder that is no longer ours.
+	local f wt back left=()
+	for f in "$scratch"/.git/worktrees/*/gitdir; do
+		read -r wt 2>/dev/null <"$f" || continue
+		read -r back 2>/dev/null <"$wt" || continue
+		wt="${wt%/.git}"; back="${back#gitdir: }"
+		[ "${back%/.git/worktrees/*}" -ef "$scratch" ] || continue
 		if [ "$dry" = 1 ]; then fail "a failed run left the workspace $wt" "run verify.sh without --dry-run, which removes it"; return; fi
-		"$orca" worktree rm --worktree "path:$wt" --force --json >/dev/null 2>&1 || rm -rf "$wt"
-	done < <(git -C "$scratch" worktree list --porcelain | sed -n 's/^worktree //p' | tail -n +2)
-	git -C "$scratch" worktree prune; rm -rf "$scratch/.git/factory"   # the last run's state: leases, locks, logs
-	{ git -C "$scratch" rm -rfq --ignore-unmatch . >/dev/null && git -C "$scratch" clean -ffdxq; } ||
-		{ fail "could not empty the scratch repo $scratch" "close what holds files open there, or delete $home and run again"; return; }
+		"$orca" worktree rm --worktree "path:$wt" --force --json >/dev/null 2>&1 || { empty "$wt" && rm "$wt/.git"; } 2>>"$out/install.log"
+		[ ! -e "$wt/.git" ] || { fail "could not remove the workspace $wt a failed run left (see $out/install.log)" "close what holds files open there, or delete it, and run again"; return; }
+		left+=("$wt")
+	done
+	# Both repos start afresh: a clean-up of the Temp folder can take any of their files.
+	# install.sh reads the repository's name from the remote; git itself goes to the bare origin beside the scratch repo.
+	{ mkdir -p "$scratch/.git" "$scratch.git" && empty "$scratch" && empty "$scratch.git" &&
+		git init -q --bare -b main "$scratch.git" && git init -q -b main "$scratch" &&
+		git -C "$scratch" remote add origin https://github.com/factory-verify/no-such-repo.git &&
+		git -C "$scratch" config "url.$scratch.git.insteadOf" https://github.com/factory-verify/no-such-repo.git; } 2>>"$out/install.log" ||
+		{ fail "could not start $scratch and $scratch.git afresh (see $out/install.log)" "close what holds files open there, or delete both and run again"; return; }
+	rm -rf "$FACTORY_HOME"   # the last run's: this folder is the tool's own, under $home
 	log "$src/install.sh" --line dev "$scratch" >/dev/null ||
 		{ fail "install.sh --line dev failed (see $out/install.log)" "run $src/install.sh --line dev $scratch by hand and fix what it prints"; return; }
 	[ -x "$scratch/factory/bin/factory" ] && [ -f "$scratch/factory/bin/factory.cmd" ] && [ -f "$scratch/factory/RUN.md" ] ||
@@ -100,6 +104,10 @@ step_install() {
 	{ git -C "$scratch" -c core.autocrlf=false add -A && git -C "$scratch" -c user.name=verify -c user.email=verify@localhost commit -q --allow-empty -m "verify $out" &&
 		git -C "$scratch" push -q origin main; } ||
 		{ fail "could not commit and push the install to the scratch origin" "run git -C $scratch status and fix it, or delete $home"; return; }
+	# Seen on Windows: after a damaged repo, the emptied workspace folder itself stays busy until the repo is whole again.
+	for wt in ${left[@]+"${left[@]}"}; do
+		[ ! -d "$wt" ] || rmdir "$wt" 2>>"$out/install.log" || echo "note install: the empty folder $wt is still there; delete it by hand"
+	done
 	if ! factory settings >"$out/settings" || grep -qE '^(Unknown|Ignored|Left over)' "$out/settings" || ! grep -qE '^FACTORY_SHARED_TARGET .*\[project ' "$out/settings"; then
 		fail "factory settings does not read the new install's settings cleanly (see $out/settings and install.log)" "read engine/py/factory/config.py"; return
 	fi
