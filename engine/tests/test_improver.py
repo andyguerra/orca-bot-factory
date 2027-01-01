@@ -140,7 +140,7 @@ class HasImproveTest(ImproverCase):
 			self.assertEqual(0, self.has(), result)
 
 	def test_an_ordinary_result_is_not(self):
-		for result in ("merged", "claimed", "opened", "pass", "stale", "wip-full", "revert"):
+		for result in ("merged", "claimed", "opened", "pass", "stale", "lease-lost", "wip-full", "revert"):
 			self.incident(result)
 		self.assertEqual(1, self.has())
 

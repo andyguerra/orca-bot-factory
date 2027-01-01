@@ -7,15 +7,19 @@ import dataclasses
 import io
 import json
 import os
+import shutil
 import subprocess
 import unittest
 from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 from factory import awake, lease
-from factory.config import Config
+from factory.errors import Die
+from factory.host import GitError
+from factory.ports import Unverified, verdicts_in
+from factorytest import config
 from fakes import FakeOrca
-from line import has_work, recover
+from line import claim, has_work, recover
 from linerig import BuilderRig
 
 BRANCH = "factory/7-add-thing"
@@ -104,6 +108,42 @@ class RecoverTest(unittest.TestCase):
 		self.push_work()
 		self.beat(timedelta(minutes=5))
 		self.assertEqual(0, self.recover(after=timedelta(days=1)))
+
+	def use_table(self, text: str) -> None:
+		entry = self.rig.repo.add_entry(stations=text)
+		self.addCleanup(shutil.rmtree, entry)
+		self.ctx = self.rig.repo.ctx()
+
+	def test_the_PCs_table_names_the_leases_of_the_lane(self):
+		row = "mine\tDinesh\tB\topus:opus\thigh\t0 8 * * *\t10\t-\tbuilder-opus\t-\n"
+		self.use_table(row)
+		self.push_work()
+		lease.write(self.ctx.state_dir, "mine", 1, 1, "auto-1", "opus")
+		self.assertEqual(0, self.recover())
+		(self.ctx.state_dir / "nhip" / "mine.lease").unlink()
+		lease.write(self.ctx.state_dir, "build-opus", 1, 1, "auto-1", "opus")
+		self.assertEqual(1, self.recover())
+
+	def test_a_lease_of_a_station_the_program_dropped_may_be_the_lanes(self):
+		self.use_table("old-build\tDinesh\t=\topus:opus\thigh\t0 8 * * *\t=\t=\t=\t=\n")
+		self.push_work()
+		lease.write(self.ctx.state_dir, "old-build", 1, 1, "auto-1", "opus")
+		self.assertEqual(0, self.recover())
+
+	def test_a_table_that_cannot_be_read_is_reported_and_recovers_nothing(self):
+		self.push_work()
+		log = self.ctx.logs / "errors.log"
+		for name, text in (("no-such.tsv", None), ("bad.tsv", "short\trow\n")):
+			with self.subTest(name=name):
+				log.unlink(missing_ok=True)
+				table = self.rig.repo.tmp / name
+				if text:
+					table.write_text(text, encoding="utf-8")
+				self.ctx = dataclasses.replace(self.ctx, table_file=table)
+				with self.assertRaisesRegex(Die, f"recovery of lane opus stopped: the station table .*{name} cannot be read"):
+					self.recover()
+				self.assertIn(name, log.read_text(encoding="utf-8"))
+				self.assertIn("factory:building", self.gh.labels(7))
 
 	def test_a_lease_of_the_lane_means_its_run_may_be_alive(self):
 		lease.write(self.ctx.state_dir, "build-opus", 1, 1, "auto-1", "opus")
@@ -256,7 +296,7 @@ class RecoverTest(unittest.TestCase):
 		self.log("builder-opus", "issue#7", "claimed", self.claimed - timedelta(hours=2))
 		for _ in range(4):
 			self.gh.add_pr(labels=["factory:review", "builder:opus"])
-		limited = dataclasses.replace(self.ctx, cfg=Config({"FACTORY_REVIEW_QUEUE_MAX": "4"}, {}))
+		limited = dataclasses.replace(self.ctx, cfg=config(FACTORY_REVIEW_QUEUE_MAX="4"))
 		self.assertEqual(1, has_work.run(limited, self.rig.tracker, self.rig.forge, ["opus"]))
 		self.assertIn("factory:ready", self.gh.labels(7))
 
@@ -266,6 +306,223 @@ class RecoverTest(unittest.TestCase):
 		with contextlib.redirect_stdout(io.StringIO()):
 			self.assertEqual(0, has_work.run(self.ctx, self.rig.tracker, self.rig.forge, ["opus"]))
 		self.assertIn("factory:ready", self.gh.labels(7))
+
+	def sent_back(self, claimed: datetime | None = None) -> str:
+		"""PR 8 of issue 7, sent back once and claimed again in bot-builder-opus-1; returns its pushed HEAD."""
+		sha = self.push_work()
+		self.gh.add_pr(number=8, title="Add the thing", labels=["factory:building", "builder:opus", "size:M", "routed:escalated"], branch=BRANCH, sha=sha)
+		self.gh.add_comment(8, f"<!-- factory:review:changes sha={sha} -->\n### review · changes\n\nFix it.")
+		self.ctx.runs.write_text("", encoding="utf-8")
+		start = claimed or self.claimed
+		self.log("builder-opus", "issue#7", "claimed", start - timedelta(hours=3), ws="bot-builder-opus-0")
+		self.log("builder-opus", "pr#8", "opened", start - timedelta(hours=2), ws="bot-builder-opus-0")
+		self.log("builder-opus", "pr#8", "claimed-rework", start, ws="bot-builder-opus-1")
+		return sha
+
+	def recover_rework(self, after: timedelta = timedelta(hours=2)) -> int:
+		return recover.recover_rework(self.ctx, self.rig.tracker, self.rig.forge, "opus", now=self.claimed + after, orca=self.orca)
+
+	def assert_untouched(self) -> None:
+		self.assertIn("factory:building", self.gh.labels(8))
+		self.assertEqual(1, len(self.gh.comments(8)))
+		self.assertEqual([], self.runs("recovered"))
+
+	def test_has_work_sends_a_PR_whose_builder_is_gone_back_to_rework_and_the_next_claim_takes_it(self):
+		self.sent_back(self.claimed - timedelta(hours=2))
+		returns = len(verdicts_in(self.rig.forge.comments("8")))
+		roomy = dataclasses.replace(self.ctx, cfg=config(FACTORY_WIP_OPUS="5"))
+		with contextlib.redirect_stdout(io.StringIO()) as out:
+			self.assertEqual(0, has_work.run(roomy, self.rig.tracker, self.rig.forge, ["opus"]))
+		self.assertEqual("rework\n", out.getvalue())
+		self.assertEqual({"factory:rework", "builder:opus", "size:M", "routed:escalated"}, self.gh.labels(8))
+		self.assertIn("factory:building", self.gh.labels(7))
+		self.assertEqual(2, len(self.gh.comments(8)))
+		self.assertIn("Builder·opus claimed this", self.gh.comments(8)[-1])
+		self.assertEqual(returns, len(verdicts_in(self.rig.forge.comments("8"))))
+		line = self.runs("recovered")[0]
+		self.assertEqual(("builder-opus", "pr#8", "build"), (line["station"], line["ref"], line["place"]))
+		self.assertTrue(self.rig.remote_has(BRANCH))
+		got = claim.claim(self.ctx, self.rig.tracker, self.rig.forge, "opus")
+		self.assertEqual(("rework", "8", "7"), (got.mode, got.pr, got.issue))
+
+	def test_a_sent_back_PR_with_a_live_lease_or_a_recent_move_is_left_alone(self):
+		self.sent_back()
+		self.assertEqual(0, self.recover_rework(after=timedelta(minutes=44)))
+		lease.write(self.ctx.state_dir, "build-opus", 1, 1, "auto-1", "opus")
+		self.assertEqual(0, self.recover_rework())
+		self.assert_untouched()
+
+	def test_a_sent_back_PR_keeps_its_builder_after_the_computer_was_off(self):
+		self.sent_back()
+		day = timedelta(days=1)
+		self.beat(timedelta(minutes=5), day)
+		self.assertEqual(0, self.recover_rework(after=day + timedelta(minutes=10)))
+		self.assert_untouched()
+
+	def test_a_PR_at_building_without_an_open_claim_of_this_lane_is_left_alone(self):
+		after_claim = {
+			"never claimed": None,
+			"claimed last by the other lane": ("builder-sonnet", "claimed-rework"),
+			"opened again since": ("builder-opus", "opened"),
+			"recovered since": ("builder-opus", "recovered"),
+			"moved by hand since": ("stage", "building"),
+		}
+		self.sent_back()
+		log = self.ctx.runs.read_text(encoding="utf-8")
+		for case, line in after_claim.items():
+			with self.subTest(case):
+				self.ctx.runs.write_text(log if line else "", encoding="utf-8")
+				if line:
+					self.log(line[0], "pr#8", line[1], self.claimed)
+				self.assertEqual(0, self.recover_rework())
+				self.assertIn("factory:building", self.gh.labels(8))
+				self.assertEqual(1, len(self.gh.comments(8)))
+
+	def test_a_PR_whose_issue_waits_for_a_person_is_left_alone(self):
+		for state in ("open", "closed"):
+			with self.subTest(state):
+				self.setUp()
+				self.sent_back()
+				self.rig.tracker.set_stage("7", "needs-human")
+				self.gh.items[7]["state"] = state
+				self.assertEqual(0, self.recover_rework())
+				self.assert_untouched()
+
+	def test_a_PR_whose_number_is_a_closed_issue_or_a_pull_request_still_goes_back_to_rework(self):
+		"""#193: a verdict leaves those at their stage, so that stage does not say that the PR waits for a person."""
+		for case, change in (("closed", {"open": False}), ("pull request", {"is_change": True})):
+			with self.subTest(case):
+				self.setUp()
+				self.sent_back()
+				self.rig.tracker.set_stage("7", "approved")
+				item = dataclasses.replace(self.rig.tracker.get("7"), **change)
+				with mock.patch.object(self.rig.tracker, "get", return_value=item):
+					self.assertEqual(1, self.recover_rework())
+				self.assertIn("factory:rework", self.gh.labels(8))
+				self.assertIn("factory:approved", self.gh.labels(7))
+
+	def test_the_issue_is_the_one_the_branch_names_not_the_text(self):
+		self.sent_back()
+		self.gh.add_issue(number=12, title="Another", labels=["factory:needs-human"])
+		self.gh.items[8]["body"] = "<!-- factory:item=12 -->"
+		self.assertEqual(1, self.recover_rework())
+		self.assertIn("factory:rework", self.gh.labels(8))
+
+	def test_a_PR_moved_or_closed_while_the_check_waited_for_the_lock_is_left_alone(self):
+		self.sent_back()
+		stale = self.rig.forge.query("building", ["builder:opus"])
+		for case, change in (("moved", {"stages": frozenset({"needs-human"})}), ("closed", {"state": "closed"})):
+			with self.subTest(case), mock.patch.object(self.rig.forge, "query", return_value=stale), \
+					mock.patch.object(self.rig.forge, "get", return_value=dataclasses.replace(stale[0], **change)):
+				self.assertEqual(0, self.recover_rework())
+				self.assert_untouched()
+
+	def test_a_sent_back_PR_stays_when_git_or_github_cannot_be_read(self):
+		self.sent_back()
+		with mock.patch.object(recover.host, "git", side_effect=GitError("no git")), self.assertRaises(GitError):
+			self.recover_rework()
+		self.gh.fail("GET", "/issues/7", 503)
+		with self.assertRaises(Unverified):
+			self.recover_rework()
+		self.assert_untouched()
+
+	def test_the_next_builder_starts_from_the_pushed_commits_and_the_kept_workspace_has_the_rest(self):
+		pushed = self.sent_back()
+		ws, other = self.rig.repo.tmp / "bot-builder-opus-1", self.rig.repo.tmp / "next-claim"
+		self.rig.git("worktree", "add", "-q", ws.as_posix(), BRANCH)
+
+		def git(where, *args: str) -> str:
+			r = subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True)
+			self.assertEqual(0, r.returncode, r.stderr)
+			return r.stdout.strip()
+		git(ws, "commit", "-q", "--allow-empty", "-m", "not pushed")
+		unpushed = git(ws, "rev-parse", "HEAD")
+		self.assertEqual(1, self.recover_rework(after=timedelta(days=1)))
+		self.assertIn("Its workspace bot-builder-opus-1", self.gh.comments(8)[-1])
+		self.assertEqual(unpushed, git(ws, "rev-parse", "HEAD"))
+		self.rig.git("worktree", "add", "-q", "--detach", other.as_posix(), "main")
+		self.addCleanup(self.rig.quietly, "worktree", "remove", "--force", other.as_posix())
+		git(other, "checkout", "-q", BRANCH)  # what `gh pr checkout` runs when the branch exists here
+		git(other, "merge", "-q", "--ff-only", f"origin/{BRANCH}")
+		self.assertEqual(pushed, git(other, "rev-parse", "HEAD"))
+
+	def unfinished(self, *steps: tuple[str, ...], solved: bool = False) -> dict[str, bytes]:
+		"""bot-builder-opus-1 on the branch, with an unpushed commit, a new file and git stopped halfway through the last of
+		`steps`; `solved`: its conflict is resolved, not committed. Returns `files`."""
+		ws, main = self.rig.repo.tmp / "bot-builder-opus-1", self.rig.git("rev-parse", "main").strip()
+		self.addCleanup(self.rig.git, "reset", "-q", "--hard", main)
+		self.rig.git("worktree", "add", "-q", ws.as_posix(), BRANCH)
+		for where, text in ((self.rig.repo.root, "main's\n"), (ws, "the builder's\n")):
+			(where / "both.txt").write_text(text, encoding="utf-8", newline="\n")
+			for args in (("add", "both.txt"), ("commit", "-q", "-m", text.strip())):
+				subprocess.run(["git", "-C", str(where), *args], check=True)
+		for step in steps:
+			subprocess.run(["git", "-C", str(ws), *step], capture_output=True)
+		(ws / "new.txt").write_text("not added\n", encoding="utf-8")
+		if solved:
+			(ws / "both.txt").write_text("both\n", encoding="utf-8", newline="\n")
+			subprocess.run(["git", "-C", str(ws), "add", "both.txt"], check=True)
+		elif steps[-1][0] != "bisect":
+			self.assertIn(b"<<<<<<<", (ws / "both.txt").read_bytes())
+		return self.files()
+
+	def files(self) -> dict[str, bytes]:
+		ws = self.rig.repo.tmp / "bot-builder-opus-1"
+		status = subprocess.run(["git", "-C", str(ws), "status", "--porcelain"], capture_output=True, check=True).stdout
+		return {"git status": status} | {f.relative_to(ws).as_posix(): f.read_bytes() for f in ws.rglob("*") if f.is_file() and f.name != ".git"}
+
+	def errors(self) -> str:
+		log = self.ctx.logs / "errors.log"
+		return log.read_text(encoding="utf-8") if log.exists() else ""
+
+	def test_a_workspace_in_the_middle_of_a_merge_or_a_rebase_keeps_its_files_and_lets_go_of_the_branch(self):
+		states = {
+			"merge": ([("merge", "main")], False),
+			"merge, solved": ([("merge", "main")], True),
+			"rebase": ([("rebase", "main")], False),
+			"cherry-pick": ([("cherry-pick", "main")], False),
+		}
+		other = self.rig.repo.tmp / "next-claim"
+		for work, number, stage in (("PR", 8, "rework"), ("issue", 7, "ready")):
+			for state, (steps, solved) in states.items():
+				with self.subTest(work=work, state=state):
+					self.doCleanups()
+					self.setUp()
+					self.addCleanup(self.rig.quietly, "worktree", "remove", "--force", other.as_posix())
+					pushed = self.sent_back() if work == "PR" else self.push_work()
+					before, logged = self.unfinished(*steps, solved=solved), self.errors()
+					after = timedelta(days=1)
+					self.assertEqual(1, self.recover_rework(after) if work == "PR" else self.recover(after))
+					self.assertIn(f"factory:{stage}", self.gh.labels(number))
+					self.assertEqual(before, self.files())
+					self.rig.git("worktree", "add", "-q", other.as_posix(), BRANCH)
+					self.assertEqual(pushed, self.rig.git("rev-parse", BRANCH).strip())
+					self.assertEqual(logged, self.errors())
+
+	def test_a_workspace_that_an_earlier_builder_left_in_a_merge_lets_go_too(self):
+		"""It died after `cannot-join`; the builder that is gone now could not check the branch out."""
+		pushed = self.sent_back()
+		before = self.unfinished(("merge", "main"))
+		later = self.rig.repo.tmp / "bot-builder-opus-2"
+		self.rig.git("worktree", "add", "-q", "--detach", later.as_posix(), "main")
+		self.addCleanup(self.rig.quietly, "worktree", "remove", "--force", later.as_posix())
+		(later / "notes.txt").write_text("kept\n", encoding="utf-8")
+		self.log("builder-opus", "pr#8", "stuck:navigator", self.claimed, ws="bot-builder-opus-1")
+		self.log("builder-opus", "pr#8", "claimed-rework", self.claimed, ws="bot-builder-opus-2")
+		self.assertEqual(1, self.recover_rework(timedelta(days=1)))
+		self.assertEqual(before, self.files())
+		self.rig.git("checkout", "-q", BRANCH)
+		self.assertEqual(pushed, self.rig.git("rev-parse", "HEAD").strip())
+
+	def test_a_branch_that_cannot_be_freed_is_logged_and_the_work_still_goes_back(self):
+		self.sent_back()
+		before, logged = self.unfinished(("bisect", "start", "HEAD", "HEAD~1")), self.errors()
+		self.assertEqual(1, self.recover_rework(timedelta(days=1)))
+		self.assertIn("factory:rework", self.gh.labels(8))
+		self.assertEqual(before, self.files())
+		line = self.errors()[len(logged):]
+		for part in ("could not free", BRANCH, "bot-builder-opus-1", "used by worktree"):
+			self.assertIn(part, line)
 
 
 if __name__ == "__main__":
