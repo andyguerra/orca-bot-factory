@@ -1,7 +1,7 @@
 @echo off
 rem Runs the factory program from cmd.exe or PowerShell: factory.cmd <command> [arguments]. Orca runs prechecks in cmd.exe.
 setlocal
-rem Advisory GHSA-3h66-66xg-xqfm, section A. Before the first lookup.
+rem Advisory GHSA-3h66-66xg-xqfm, section A.
 set "NoDefaultCurrentDirectoryInExePath=1"
 set "PYW=python"
 where $PATH:py >nul 2>nul && set "PYW=py -3"

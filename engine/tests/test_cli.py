@@ -317,9 +317,9 @@ class ReaderLeavesEarlyTest(unittest.TestCase):
 class StartFolderTest(unittest.TestCase):
 	"""Advisory GHSA-3h66-66xg-xqfm, section A."""
 
-	def outputs(self, names: tuple[str, ...], launcher: bool) -> list[tuple[int, bytes]]:
-		"""What `factory settings` gives from an empty folder, then from one that holds the programs `names`."""
-		env = {k: v for k, v in os.environ.items() if k.upper() not in ("NODEFAULTCURRENTDIRECTORYINEXEPATH", "FACTORY_PYTHON")}
+	def outputs(self, names: tuple[str, ...], launcher: bool, **more: str) -> list[tuple[int, bytes]]:
+		"""What `factory settings` gives from each of the two folders; `more` goes in its environment."""
+		env = {k: v for k, v in os.environ.items() if k.upper() not in ("NODEFAULTCURRENTDIRECTORYINEXEPATH", "FACTORY_PYTHON")} | more
 		got = []
 		with TempRepo() as r:
 			r.install_code()
@@ -339,4 +339,10 @@ class StartFolderTest(unittest.TestCase):
 
 	def test_factory_cmd_gives_the_same_output_from_any_folder(self):
 		empty, full = self.outputs(("py", "python"), launcher=True)
+		self.assertEqual(empty, full)
+
+	def test_factory_cmd_without_the_py_launcher_gives_the_same_output_from_any_folder(self):
+		folders = [str(Path(sys.executable).parent), *os.environ["PATH"].split(os.pathsep)]
+		path = os.pathsep.join(p for p in folders if p and not (Path(p) / "py.exe").is_file())
+		empty, full = self.outputs(("py",), launcher=True, PATH=path)
 		self.assertEqual(empty, full)
