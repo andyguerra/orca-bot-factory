@@ -90,7 +90,7 @@ def _files(state: Path) -> dict[Path, bytes]:
 def _put_back(state: Path, before: dict[Path, bytes]) -> None:
 	now = _files(state)
 	for f in now.keys() - before.keys():
-		f.unlink()
+		host.delete(f)
 	for f, data in before.items():
 		if now.get(f) != data:
 			host.write_atomic(f, data)
