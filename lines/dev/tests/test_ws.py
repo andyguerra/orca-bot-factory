@@ -84,13 +84,20 @@ class WorkspaceLabelTest(unittest.TestCase):
 
 	def test_a_reviewer_run_shows_the_pr_it_picked(self):
 		self.gh.add_issue(number=4, title="Fix it")
-		self.gh.add_pr(number=5, title="Fix it", labels=["factory:review"], body="Closes #4\n\n<!-- factory:item=4 -->")
+		self.gh.add_pr(number=5, title="Fix it", labels=["factory:review"], branch="factory/4-fix-it", body="Closes #4\n\n<!-- factory:item=4 -->")
 		self.next_pr("reviewer", "review")
 		self.assertEqual([("Gilfoyle · #4 Fix it", "in-review")], [(x["name"], x["status"]) for x in self.orca.labels])
 		self.assertEqual([[f"{self.web}/issues/4", f"{self.web}/pull/5"]], [urls for _, urls in self.orca.references])
 
+	def test_the_picked_prs_item_is_its_branchs_not_its_marks(self):
+		self.gh.add_issue(number=3, title="Another")
+		self.gh.add_issue(number=4, title="Fix it")
+		self.gh.add_pr(number=5, title="Fix it", labels=["factory:review"], branch="factory/4-fix-it", body="<!-- factory:item=3 -->")
+		self.next_pr("reviewer", "review")
+		self.assertEqual(["Gilfoyle · #4 Fix it"], [x["name"] for x in self.orca.labels])
+
 	def test_a_pr_without_an_item_is_named_after_itself(self):
-		self.gh.add_pr(number=5, title="Fix it", labels=["factory:qa"], body="No item.")
+		self.gh.add_pr(number=5, title="Fix it", labels=["factory:qa"], branch="fix-it", body="No item.")
 		self.next_pr("qa", "qa")
 		self.assertEqual(["Big Head · PR #5 Fix it"], [x["name"] for x in self.orca.labels])
 		self.assertEqual([[f"{self.web}/pull/5"]], [urls for _, urls in self.orca.references])

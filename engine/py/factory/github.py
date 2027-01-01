@@ -280,7 +280,8 @@ class GitHubTracker(_Repo):
 		who = _author(i)
 		return Item(ItemId(str(i["number"])), i["title"], i.get("body") or "", stages, flags,
 			bool(who) and who.lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
-			min((PRIORITY_LABELS[f.lower()] for f in flags if f.lower() in PRIORITY_LABELS), default=Priority.NORMAL))
+			min((PRIORITY_LABELS[f.lower()] for f in flags if f.lower() in PRIORITY_LABELS), default=Priority.NORMAL),
+			"pull_request" in i)
 
 	@reads
 	def get(self, id) -> Item:

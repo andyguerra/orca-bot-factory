@@ -22,7 +22,8 @@ left half-made (opened, but never moved to a stage) is finished on the next pass
 
 A sent-back PR is judged by the same rules, from its `claimed-rework` line. It keeps its branch, flags and reviews, and its
 issue stays at `building`, as after a send-back. It is left alone while its issue is at another stage: a builder that gives
-up moves only the issue, to `needs-human`, and the PR waits at `building` for the answer.
+up moves only the issue, to `needs-human`, and the PR waits at `building` for the answer. The stage of a closed issue, or of a
+pull request the branch names, counts only when it is `needs-human`: a verdict does not move those (#193).
 """
 from __future__ import annotations
 
@@ -34,7 +35,7 @@ from factory import awake, cleanup, host, lease, runlog
 from factory.context import Context
 from factory.errors import Die
 from factory.orca import Orca
-from factory.ports import Change, Forge, Item, ItemId, Refused, Tracker, branch_item
+from factory.ports import Change, Forge, Item, ItemId, Refused, Tracker, item_of
 
 from . import open_pr
 from .verdict import WITH_NAVIGATOR
@@ -257,11 +258,17 @@ def _rework_gone(ctx: Context, tracker: Tracker, lane: str, change: Change, now:
 		return ""
 	item = _item(change)
 	why = _gone(ctx, lane, item, _rework_claim(ctx, lane, change.id), now)
-	return why if why and (not item or "building" in tracker.get(ItemId(item)).stages) else ""
+	if not why or not item:
+		return why
+	found = tracker.get(ItemId(item))
+	if "needs-human" in found.stages:
+		return ""
+	moves_alone = not found.open or found.is_change  # a verdict left it at its stage (#193)
+	return why if moves_alone or "building" in found.stages else ""
 
 
 def _item(change: Change) -> str:
-	return branch_item(change.branch) or change.item or ""
+	return item_of(change) or ""
 
 
 def _send_back(ctx: Context, forge: Forge, orca: Orca, lane: str, change: Change, why: str) -> None:
