@@ -2,10 +2,12 @@
 improver-mark-test.sh, each test naming its check; has-improve had no test."""
 from __future__ import annotations
 
+import os
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
-from factory import has_improve, improver_mark, runlog
+from factory import has_improve, host, improver_mark, runlog
 from factory.errors import Usage
 from factory.ports import Unverified
 from fakegithub import Rig
@@ -73,6 +75,20 @@ class ImproverMarkTest(ImproverCase):
 		before = self.last()
 		self.mark(now=at(5))
 		self.assertEqual(before, self.last())
+
+	def test_a_start_time_held_for_a_moment_is_still_moved(self):
+		"""Another process has improver-start open when the run ends (#212)."""
+		self.mark("begin", now=at(0))
+		real, refusals = os.replace, [PermissionError(13, "in use")]
+
+		def replace(src, dst):
+			if refusals:
+				raise refusals.pop()
+			real(src, dst)
+
+		with mock.patch.object(host, "WINDOWS", True), mock.patch.object(os, "replace", replace):
+			self.mark(now=at(1))
+		self.assertEqual(stamp(at(0)), self.last())
 
 	def test_begin_writes_the_start_time_and_the_end_moves_it(self):
 		self.mark("begin", now=at(7))

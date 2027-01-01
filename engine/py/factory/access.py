@@ -109,6 +109,7 @@ class Tick(Protocol):
 	@property
 	def d(self) -> Deps: ...
 	def put(self, name: str, value: object) -> None: ...
+	def delete(self, name: str) -> bool: ...
 	def err(self, msg: str) -> None: ...
 	def log(self, key: str, result: str, note: str) -> None: ...
 	def alarm(self, reason: str, always: bool = ...) -> None: ...
@@ -141,7 +142,7 @@ def held(t: Tick) -> bool:
 	rec, fail = _read(path), t.d.access()
 	if fail is None:
 		if path.exists():
-			_back(t, path, rec)
+			_back(t, rec)
 		return False
 	if not rec or not rec["fails"]:
 		rec = {"since": t.now, "fails": 0, "told": "", "flag": bool(rec and rec["flag"])}
@@ -169,7 +170,7 @@ def _down(t: Tick, rec: Record, fail: Failure) -> None:
 		t.put(FILE, json.dumps(rec))
 
 
-def _back(t: Tick, path: Path, rec: Record | None) -> None:
+def _back(t: Tick, rec: Record | None) -> None:
 	if rec is None:  # unreadable: the flag may be up
 		rec = {"since": t.now, "fails": 0, "told": "", "flag": True}
 	ended = bool(rec["fails"] and rec["told"])
@@ -178,4 +179,4 @@ def _back(t: Tick, path: Path, rec: Record | None) -> None:
 	if (ended or rec["flag"]) and not _try(t, "closing the Needs you flag", t.d.flag.down, say=ended) and rec["flag"]:
 		t.put(FILE, json.dumps({**rec, "fails": 0, "told": ""}))
 		return
-	path.unlink(missing_ok=True)
+	t.delete(FILE)
