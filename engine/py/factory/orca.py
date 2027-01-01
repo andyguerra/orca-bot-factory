@@ -12,9 +12,10 @@ import re
 import subprocess
 import sys
 from enum import Enum
-from typing import Iterator, NamedTuple
+from typing import Iterator, NamedTuple, NoReturn
 
 from . import host
+from .ports import Unverified
 
 CALL_TIMEOUT = 30     # seconds for one Orca call; a hung Orca must not hold up a run (#69)
 CREATE_TIMEOUT = 180  # for `orca worktree create`, measured at up to about 30 s (#69)
@@ -67,19 +68,9 @@ class Orca:
 
 	def run(self, *args: str, input: str | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
 		"""`input` goes to the command's stdin (a `-file -` flag reads it), so free text never passes through a wrapper's
-		argument parsing. Past `timeout` (default CALL_TIMEOUT) the command and everything it started are killed and
-		subprocess.TimeoutExpired is raised: subprocess.run would kill only the command, then on Windows wait for the pipes
-		its children still hold. The exception to `input` is the title in `set_worktree`: `--display-name` has no file form."""
-		cmd = [host.orca_program(self.exe), *args]
-		with subprocess.Popen(cmd, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE, stdout=subprocess.PIPE,
-				stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", start_new_session=not host.WINDOWS) as p:
-			try:
-				out, err = p.communicate(input, timeout=timeout or CALL_TIMEOUT)
-			except BaseException:  # the timeout, and Ctrl-C, which does not reach the command's own session on POSIX
-				host.kill_tree(p.pid)
-				p.communicate()
-				raise
-		return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+		argument parsing. Past `timeout` (default CALL_TIMEOUT) it raises subprocess.TimeoutExpired (host.run_limited).
+		The exception to `input` is the title in `set_worktree`: `--display-name` has no file form."""
+		return host.run_limited([host.orca_program(self.exe), *args], timeout or CALL_TIMEOUT, input)
 
 	def _call(self, *args: str) -> subprocess.CompletedProcess:
 		"""`run`, with a timeout answered as a failed call, so each method returns what it returns when Orca refuses."""
@@ -353,9 +344,10 @@ class Orca:
 		except (KeyError, TypeError):
 			return None
 
-	def items(self, link: str, bot: str = "") -> list[dict] | None:
-		"""The open items of `bot` (default: the calling bot) that link `link`; with no `link`, all its open items."""
-		d = self._item_call("bot", "item", "list", *(["--link", link] if link else []), "--limit", "100", *(["--bot", bot] if bot else []))
+	def items(self, link: str, bot: str = "", closed: bool = False) -> list[dict] | None:
+		"""The open items of `bot` (default: the calling bot) that link `link`, with `closed` the closed ones too; with no `link`,
+		all its open items."""
+		d = self._item_call("bot", "item", "list", *(["--all"] if closed else []), *(["--link", link] if link else []), "--limit", "100", *(["--bot", bot] if bot else []))
 		try:
 			return [i for i in (d or {})["result"]["items"] if isinstance(i, dict)]
 		except (KeyError, TypeError):
@@ -379,8 +371,27 @@ class Orca:
 		return self._answer("bot", "item", "add", "--for", f"bot:{bot}", "--title", title, "--description-file", "-",
 			"--link", link, input=description)[1]
 
-	def set_item(self, number: str, status: str, comment: str) -> bool:
-		return self._item_call("bot", "item", "set", number, "--status", status, "--comment-file", "-", input=comment) is not None
+	def set_item(self, number: str, status: str, comment: str, ask: str = "") -> bool:
+		"""`ask`: a question under the comment, with a button for each of ANSWERS."""
+		question = ["--ask", ask, *(x for a in ANSWERS for x in ("--option", a))] if ask else []
+		return self._item_call("bot", "item", "set", number, "--status", status, "--comment-file", "-", *question, input=comment) is not None
+
+	def owner_answers(self, link: str, ask: str) -> list[str]:
+		"""What the owner answered to the question `ask` on any bot's item for `link`, closed items too, oldest first. Raises
+		Unverified when Orca does not tell. Orca itself says who made each event: an answer given in its window or on the
+		owner's phone is by `owner` (`ownerActor` in src/main/runtime/rpc/methods/bots/items/owner-person.ts), with a `person`
+		when it is a teammate's; what the `orca` command writes is by `bot`, and from outside a bot's chat it writes nothing
+		(`itemsWriter` in items-caller.ts there, both in github.com/stablyai/orca, v1.4.326)."""
+		found: list[tuple[int, str]] = []
+		try:
+			for bot in self.bots() or _untold("which bots there are"):
+				items = self.items(link, bot, closed=True)
+				for item in _untold(f"the items of {bot}") if items is None else items:
+					d = self._item_call("bot", "item", "show", str(item["number"])) or _untold(f"what happened on item {item['number']}")
+					found += _owner_answers(d["result"]["events"], ask)
+		except (AttributeError, KeyError, TypeError) as e:
+			raise Unverified(f"unexpected answer from Orca: {type(e).__name__}: {e}") from e
+		return [text for _, text in sorted(found)]
 
 	def close_item(self, number: str, reason: str) -> bool:
 		"""`done --force`: without it, an item linking a PR that is still open is refused (`orca bot item done --help`), and
@@ -399,6 +410,19 @@ class Orca:
 			"--body-file", "-", input=body)[1]
 
 
+def _untold(what: str) -> NoReturn:
+	raise Unverified(f"Orca did not say {what}")
+
+
+def _owner_answers(events: list[dict], ask: str) -> list[tuple[int, str]]:
+	"""(when, text) of each answer the owner gave to the question `ask` among one item's events."""
+	asked = {e["id"] for e in events if any(q["prompt"] == ask for q in (e["data"].get("ask") or {}).get("questions", ()))}
+	return [(e["at"], e["data"]["text"]) for e in events
+		if e["actor"]["kind"] == "owner" and not e["actor"].get("person") and e["data"].get("answers") in asked]
+
+
+APPROVE = "Approve"
+ANSWERS = (APPROVE, "Send it back")
 CHAT_TIMEOUT = 15  # seconds for each read of a chat's state, inside the tick's budget
 MARK = "Raised by the factory on a move to needs-human; it closes when the work leaves needs-human."
 
@@ -407,24 +431,35 @@ def _say(why: str) -> None:
 	print(f"factory: needs-you: {why}", file=sys.stderr)
 
 
-def raise_needs_you(orca: Orca, link: str, title: str, reason: str) -> bool:
+def _marked(items: list[dict], mark: str) -> list[str]:
+	return [str(i["number"]) for i in items if mark in str(i.get("description") or "") and "number" in i]
+
+
+def raise_needs_you(orca: Orca, link: str, title: str, reason: str, ask: str = "", *, mark: str = MARK, todo: str = "") -> bool:
 	"""Put the Needs you flag on the calling bot's card for the work at `link`; False when Orca did not take it. The
-	factory's own open item for it (its description ends with MARK) is reused, so a second move, or one after a half-done
+	factory's own open item for it (its description ends with `mark`) is reused, so a second move, or one after a half-done
 	first, leaves one item. A bot's other items about the same work are left alone: the factory closes what it raises, and
 	must never close a bot's own work."""
 	found = orca.items(link)
 	if found is None:
 		return False
-	mine = [str(i["number"]) for i in found if MARK in str(i.get("description") or "") and "number" in i]
+	mine = _marked(found, mark)
 	number: str | None
 	if mine:
 		number = mine[0]
 	else:
-		description = f"{reason}\n\nDecide on {link}, then move it out of needs-human (`factory stage`).\n\n{MARK}"
+		todo = todo or f"Decide on {link}, then move it out of needs-human (`factory stage`)."
+		description = f"{reason}\n\n{todo}\n\n{mark}"
 		number = orca.add_item(title, description, link)
 		if number is None:
 			return False
-	return orca.set_item(number, "needs-you", reason)
+	return orca.set_item(number, "needs-you", reason, ask)
+
+
+def close_own(orca: Orca, link: str, mark: str, reason: str) -> bool:
+	"""Close the calling bot's open items for `link` that carry `mark`; False when Orca did not list or close them all."""
+	found = orca.items(link)
+	return found is not None and all([orca.close_item(number, reason) for number in _marked(found, mark)])
 
 
 def _hand_down(orca: Orca, bot: str, number: str, link: str, reason: str, ask: str) -> None:

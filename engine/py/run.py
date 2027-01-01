@@ -7,6 +7,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # No __pycache__ in factory/: a target repo that does not ignore it would always show factory/ as changed, which blocks the
 # panel's Go live. -I makes Python ignore PYTHONDONTWRITEBYTECODE, so it is set here.
 sys.dont_write_bytecode = True
+# Advisory GHSA-3h66-66xg-xqfm, section A. Before the factory's own imports; the programs it starts get it too.
+if os.name == "nt":
+	os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
 
 from factory.cli import main
 

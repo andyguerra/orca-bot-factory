@@ -3,11 +3,17 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
+import shutil
+import subprocess
+import sys
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from factory import cli
+from factory import cli, host
+from factorytest import TempRepo
 
 
 class LineCommandsTest(unittest.TestCase):
@@ -237,6 +243,10 @@ class StationsCheckTest(unittest.TestCase):
 		(problem,) = self.check((row + "status\n").replace("script:-", "script:-,opus:opus"))
 		self.assertIn("a script station's chain is exactly script:-", problem)
 
+	def test_refuses_a_table_without_stations(self):
+		(problem,) = self.check("# none\n")
+		self.assertIn("lists no station", problem)
+
 	def test_names_a_malformed_effort_cell(self):
 		rows = TABLE.splitlines()
 		good = rows[1].replace("\thigh\t", "\tmedium,rework:high\t")
@@ -301,3 +311,38 @@ class ReaderLeavesEarlyTest(unittest.TestCase):
 			self.assertEqual(0, p.returncode, err)
 			self.assertNotIn(b"failed", err)
 			self.assertFalse((r.ctx().logs / "errors.log").is_file() and "start failed" in (r.ctx().logs / "errors.log").read_text())
+
+
+@unittest.skipUnless(host.WINDOWS, "Windows only")
+class StartFolderTest(unittest.TestCase):
+	"""Advisory GHSA-3h66-66xg-xqfm, section A."""
+
+	def outputs(self, names: tuple[str, ...], launcher: bool, **more: str) -> list[tuple[int, bytes]]:
+		"""What `factory settings` gives from each of the two folders; `more` goes in its environment."""
+		env = {k: v for k, v in os.environ.items() if k.upper() not in ("NODEFAULTCURRENTDIRECTORYINEXEPATH", "FACTORY_PYTHON")} | more
+		got = []
+		with TempRepo() as r:
+			r.install_code()
+			for folder, held in (("empty", ()), ("full", names)):
+				(r.tmp / folder).mkdir()
+				for name in held:
+					shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32" / "whoami.exe", r.tmp / folder / f"{name}.exe")
+				start = [str(r.factory / "bin" / "factory.cmd")] if launcher else [sys.executable, "-I", str(r.factory / "py" / "run.py")]
+				p = subprocess.run([*start, "settings"], cwd=r.tmp / folder, env=env, capture_output=True)
+				got.append((p.returncode, p.stdout + p.stderr))
+		self.assertEqual(0, got[0][0], got[0][1])
+		return got
+
+	def test_run_py_gives_the_same_output_from_any_folder(self):
+		empty, full = self.outputs(("git",), launcher=False)
+		self.assertEqual(empty, full)
+
+	def test_factory_cmd_gives_the_same_output_from_any_folder(self):
+		empty, full = self.outputs(("py", "python"), launcher=True)
+		self.assertEqual(empty, full)
+
+	def test_factory_cmd_without_the_py_launcher_gives_the_same_output_from_any_folder(self):
+		folders = [str(Path(sys.executable).parent), *os.environ["PATH"].split(os.pathsep)]
+		path = os.pathsep.join(p for p in folders if p and not (Path(p) / "py.exe").is_file())
+		empty, full = self.outputs(("py",), launcher=True, PATH=path)
+		self.assertEqual(empty, full)

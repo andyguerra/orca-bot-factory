@@ -37,7 +37,8 @@ class TempRepo:
 			input=b"commit refs/remotes/origin/main\ncommitter t <t@t> 0 +0000\ndata 0\n\n")
 		# On Windows each file costs about 4 ms to write and delete, so leave out what most tests never read: tests/, changelog/
 		# and py/, which install_code adds for a test that starts the launcher (#60).
-		shutil.copytree(FACTORY_DIR, self.root / "factory", ignore=shutil.ignore_patterns("py", "tests", "changelog"))
+		# Leave out project.env too: it holds the owner's board and digest issue, which no test may see (#146).
+		shutil.copytree(FACTORY_DIR, self.root / "factory", ignore=shutil.ignore_patterns("py", "tests", "changelog", "project.env"))
 		self.factory = self.root / "factory"
 		# Start from the line's shipped settings, never the owner's edited config.sh and stations.tsv (#9).
 		for name in ("config.sh", "stations.tsv"):

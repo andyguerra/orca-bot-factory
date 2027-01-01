@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from factory import brief, cleanup, config, context, host, lease, runlog, settings, workspace
+from factory import brief, cleanup, clock, config, context, has_improve, host, lease, runlog, settings, workspace
 from factory import orca as orca_mod
 from factory.errors import Die
 from factory.orca import Orca
@@ -584,7 +584,7 @@ class StartTest(ScenarioTest):
 	def test_asks_orca_for_a_workspace_named_after_the_station_and_the_time(self):
 		"""workspace: finishes"""
 		self.assertEqual({"repo": self.r.root.as_posix(), "base": "origin/main", "name": "bot-test-20261209T100000",
-			"comment": "test run · orca_session_id:chat-1"}, self.orca.worktrees[0])
+			"comment": "test run"}, self.orca.worktrees[0])
 		self.assertEqual("bot-test-20261209T100000", self.first.name)
 
 	def test_run_log_lines_written_in_the_workspace_name_it(self):
@@ -728,43 +728,111 @@ class LayersInTheBriefTest(unittest.TestCase):
 		self.assertEqual([], self.orca.worktrees)
 
 
-class LeaseStartTest(ScenarioTest):
-	"""The token on the command line: a foreign <at> changes nothing, a malformed one warns, and the run goes on either way."""
+class LostLeaseTest(ScenarioTest):
+	"""#167: a run whose lease is not the station's current one stops before the sweep, the fetch and the workspace."""
 
 	@classmethod
 	def setUpClass(cls):
 		r = cls.build(shared_target="")
-		lease.write(r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
-		cls.err = io.StringIO()
+		cls.state = r.ctx().state_dir
+		cls.old = add_worktree(r, "old")
+		age(cls.old)
+
+	def setUp(self):
+		self.lease_file = lease.path(self.state, "build-opus")
+		self.lease_file.parent.mkdir(parents=True, exist_ok=True)
+		self.lease_file.unlink(missing_ok=True)
+		self.r.ctx().runs.unlink(missing_ok=True)
+
+	def stop(self, token: str) -> str:
+		"""The message `factory start builder-opus <token>` stops with, once nothing else came of it."""
+		orca, out = FakeOrca(), io.StringIO()
+		with self.assertRaises(Die) as died:
+			workspace.start(self.r.ctx(), "builder-opus", token, out=out, err=io.StringIO(), orca=orca)
+		self.assertEqual(("", []), (out.getvalue(), orca.events))
+		self.assertEqual("kept", self.swept(self.old), "no sweep")
+		self.assertFalse((self.r.root / ".git" / "FETCH_HEAD").exists(), "no fetch")
+		return str(died.exception)
+
+	def check_lost(self, why: str):
+		said = self.stop("build-opus:1000")
+		self.assertIn(why, said)
+		self.assertIn("NO_REPLY", said)
+		self.assertIn("do not run it again without the lease", said)
+		self.assertNotIn("\n", said)
+		line, = runlog.read(self.r.ctx())
+		self.assertEqual(("builder-opus", "build-opus", "lease-lost", "skipped"),
+			tuple(line[k] for k in ("station", "ref", "result", "outcome")))
+		self.assertIn(why, line["note"])
+		self.assertEqual(0, has_improve.incidents(self.r.ctx(), clock.EPOCH))
+
+	def test_a_lease_that_is_gone(self):
+		self.check_lost("it is gone")
+
+	def test_a_lease_of_another_run_which_stays_as_it_is(self):
+		lease.write(self.state, "build-opus", 2000, 900, "auto-2", "opus")
+		before = self.lease_file.read_bytes()
+		self.check_lost("it belongs to the run build-opus:2000")
+		self.assertEqual(before, self.lease_file.read_bytes())
+
+	def test_a_file_that_is_not_a_lease_and_stays_as_it_is(self):
+		for text in ("not json", '{"at":"1000"}'):
+			with self.subTest(text):
+				self.r.ctx().runs.unlink(missing_ok=True)
+				self.lease_file.write_text(text, encoding="utf-8")
+				self.check_lost("its file cannot be read")
+				self.assertEqual(text, self.lease_file.read_text(encoding="utf-8"))
+
+	def test_an_argument_that_is_not_a_lease_is_named_and_writes_no_line(self):
+		for token in ("build-opus", "build-opus:x", "Build:1", ""):
+			with self.subTest(token):
+				self.assertIn(f"'{token}'", self.stop(token))
+				self.assertEqual([], list(runlog.read(self.r.ctx())))
+
+
+class OwnLeaseTest(ScenarioTest):
+	"""The run goes on with its own lease, marked or not, and with no lease argument at all."""
+
+	@classmethod
+	def setUpClass(cls):
+		cls.build(shared_target="")
+
+	def start(self, token: str | None, second: int) -> tuple[Path, str]:
+		err = io.StringIO()
+		return workspace.start(self.r.ctx(), "qa", token, out=io.StringIO(), err=err, now=datetime(2026, 12, 9, 10, 0, second),
+			orca=FakeOrca()), err.getvalue()
+
+	def test_a_lease_already_marked_started(self):
+		state = self.r.ctx().state_dir
+		lease.write(state, "qa", 1000, 900, "auto-1", "codex")
+		lease.start(state, lease.Token("qa", 1000))
+		self.assertTrue(self.start("qa:1000", 0)[0].is_dir())
+
+	def test_a_mark_that_cannot_be_written_warns(self):
+		lease.write(self.r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
+		with mock.patch.object(lease.host, "write_atomic", side_effect=OSError("disk full")):
+			worktree, err = self.start("qa:1000", 1)
+		self.assertIn("could not mark lease qa:1000 started: disk full", err)
+		self.assertTrue(worktree.is_dir())
+
+	def test_no_lease_argument_leaves_the_stations_lease_alone(self):
+		lease.write(self.r.ctx().state_dir, "qa", 1000, 900, "auto-1", "codex")
+		self.assertTrue(self.start(None, 2)[0].is_dir())
+		self.assertNotIn("started", lease.read(self.r.ctx().state_dir, "qa"))
+		self.assertTrue((self.r.root / ".git" / "FETCH_HEAD").exists(), "a run that goes on fetches")
+
+	def test_the_chat_is_recorded_with_the_lease_it_started_with_until_it_starts_without_one(self):
+		state = self.r.ctx().state_dir
+		lease.write(state, "qa", 1000, 900, "auto-1", "codex")
 		with mock.patch.dict(os.environ, {lease.SESSION_ENV: "chat-1"}):
-			workspace.start(r.ctx(), "qa", "qa:123", out=io.StringIO(), err=cls.err, now=datetime(2026, 12, 9, 10, 0, 0),
-				orca=FakeOrca())
-		cls.lost_after_foreign = lease.lost(r.ctx().state_dir, "chat-1")
-		cls.after_foreign = lease.read(r.ctx().state_dir, "qa")
-		with mock.patch.dict(os.environ, {lease.SESSION_ENV: "chat-1"}):
-			workspace.start(r.ctx(), "qa", None, out=io.StringIO(), err=io.StringIO(), now=datetime(2026, 12, 9, 10, 0, 2),
-				orca=FakeOrca())
-		cls.lost_after_none = lease.lost(r.ctx().state_dir, "chat-1")
-		cls.bad_err = io.StringIO()
-		cls.bad_worktree = workspace.start(r.ctx(), "qa", "qa", out=io.StringIO(), err=cls.bad_err, now=datetime(2026, 12, 9, 10, 0, 1),
-			orca=FakeOrca())
-
-	def test_a_foreign_at_leaves_the_lease_untouched(self):
-		self.assertNotIn("started", self.after_foreign)
-		self.assertEqual("", self.err.getvalue().strip())
-
-	def test_the_chat_is_recorded_with_the_lease_it_started_with(self):
-		self.assertEqual(lease.Token("qa", 123), self.lost_after_foreign)
-
-	def test_a_later_start_without_a_lease_in_the_same_chat_clears_it(self):
-		self.assertIsNone(self.lost_after_none)
-
-	def test_a_malformed_token_warns_and_the_run_goes_on(self):
-		self.assertIn("could not mark lease qa started", self.bad_err.getvalue())
-		self.assertTrue(self.bad_worktree.is_dir())
+			with self.assertRaises(Die):
+				self.start("qa:123", 4)
+			self.assertEqual(lease.Token("qa", 123), lease.lost(state, "chat-1"))
+			self.start(None, 5)
+			self.assertIsNone(lease.lost(state, "chat-1"))
 
 	def test_without_a_shared_target_setting_no_link_is_made(self):
-		self.assertFalse(os.path.lexists(self.bad_worktree / "target"))
+		self.assertFalse(os.path.lexists(self.start(None, 3)[0] / "target"))
 		self.assertFalse((self.r.wt / ".targets").exists())
 
 
@@ -982,6 +1050,14 @@ class CommandLineTest(unittest.TestCase):
 			self.assertIn("Nhịp", rest)
 			self.assertNotIn("=====", done.stderr.decode("utf-8", "replace"))
 			self.assertIn("started", lease.read(r.ctx().state_dir, "qa"))
+
+	def test_start_with_a_lost_lease_exits_1_with_one_line_on_stderr(self):
+		with make_repo() as r:
+			stopped = r.run_factory("start", "qa", "qa:1000", cwd=r.tmp)
+			self.assertEqual((1, b""), (stopped.returncode, stopped.stdout))
+			line, = stopped.stderr.decode("utf-8").splitlines()
+			self.assertIn("lease qa:1000", line)
+			self.assertIn("NO_REPLY", line)
 
 	def test_start_without_a_station_is_a_usage_error(self):
 		with TempRepo() as r:

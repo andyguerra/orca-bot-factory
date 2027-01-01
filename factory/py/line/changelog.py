@@ -7,6 +7,7 @@ Standard library only, so verify.sh can run it by path from the source tree: pyt
 """
 from __future__ import annotations
 
+import io
 import re
 import subprocess
 import sys
@@ -65,6 +66,7 @@ def on_branch(repo: Path, base: str) -> str:
 def main(base: str) -> int:
 	why = on_branch(Path.cwd(), base)
 	if why:
+		assert isinstance(sys.stdout, io.TextIOWrapper)
 		sys.stdout.reconfigure(encoding="utf-8")
 		print(why)
 		return 1

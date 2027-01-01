@@ -24,7 +24,7 @@ The `orca` command ships inside the app. If it is not on your `PATH`, use
 - **Git for Windows.** Its Git Bash runs the station scripts. Install it with the default options.
 - **Python 3.9 or newer** from python.org, so that `py -3` works. Then run `py -3 -m pip install tzdata`: Windows has no
   time zone data, and the scheduler needs it to read the `cron` column in your `FACTORY_TZ`. If it is missing, the scheduler
-  alarms with this command in `nhip/error.log`.
+  alarms with this command in `nhip/error.log`, and every command that reads the settings stops at a `FACTORY_TZ` line and names it.
 - **Run `factory.cmd` from cmd.exe or PowerShell**, in place of `factory/bin/factory` below, for example
   `factory\bin\factory.cmd setup-bots`. In Git Bash, `factory/bin/factory` works as written.
 - Orca runs the scheduler's check in cmd.exe. `setup-bots` writes the line for it, so you do not.
@@ -89,12 +89,14 @@ rules it is judged by (before the first commit of `factory/`, the files in this 
 | `FACTORY_RUN_APP` | the command that starts your app for QA and review, run at the worktree's top folder with `FACTORY_QA_DIR` and `TMPDIR` set |
 | `FACTORY_RELEASE` | the command that builds and installs `origin/<base>` after `verify.sh` passes; empty for no releases |
 | `FACTORY_MAX_ROUNDS` | how many times a PR may go back to its builder; the next return stops it and hands it to the Navigator (default 1) |
+| `FACTORY_PROTECTED_PATHS` | files that decide whether a PR is good enough, written as git shows them (`test.sh`, not `./test.sh`; no wildcards), separated by spaces, a folder with a `/` at the end. Keep the settings files on it: they hold this list. A PR that changes one is built and checked as usual, then waits for you: press **Approve** on its item in Orca (a label on GitHub does not count, since the bots use your account there). Default: the gate's script, the GitHub workflows and the factory's settings files, `factory/defaults/config.sh` included, so an update that changes that file waits for you too. Add your own test script if `tools/dev/verify.sh` calls one; empty turns it off |
 | `FACTORY_LIAISON_ISSUE` | the issue Jared uses to talk with a marketing team; ignore it if you have none |
 | `FACTORY_SHARED_TARGET` | a build folder every worktree shares (`target` for Rust); empty for none |
 | `FACTORY_LEASE_TTL` | minutes before a stuck station run is freed, per station glob |
 
 `factory/bin/factory settings` shows every setting, its value and the file it comes from. Your folder wins over `.factory/`, so you
-may also replace a project's value there, for this PC only. The addresses, `FACTORY_TZ` and `FACTORY_SCHEDULER` count only in your
+may also replace a project's value there, for this PC only, except `FACTORY_MAX_ROUNDS` and `FACTORY_PROTECTED_PATHS`: those two
+count only in the project's file. The addresses, `FACTORY_TZ` and `FACTORY_SCHEDULER` count only in your
 folder. Environment variables set nothing.
 
 `stations.tsv` in your folder is the team: only the stations it lists run. In the columns name, grace, precheck, section and task a

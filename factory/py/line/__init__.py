@@ -54,9 +54,10 @@ USAGE = """dev line:
   where <item>                                      what happened to an item and its run: stage, claim, workspace, gate, change, chat"""
 
 
-def _command(module):
+def _command(module, judges: bool = False):
+	"""`judges`: the command decides about a pull request, so it goes by the main branch's rules as they are now, or stops."""
 	def command(args: list[str]) -> int:
-		ctx = context.load(FACTORY_DIR)
+		ctx = context.load(FACTORY_DIR, fetch=judges)
 		tracker, forge = trackers.load(ctx)
 		try:
 			return module.run(ctx, tracker, forge, args)
@@ -71,7 +72,7 @@ def _gate(args: list[str]) -> int:
 	if problem:
 		print(f"GATE=fail:scanner (not pushed): {problem}: unset it, then run the gate again")
 		return 1
-	return _command(gate)(args)
+	return _command(gate, judges=True)(args)
 
 
 def _local(module):
@@ -98,13 +99,13 @@ COMMANDS = {
 	"liaison-post": _command(liaison_post),
 	"mouse": _command(mouse),
 	"next-pr": _command(next_pr),
-	"open-pr": _command(open_pr),
+	"open-pr": _command(open_pr, judges=True),
 	"post": _command(post),
 	"propose": _command(propose),
 	"push": _local(push),
 	"setup-gitleaks": _local(gitleaks),
-	"ship": _command(ship),
+	"ship": _command(ship, judges=True),
 	"still-mine": _command(still_mine),
-	"verdict": _command(verdict),
+	"verdict": _command(verdict, judges=True),
 	"where": _command(where),
 }

@@ -18,6 +18,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
+from . import host
 from .config import Config
 from .errors import Die
 from .ports import (ITEM_MARK, STAGE_PREFIX, CheckState, ChangeId, Change, Comment, Item, ItemId, MergeResult,
@@ -279,7 +280,8 @@ class GitHubTracker(_Repo):
 		who = _author(i)
 		return Item(ItemId(str(i["number"])), i["title"], i.get("body") or "", stages, flags,
 			bool(who) and who.lower() == self.s.owner.lower(), i["state"] == "open", i["html_url"], i["created_at"],
-			min((PRIORITY_LABELS[f.lower()] for f in flags if f.lower() in PRIORITY_LABELS), default=Priority.NORMAL))
+			min((PRIORITY_LABELS[f.lower()] for f in flags if f.lower() in PRIORITY_LABELS), default=Priority.NORMAL),
+			"pull_request" in i)
 
 	@reads
 	def get(self, id) -> Item:
@@ -376,11 +378,21 @@ def _check_state(check: dict) -> CheckState:
 class GitHubForge(_Repo):
 	"""Forge: the repository's pull requests."""
 
+	def sign_in_error(self, limit: float) -> str | None:
+		"""`rate_limit` needs a valid token and costs no request."""
+		try:
+			p = host.run_limited(["gh", "api", "rate_limit", "--silent"], limit, env={**os.environ, "GH_PROMPT_DISABLED": "1"})
+		except subprocess.TimeoutExpired:
+			return f"no answer after {limit:g} seconds"
+		except OSError as e:
+			return f"could not run gh: {e}"
+		return p.stderr if p.returncode else None
+
 	def _change(self, p: dict) -> Change:
 		stages, flags = self._split(p)
 		body = p.get("body") or ""
 		state = "merged" if p.get("merged_at") else p["state"]
-		return Change(ChangeId(str(p["number"])), p["title"], body, p["head"]["ref"], p["head"]["sha"], stages, flags,
+		return Change(ChangeId(str(p["number"])), p["title"], body, p["head"]["ref"], p["base"]["ref"], p["head"]["sha"], stages, flags,
 			item_in(body), state, p["created_at"], p.get("merged_at"), p["html_url"])
 
 	@reads
@@ -419,6 +431,18 @@ class GitHubForge(_Repo):
 				if i["repository"]["nameWithOwner"] == repo["nameWithOwner"]]
 		except (AttributeError, KeyError, TypeError) as e:
 			raise ApiError(f"could not read the issues #{id} closes: unexpected answer") from e
+
+	@reads
+	def files(self, id, sha: str) -> list[str]:
+		"""GitHub lists at most 3000 files and says nothing when there are more, so the list has to be as long as the pull request says.
+		That is read after the list: a HEAD that is still `sha` then was `sha` for the list too."""
+		rows = self.c.all(f"{self.base}/pulls/{id}/files?per_page=100")
+		p = self.c.json("GET", f"{self.base}/pulls/{id}")
+		if p["head"]["sha"] != sha:
+			raise ApiError(f"the HEAD of #{id} moved while its files were read")
+		if len(rows) != p["changed_files"]:
+			raise ApiError(f"GitHub listed {len(rows)} of the {p['changed_files']} files #{id} changes")
+		return [name for r in rows for name in (r.get("previous_filename"), r["filename"]) if name]
 
 	@reads
 	def merged_since(self, since: str) -> list[Change]:
@@ -516,9 +540,11 @@ class GitHubForge(_Repo):
 				raise ApiError(f"could not read the checks of #{id}: unexpected answer") from e
 
 	@merges
-	def merge(self, id, expected_sha: str) -> MergeResult:
-		"""Squash-merge only `expected_sha`: GitHub answers 409 when the head moved and 405 when it cannot merge it. Then delete the branch."""
+	def merge(self, id, expected_sha: str, base: str) -> MergeResult:
+		"""Squash-merge only `expected_sha`, and only into `base`, which GitHub cannot check itself: it answers 409 when the head moved and 405 when it cannot merge it. Then delete the branch."""
 		pr = self.c.json("GET", f"{self.base}/pulls/{id}")
+		if pr["base"]["ref"] != base:
+			return MergeResult.REFUSED
 		r = self.c.call("PUT", f"{self.base}/pulls/{id}/merge", {"merge_method": "squash", "sha": expected_sha})
 		if r.status == 409:
 			return MergeResult.HEAD_MOVED

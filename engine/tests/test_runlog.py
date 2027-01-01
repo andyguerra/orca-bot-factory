@@ -29,6 +29,7 @@ builder-opus|recovered|pr#1|build released build
 builder-opus|recovered-pr|issue#1|build info review
 builder-opus|wip-full|-|build skipped -
 builder-opus|ws-warning|-|build info -
+builder-opus|lease-lost|build-opus|build skipped -
 builder-opus|review-full|-|build skipped -
 reviewer|priority-error|-|review failed -
 reviewer|join-unknown|pr#1|review failed review
@@ -43,12 +44,16 @@ qa|needs-mouse|pr#1|qa needs-human human
 review|stuck|pr#1|review needs-human human
 review|stuck:navigator|pr#1|review needs-human human
 review|stale-sha|pr#1|review stale review
+review|item-unread|pr#1|review stale review
 qa|stale-sha|pr#1|qa stale qa
 review|lease-lost|pr#1|review skipped review
 qa|lease-lost|pr#1|qa skipped qa
 qa-mouse|released|pr#1|qa released -
 shipper|merged|pr#1|ship merged done
 shipper|blocked:merge|pr#1|ship blocked ship
+shipper|skipped:unreadable|pr#1|ship skipped ship
+nhip|blocked:auth|github|schedule blocked -
+nhip|access-back|github|schedule info -
 shipper|blocked:check-failed|pr#1|ship blocked ship
 shipper|blocked:check-stuck|pr#1|ship blocked ship
 shipper|blocked:gate-timeout|pr#1|ship blocked ship
