@@ -68,19 +68,9 @@ class Orca:
 
 	def run(self, *args: str, input: str | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
 		"""`input` goes to the command's stdin (a `-file -` flag reads it), so free text never passes through a wrapper's
-		argument parsing. Past `timeout` (default CALL_TIMEOUT) the command and everything it started are killed and
-		subprocess.TimeoutExpired is raised: subprocess.run would kill only the command, then on Windows wait for the pipes
-		its children still hold. The exception to `input` is the title in `set_worktree`: `--display-name` has no file form."""
-		cmd = [host.orca_program(self.exe), *args]
-		with subprocess.Popen(cmd, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE, stdout=subprocess.PIPE,
-				stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", start_new_session=not host.WINDOWS) as p:
-			try:
-				out, err = p.communicate(input, timeout=timeout or CALL_TIMEOUT)
-			except BaseException:  # the timeout, and Ctrl-C, which does not reach the command's own session on POSIX
-				host.kill_tree(p.pid)
-				p.communicate()
-				raise
-		return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+		argument parsing. Past `timeout` (default CALL_TIMEOUT) it raises subprocess.TimeoutExpired (host.run_limited).
+		The exception to `input` is the title in `set_worktree`: `--display-name` has no file form."""
+		return host.run_limited([host.orca_program(self.exe), *args], timeout or CALL_TIMEOUT, input)
 
 	def _call(self, *args: str) -> subprocess.CompletedProcess:
 		"""`run`, with a timeout answered as a failed call, so each method returns what it returns when Orca refuses."""
@@ -441,24 +431,35 @@ def _say(why: str) -> None:
 	print(f"factory: needs-you: {why}", file=sys.stderr)
 
 
-def raise_needs_you(orca: Orca, link: str, title: str, reason: str, ask: str = "") -> bool:
+def _marked(items: list[dict], mark: str) -> list[str]:
+	return [str(i["number"]) for i in items if mark in str(i.get("description") or "") and "number" in i]
+
+
+def raise_needs_you(orca: Orca, link: str, title: str, reason: str, ask: str = "", *, mark: str = MARK, todo: str = "") -> bool:
 	"""Put the Needs you flag on the calling bot's card for the work at `link`; False when Orca did not take it. The
-	factory's own open item for it (its description ends with MARK) is reused, so a second move, or one after a half-done
+	factory's own open item for it (its description ends with `mark`) is reused, so a second move, or one after a half-done
 	first, leaves one item. A bot's other items about the same work are left alone: the factory closes what it raises, and
 	must never close a bot's own work."""
 	found = orca.items(link)
 	if found is None:
 		return False
-	mine = [str(i["number"]) for i in found if MARK in str(i.get("description") or "") and "number" in i]
+	mine = _marked(found, mark)
 	number: str | None
 	if mine:
 		number = mine[0]
 	else:
-		description = f"{reason}\n\nDecide on {link}, then move it out of needs-human (`factory stage`).\n\n{MARK}"
+		todo = todo or f"Decide on {link}, then move it out of needs-human (`factory stage`)."
+		description = f"{reason}\n\n{todo}\n\n{mark}"
 		number = orca.add_item(title, description, link)
 		if number is None:
 			return False
 	return orca.set_item(number, "needs-you", reason, ask)
+
+
+def close_own(orca: Orca, link: str, mark: str, reason: str) -> bool:
+	"""Close the calling bot's open items for `link` that carry `mark`; False when Orca did not list or close them all."""
+	found = orca.items(link)
+	return found is not None and all([orca.close_item(number, reason) for number in _marked(found, mark)])
 
 
 def _hand_down(orca: Orca, bot: str, number: str, link: str, reason: str, ask: str) -> None:

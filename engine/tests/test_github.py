@@ -6,10 +6,13 @@ import dataclasses
 import http.client
 import json
 import os
+import subprocess
+import sys
+import time
 import unittest
 from unittest import mock
 
-from factory import github, trackers
+from factory import github, host, trackers
 from factory.errors import Die
 from factory.ports import CheckState, MergeResult, Priority, Refused, Unverified, item_in, verdicts_in
 from fakegithub import Rig, cut_off, no_user, not_json
@@ -181,6 +184,38 @@ class QueryTest(GitHubCase):
 				self.assertIn("GET repos/acme/app/issues?state=open", str(got.exception))
 				self.assertIn(error, str(got.exception))
 				self.assertNotIn("\n", str(got.exception))
+
+
+class SignInTest(GitHubCase):
+	"""The forge's sign-in check, with gh replaced by a small program."""
+
+	def ask(self, code: str, limit: float = 20) -> str | None:
+		real = host.run_limited
+		with mock.patch.object(host, "run_limited", lambda cmd, timeout, env: real([sys.executable, "-c", code], timeout, env=env)):
+			return self.forge.sign_in_error(limit)
+
+	def test_none_when_it_works_else_what_gh_said(self):
+		self.assertIsNone(self.ask("import sys; print('a warning', file=sys.stderr)"))
+		self.assertEqual("gh: Bad credentials (HTTP 401)", self.ask("import sys; sys.exit('gh: Bad credentials (HTTP 401)')").strip())
+		self.assertEqual("", self.ask("import sys; sys.exit(1)"))
+
+	def test_a_hung_gh_ends_at_the_limit_with_what_it_started(self):
+		t = time.monotonic()
+		hang = "import subprocess, sys; subprocess.run([sys.executable, '-c', 'import time; time.sleep(30)'])"
+		self.assertEqual("no answer after 0.5 seconds", self.ask(hang, 0.5))
+		self.assertLess(time.monotonic() - t, 10)
+
+	def test_no_gh_is_a_failure(self):
+		with mock.patch.object(host, "run_limited", side_effect=FileNotFoundError("no gh here")):
+			self.assertEqual("could not run gh: no gh here", self.forge.sign_in_error(20))
+
+	def test_it_never_prompts(self):
+		self.assertEqual("1''", self.ask("import os, sys; sys.exit(os.environ['GH_PROMPT_DISABLED'] + repr(sys.stdin.read()))").strip())
+
+	def test_the_real_command(self):
+		with mock.patch.object(host, "run_limited", return_value=subprocess.CompletedProcess([], 0, "", "")) as ran:
+			self.forge.sign_in_error(20)
+		self.assertEqual((["gh", "api", "rate_limit", "--silent"], 20), ran.call_args.args)
 
 
 class SetStageTest(GitHubCase):
@@ -471,7 +506,7 @@ class MergeTest(GitHubCase):
 	def test_200_merges_the_approved_commit_by_squash_and_deletes_the_branch(self):
 		"""merge: 200 -> MERGED"""
 		n = self.gh.add_pr(branch="factory/5-x", sha=SHA)
-		self.assertEqual(MergeResult.MERGED, self.forge.merge(str(n), SHA))
+		self.assertEqual(MergeResult.MERGED, self.forge.merge(str(n), SHA, "main"))
 		self.assertEqual(("closed", "squash"), (self.gh.items[n]["state"], self.gh.items[n]["merge_method"]))
 		self.assertEqual(["factory/5-x"], self.gh.deleted_branches)
 		self.assertEqual("merged", self.forge.get(str(n)).state)
@@ -480,30 +515,30 @@ class MergeTest(GitHubCase):
 		"""merge: 409 -> HEAD_MOVED"""
 		n = self.gh.add_pr(sha=SHA)
 		self.gh.push(n)
-		self.assertEqual(MergeResult.HEAD_MOVED, self.forge.merge(str(n), SHA))
+		self.assertEqual(MergeResult.HEAD_MOVED, self.forge.merge(str(n), SHA, "main"))
 		self.assertEqual("open", self.gh.items[n]["state"])
 		self.assertEqual([], self.gh.deleted_branches)
 
 	def test_405_is_a_refusal(self):
 		"""merge: 405 -> REFUSED"""
 		n = self.gh.add_pr(sha=SHA, mergeable=False)
-		self.assertEqual(MergeResult.REFUSED, self.forge.merge(str(n), SHA))
+		self.assertEqual(MergeResult.REFUSED, self.forge.merge(str(n), SHA, "main"))
 		self.assertEqual([], self.gh.deleted_branches)
 
 	def test_a_closed_pr_is_a_refusal(self):
 		n = self.gh.add_pr(sha=SHA, state="closed")
-		self.assertEqual(MergeResult.REFUSED, self.forge.merge(str(n), SHA))
+		self.assertEqual(MergeResult.REFUSED, self.forge.merge(str(n), SHA, "main"))
 
 	def test_a_server_error_is_unverified_since_the_merge_may_have_happened(self):
 		n = self.gh.add_pr(sha=SHA)
 		self.gh.fail("PUT", "merge", 502)
 		with self.assertRaises(Unverified):
-			self.forge.merge(str(n), SHA)
+			self.forge.merge(str(n), SHA, "main")
 
 	def test_a_branch_that_cannot_be_deleted_does_not_undo_the_merge(self):
 		n = self.gh.add_pr(branch="factory/5-x", sha=SHA)
 		self.gh.fail("DELETE", "git/refs", 422)
-		self.assertEqual(MergeResult.MERGED, self.forge.merge(str(n), SHA))
+		self.assertEqual(MergeResult.MERGED, self.forge.merge(str(n), SHA, "main"))
 
 	def test_the_ref_to_fetch(self):
 		self.assertEqual("pull/7/head", self.forge.fetch_ref("7"))
@@ -515,7 +550,7 @@ class MergeTest(GitHubCase):
 		n = self.gh.add_pr(sha=SHA)
 		self.gh.spoil("PUT", f"pulls/{n}/merge", cut_off)
 		with self.assertRaises(http.client.IncompleteRead):
-			self.forge.merge(str(n), SHA)
+			self.forge.merge(str(n), SHA, "main")
 
 
 class ClosesTest(GitHubCase):
@@ -540,15 +575,15 @@ class ClosesTest(GitHubCase):
 
 class ForgeListsTest(GitHubCase):
 	def test_changes_at_a_stage_come_lowest_first_with_their_fields(self):
-		self.gh.add_pr(number=9, labels=["factory:review"], branch="factory/9-z", sha=SHA, body="Closes #4")
+		self.gh.add_pr(number=9, labels=["factory:review"], branch="factory/9-z", sha=SHA, body="Closes #4", base="release")
 		self.gh.add_pr(number=3, labels=["factory:review", "size:S"])
 		self.gh.add_pr(number=5, labels=["factory:qa"])
 		self.gh.add_issue(number=6, labels=["factory:review"])
 		got = self.forge.query("review")
 		self.assertEqual(["3", "9"], [c.id for c in got])
 		nine = got[1]
-		self.assertEqual(("factory/9-z", SHA, "4", "open", frozenset({"review"})),
-			(nine.branch, nine.head_sha, nine.item, nine.state, nine.stages))
+		self.assertEqual(("factory/9-z", "release", SHA, "4", "open", frozenset({"review"})),
+			(nine.branch, nine.base, nine.head_sha, nine.item, nine.state, nine.stages))
 		self.assertEqual(["3"], [c.id for c in self.forge.query("review", ["size:S"])])
 		self.assertEqual(["3", "5", "9"], [c.id for c in self.forge.query(None)])
 
