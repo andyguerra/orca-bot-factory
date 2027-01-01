@@ -1,6 +1,7 @@
 """open-pr <item>: opens the PR (or sends an existing PR back to review, its description rewritten). Requires a green gate on HEAD.
 
-The builder writes a reader summary to <state folder>/summary-<item>.md before calling it, with its `Needs:` line (needs.py).
+The builder writes a reader summary to <state folder>/summary-<item>.md before calling it, with its `Needs:` line (needs.py)
+and its `Checked:` line: what a fresh helper found in the diff and what was done about it (#234).
 Prints PR=<id>.
 """
 from __future__ import annotations
@@ -18,6 +19,8 @@ from . import changelog, needs, worktree, ws
 
 # A closing word and the issue numbers after it: GitHub also closes the later ones of a comma list ("fixes #3, #13").
 CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s*(#\d+(?:\s*,\s*#\d+)*)", re.IGNORECASE)
+CHECKED_FORMAT = "Checked: <what the helper found> → <what was done>"
+CHECKED = re.compile(r"^Checked: (?:(?:no helper \(\S.*\), read it myself: )?nothing found\b|[^\s→].* → \S)", re.M)
 
 
 def _summary(ctx: Context, item: str) -> str:
@@ -27,6 +30,9 @@ def _summary(ctx: Context, item: str) -> str:
 	except OSError:
 		text = ""
 	needs.require(text, str(path))
+	if not CHECKED.search(text):
+		raise Die(f"{path} has no `{CHECKED_FORMAT}` line (or `Checked: nothing found`; when the helper failed, "
+			"`Checked: no helper (<why>), read it myself: <what you found> → <what was done>`): PLAYBOOK §Builder step 7a. Nothing written.")
 	others = [n for n in dict.fromkeys(re.findall(r"\d+", " ".join(CLOSING.findall(text)))) if n != item]
 	if others:  # ship asks GitHub for the real list; refusing here spares a review and QA round
 		raise Die(f"{path} has a closing word before {', '.join('#' + n for n in others)}, which GitHub would close with item {item} "
@@ -47,7 +53,7 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Pa
 	why = changelog.missing(repo, f"origin/{worktree.base(ctx)}", sha, summary, item.id)
 	if why:
 		raise Die(f"{why}. No PR opened.")
-	context = ctx.cfg.get("FACTORY_STATUS_CONTEXT") or "factory/checks"
+	context = ctx.cfg.get("FACTORY_STATUS_CONTEXT")
 	body = f"{summary}\n\n---\nBuilder·{lane} · gate `{context}` green on {sha[:12]}"
 	found = forge.find_open(branch)
 	if found:  # a rework, or a PR escalate opened: the description is the summary of this round
@@ -56,8 +62,8 @@ def open_pr(ctx: Context, tracker: Tracker, forge: Forge, item_id: str, repo: Pa
 	else:
 		pr = forge.open(branch, worktree.base(ctx), item.title, body, item.id, [f"builder:{lane}"])
 	size = lanes.size_of(item.flags)
-	if size:
-		forge.set_flags(pr, add=[size])
+	# The lane again: forge.open labels in a second request, and a PR it failed on would never come back for rework (#18).
+	forge.set_flags(pr, add=[f"builder:{lane}", *([size] if size else [])])
 	forge.set_stage(pr, "review")
 	tracker.set_stage(item.id, "review")
 	runlog.append(ctx, f"builder-{lane}", f"pr#{pr}", "opened")

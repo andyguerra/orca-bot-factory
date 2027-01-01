@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 
-from factory import clock, owed, runlog
+from factory import access, clock, owed, runlog
 from factory.context import Context
 from factory.errors import Usage
 
@@ -26,12 +26,13 @@ def last_run(ctx: Context) -> str:
 
 def new_errors(ctx: Context, since: str) -> int:
 	"""Lines of the tick's error log newer than `since`. A line without a leading time never counts: it would look new forever.
-	Nor does an owed flag's: the alarm run it started raises the flag."""
+	Nor does an owed flag's: the alarm run it started raises the flag. Nor lost access to GitHub: only the owner can fix it."""
 	try:
 		text = (ctx.state_dir / "nhip" / "error.log").read_text(encoding="utf-8", errors="replace")
 	except FileNotFoundError:  # the Nhịp never failed
 		return 0
-	return sum(1 for line in text.splitlines() if TIME.match(line) and line.split()[0] > since and owed.ALARM not in line)
+	return sum(1 for line in text.splitlines() if TIME.match(line) and line.split()[0] > since
+		and owed.ALARM not in line and access.ALARM not in line)
 
 
 def run(ctx: Context, args: list[str]) -> int:

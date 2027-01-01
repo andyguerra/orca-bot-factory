@@ -1,7 +1,7 @@
 """propose <title> <body-file>: the one way the Improver, the codebase health check and the Medic file an issue (#51).
 
 The issue is always created at `idea`, with no builder or size flag: a bot changing the factory's own rules waits for the
-Navigator or the owner, who approves it by moving it to `ready` and adding those flags. The gate is this command, not a
+Navigator or the owner, who approves it by adding its size flag and then moving it to `ready`. The gate is this command, not a
 sentence in a role file that an agent can forget. The Navigator's bot (FACTORY_NAVIGATOR_BOT) gets a planned item in Orca
 and checks the proposal before the owner hears of it (#291); when Orca can't give it that item, the filing bot's own card
 gets a Needs you item for the owner."""
@@ -17,7 +17,7 @@ from . import needs
 
 IDEA = "factory:idea"  # the only label: never another stage, no builder or size flag
 CHECK = "Check it, then approve it or ask the owner on this same item: factory/PLAYBOOK.md, Navigator, \"A bot's proposal\"."
-ASK = "Approve it by moving it to factory:ready and adding its builder and size labels, or close it."
+ASK = "Approve it by adding its size label and then moving it to factory:ready, or close it."
 
 
 def _hand_in(ctx: Context, orca: Orca, tracker: Tracker, item: ItemId, title: str) -> str:
@@ -27,7 +27,7 @@ def _hand_in(ctx: Context, orca: Orca, tracker: Tracker, item: ItemId, title: st
 		link = tracker.get(item).url
 	except Unverified as e:
 		return f"no item made: could not read the issue: {e}"
-	bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT", "Monica")
+	bot = ctx.cfg.get("FACTORY_NAVIGATOR_BOT")
 	why = orca.add_item_for(bot, f"Proposal: {title}", approve_description(link, CHECK), link)
 	if not why:
 		return ""
