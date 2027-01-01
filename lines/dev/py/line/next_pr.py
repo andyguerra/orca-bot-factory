@@ -11,7 +11,7 @@ import sys
 from factory import host, runlog, stations
 from factory.context import Context
 from factory.errors import Die, Usage
-from factory.ports import Change, Forge, ItemId, Priority, Tracker, Unverified, branch_item, change_queue_key
+from factory.ports import Change, Forge, ItemId, Priority, Tracker, Unverified, change_queue_key, item_of
 
 from . import joins, mouse, ws
 
@@ -40,7 +40,7 @@ def in_queue_order(ctx: Context, station: str, tracker: Tracker, changes: list[C
 		print(f"factory: {e}", file=sys.stderr)
 		runlog.append(ctx, station, "-", "priority-error", "0", f"oldest first, priorities unknown: {e}")
 		priority = {}
-	return sorted(changes, key=lambda c: change_queue_key(c, priority.get(branch_item(c.branch) or c.item, Priority.NORMAL)))
+	return sorted(changes, key=lambda c: change_queue_key(c, priority.get(item_of(c), Priority.NORMAL)))
 
 
 def pick(ctx: Context, tracker: Tracker, forge: Forge, stage: str, size: str = "") -> Change | None:
@@ -98,5 +98,5 @@ def run(ctx: Context, tracker: Tracker, forge: Forge, args: list[str]) -> int:
 		return 1
 	print(found.id, flush=True)
 	if in_run:
-		ws.show(ctx, tracker, forge, args[0], found.item or "", found.id)
+		ws.show(ctx, tracker, forge, args[0], item_of(found) or "", found.id)
 	return 0

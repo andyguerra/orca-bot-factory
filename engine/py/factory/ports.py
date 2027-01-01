@@ -51,6 +51,7 @@ class Item:
 	url: str
 	created_at: str            # exactly "YYYY-MM-DDTHH:MM:SSZ" (UTC): queue_key compares it as text across trackers, so an adapter normalizes
 	priority: Priority
+	is_change: bool = False    # the tracker numbers changes too, and this id is one (GitHub: a pull request)
 
 
 @dataclass(frozen=True)
@@ -142,6 +143,11 @@ def branch_item(branch: str) -> ItemId | None:
 	is the reliable source of the item: claim writes it, and a change's body can be edited by hand."""
 	m = BRANCH_ITEM.match(branch)
 	return ItemId(m.group(1)) if m else None
+
+
+def item_of(change: Change) -> ItemId | None:
+	"""The item a change belongs to: the one its branch names, or else the one its body names."""
+	return branch_item(change.branch) or change.item
 
 
 def dependencies_in(body: str, own: str = "") -> list[str]:
