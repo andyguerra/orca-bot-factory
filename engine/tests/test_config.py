@@ -121,7 +121,7 @@ class SameAsBeforeTest(unittest.TestCase):
 			r.publish("trunk")
 			for f, text in zip(files, (OLD_CONFIG, OLD_PROJECT_ENV)):
 				f.write_text(text, encoding="utf-8", newline="\n")
-			names = [n for n in re.findall(r"^(FACTORY_\w+)=", OLD_CONFIG + OLD_PROJECT_ENV, re.M) if CATALOG.find(n)]
+			names = [n for n in re.findall(r"^(FACTORY_\w+)=", OLD_CONFIG + OLD_PROJECT_ENV, re.M) if n not in ("FACTORY_SCHEDULER", "FACTORY_SHARED_TARGET")]  # retired (#260)
 			cfg = r.ctx().cfg
 			self.assertEqual(sourced(names, *files), {n: cfg.get(n) for n in names})
 			self.assertEqual(("5", "1"), (cfg.get("FACTORY_QA_BATCH_SIZE"), cfg.get("FACTORY_WIP_OTHER")))

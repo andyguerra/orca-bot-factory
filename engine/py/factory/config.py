@@ -556,8 +556,9 @@ class Config:
 		return value
 
 	def retired(self, name: str) -> str:
-		"""What the files still give a name that an update took off the list; "" when none does."""
-		return self._unknown.get(name, "")
+		"""What the files still give a name that this version took off the list; "" when none does. Until the update is on the
+		main branch, the list there still has the name."""
+		return self._unknown.get(name) or self._values.get(name, "")
 
 	def int(self, name: str) -> int:
 		return int(self.get(name))
