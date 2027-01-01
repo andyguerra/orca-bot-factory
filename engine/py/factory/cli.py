@@ -5,7 +5,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import time
@@ -25,7 +24,6 @@ USAGE = """usage: factory <command> [arguments]
   has-orca-news                                     exit 0 when Orca has a new desktop release or new upstream commits (the weekly Improver's precheck)
   improver-mark [begin]                             begin: record the Improver run's start; without it: make that the mark has-improve reads
   label [pr] <id> +label -label ...                 add and remove labels on an item (pr: on a change); stage changes go through stage
-  lane <chain> <model> [precheck command...]        run the precheck when it is this model's turn along the chain (exit 1: not its turn)
   lease start|done <key>:<at>                       mark this run's lease started, or release it
   limited codex|fable                               exit 0 when that model is out of limit
   log-error <message>                               append one line to errors.log, where the Medic looks
@@ -38,7 +36,7 @@ USAGE = """usage: factory <command> [arguments]
   settings [<project>] [--json|--shell]             each setting's value and where it comes from; --shell: lines a script can eval
   settings check <file>                             check a config.sh, as the PC's when it is in a project's folder there: exit 1 with one problem per line
   settings init                                     write this project's entry on this PC; from the old files in factory/, also print its .factory/
-  setup-bots                                        create or update the Orca automation that runs the scheduler (FACTORY_SCHEDULER)
+  setup-bots                                        create or update the Orca automation that runs the scheduler
   squeeze "<what you need>" [-- <command>...]       run the command (or read stdin); a long output comes back shortened by Haiku, the full text saved
   stage issue|pr <id> <stage> [reason]              move an item or a change to a stage; the reason is commented and logged
   start <station> [<key>:<at>]                      make this run's worktree; print WORKTREE=<path> and the brief
@@ -138,21 +136,6 @@ def _limited(args: list[str]) -> int:
 	return 0 if limited else 1
 
 
-def _lane(args: list[str]) -> int:
-	"""A station's precheck on one model of a fallback chain. Exit 1: not this model's turn, 2: it is not in the chain,
-	else the exit code of the precheck command (a .sh script runs with Git's bash)."""
-	if len(args) < 2:
-		raise Usage("lane <chain> <model> [precheck command...]")
-	chain, mine, *cmd = args
-	probe = _probe_min()
-	rc = limits.lane_turn(chain, mine, lambda label: label in limits.CHECKS and limits.CHECKS[label](probe)[0])
-	if rc or not cmd:
-		return rc
-	if cmd[0].endswith(".sh"):
-		cmd = [host.find_bash(), *cmd]
-	return subprocess.run(cmd, check=False).returncode
-
-
 def _setup_bots(args: list[str]) -> int:
 	if args:
 		raise Usage("setup-bots")
@@ -249,7 +232,7 @@ def _test(args: list[str]) -> int:
 
 
 COMMANDS = {"cleanup": _cleanup, "has-improve": _ported(has_improve),
-	"has-orca-news": _has_orca_news, "improver-mark": _improver_mark, "label": _ported(label), "lane": _lane, "lease": _lease, "limited": _limited,
+	"has-orca-news": _has_orca_news, "improver-mark": _improver_mark, "label": _ported(label), "lease": _lease, "limited": _limited,
 	"log-error": _log_error, "log-run": _log_run, "notify": notify.run, "pause": _pause(False),
 	"raise-owed": _ported(owed), "resume": _pause(True), "run-script": _run_script, "settings": _settings, "setup-bots": _setup_bots, "squeeze": _squeeze,
 	"stage": _ported(stage), "start": _start, "stations": _stations, "status": _status, "test": _test, "tick": _tick}

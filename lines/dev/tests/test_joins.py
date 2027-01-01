@@ -50,7 +50,7 @@ class JoinsCase(unittest.TestCase):
 	def setUp(self):
 		self.rig.reset()
 		self.gh, self.ctx, self.now = self.rig.gh, self.rig.ctx, NOW
-		awake.clear(self.ctx.state_dir)
+		self.forget_heartbeat()
 		patch = mock.patch.object(ws, "show")  # it asks the real Orca
 		patch.start()
 		self.addCleanup(patch.stop)
@@ -60,6 +60,9 @@ class JoinsCase(unittest.TestCase):
 			self.gh.add_issue(number=100 + n, labels=[f"factory:{stage}"])
 			self.gh.add_pr(number=n, labels=[f"factory:{stage}", *([lane] if lane else [])], sha=self.sha[n],
 				branch=branch or f"factory/{100 + n}-work")
+
+	def forget_heartbeat(self) -> None:
+		(self.ctx.state_dir / "nhip" / "awake").unlink(missing_ok=True)
 
 	def has_review(self) -> bool:
 		return has_review.run(self.ctx, self.rig.tracker, self.rig.forge, [], self.now) == 0
@@ -338,7 +341,7 @@ class PickedTest(JoinsCase):
 			awake.beat(self.ctx.state_dir, start - minutes * 60, self.fail)
 		self.has_review()
 		self.assertEqual(["review"], self.stages(1))
-		awake.clear(self.ctx.state_dir)
+		self.forget_heartbeat()
 		self.has_review()
 		self.assertEqual(["rework"], self.stages(1))
 

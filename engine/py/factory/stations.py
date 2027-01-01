@@ -5,7 +5,7 @@ The table is the PC's own `stations.tsv` (config.py says where), else factory/st
 One row per station, ten TAB-separated columns (an empty cell is "-"):
 key, bot, name, chain, effort, cron, grace, precheck, section, task. The scheduler (tick.py) and setup-bots read it here.
 The effort cell is one effort, or one followed by `<word>:<effort>` pairs (`medium,rework:high`, #155): a run whose
-precheck prints that word gets that effort; any other run, and setup-bots, get the first value.
+precheck prints that word gets that effort; any other run gets the first value.
 In name, grace, precheck, section and task a cell may be `=`: the value the program's table (factory/defaults/stations.tsv)
 has for that key, so a renamed command needs no edit. Bot, models, effort and hours are the owner's and are written out.
 """

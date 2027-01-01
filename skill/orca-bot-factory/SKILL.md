@@ -29,8 +29,8 @@ The factory needs Python 3. On Windows, read "Windows" in the source's `docs/INS
    `.factory/`, and the owner's in a folder on this PC (`~/.orca-bot-factory/projects/<name>/`), which it prints. The
    repository, its owner, the base branch and the checkout's folder are filled in there from git.
 3. Go through the settings with the owner (`factory/bin/factory settings` shows them all; `factory/defaults/config.sh` explains them).
-   In `config.sh` in the owner's folder, ask about `FACTORY_TZ` (the time zone of the schedule),
-   `FACTORY_CHAT_LANGUAGE`; in `.factory/config.sh`, for dev, `FACTORY_SHARED_TARGET`: `target` for Rust, empty otherwise.
+   In `config.sh` in the owner's folder, ask about `FACTORY_TZ` (the time zone of the schedule)
+   and `FACTORY_CHAT_LANGUAGE`.
 4. Go through `stations.tsv` in the owner's folder with them: which bot runs each station, which models (the `chain`
    column, `label:model` in order of preference), and the hours. Remove the `codex:` entries if Codex is not
    signed in. Remove the stations they do not want.

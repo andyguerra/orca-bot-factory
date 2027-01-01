@@ -190,11 +190,6 @@ class RecoverTest(unittest.TestCase):
 		self.assertIn("factory:building", self.gh.labels(7))
 		self.assertEqual([], self.gh.comments(7))
 
-	def test_without_the_Nhip_scheduler_there_is_no_lease_evidence_so_nothing_moves(self):
-		with mock.patch.dict(self.ctx.cfg._values, {"FACTORY_SCHEDULER": "stations"}):
-			self.assertEqual(0, self.recover())
-		self.assertIn("factory:building", self.gh.labels(7))
-
 	def test_a_PR_that_cannot_be_opened_falls_back_to_ready(self):
 		sha = self.push_work()
 		self.log("gate", sha, "pass", self.claimed)

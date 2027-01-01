@@ -91,12 +91,11 @@ rules it is judged by (before the first commit of `factory/`, the files in this 
 | `FACTORY_MAX_ROUNDS` | how many times a PR may go back to its builder; the next return stops it and hands it to the Navigator (default 1) |
 | `FACTORY_PROTECTED_PATHS` | files that decide whether a PR is good enough, written as git shows them (`test.sh`, not `./test.sh`; no wildcards), separated by spaces, a folder with a `/` at the end. Keep the settings files on it: they hold this list. A PR that changes one is built and checked as usual, then waits for you: press **Approve** on its item in Orca (a label on GitHub does not count, since the bots use your account there). Default: the gate's script, the GitHub workflows and the factory's settings files, `factory/defaults/config.sh` included, so an update that changes that file waits for you too. Add your own test script if `tools/dev/verify.sh` calls one; empty turns it off |
 | `FACTORY_LIAISON_ISSUE` | the issue Jared uses to talk with a marketing team; ignore it if you have none |
-| `FACTORY_SHARED_TARGET` | a build folder every worktree shares (`target` for Rust); empty for none |
 | `FACTORY_LEASE_TTL` | minutes before a stuck station run is freed, per station glob |
 
 `factory/bin/factory settings` shows every setting, its value and the file it comes from. Your folder wins over `.factory/`, so you
 may also replace a project's value there, for this PC only, except `FACTORY_MAX_ROUNDS` and `FACTORY_PROTECTED_PATHS`: those two
-count only in the project's file. The addresses, `FACTORY_TZ` and `FACTORY_SCHEDULER` count only in your
+count only in the project's file. The addresses and `FACTORY_TZ` count only in your
 folder. Environment variables set nothing.
 
 `stations.tsv` in your folder is the team: only the stations it lists run. In the columns name, grace, precheck, section and task a
@@ -266,7 +265,7 @@ make.
 - **A label command fails with a Projects (classic) error:** use `factory label`, not
   `gh pr edit`.
 - **The disk fills up:** each run deletes its worktree when it finishes (`factory cleanup`), and `factory start` sweeps old `bot-*`
-  worktrees after `FACTORY_WT_MAX_AGE_HOURS`. Shared build folders are capped by `FACTORY_TARGET_MAX_GB`.
+  worktrees after `FACTORY_WT_MAX_AGE_HOURS`.
 - **A model is out of limit:** the chain in `stations.tsv` moves to the next model on its own.
 - **A builder died mid-run:** `factory has-work` notices once the lane is full and the dead run's lease is gone: it opens
   the PR if the branch already passed the gate, else moves the issue back to `ready` with a 🩺 comment. To read what a

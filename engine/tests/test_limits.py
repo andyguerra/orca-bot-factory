@@ -1,17 +1,14 @@
-"""Model limits (`factory limited`) and `factory lane`: which model of a fallback chain has its turn."""
+"""Model limits (`factory limited`)."""
 from __future__ import annotations
 
 import json
 import os
-import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest import mock
 
-from factory import cli, limits
-from factorytest import TempRepo
+from factory import limits
 
 NOW = 1_800_000_000.0
 PROBE = 60  # FACTORY_CODEX_PROBE_MIN
@@ -76,37 +73,6 @@ class FableTest(unittest.TestCase):
 	def test_no_sessions_means_usable(self):
 		with tempfile.TemporaryDirectory() as d:
 			self.assertFalse(limits.fable_limited(PROBE, d, NOW)[0])
-
-
-class LaneTest(unittest.TestCase):
-	CHAIN = "fable,codex,opus"
-
-	def turns(self, out: set[str]) -> dict[str, int]:
-		return {m: limits.lane_turn(self.CHAIN, m, lambda x: x in out) for m in ("fable", "codex", "opus")}
-
-	def test_the_first_usable_model_has_the_turn(self):
-		self.assertEqual({"fable": 0, "codex": 1, "opus": 1}, self.turns(set()))
-		self.assertEqual({"fable": 1, "codex": 0, "opus": 1}, self.turns({"fable"}))
-
-	def test_the_last_model_runs_when_the_others_are_out(self):
-		self.assertEqual({"fable": 1, "codex": 1, "opus": 0}, self.turns({"fable", "codex"}))
-		self.assertEqual({"fable": 1, "codex": 1, "opus": 0}, self.turns({"fable", "codex", "opus"}))
-
-	def test_a_model_not_in_the_chain(self):
-		"""Only found out after every model of the chain proved out of limit; before that an earlier usable model has the turn."""
-		self.assertEqual(2, limits.lane_turn(self.CHAIN, "sonnet", lambda m: True))
-		self.assertEqual(1, limits.lane_turn(self.CHAIN, "sonnet", lambda m: False))
-
-	def test_command_line(self):
-		"""`factory lane` exits with the turn, or with the precheck's own exit code when it is this model's turn"""
-		repo = TempRepo()
-		self.addCleanup(repo.close)
-		self.enterContext(mock.patch.object(cli, "FACTORY_DIR", repo.factory))
-		self.assertEqual(1, cli.main(["lane", "opus,sonnet", "sonnet"]))
-		self.assertEqual(1, cli.main(["lane", "opus,sonnet", "haiku"]))
-		self.assertEqual(0, cli.main(["lane", "opus", "opus"]))
-		self.assertEqual(3, cli.main(["lane", "opus", "opus", sys.executable, "-c", "import sys; sys.exit(3)"]))
-		self.assertEqual(2, cli.main(["lane", "opus"]))  # a usage error
 
 
 if __name__ == "__main__":

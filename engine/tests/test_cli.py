@@ -69,7 +69,7 @@ class EngineCommandsTest(unittest.TestCase):
 
 
 TABLE = ("#key\tbot\tname\tchain\teffort\tcron\tgrace\tprecheck\tsection\ttask\n"
-	"qa\tBig Head\tQA\tcodex:gpt-x,opus:opus\thigh\t*/15 * * * *\t10\tfactory lane x y\tqa\t-\n"
+	"qa\tBig Head\tQA\tcodex:gpt-x,opus:opus\thigh\t*/15 * * * *\t10\tfactory next-pr qa\tqa\t-\n"
 	"digest\tLaurie\tDigest\tsonnet:sonnet\tlow\t0 21 * * *\t720\t-\tshipper\tonly run factory digest\n")
 
 
@@ -115,22 +115,20 @@ class StatusCase(unittest.TestCase):
 
 
 class StatusTest(StatusCase):
-	def test_reports_the_automations_setup_bots_made_in_either_mode(self):
+	def test_reports_the_automation_setup_bots_made_also_for_an_old_config(self):
 		from factory import setup_bots, status
 		from fakes import FakeOrca
-		for mode in ("nhip", "stations"):
-			with self.subTest(mode=mode):
-				ctx = self.ctx(f'FACTORY_SCHEDULER="{mode}"\n')
+		for old in ("", 'FACTORY_SCHEDULER="stations"\n'):
+			with self.subTest(old=old):
+				ctx = self.ctx(old)
 				orca = FakeOrca()
-				setup_bots.run(ctx, orca, lambda: None, lambda _: None, self.repo.tmp / "no-slot.sh", self.repo.tmp / "no-bots")
-				made = [c["name"] for c in orca.created]
-				orca.listing = {"result": {"automations": [{"id": f"a{i}", "name": n, "enabled": i > 0} for i, n in enumerate(made)]
-					+ [{"id": "z", "name": "other-app · Nhịp", "enabled": True}]}}
+				setup_bots.run(ctx, orca, lambda: None, lambda _: None, bots=self.repo.tmp / "no-bots")
+				(name,) = [c["name"] for c in orca.created]
+				orca.listing = {"result": {"automations": [{"id": "a0", "name": name, "enabled": False},
+					{"id": "z", "name": "other-app · Nhịp", "enabled": True}]}}
 				s = status.status(ctx, orca)
 				self.assertEqual([], status_problems(s))
-				self.assertEqual(mode, s["scheduler"])
-				self.assertEqual(made, [a["name"] for a in s["automations"]])
-				self.assertEqual([False] + [True] * (len(made) - 1), [a["enabled"] for a in s["automations"]])
+				self.assertEqual(("nhip", [{"name": name, "id": "a0", "enabled": False}]), (s["scheduler"], s["automations"]))
 				self.assertEqual([{"key": "qa", "bot": "Big Head"}, {"key": "digest", "bot": "Laurie"}], s["stations"])
 
 	def test_automations_are_null_when_orca_does_not_answer_or_the_install_is_fresh(self):
@@ -224,7 +222,7 @@ class StationsCheckTest(unittest.TestCase):
 	def test_names_each_bad_line(self):
 		rows = TABLE.splitlines()
 		bad = "\n".join([rows[0], rows[1].replace("*/15 * * * *", "*/15 * * *"), "short\trow", rows[2].replace("\t-\tshipper", "\tnot-a-script.sh\tshipper"),
-			rows[2].replace("0 21", "61 21"), rows[1].replace("factory lane", "factory no-such-command")]) + "\n"
+			rows[2].replace("0 21", "61 21"), rows[1].replace("factory next-pr", "factory no-such-command")]) + "\n"
 		self.assertEqual([
 			"line 2: station qa schedule '*/15 * * *' is not a 5-field cron expression",
 			"line 3: a station row needs at least 6 TAB-separated columns: 'short\\trow'",
@@ -232,7 +230,7 @@ class StationsCheckTest(unittest.TestCase):
 			"line 5: key digest is used twice",
 			"line 5: station digest schedule '61 21 * * *' is not a 5-field cron expression",
 			"line 6: key qa is used twice",
-			"line 6: station qa precheck 'factory no-such-command x y' is neither a script in factory/bin nor a factory command"], self.check(bad))
+			"line 6: station qa precheck 'factory no-such-command qa' is neither a script in factory/bin nor a factory command"], self.check(bad))
 
 	def test_a_script_station_needs_a_factory_command_and_no_model(self):
 		row = "ship\tLaurie\tShip\tscript:-\t-\t0 21 * * *\t10\t-\tshipper\t"

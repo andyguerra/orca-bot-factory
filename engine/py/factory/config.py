@@ -37,7 +37,7 @@ _LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 _EXPAND = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 _DECLARED = re.compile(r"^(?:# ?(?=[A-Z_]+<))?([A-Z_]+(?:<[A-Z]+>)?)=(.*)$")
 ADDRESSES = ("FACTORY_REPO", "FACTORY_OWNER", "FACTORY_BASE", "FACTORY_MAIN_CHECKOUT")
-ONLY_ON_THE_PC = ("FACTORY_TZ", "FACTORY_SCHEDULER")  # with the addresses: needed before the project's files may be read
+ONLY_ON_THE_PC = ("FACTORY_TZ",)  # with the addresses: needed before the project's files may be read
 LIST = "factory/defaults/config.sh"
 MOVED = ".factory/"
 OLD_CONFIG = "factory/config.sh"
@@ -198,6 +198,7 @@ class Layer:
 	moved: bool = False  # a file of .factory/
 	values: dict[str, tuple[str, int]] = field(default_factory=dict)  # name -> value, line
 	unknown: dict[str, int] = field(default_factory=dict)             # name -> line: not in the list
+	unknown_values: dict[str, str] = field(default_factory=dict)      # name -> value, of the same names
 	ignored: dict[str, int] = field(default_factory=dict)             # name -> line: may not be set in this layer
 	why_ignored: dict[str, str] = field(default_factory=dict)         # name -> why it is in `ignored`
 	empty: dict[str, int] = field(default_factory=dict)               # name -> line: an empty value that does not count
@@ -272,7 +273,7 @@ def fill(layer: Layer, data: bytes, catalog: Catalog, below: dict[str, str]) -> 
 			continue
 		setting = catalog.find(name)
 		if setting is None:
-			layer.unknown[name] = n
+			layer.unknown[name], layer.unknown_values[name] = n, value
 			below[name] = value  # a helper that a later line may use, as in bash
 			continue
 		if why := layer.may_not_set(setting):
@@ -379,7 +380,8 @@ class Settings:
 	def config(self) -> "Config":
 		if self.problems:
 			raise ConfigError("the settings cannot be used: " + "; ".join(map(str, self.problems)))
-		cfg = Config({name: v.text for name, v in self.values().items()}, self.catalog)
+		cfg = Config({name: v.text for name, v in self.values().items()}, self.catalog,
+			{name: value for layer in self.layers for name, value in layer.unknown_values.items()})
 		if "FACTORY_BASE" not in self.addresses:  # without it nothing says where the project's rules are
 			cfg.require_addresses()
 		return cfg
@@ -539,9 +541,10 @@ def check_commit(repo: Path, commit: str, catalog: Catalog) -> list[str]:
 class Config:
 	"""What a command asks for a setting. Every name must be in the program's list, which also holds the only defaults."""
 
-	def __init__(self, values: Mapping[str, str], catalog: Catalog):
+	def __init__(self, values: Mapping[str, str], catalog: Catalog, unknown: Mapping[str, str] | None = None):
 		self._values = dict(values)
 		self.catalog = catalog
+		self._unknown = dict(unknown or {})
 
 	def get(self, name: str) -> str:
 		setting = self.catalog.find(name)
@@ -551,6 +554,11 @@ class Config:
 		if setting.home == "address" and not value:
 			raise NotSetUp(self._not_set_up([name]))
 		return value
+
+	def retired(self, name: str) -> str:
+		"""What the files still give a name that this version took off the list; "" when none does. Until the update is on the
+		main branch, the list there still has the name."""
+		return self._unknown.get(name) or self._values.get(name, "")
 
 	def int(self, name: str) -> int:
 		return int(self.get(name))

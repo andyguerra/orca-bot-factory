@@ -1,7 +1,7 @@
 """The scheduler's heartbeat, <state>/nhip/awake: {"last", "back"}, epoch seconds. Every tick writes it, so a long gap
 between two ticks means the computer was off or asleep, or Orca was closed (#228). `back` is the
 first tick after the latest such gap. A limit on a model's run counts from the later of its own start and `back`, so a
-run that Orca brings back is not taken for dead. Without the Nhịp scheduler nothing ticks, so there is no file.
+run that Orca brings back is not taken for dead.
 """
 from __future__ import annotations
 
@@ -30,10 +30,6 @@ def back(state_dir: Path, now: int) -> int:
 	except (OSError, ValueError, TypeError, KeyError, OverflowError):
 		return now
 	return now if now - last > GAP else min(since, now)
-
-
-def clear(state_dir: Path) -> None:
-	host.delete(_path(state_dir))
 
 
 def beat(state_dir: Path, now: int, failed: Callable[[str], None]) -> int:

@@ -13,10 +13,9 @@ drifted from the engine: the panel named the automation after the repository fol
 
 The plugin never opens a file under `<state>/` and never re-derives an engine rule. It asks the installed engine:
 
-- `factory status --json`: line, scheduler mode, the automations `setup-bots` keeps in place that exist (null when Orca
+- `factory status --json`: line, scheduler (always `nhip` since #260), the automations `setup-bots` keeps in place that exist (null when Orca
   does not answer or the install is fresh), pause, last tick, stations. Schema: `engine/spec/factory-status-v1.schema.json`.
-- `factory pause` / `factory resume`: the only writers of `nhip/paused` besides a person. The panel hides
-  Pause in `stations` mode, where the file has no effect.
+- `factory pause` / `factory resume`: the only writers of `nhip/paused` besides a person.
 - `factory settings --json`: which file each of the panel's two tabs opens and saves (`files.pc`, `files.stations`), and what is
   broken. It prints this with exit 1 when the settings are broken, so that the panel can open the file for repair (#269).
 - `factory settings check <file>`, `factory stations check <file>`: the panel saves `config.sh` and `stations.tsv` only after it passes.

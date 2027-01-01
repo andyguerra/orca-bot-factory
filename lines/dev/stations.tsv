@@ -1,11 +1,11 @@
-# The project's station table: the single source for the Nhịp schedule (`factory tick`) and for the older "stations" mode (`factory setup-bots`). See #118.
+# The project's station table: the single source for the Nhịp schedule (`factory tick`). See #118.
 # A table on the PC (~/.orca-bot-factory/projects/<name>/stations.tsv) replaces this one; its name, grace, precheck, section and task cells may be `=`: the value the program's table has for that key.
 # Columns are separated by TAB; an empty cell is "-".
 # key: the lease name and the state file name ($STATE/nhip/<key>.*). chain: <label>:<model>, in order of preference when a model is limited
 #   (labels fable/codex are checked for limits; the agent is codex for the codex label, claude otherwise; the last model always runs).
 #   script:- is a script station: no model and no chat; the task column is the `factory` command that does the whole job, with its arguments.
 # effort: one effort for every run, or one followed by <word>:<effort> pairs: `medium,rework:high` runs at high when the precheck
-#   prints `rework` (has-work prints `rework` or `new`) and at medium otherwise. setup-bots' stations mode uses the first value.
+#   prints `rework` (has-work prints `rework` or `new`) and at medium otherwise.
 # grace (minutes): 10 for intraday schedules (a missed slot is dropped), 720 for daily/weekly ones (run once when the machine wakes).
 # precheck: a script in factory/bin or a `factory <command>` with its arguments; exit 0 means there is work.
 # Pipeline rhythm (8–23h, two slots an hour per station, staggered so work flows in order): build :00/:30 and :15/:45 → review :10/:40 → QA :20/:50 → ship :25/:55.

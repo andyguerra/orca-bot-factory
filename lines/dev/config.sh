@@ -36,8 +36,6 @@ FACTORY_CODEX_PROBE_MIN=60       # [pc number] Codex/Fable limited with no reset
 FACTORY_SQUEEZE_MIN=6000         # [pc number] `factory squeeze`: output up to this many characters is printed unchanged, longer output is shortened by the model below
 FACTORY_SQUEEZE_MODEL="claude-haiku-5-5"   # [pc text] the Claude model `factory squeeze` shortens with
 FACTORY_WT_MAX_AGE_HOURS=3       # [pc number] `factory cleanup` (run by `factory start` at the start of each run) deletes clean, pushed bot-* worktrees older than this many hours
-FACTORY_TARGET_MAX_GB=12          # [pc number] `factory start`: a station's shared Rust build folder (<repo>-wt/.targets/<station>) is deleted for a fresh build past this many GB
-FACTORY_SCHEDULER="nhip"   # [pc one-of:nhip|stations] factory setup-bots: nhip = one automation "<project> · Nhịp" dispatching every station (factory tick, #118); stations = one automation per station (the way back)
 
 # --- Engine settings ---
 FACTORY_LINE="dev"         # [program text] the line this install runs
@@ -45,7 +43,6 @@ FACTORY_STAGES="idea design arch ready building review rework qa approved needs-
 FACTORY_PR_CLEAR_OFF_NEEDS_HUMAN="qa:needs-mouse"   # [project text, may be empty] labels a PR loses when it leaves needs-human
 FACTORY_TZ="UTC"                                    # [pc text] time zone of the cron column in stations.tsv
 FACTORY_LEASE_TTL="builder-*=240 reviewer=120 qa=120"   # [project durations, may be empty] section glob=minutes a run may hold its lease; for a script station (chain script:-), its command's time limit (others: 60). shipper= has to cover one gate and the wait for GitHub's required checks
-FACTORY_SHARED_TARGET="target"                      # [project text, may be empty] per-station shared build folder (Rust); empty = none
 FACTORY_CHAT_LANGUAGE="English"                     # [pc text] the language of the end-of-run summary sent to the owner's chat
 
 # --- The GitHub board and the digest issue: setup-github.sh writes these to .factory/project.env ---

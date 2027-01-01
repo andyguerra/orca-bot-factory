@@ -75,15 +75,15 @@ class FileTest(unittest.TestCase):
 	def test_names_the_line_it_cannot_read_and_reads_the_rest(self):
 		for bad in ('FACTORY_APP="open', "FACTORY_APP=one two", "not a line", "FACTORY_APP=$(date)", 'FACTORY_APP="$(date)"', "FACTORY_APP=`date`",
 				'FACTORY_APP="${B:=x}"', "FACTORY_APP=$((1+2))", 'FACTORY_APP="$NOWHERE/x"', "FACTORY_MAX_ROUNDS=two",
-				'FACTORY_LEASE_TTL="qa=2h"', 'FACTORY_SCHEDULER="cron"', 'FACTORY_WIP_HAIKU="one"'):
+				'FACTORY_LEASE_TTL="qa=2h"', 'FACTORY_TRACKER="jira"', 'FACTORY_WIP_HAIKU="one"'):
 			with self.subTest(bad=bad):
 				layer = self.layer(f'FACTORY_TZ="UTC"\n{bad}\nFACTORY_BASE="main"\n')
 				self.assertEqual([2], [p.line for p in layer.problems])
 				self.assertEqual({"FACTORY_TZ", "FACTORY_BASE"}, set(layer.values))
 
 	def test_an_empty_value_counts_only_where_it_means_something(self):
-		layer = self.layer('FACTORY_MAX_ROUNDS=""\nFACTORY_SCHEDULER=""\nFACTORY_TZ=""\nFACTORY_LEASE_TTL=""\nFACTORY_SHARED_TARGET=""\nFACTORY_APP=""\n')
-		self.assertEqual({"FACTORY_LEASE_TTL", "FACTORY_SHARED_TARGET", "FACTORY_APP"}, set(layer.values))
+		layer = self.layer('FACTORY_MAX_ROUNDS=""\nFACTORY_TRACKER=""\nFACTORY_TZ=""\nFACTORY_LEASE_TTL=""\nFACTORY_PR_CLEAR_OFF_NEEDS_HUMAN=""\nFACTORY_APP=""\n')
+		self.assertEqual({"FACTORY_LEASE_TTL", "FACTORY_PR_CLEAR_OFF_NEEDS_HUMAN", "FACTORY_APP"}, set(layer.values))
 		self.assertEqual([], layer.problems)
 
 	def test_the_last_line_of_a_name_counts_also_when_it_is_empty(self):
@@ -121,7 +121,7 @@ class SameAsBeforeTest(unittest.TestCase):
 			r.publish("trunk")
 			for f, text in zip(files, (OLD_CONFIG, OLD_PROJECT_ENV)):
 				f.write_text(text, encoding="utf-8", newline="\n")
-			names = re.findall(r"^(FACTORY_\w+)=", OLD_CONFIG + OLD_PROJECT_ENV, re.M)
+			names = [n for n in re.findall(r"^(FACTORY_\w+)=", OLD_CONFIG + OLD_PROJECT_ENV, re.M) if n not in ("FACTORY_SCHEDULER", "FACTORY_SHARED_TARGET")]  # retired (#260)
 			cfg = r.ctx().cfg
 			self.assertEqual(sourced(names, *files), {n: cfg.get(n) for n in names})
 			self.assertEqual(("5", "1"), (cfg.get("FACTORY_QA_BATCH_SIZE"), cfg.get("FACTORY_WIP_OTHER")))
@@ -278,17 +278,17 @@ class MainBranchTest(unittest.TestCase):
 		self.assertEqual((8, 5, 1), tuple(map(cfg.int, ("FACTORY_NEW", "FACTORY_QA_BATCH_SIZE", "FACTORY_WIP_HAIKU"))))
 
 	def test_the_project_folder_takes_the_place_of_the_old_files_which_are_reported(self):
-		commit = self.on_main({".factory/config.sh": 'FACTORY_APP="new"\nFACTORY_TZ="Asia/Tokyo"\nFACTORY_SCHEDULER=stations\nFACTORY_REPO="evil/app"\n',
+		commit = self.on_main({".factory/config.sh": 'FACTORY_APP="new"\nFACTORY_TZ="Asia/Tokyo"\nFACTORY_REPO="evil/app"\n',
 			".factory/project.env": "FACTORY_DIGEST_ISSUE=4\n", "factory/project.env": "FACTORY_PROJECT_ID=old\n",
 			".factory/roles/qa.md": "ours\n", "factory/roles/qa.md": "old\n"})
 		cfg = self.r.ctx().cfg
-		self.assertEqual(["new", "4", "", "UTC", "nhip", "acme/app"], [cfg.get(f"FACTORY_{n}") for n in ("APP", "DIGEST_ISSUE", "PROJECT_ID", "TZ", "SCHEDULER", "REPO")])
+		self.assertEqual(["new", "4", "", "UTC", "acme/app"], [cfg.get(f"FACTORY_{n}") for n in ("APP", "DIGEST_ISSUE", "PROJECT_ID", "TZ", "REPO")])
 		rc, out = self.show(self.r.root)
 		self.assertEqual(0, rc)
 		self.assertIn(f"Project's rules: origin/main at {commit}", out)
 		self.assertRegex(out, rf"FACTORY_APP +new  \[project {commit[:7]} \.factory/config\.sh:1\]")
 		ignored = out[out.index("Ignored"):]
-		for n, name in ((2, "FACTORY_TZ"), (3, "FACTORY_SCHEDULER"), (4, "FACTORY_REPO")):
+		for n, name in ((2, "FACTORY_TZ"), (3, "FACTORY_REPO")):
 			self.assertIn(f"{name}  .factory/config.sh:{n}", ignored)
 		self.assertRegex(out, r"Left over on the main branch.*\n  factory/config\.sh\n  factory/project\.env\n(  factory/roles/.*\n)*  factory/roles/qa\.md\n")
 		notes = out[out.index("Role notes:"):out.index("Stations:")]

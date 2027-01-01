@@ -100,7 +100,7 @@ step_install() {
 	fi
 	factory stations check "$entry/stations.tsv" >/dev/null ||
 		{ fail "the station table install.sh wrote does not pass stations check (see $out/install.log)" "fix lines/dev/stations.tsv or settings_init.py _table"; return; }
-	echo 'FACTORY_SHARED_TARGET=""' >>"$scratch/.factory/config.sh"
+	echo 'FACTORY_QA_BATCH_SIZE=4' >>"$scratch/.factory/config.sh"
 	{ git -C "$scratch" -c core.autocrlf=false add -A && git -C "$scratch" -c user.name=verify -c user.email=verify@localhost commit -q --allow-empty -m "verify $out" &&
 		git -C "$scratch" push -q origin main; } ||
 		{ fail "could not commit and push the install to the scratch origin" "run git -C $scratch status and fix it, or delete $home"; return; }
@@ -108,7 +108,7 @@ step_install() {
 	for wt in ${left[@]+"${left[@]}"}; do
 		[ ! -d "$wt" ] || rmdir "$wt" 2>>"$out/install.log" || echo "note install: the empty folder $wt is still there; delete it by hand"
 	done
-	if ! factory settings >"$out/settings" || grep -qE '^(Unknown|Ignored|Left over)' "$out/settings" || ! grep -qE '^FACTORY_SHARED_TARGET .*\[project ' "$out/settings"; then
+	if ! factory settings >"$out/settings" || grep -qE '^(Unknown|Ignored|Left over)' "$out/settings" || ! grep -qE '^FACTORY_QA_BATCH_SIZE +4 .*\[project ' "$out/settings"; then
 		fail "factory settings does not read the new install's settings cleanly (see $out/settings and install.log)" "read engine/py/factory/config.py"; return
 	fi
 	echo "ok   install ($(git -C "$scratch" ls-files factory | wc -l) files under factory/)"

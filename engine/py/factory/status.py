@@ -23,7 +23,6 @@ def status(ctx: Context, orca: Orca) -> dict:
 		table = ctx.stations().stations
 	except ValueError as e:
 		raise Die(str(e)) from e
-	mode = cfg.get("FACTORY_SCHEDULER")
 	main = "" if "FACTORY_MAIN_CHECKOUT" in cfg.missing() else cfg.get("FACTORY_MAIN_CHECKOUT")
 	automations = None
 	try:
@@ -33,15 +32,14 @@ def status(ctx: Context, orca: Orca) -> dict:
 		listing = None
 	if listing is not None:
 		found = {o["name"]: o for o in walk(listing) if isinstance(o.get("name"), str) and o.get("id") is not None}
-		names = setup_bots.owned_names(mode, stations.project_name(stations.native_main(main)), table)
-		automations = [{"name": n, "id": str(found[n]["id"]), "enabled": found[n].get("enabled") is not False}
-			for n in names if n in found]
+		n = setup_bots.nhip_name(stations.project_name(stations.native_main(main)))
+		automations = [{"name": n, "id": str(found[n]["id"]), "enabled": found[n].get("enabled") is not False}] if n in found else []
 	nhip = ctx.state_dir / "nhip"
 	try:
 		last = int((nhip / "last").read_text().strip())
 	except (OSError, ValueError):
 		last = None
-	return {"schema": SCHEMA, "line": cfg.get("FACTORY_LINE"), "scheduler": mode, "automations": automations,
+	return {"schema": SCHEMA, "line": cfg.get("FACTORY_LINE"), "scheduler": "nhip", "automations": automations,
 		"paused": (nhip / "paused").is_file(), "last_tick": last, "stations": [{"key": st.key, "bot": st.bot} for st in table]}
 
 
@@ -50,8 +48,7 @@ def _paused_file(at: Place) -> Path:
 
 
 def pause(at: Place) -> None:
-	"""Idempotent: an existing pause keeps its time, which the tick's 24-hour reminder counts from. The older scheduler
-	(one automation per station) ignores it."""
+	"""Idempotent: an existing pause keeps its time, which the tick's 24-hour reminder counts from."""
 	f = _paused_file(at)
 	if not f.is_file():
 		f.parent.mkdir(parents=True, exist_ok=True)

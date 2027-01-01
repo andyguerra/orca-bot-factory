@@ -1,4 +1,4 @@
-"""Whether a model is out of limit, and which model of a fallback chain has its turn (what the scheduler and `factory lane` ask).
+"""Whether a model is out of limit (what the scheduler and `factory limited` ask).
 
 codex_limited and fable_limited each return (limited, why): why is the line `factory limited` prints to stderr.
 """
@@ -9,7 +9,6 @@ import glob
 import json
 import os
 import time
-from typing import Callable
 
 
 def codex_limited(probe_min: int, root: str | None = None, now: float | None = None) -> tuple[bool, str]:  # noqa: C901 older than the limit (#177)
@@ -131,16 +130,3 @@ def fable_limited(probe_min: int, root: str | None = None, now: float | None = N
 
 
 CHECKS = {"codex": codex_limited, "fable": fable_limited}
-
-
-def lane_turn(chain: str, mine: str, limited: Callable[[str], bool]) -> int:
-	"""Whether a station on model `mine` runs, along a fallback chain such as fable,codex,opus. 0: its turn.
-	1: not its turn (an earlier model is still usable, or this one is limited and a later one takes over).
-	2: `mine` is not in the chain. The last model of the chain always runs when due."""
-	models = chain.split(",")
-	for m in models:
-		if m == mine:
-			return 1 if m != models[-1] and limited(m) else 0
-		if not limited(m):
-			return 1
-	return 2

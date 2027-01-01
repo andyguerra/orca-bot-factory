@@ -207,7 +207,7 @@ function Configure() {
             {read(saved) ? <Text tone="success" size="sm">{read(saved)}</Text> : null}
           </Row>
           <Text muted size="xs">
-            config.sh: time zone, chat language, shared build folder. stations.tsv: one row per station, tab separated: which bot, which models in order, the schedule. Without Codex, remove the codex: models.
+            config.sh: time zone, chat language. stations.tsv: one row per station, tab separated: which bot, which models in order, the schedule. Without Codex, remove the codex: models.
           </Text>
           <JobOut kind="tests" />
         </Stack>
@@ -289,8 +289,7 @@ function GoLive() {
   const installed = Boolean(info?.installed)
   const hold = info?.hold
   const on = Boolean(autos?.length && autos.every((a) => a.enabled))
-  const pausable = Boolean(st && st.scheduler !== 'stations')
-  const paused = pausable && st!.paused
+  const paused = Boolean(st?.paused)
   return (
     <Step n={6} title="Go live" state={!installed ? 'blocked' : on && !paused ? 'done' : hold || (lv && !lv.ok) ? 'warn' : 'todo'}>
       {installed && hold ? (
@@ -304,19 +303,20 @@ function GoLive() {
         <KeyValue items={[
           { label: 'Scheduler', value: autos === null ? 'Orca did not answer' : !autos.length ? 'not created' : on ? 'on' : 'turned off in Orca', tone: on ? 'success' : 'neutral' },
           ...(autos?.length ? [{ label: 'Automations', value: autos.map((a) => a.name).join(', ') }] : []),
-          ...(pausable ? [{ label: 'Paused', value: st.paused ? 'yes' : 'no', tone: st.paused ? ('warning' as const) : ('neutral' as const) }, { label: 'Last tick', value: st.lastTick ?? '-' }] : [])
+          { label: 'Paused', value: st.paused ? 'yes' : 'no', tone: st.paused ? 'warning' : 'neutral' },
+          { label: 'Last tick', value: st.lastTick ?? '-' }
         ]} />
       ) : null}
       <Row gap="sm">
         <Button icon="rocket" disabled={!installed || Boolean(hold) || read(busy)} onPress={() => start('golive')}>{autos?.length ? 'Set up again' : 'Go live'}</Button>
-        {st && pausable && autos?.length ? (
+        {st && autos?.length ? (
           <Button variant="outline" icon={st.paused ? 'play' : 'pause'} onPress={async () => {
             const r = await call(() => plugin.request('live.pause', { repo: read(repo), paused: !st.paused }))
             if (r && read(view)) set(view, { ...read(view)!, live: r })
           }}>{st.paused ? 'Resume' : 'Pause'}</Button>
         ) : null}
       </Row>
-      <Text muted size="xs">Creates the scheduler in Orca: by default one automation on Laurie that runs every 5 minutes. It starts each station's run when there is work, and costs no tokens when there is none.</Text>
+      <Text muted size="xs">Creates the scheduler in Orca: one automation on Laurie that runs every 5 minutes. It starts each station's run when there is work, and costs no tokens when there is none.</Text>
       <JobOut kind="golive" />
     </Step>
   )

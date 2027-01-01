@@ -44,7 +44,7 @@ layer that names a value wins, for that value only. The format stays `KEY="value
   with the old files has.
 - **Scripts read `factory settings --shell`** instead of sourcing the file. It prints nothing when anything is broken.
   `lib.sh` keeps the output in a variable before `eval`, because bash goes on after a failed `eval "$(...)"`.
-- **Only on the PC:** the addresses, `FACTORY_TZ` and `FACTORY_SCHEDULER`. In `.factory/` they are ignored and reported,
+- **Only on the PC:** the addresses and `FACTORY_TZ`. In `.factory/` they are ignored and reported,
   because they are needed before the project's file may be read. An address the PC's entry lacks is read from
   `factory/config.sh` in the main checkout, never from the workspace's copy.
 - **The project's rules come from `origin/<base>`,** and so does the program's `config.sh`, so that a pull request can't loosen
@@ -79,8 +79,8 @@ layer that names a value wins, for that value only. The format stays `KEY="value
 - `engine/tests/test_config.py` fails when the code or a script asks for a name that is not in the list, or reads a setting
   from the environment.
 - Every test sets `FACTORY_HOME`, so that none reads the owner's files (`factory test`, `TempRepo`, and each shell test).
-- `FACTORY_SCHEDULER=stations factory setup-bots` no longer works: change the setting, then run `setup-bots`.
-- `pause` and `resume` no longer refuse in `stations` mode (0001), because they would have to read the scheduler setting.
+- A setting that an update retires is unknown from then on: in the old files and on the PC nothing uses it, and the gate refuses
+  it in `.factory/`, so the update's pull request takes the line out.
 - An edit of the project's files counts once it is on the main branch, not before. What should count at once goes in the PC's file,
   unless it is marked `[not on the pc]`.
 - A pull request that changes the program's code is still judged by its own code (step 2 of #245).
